@@ -1,0 +1,435 @@
+from __future__ import annotations
+
+import re
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+from .atomic import atomic_write_json, read_json
+from .config import (
+    CAPABILITY_VERIFICATION_PATH,
+    OFFICIAL_MANIFEST_PATH,
+    RUNTIME_MANIFEST_PATH,
+    RUNTIME_UI_CATALOG_PATH,
+    UI_CATALOG_PATH,
+    VERIFICATION_PATH,
+)
+from .models import Capability, CapabilityState, Risk, Route, SupportState
+from .process import dependency_status
+
+READ_PREFIXES = ("Get", "Is", "Has", "Find", "List", "Count", "Query")
+DESTRUCTIVE_WORDS = ("delete", "remove", "clear", "reset", "newproject")
+EXTERNAL_WORDS = ("rest", "connect", "publish", "upload", "download", "goz", "ai")
+
+SPECIAL_SUPPORT = {
+    "api.pattern_api.GetPatternSize": {
+        "adapter": "api.pattern_api.GetPatternCount",
+        "support": "implemented",
+    },
+    "api.pattern_api.RemovePin": {
+        "preconditions": ["existing_pin_selection"],
+    },
+    "api.utility_api.CurrentlyThemeInCLO": {
+        "preconditions": ["registered_python_clotheme_return_type"],
+    },
+    "api.rest_api.CallbackRestRequest": {
+        "adapter": "workflow.rest_callback_request",
+        "preconditions": ["confirmed_external_destination"],
+    },
+    "api.rest_api.CallbackRestMultiRequest": {
+        "adapter": "workflow.rest_callback_multi_request",
+        "preconditions": ["confirmed_external_destinations"],
+    },
+    "api.utility_api.GetStyleSheetCodeForWidget": {
+        "preconditions": ["in_process_clo_widget_type"],
+    },
+    "api.utility_api.GetStyleSheetCodeForWidgetW": {
+        "preconditions": ["in_process_clo_widget_type"],
+    },
+    "api.utility_api.UpdateCloStyleForPlugIn": {
+        "preconditions": ["in_process_qwidget"],
+    },
+}
+
+DOMAIN_RULES = {
+    "project": ("project", "zprj", "zpac", "importfile", "exportz"),
+    "pattern": ("pattern", "point", "segment", "internalshape", "grading"),
+    "sewing": ("sew", "seam", "stitch"),
+    "fabric": ("fabric", "texture", "material", "substance", "colorway"),
+    "avatar": ("avatar", "pose", "measure", "fitting"),
+    "simulation": ("simulate", "simulation", "drape"),
+    "animation": ("animation", "frame", "motion"),
+    "render": ("render", "snapshot", "thumbnail", "turntable", "video", "camera"),
+    "retopology": ("retop", "topology", "mesh"),
+    "trim": ("trim", "button", "zipper", "piping", "graphic", "puckering"),
+    "view": ("view", "display", "background", "show", "hide"),
+    "connect_ai": ("rest", "connect", "ai", "upload", "download", "publish"),
+}
+
+
+def infer_domain(name: str, module: str = "") -> str:
+    lowered = name.lower()
+    for domain, words in DOMAIN_RULES.items():
+        if any(word in lowered for word in words):
+            return domain
+    lowered_module = module.lower()
+    for domain, words in DOMAIN_RULES.items():
+        if any(word in lowered_module for word in words):
+            return domain
+    if module == "utility_api":
+        return "scene"
+    return "settings"
+
+
+def infer_risk(name: str, module: str = "") -> Risk:
+    tokens = {
+        token.lower() for token in re.findall(r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Z]?[a-z]+|\d+", name)
+    }
+    if module == "rest_api" or tokens.intersection(EXTERNAL_WORDS):
+        return Risk.EXTERNAL
+    if tokens.intersection(DESTRUCTIVE_WORDS) or name.lower() == "newproject":
+        return Risk.DESTRUCTIVE
+    if name.startswith(READ_PREFIXES):
+        return Risk.READ_ONLY
+    return Risk.MUTATING
+
+
+def capability_id(module: str, function: str) -> str:
+    return f"api.{module}.{function}"
+
+
+class CapabilityRegistry:
+    def __init__(
+        self,
+        official_path: Path = OFFICIAL_MANIFEST_PATH,
+        runtime_path: Path = RUNTIME_MANIFEST_PATH,
+        ui_path: Path = UI_CATALOG_PATH,
+        runtime_ui_path: Path = RUNTIME_UI_CATALOG_PATH,
+    ) -> None:
+        self.official_path = official_path
+        self.runtime_path = runtime_path
+        self.ui_path = ui_path
+        self.runtime_ui_path = runtime_ui_path
+        self._capabilities: dict[str, Capability] = {}
+        self.reload()
+
+    def reload(self) -> None:
+        capabilities: dict[str, Capability] = {}
+        official = read_json(self.official_path, {}) or {}
+        runtime = read_json(self.runtime_path, {}) or {}
+        runtime_names: set[tuple[str, str]] = set()
+        runtime_modules = runtime.get("modules", {}) if isinstance(runtime, dict) else {}
+        for module, details in runtime_modules.items():
+            for item in details.get("functions", []):
+                runtime_names.add((module, str(item.get("name", ""))))
+
+        for module, details in official.get("modules", {}).items():
+            for item in details.get("functions", []):
+                function = str(item["name"])
+                state = (
+                    CapabilityState.PRESENT
+                    if not runtime_names or (module, function) in runtime_names
+                    else CapabilityState.UNAVAILABLE
+                )
+                cap = Capability(
+                    id=capability_id(module, function),
+                    title=f"{module}.{function}",
+                    domain=infer_domain(function, module),
+                    route=Route.PYTHON_API,
+                    risk=infer_risk(function, module),
+                    state=state,
+                    support=(
+                        SupportState.UNAVAILABLE
+                        if state == CapabilityState.UNAVAILABLE
+                        else SupportState.IMPLEMENTED
+                    ),
+                    module=module,
+                    function=function,
+                    signatures=list(item.get("signatures", [])),
+                    description=str(item.get("doc", ""))[:4000],
+                )
+                capabilities[cap.id] = cap
+
+        for module, details in runtime_modules.items():
+            for item in details.get("functions", []):
+                function = str(item.get("name", ""))
+                cap_id = capability_id(module, function)
+                if cap_id in capabilities:
+                    cap = capabilities[cap_id]
+                    runtime_signatures = list(item.get("signatures", []))
+                    if runtime_signatures and set(runtime_signatures) != set(cap.signatures):
+                        cap.state = CapabilityState.VERSION_CHANGED
+                        cap.signatures = runtime_signatures
+                    continue
+                capabilities[cap_id] = Capability(
+                    id=cap_id,
+                    title=f"{module}.{function}",
+                    domain=infer_domain(function, module),
+                    route=Route.PYTHON_API,
+                    risk=infer_risk(function, module),
+                    state=CapabilityState.VERSION_CHANGED,
+                    support=SupportState.IMPLEMENTED,
+                    module=module,
+                    function=function,
+                    signatures=list(item.get("signatures", [])),
+                    description=str(item.get("doc", ""))[:4000],
+                )
+
+        for catalog_path in (self.ui_path, self.runtime_ui_path):
+            ui_catalog = read_json(catalog_path, {}) or {}
+            for item in ui_catalog.get("capabilities", []):
+                capability = Capability.model_validate(item)
+                capabilities[capability.id] = capability
+
+        workflows = (
+            Capability(
+                id="workflow.scene_info",
+                title="Scene information",
+                domain="scene",
+                route=Route.WORKFLOW,
+                risk=Risk.READ_ONLY,
+                state=CapabilityState.ADAPTED,
+            ),
+            Capability(
+                id="workflow.runtime_manifest",
+                title="Runtime API manifest probe",
+                domain="settings",
+                route=Route.WORKFLOW,
+                risk=Risk.READ_ONLY,
+                state=CapabilityState.ADAPTED,
+            ),
+            Capability(
+                id="workflow.checkpoint",
+                title="Save guarded project checkpoint",
+                domain="project",
+                route=Route.WORKFLOW,
+                risk=Risk.MUTATING,
+                state=CapabilityState.ADAPTED,
+            ),
+            Capability(
+                id="workflow.list_patterns",
+                title="List pattern pieces",
+                domain="pattern",
+                route=Route.WORKFLOW,
+                risk=Risk.READ_ONLY,
+                state=CapabilityState.ADAPTED,
+            ),
+            Capability(
+                id="workflow.list_fabrics",
+                title="List fabrics",
+                domain="fabric",
+                route=Route.WORKFLOW,
+                risk=Risk.READ_ONLY,
+                state=CapabilityState.ADAPTED,
+            ),
+            Capability(
+                id="workflow.rest_callback_request",
+                title="Guarded asynchronous REST callback request",
+                domain="connect_ai",
+                route=Route.WORKFLOW,
+                risk=Risk.EXTERNAL,
+                state=CapabilityState.CONDITIONAL,
+                dependency="external_endpoint",
+            ),
+            Capability(
+                id="workflow.rest_callback_multi_request",
+                title="Guarded asynchronous REST callback batch",
+                domain="connect_ai",
+                route=Route.WORKFLOW,
+                risk=Risk.EXTERNAL,
+                state=CapabilityState.CONDITIONAL,
+                dependency="external_endpoint",
+            ),
+        )
+        for capability in workflows:
+            capabilities[capability.id] = capability
+
+        deps = dependency_status()
+        for cap in capabilities.values():
+            if cap.state == CapabilityState.CONDITIONAL:
+                cap.support = SupportState.CONDITIONAL
+            elif cap.state == CapabilityState.UNAVAILABLE:
+                cap.support = SupportState.UNAVAILABLE
+            if cap.dependency and deps.get(cap.dependency, {}).get("available") is False:
+                cap.state = CapabilityState.UNAVAILABLE
+                cap.support = SupportState.UNAVAILABLE
+        verification_records = read_json(CAPABILITY_VERIFICATION_PATH, {}) or {}
+        for cap_id, special in SPECIAL_SUPPORT.items():
+            if cap_id not in capabilities:
+                continue
+            if special.get("support") == "implemented":
+                capabilities[cap_id].state = CapabilityState.ADAPTED
+                capabilities[cap_id].support = SupportState.IMPLEMENTED
+            else:
+                capabilities[cap_id].state = CapabilityState.CONDITIONAL
+                capabilities[cap_id].support = SupportState.CONDITIONAL
+            capabilities[cap_id].adapter = special.get("adapter")
+            capabilities[cap_id].preconditions = list(special.get("preconditions", []))
+        for cap_id, record in verification_records.items():
+            if cap_id not in capabilities:
+                continue
+            if str(record.get("status", "")).startswith("conditional_"):
+                capabilities[cap_id].state = CapabilityState.CONDITIONAL
+                capabilities[cap_id].support = SupportState.CONDITIONAL
+                details = record.get("details", {})
+                if isinstance(details, dict) and details.get("precondition"):
+                    capabilities[cap_id].dependency = str(details["precondition"])
+        self._capabilities = capabilities
+
+    def all(self) -> list[Capability]:
+        return sorted(self._capabilities.values(), key=lambda item: item.id)
+
+    def get(self, cap_id: str) -> Capability:
+        try:
+            return self._capabilities[cap_id]
+        except KeyError:
+            raise LookupError(f"Unknown capability: {cap_id}") from None
+
+    def search(
+        self,
+        query: str = "",
+        *,
+        domain: str | None = None,
+        route: Route | None = None,
+        state: CapabilityState | None = None,
+        limit: int = 100,
+    ) -> list[Capability]:
+        words = [word for word in re.split(r"\s+", query.lower().strip()) if word]
+        matches = []
+        for capability in self.all():
+            haystack = f"{capability.id} {capability.title} {capability.description}".lower()
+            if words and not all(word in haystack for word in words):
+                continue
+            if domain and capability.domain != domain:
+                continue
+            if route and capability.route != route:
+                continue
+            if state and capability.state != state:
+                continue
+            matches.append(capability)
+            if len(matches) >= max(1, min(limit, 500)):
+                break
+        return matches
+
+    def coverage(self) -> dict[str, Any]:
+        capabilities = self.all()
+        by_state = Counter(item.state.value for item in capabilities)
+        by_support = Counter(item.support.value for item in capabilities)
+        by_route = Counter(item.route.value for item in capabilities)
+        by_domain = Counter(item.domain for item in capabilities)
+        unclassified = [item.id for item in capabilities if not item.domain or not item.route]
+        unsupported_classification = [
+            item.id
+            for item in capabilities
+            if item.support
+            not in {
+                SupportState.IMPLEMENTED,
+                SupportState.CONDITIONAL,
+                SupportState.UNAVAILABLE,
+            }
+        ]
+        verification = read_json(VERIFICATION_PATH, {}) or {}
+        capability_verification = read_json(CAPABILITY_VERIFICATION_PATH, {}) or {}
+        current_dependencies = dependency_status()
+        unavailable_dependencies = [
+            item for item in capabilities if item.support == SupportState.UNAVAILABLE
+        ]
+        unjustified_unavailable = [
+            item.id
+            for item in unavailable_dependencies
+            if not item.dependency
+            or current_dependencies.get(item.dependency, {}).get("available") is not False
+        ]
+        conditional_preconditions = {
+            capability_id
+            for capability_id, record in capability_verification.items()
+            if str(record.get("status", "")).startswith("conditional_")
+        }
+        required = [
+            item
+            for item in capabilities
+            if item.state not in {CapabilityState.CONDITIONAL, CapabilityState.UNAVAILABLE}
+            and item.risk != Risk.EXTERNAL
+            and item.id not in conditional_preconditions
+        ]
+        live_verified = []
+        selector_verified = []
+        for item in required:
+            status = capability_verification.get(item.id, {}).get("status")
+            if status == "live_verified":
+                live_verified.append(item.id)
+            elif item.route == Route.UI_AUTOMATION and status == "selector_verified":
+                selector_verified.append(item.id)
+        verification_satisfied = set(live_verified) | set(selector_verified)
+        live_failed = [
+            item.id
+            for item in required
+            if capability_verification.get(item.id, {}).get("status") == "live_failed"
+        ]
+        unverified_required = [
+            item.id for item in required if item.id not in verification_satisfied
+        ]
+        runtime_api_discovered = self.runtime_path.is_file()
+        runtime_ui_discovered = self.runtime_ui_path.is_file()
+        live_dispatcher_verified = bool(verification.get("live_dispatcher_verified"))
+        mcp_handshake_verified = bool(verification.get("mcp_handshake_verified"))
+        gate_passed = (
+            not unclassified
+            and not unsupported_classification
+            and not unjustified_unavailable
+            and runtime_api_discovered
+            and runtime_ui_discovered
+            and live_dispatcher_verified
+            and mcp_handshake_verified
+            and not unverified_required
+        )
+        return {
+            "total": len(capabilities),
+            "by_state": dict(sorted(by_state.items())),
+            "by_support": dict(sorted(by_support.items())),
+            "by_route": dict(sorted(by_route.items())),
+            "by_domain": dict(sorted(by_domain.items())),
+            "unclassified": unclassified,
+            "unsupported_classification": unsupported_classification,
+            "unavailable_dependencies": [
+                {
+                    "capability_id": item.id,
+                    "dependency": item.dependency,
+                    "status": current_dependencies.get(item.dependency or "", {}),
+                }
+                for item in unavailable_dependencies
+            ],
+            "unjustified_unavailable": unjustified_unavailable,
+            "runtime_api_discovered": runtime_api_discovered,
+            "runtime_ui_discovered": runtime_ui_discovered,
+            "live_dispatcher_verified": live_dispatcher_verified,
+            "mcp_handshake_verified": mcp_handshake_verified,
+            "required_live_verification_count": len(required),
+            "live_verified_count": len(live_verified),
+            "selector_verified_count": len(selector_verified),
+            "live_failed": live_failed,
+            "conditional_precondition_count": len(conditional_preconditions),
+            "conditional_preconditions": sorted(conditional_preconditions),
+            "unverified_required_count": len(unverified_required),
+            "unverified_required_sample": unverified_required[:100],
+            "gate_passed": gate_passed,
+            "gate_definition": (
+                "No unclassified support or unjustified unavailable capability, current runtime "
+                "API and UI catalogs present, current live dispatcher plus MCP handshake verified, "
+                "and every required local capability has route-appropriate verification. "
+                "Unavailable external hardware must have an explicit detected dependency record."
+            ),
+        }
+
+    def save_runtime(self, runtime_manifest: dict[str, Any]) -> None:
+        atomic_write_json(self.runtime_path, runtime_manifest)
+        self.reload()
+
+    def save_runtime_ui(
+        self, capabilities: list[dict[str, Any]], controls: list[dict[str, Any]]
+    ) -> None:
+        atomic_write_json(
+            self.runtime_ui_path,
+            {"capabilities": capabilities, "controls": controls},
+        )
+        self.reload()

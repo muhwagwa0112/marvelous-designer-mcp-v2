@@ -1,0 +1,147 @@
+from __future__ import annotations
+
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import psutil
+
+from .atomic import read_json
+from .config import DEPENDENCY_OBSERVATIONS_PATH, MD_EXE, MD_PROCESS_NAME
+
+
+def find_md_instances() -> list[dict[str, Any]]:
+    instances: list[dict[str, Any]] = []
+    for process in psutil.process_iter(["pid", "name", "exe", "create_time"]):
+        try:
+            if str(process.info.get("name", "")).lower() != MD_PROCESS_NAME.lower():
+                continue
+            instances.append(
+                {
+                    "pid": process.info["pid"],
+                    "name": process.info.get("name"),
+                    "exe": process.info.get("exe"),
+                    "create_time": process.info.get("create_time"),
+                    "responsive": process.status() != psutil.STATUS_ZOMBIE,
+                }
+            )
+        except (psutil.AccessDenied, psutil.NoSuchProcess):
+            continue
+    return sorted(instances, key=lambda item: int(item["pid"]))
+
+
+def select_instance(pid: int | None = None) -> dict[str, Any]:
+    instances = find_md_instances()
+    if pid is not None:
+        for instance in instances:
+            if instance["pid"] == pid:
+                return instance
+        raise LookupError(f"Marvelous Designer PID {pid} is not running")
+    if not instances:
+        raise LookupError("Marvelous Designer is not running")
+    if len(instances) > 1:
+        pids = ", ".join(str(item["pid"]) for item in instances)
+        raise LookupError(f"Multiple Marvelous Designer instances are running; choose pid: {pids}")
+    return instances[0]
+
+
+def launch_md() -> dict[str, Any]:
+    if find_md_instances():
+        raise RuntimeError("Marvelous Designer is already running")
+    if not MD_EXE.exists():
+        raise FileNotFoundError(MD_EXE)
+    process = subprocess.Popen([str(MD_EXE)], close_fds=True)
+    return {"pid": process.pid, "exe": str(MD_EXE)}
+
+
+def executable_version(path: str | Path) -> str | None:
+    try:
+        import win32api
+
+        info = win32api.GetFileVersionInfo(str(path), "\\")
+        ms = info["FileVersionMS"]
+        ls = info["FileVersionLS"]
+        return ".".join(
+            str(value)
+            for value in (
+                win32api.HIWORD(ms),
+                win32api.LOWORD(ms),
+                win32api.HIWORD(ls),
+                win32api.LOWORD(ls),
+            )
+        )
+    except (ImportError, OSError, KeyError):
+        return None
+
+
+def window_responsive(pid: int, timeout_ms: int = 2000) -> bool:
+    if os.name != "nt":
+        return True
+    try:
+        import win32con
+        import win32gui
+        import win32process
+
+        handles: list[int] = []
+
+        def collect(hwnd, _):
+            _, owner_pid = win32process.GetWindowThreadProcessId(hwnd)
+            if owner_pid == pid and win32gui.IsWindowVisible(hwnd):
+                handles.append(hwnd)
+            return True
+
+        win32gui.EnumWindows(collect, None)
+        if not handles:
+            return False
+        return any(
+            win32gui.SendMessageTimeout(
+                hwnd,
+                0,
+                0,
+                0,
+                win32con.SMTO_ABORTIFHUNG,
+                timeout_ms,
+            )[0]
+            for hwnd in handles
+        )
+    except (ImportError, OSError, AttributeError):
+        return False
+
+
+def dependency_status(observations_path: Path | None = None) -> dict[str, Any]:
+    zbrush = Path(r"C:\Program Files\Maxon ZBrush 2026\ZBrush.exe")
+    blender = Path(r"C:\Program Files\Blender Foundation\Blender 4.5\blender.exe")
+    status = {
+        "marvelous_designer": {
+            "available": MD_EXE.exists(),
+            "path": str(MD_EXE),
+            "version": executable_version(MD_EXE),
+        },
+        "zbrush_goz": {
+            "available": zbrush.exists(),
+            "path": str(zbrush),
+            "version": executable_version(zbrush),
+        },
+        "blender": {
+            "available": blender.exists(),
+            "path": str(blender),
+            "version": executable_version(blender),
+        },
+        "fabric_scanner": {
+            "available": False,
+            "reason": "No supported scanner device was detected during installation audit",
+            "required": "Supported fabric scanner hardware and vendor driver",
+        },
+        "connect_ai": {
+            "available": None,
+            "reason": (
+                "Availability depends on the current in-app account session and service status"
+            ),
+        },
+    }
+    observations = read_json(observations_path or DEPENDENCY_OBSERVATIONS_PATH, {}) or {}
+    for dependency, observation in observations.items():
+        if dependency in status and isinstance(observation, dict):
+            status[dependency].update(observation)
+    return status

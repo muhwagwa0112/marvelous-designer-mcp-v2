@@ -1,0 +1,336 @@
+{
+  "capabilities": [
+    {
+      "id": "ui.catalog",
+      "title": "Enumerate the live Marvelous Designer UI Automation tree",
+      "domain": "settings",
+      "route": "ui_automation",
+      "risk": "read_only",
+      "state": "adapted",
+      "selector": null
+    },
+    {
+      "id": "ui.snapshot",
+      "title": "Capture the Marvelous Designer window",
+      "domain": "view",
+      "route": "ui_automation",
+      "risk": "read_only",
+      "state": "adapted",
+      "selector": null
+    },
+    {
+      "id": "ui.canvas.pointer",
+      "title": "Perform an explicit normalized pointer gesture in the active MD window",
+      "domain": "scene",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "conditional",
+      "selector": null
+    },
+    {
+      "id": "ui.toolbar.simulation",
+      "title": "Simulation toolbar toggle",
+      "domain": "simulation",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"title": "시뮬레이션", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.move_pattern_3d",
+      "title": "3D Select/Move pattern tool",
+      "domain": "pattern",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionMove_Pattern", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.sculpt",
+      "title": "3D Sculpt tool",
+      "domain": "pattern",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionSculpt", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_styleline",
+      "title": "Edit Styleline tool",
+      "domain": "pattern",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "action_Edit_Styleline", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_basting",
+      "title": "Edit Basting tool",
+      "domain": "sewing",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Basting", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.arrange_all",
+      "title": "Reset all patterns to 2D arrangement",
+      "domain": "pattern",
+      "route": "ui_automation",
+      "risk": "destructive",
+      "state": "adapted",
+      "selector": {"automation_id": "actionInitialize_to_Arrange", "control_type": "Button"}
+    },
+    {
+      "id": "ui.toolbar.fold_pattern",
+      "title": "Fold Arrangement tool",
+      "domain": "pattern",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionFold_Pattern", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.auto_draping",
+      "title": "Refit garment to avatar",
+      "domain": "simulation",
+      "route": "ui_automation",
+      "risk": "destructive",
+      "state": "adapted",
+      "selector": {"automation_id": "actionAuto_Draping", "control_type": "Button"}
+    },
+    {
+      "id": "ui.toolbar.edit_sewing_3d",
+      "title": "Edit Sewing in 3D",
+      "domain": "sewing",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Sewing_3D", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_topology_3d",
+      "title": "Edit Retopology in 3D",
+      "domain": "retopology",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Topology3D", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_cutline_3d",
+      "title": "Edit 3D pattern cut line",
+      "domain": "pattern",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Cut_Line_on_Pattern", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_texture_3d",
+      "title": "Edit texture in 3D",
+      "domain": "fabric",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Grainline_3D", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_buttons",
+      "title": "Edit Buttons and Buttonholes",
+      "domain": "trim",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Button_Button_Hole", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_zipper",
+      "title": "Edit Zipper",
+      "domain": "trim",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "action_EditZipper", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_piping",
+      "title": "Edit Piping",
+      "domain": "trim",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "action_EditPiping_3D", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_binding",
+      "title": "Edit Binding",
+      "domain": "trim",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Binding", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.press",
+      "title": "Press tool",
+      "domain": "pattern",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionPress", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.avatar_measure",
+      "title": "Edit avatar measurement line",
+      "domain": "avatar",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Measure_Line", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.move_pattern_2d",
+      "title": "2D Transform Pattern tool",
+      "domain": "pattern",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"title": "패턴 이동/변환", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_sewing_2d",
+      "title": "Edit Sewing in 2D",
+      "domain": "sewing",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "action_SeamModify", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_topology_2d",
+      "title": "Edit Retopology in 2D",
+      "domain": "retopology",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Topology", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.steam",
+      "title": "Steam tool",
+      "domain": "fabric",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionSteam", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.seam_taping",
+      "title": "Seam Taping tool",
+      "domain": "sewing",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "action_Edit_Seam_Taping", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.edit_texture_2d",
+      "title": "Edit texture in 2D",
+      "domain": "fabric",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "action_EditGrainLine", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.pleats",
+      "title": "Pleats tool",
+      "domain": "pattern",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "action_Pleats", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.topstitch",
+      "title": "Edit Topstitch",
+      "domain": "sewing",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Stitch", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.puckering",
+      "title": "Edit Puckering",
+      "domain": "trim",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionEdit_Puckering", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.toolbar.lacing",
+      "title": "Lacing tool",
+      "domain": "trim",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "adapted",
+      "selector": {"automation_id": "actionWeave2D", "control_type": "CheckBox"}
+    },
+    {
+      "id": "ui.fabric_scanner",
+      "title": "Fabric Scanner workflow",
+      "domain": "fabric",
+      "route": "ui_automation",
+      "risk": "mutating",
+      "state": "conditional",
+      "dependency": "fabric_scanner",
+      "selector": null
+    },
+    {
+      "id": "ui.connect",
+      "title": "CONNECT cloud menu",
+      "domain": "connect_ai",
+      "route": "ui_automation",
+      "risk": "external",
+      "state": "conditional",
+      "dependency": "connect_ai",
+      "selector": {"title": "CONNECT", "control_type": "MenuItem"}
+    },
+    {
+      "id": "ui.ai_studio",
+      "title": "AI Studio activation",
+      "domain": "connect_ai",
+      "route": "ui_automation",
+      "risk": "external",
+      "state": "conditional",
+      "dependency": "connect_ai",
+      "selector": {"title": "AI Studio 활성화", "control_type": "MenuItem"}
+    },
+    {
+      "id": "ui.goz",
+      "title": "GoZ round-trip",
+      "domain": "goz",
+      "route": "ui_automation",
+      "risk": "external",
+      "state": "conditional",
+      "dependency": "zbrush_goz",
+      "preconditions": [
+        "ZBrush binary installed",
+        "active Maxon license session",
+        "disposable project with exportable garment or avatar"
+      ],
+      "selector": {
+        "automation_id": "actionExportGoZToZBrush",
+        "control_type": "MenuItem",
+        "menu_path": ["GoZ"],
+        "dialog_confirm": {
+          "automation_id": "MVSingleApplication.ExportOBJ.frameDialogButtons.okButton",
+          "control_type": "Button"
+        }
+      }
+    }
+  ]
+}
