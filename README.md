@@ -71,3 +71,32 @@ it.
 
 Runtime state, requests, evidence, and local backups live under
 `%LOCALAPPDATA%\MarvD\MCP\v2`; they are never committed to this repository.
+
+## Official API hardening (2026-09-15)
+
+- [Implementation authority and full follow-on specification](docs/OFFICIAL_API_INTEGRATION_PLAN.md)
+- [Implemented scope, offline evidence, and remaining host checks](docs/IMPLEMENTATION_RECEIPT_20260915.md)
+- [Machine-readable implementation tasks](docs/implementation_tasks.json)
+
+This branch adds checkpoint validation, corrected pattern getters, durable prepared
+REST submissions, response correlation, safer job states, and an offline edit
+planner. `md_edit_plan` only compiles rename/fabric/save steps from supplied data;
+its output is NOT approved or executable. The full workflow apply engine is planned,
+not implemented by this patch.
+
+Run only the targeted checks for this change:
+
+```powershell
+uv run pytest tests/test_offline_hardening.py -q
+uv run python -m marvd_mcp.planning examples/offline_edit_request.json
+```
+
+For REST approval retries, retain `prepared_action_id` and the original arguments.
+Token-only retries also resolve the prepared action. Reusing an action does not
+resubmit it. Cancelling observation does NOT cancel an accepted remote request.
+`unknown_outcome` requires inspection, not an automatic retry.
+
+Update the server and dispatcher together. Neither a passing offline test nor an
+old strict-coverage receipt certifies this branch on an installed MD build. Review
+the host gate in the receipt before cutover. No installation or live MD execution
+was performed while preparing this branch.

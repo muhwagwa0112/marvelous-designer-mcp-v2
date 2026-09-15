@@ -1,0 +1,16 @@
+{
+  "snapshot": {
+    "document_id": "example-only-not-a-live-document",
+    "patterns": [
+      {"ref": "front", "index": 0, "name": "Front", "fabric_index": 0}
+    ],
+    "fabrics": [
+      {"ref": "cotton", "index": 0, "name": "Cotton"}
+    ]
+  },
+  "edits": [
+    {"kind": "rename", "pattern_ref": "front", "name": "앞판"},
+    {"kind": "assign_fabric", "pattern_ref": "front", "fabric_ref": "cotton", "scope": "current_colorway"}
+  ],
+  "output_path": "D:\\MarvD\\artifacts\\edited.zprj"
+}

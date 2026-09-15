@@ -1,0 +1,243 @@
+{
+  "schema_version": 1,
+  "baseline_commit": "a99bb4b25028f2cdcc9ad5c51a5c883c769efb0e",
+  "authority": "OFFICIAL_API_INTEGRATION_PLAN.md",
+  "tasks": [
+    {
+      "id": "H01",
+      "status": "done_offline",
+      "depends_on": [],
+      "title": "기존 실행 경로의 첫 보완",
+      "files": [
+        "plugin/marvd_mcp_dispatcher.py",
+        "src/marvd_mcp/callbacks.py",
+        "src/marvd_mcp/ipc.py",
+        "src/marvd_mcp/jobs.py",
+        "src/marvd_mcp/lock.py",
+        "src/marvd_mcp/security.py",
+        "src/marvd_mcp/planning.py",
+        "src/marvd_mcp/server.py"
+      ],
+      "acceptance": [
+        "55 targeted offline tests",
+        "native application verification is pending"
+      ]
+    },
+    {
+      "id": "H02",
+      "status": "planned",
+      "depends_on": [
+        "H01"
+      ],
+      "title": "플랫폼 의존성 주입과 서버 생성 분리",
+      "files": [
+        "src/marvd_mcp/ports.py",
+        "src/marvd_mcp/runtime_context.py",
+        "src/marvd_mcp/bootstrap.py",
+        "src/marvd_mcp/engine.py",
+        "src/marvd_mcp/server.py"
+      ],
+      "acceptance": [
+        "import has no Windows connection or persistent state creation",
+        "no silent fallback to scripted backend"
+      ]
+    },
+    {
+      "id": "H03",
+      "status": "planned",
+      "depends_on": [
+        "H02"
+      ],
+      "title": "공유 설정과 설치 handshake",
+      "files": [
+        "src/marvd_mcp/install.py",
+        "plugin/bridge_config.json"
+      ],
+      "acceptance": [
+        "server and MD read same sidecar",
+        "root/config digest mismatch blocks mutation"
+      ]
+    },
+    {
+      "id": "H04",
+      "status": "planned",
+      "depends_on": [
+        "H01"
+      ],
+      "title": "공식 문서 파서와 API 계약",
+      "files": [
+        "src/marvd_mcp/docs_api",
+        "src/marvd_mcp/contracts",
+        "scripts/generate_official_manifest.py"
+      ],
+      "acceptance": [
+        "preserve source hashes, overloads and option fields",
+        "record sewing return conflict without guessing"
+      ]
+    },
+    {
+      "id": "H05",
+      "status": "planned",
+      "depends_on": [
+        "H04"
+      ],
+      "title": "결과 의미와 네이티브 codec",
+      "files": [
+        "src/marvd_mcp/contracts",
+        "src/marvd_mcp/results.py",
+        "plugin/marvd_mcp_dispatcher.py"
+      ],
+      "acceptance": [
+        "getter False and index 0 are valid",
+        "no mutation overload retry after TypeError",
+        "opaque objects are not executable handles"
+      ]
+    },
+    {
+      "id": "H06",
+      "status": "planned",
+      "depends_on": [
+        "H02",
+        "H03",
+        "H05"
+      ],
+      "title": "v3 요청·소유권·상태 재조정",
+      "files": [
+        "src/marvd_mcp/ipc.py",
+        "src/marvd_mcp/state",
+        "src/marvd_mcp/models.py",
+        "plugin/marvd_mcp_dispatcher.py"
+      ],
+      "acceptance": [
+        "PID plus process creation identity",
+        "unknown in-flight mutation prevents new ownership",
+        "late receipt reconciliation never blindly replays"
+      ]
+    },
+    {
+      "id": "H07",
+      "status": "planned",
+      "depends_on": [
+        "H04",
+        "H06"
+      ],
+      "title": "의상 구조와 객체 참조",
+      "files": [
+        "src/marvd_mcp/scene",
+        "src/marvd_mcp/adapters/inspection.py"
+      ],
+      "acceptance": [
+        "ambiguous references rejected",
+        "topology changes invalidate edge bindings"
+      ]
+    },
+    {
+      "id": "H08",
+      "status": "planned",
+      "depends_on": [
+        "H05",
+        "H06",
+        "H07"
+      ],
+      "title": "첫 고수준 apply",
+      "files": [
+        "src/marvd_mcp/workflows",
+        "src/marvd_mcp/adapters"
+      ],
+      "acceptance": [
+        "rename and fabric readbacks",
+        "verified checkpoint before edits",
+        "save separate project; recover partial effects"
+      ]
+    },
+    {
+      "id": "H09",
+      "status": "planned",
+      "depends_on": [
+        "H08"
+      ],
+      "title": "패턴·재봉 제작",
+      "files": [
+        "src/marvd_mcp/geometry",
+        "src/marvd_mcp/adapters/pattern.py",
+        "src/marvd_mcp/adapters/sewing.py"
+      ],
+      "acceptance": [
+        "native edge mapping verified",
+        "curve approximation only with explicit tolerance",
+        "readback confirms requested sewing targets"
+      ]
+    },
+    {
+      "id": "H10",
+      "status": "planned",
+      "depends_on": [
+        "H08"
+      ],
+      "title": "아바타 배치와 시뮬레이션",
+      "files": [
+        "src/marvd_mcp/adapters/avatar.py",
+        "src/marvd_mcp/adapters/simulation.py"
+      ],
+      "acceptance": [
+        "required initial placement exists",
+        "chunk continuity tested on host",
+        "no convergence assertion without observations"
+      ]
+    },
+    {
+      "id": "H11",
+      "status": "planned",
+      "depends_on": [
+        "H09",
+        "H10"
+      ],
+      "title": "애니메이션과 출력 패키지",
+      "files": [
+        "src/marvd_mcp/adapters/animation.py",
+        "src/marvd_mcp/adapters/export.py",
+        "src/marvd_mcp/presets"
+      ],
+      "acceptance": [
+        "recording continuity verified",
+        "required dependent assets present before completion manifest"
+      ]
+    },
+    {
+      "id": "H12",
+      "status": "planned",
+      "depends_on": [
+        "H06",
+        "H08"
+      ],
+      "title": "고급 기능과 UI worker",
+      "files": [
+        "src/marvd_mcp/ui_worker.py",
+        "src/marvd_mcp/ui.py"
+      ],
+      "acceptance": [
+        "bounded worker not forced MD termination",
+        "selector existence not treated as operation success"
+      ]
+    },
+    {
+      "id": "H13",
+      "status": "host_required",
+      "depends_on": [
+        "H01"
+      ],
+      "title": "첫 패치 Windows/MD 확인 및 후속 전환",
+      "files": [
+        "src/marvd_mcp/install.py",
+        "src/marvd_mcp/doctor.py",
+        "src/marvd_mcp/verification.py"
+      ],
+      "acceptance": [
+        "supported Python/dependency environment",
+        "paired server and plugin shadow installation",
+        "isolated fixture save/reopen and pattern/fabric readbacks",
+        "no production cutover in this push"
+      ]
+    }
+  ]
+}

@@ -13,6 +13,7 @@ import importlib
 import json
 import os
 import traceback
+import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -28,7 +29,8 @@ API_MODULES = {
     "rest_api",
 }
 OPTION_MODULE = "ApiTypes"
-STATE_ROOT = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "MarvD" / "MCP" / "v2"
+LOCAL_APP_DATA = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+STATE_ROOT = Path(os.environ.get("MARVD_MCP_STATE", LOCAL_APP_DATA / "MarvD" / "MCP" / "v2"))
 REQUESTS_DIR = STATE_ROOT / "requests"
 PROCESSING_DIR = STATE_ROOT / "processing"
 RESPONSES_DIR = STATE_ROOT / "responses"
@@ -90,7 +92,7 @@ def _scene_snapshot() -> dict[str, Any]:
         "project_name": ("utility_api", ("GetProjectNameW", "GetProjectName")),
         "project_path": ("utility_api", ("GetProjectFilePathW", "GetProjectFilePath")),
         "version": ("utility_api", ("GetCLOVersion", "GetVersion")),
-        "pattern_count": ("pattern_api", ("GetPatternCount", "GetPatternSize")),
+        "pattern_count": ("pattern_api", ("GetPatternCount",)),
         "fabric_count": ("fabric_api", ("GetFabricCount",)),
     }
     for key, (module, names) in calls.items():
@@ -200,6 +202,7 @@ def _probe_runtime() -> dict[str, Any]:
         option_types.append({"name": "$error", "fields": [], "error": str(error)})
     return {
         "protocol_version": PROTOCOL_VERSION,
+        "state_root": str(STATE_ROOT.resolve()),
         "scene": _scene_snapshot(),
         "modules": modules,
         "option_types": option_types,
@@ -223,19 +226,40 @@ def _invoke_api(operation: dict[str, Any]) -> Any:
         raise AttributeError(f"{module_name}.{function_name} is not callable")
     args = _decode(operation.get("args", []))
     kwargs = _decode(operation.get("kwargs", {}))
-    return function(*args, **kwargs)
+    value = function(*args, **kwargs)
+    if module_name == "export_api" and function_name in {"ExportZPrj", "ExportZPrjW"}:
+        expected = args[0] if args and isinstance(args[0], str) else kwargs.get("_filePath")
+        _validate_saved_project(value, expected)
+    elif module_name == "fabric_api" and function_name == "AssignFabricToPattern":
+        if value is not True:
+            raise RuntimeError("AssignFabricToPattern did not return boolean success")
+    return value
 
 
-def _save_project(path: str, thumbnail: bool = False) -> Any:
+def _validate_saved_project(value: Any, expected: str | None = None) -> str:
+    """Presence validation on the MD host; not a claim that the project can reopen."""
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeError("Project export returned an empty or invalid output path")
+    path = Path(value)
+    if not path.is_absolute():
+        raise RuntimeError("Project export returned a relative output path")
+    if expected is not None and path.resolve() != Path(expected).resolve():
+        raise RuntimeError("Project export returned a different output path")
+    if not path.is_file() or path.stat().st_size <= 0:
+        raise RuntimeError("Project export did not produce a nonempty file")
+    return value
+
+
+def _save_project(path: str, thumbnail: bool = False) -> str:
+    if not Path(path).is_absolute():
+        raise ValueError("Project output path must be absolute")
     export_api = importlib.import_module("export_api")
     for name in ("ExportZPrjW", "ExportZPrj"):
         function = getattr(export_api, name, None)
-        if not callable(function):
-            continue
-        try:
-            return function(path, thumbnail)
-        except TypeError:
-            return function(path)
+        if callable(function):
+            # Both documented forms accept path and thumbnail. Never retry a
+            # mutation after TypeError: the native call may already have effects.
+            return _validate_saved_project(function(path, thumbnail), path)
     raise AttributeError("No project export function is available")
 
 
@@ -248,8 +272,13 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
         return _probe_runtime()
     if name == "checkpoint" or name == "save_project":
         path = str(kwargs["path"])
+        if not Path(path).is_absolute():
+            raise ValueError("Project output path must be absolute")
+        if name == "checkpoint" and Path(path).exists():
+            raise ValueError("Checkpoint path must be new; refusing a stale checkpoint")
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        return {"path": _save_project(path, bool(kwargs.get("thumbnail", False)))}
+        return {"path": _save_project(path, bool(kwargs.get("thumbnail", False))),
+                "validation": "artifact_presence", "reopen_verified": False}
     if name == "new_project":
         return _safe_call("utility_api", ("NewProject",))
     if name == "open_project":
@@ -257,25 +286,31 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
         return _safe_call("import_api", ("ImportFileW", "ImportFile"), path)
     if name == "list_patterns":
         pattern_api = importlib.import_module("pattern_api")
-        count_function = getattr(pattern_api, "GetPatternCount", None)
-        if count_function is None:
-            count_function = pattern_api.GetPatternSize
-        count = int(count_function())
+        count = int(pattern_api.GetPatternCount())
         rows = []
+        bindings = {
+            "name": (("pattern_api", "GetPatternPieceName"),),
+            "fabric_index": (("pattern_api", "GetPatternPieceFabricIndex"),
+                             ("fabric_api", "GetFabricIndexForPattern")),
+        }
         for index in range(count):
-            row: dict[str, Any] = {"index": index}
-            for key, candidates in {
-                "name": ("GetPatternNameW", "GetPatternName"),
-                "fabric_index": ("GetFabricIndexForPattern",),
-            }.items():
-                for candidate in candidates:
-                    function = getattr(pattern_api, candidate, None)
-                    if callable(function):
-                        try:
-                            row[key] = function(index)
-                            break
-                        except Exception:
+            row: dict[str, Any] = {"index": index, "field_errors": {}}
+            for key, candidates in bindings.items():
+                row[key] = None
+                errors = []
+                for module_name, candidate in candidates:
+                    try:
+                        module = importlib.import_module(module_name)
+                        function = getattr(module, candidate, None)
+                        if not callable(function):
+                            errors.append(f"{module_name}.{candidate}: unavailable")
                             continue
+                        row[key] = function(index)
+                        break
+                    except Exception as error:
+                        errors.append(f"{module_name}.{candidate}: {type(error).__name__}")
+                else:
+                    row["field_errors"][key] = errors
             rows.append(row)
         return rows
     if name == "list_fabrics":
@@ -365,9 +400,18 @@ def _claim_request() -> tuple[Path, dict[str, Any]] | None:
     if source.stat().st_size > MAX_REQUEST_BYTES:
         os.replace(source, FAILED_DIR / source.name)
         return None
+    try:
+        if str(uuid.UUID(source.stem)) != source.stem:
+            raise ValueError("Request filename must be a canonical UUID")
+        request = json.loads(source.read_text(encoding="utf-8"))
+        if not isinstance(request, dict):
+            raise ValueError("Request must be an object")
+    except (ValueError, UnicodeError):
+        os.replace(source, FAILED_DIR / source.name)
+        return None
     claimed = PROCESSING_DIR / source.name
     os.replace(source, claimed)
-    return claimed, json.loads(claimed.read_text(encoding="utf-8"))
+    return claimed, request
 
 
 def main() -> None:
@@ -376,7 +420,7 @@ def main() -> None:
     if claimed is None:
         return
     request_path, request = claimed
-    request_id = str(request.get("request_id", request_path.stem))
+    request_id = request_path.stem  # Never use untrusted JSON as a response path.
     operation = request.get("operation") if isinstance(request.get("operation"), dict) else {}
     capability_id = str(operation.get("capability_id", "unknown"))
     route = "python_api" if operation.get("kind") == "api" else "workflow"
@@ -385,7 +429,9 @@ def main() -> None:
         "request_id": request_id,
         "capability_id": capability_id,
         "route": route,
-        "changed": request.get("risk") != "read_only",
+        "changed": False,
+        "effect_state": "none",
+        "success_scope": "not_executed",
         "result": None,
         "artifacts": [],
         "evidence": [],
@@ -399,6 +445,8 @@ def main() -> None:
         secret = SECRET_PATH.read_bytes()
         if len(secret) < 32 or not _verify(request, secret):
             raise PermissionError("Request signature verification failed")
+        if request.get("request_id") != request_id:
+            raise ValueError("Request id does not match its filename")
         if int(request.get("protocol_version", 0)) != PROTOCOL_VERSION:
             raise ValueError("Unsupported protocol version")
         deadline = datetime.fromisoformat(str(request["deadline_at"]).replace("Z", "+00:00"))
@@ -413,6 +461,8 @@ def main() -> None:
             response["error"] = "Scene fingerprint changed before dispatch"
         else:
             kind = operation.get("kind")
+            response["changed"] = request.get("risk") != "read_only"
+            response["effect_state"] = "unknown" if response["changed"] else "none"
             if kind == "probe":
                 value = _probe_runtime()
             elif kind == "api":
@@ -422,6 +472,9 @@ def main() -> None:
             else:
                 raise ValueError(f"Unknown operation kind: {kind}")
             response["status"] = "ok"
+            response["success_scope"] = "call_returned"
+            if kind == "workflow" and operation.get("workflow") in {"checkpoint", "save_project"}:
+                response["success_scope"] = "artifact_presence"
             response["result"] = _serialize(value)
     except Exception as error:
         response["error"] = f"{type(error).__name__}: {error}"

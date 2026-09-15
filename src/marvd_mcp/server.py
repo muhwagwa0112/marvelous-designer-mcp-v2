@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 import time
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Literal
@@ -12,7 +11,9 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from .atomic import read_json
-from .config import CALLBACKS_DIR, EVIDENCE_DIR, SERVER_NAME
+from .config import CALLBACKS_DIR, EVIDENCE_DIR, SERVER_NAME, STATE_ROOT
+from .callbacks import CallbackSubmissionStore, submit_callback
+from .planning import compile_edit_plan
 from .engine import Engine
 from .manifest import infer_domain, infer_risk
 from .marshalling import audit_marshalling_contract
@@ -200,49 +201,51 @@ def _run_job(
     confirmation_token: str | None,
     timeout: float,
 ) -> None:
-    job = engine.jobs.get(job_id)
-    if job.cancel_requested or job.status == "cancelled":
+    if not engine.jobs.start(job_id):
         return
-    job.status = "running"
-    engine.jobs.put(job)
-    result = engine.workflow(
-        workflow,
-        arguments,
-        pid=pid,
-        confirmation_token=confirmation_token,
-        timeout=timeout,
-    )
+    try:
+        result = engine.workflow(
+            workflow, arguments, pid=pid,
+            confirmation_token=confirmation_token, timeout=timeout,
+        )
+    except Exception as error:
+        result = {"status": "unknown_outcome", "effect_state": "unknown",
+                  "error": f"Workflow interrupted: {type(error).__name__}"}
     engine.jobs.complete(job_id, result)
 
 
 def _monitor_callback(job_id: str, callback_id: str, timeout: float) -> None:
     path = CALLBACKS_DIR / f"{callback_id}.json"
-    secret = load_or_create_secret()
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        job = engine.jobs.get(job_id)
-        if job.cancel_requested:
-            return
-        value = read_json(path)
-        if isinstance(value, dict) and value.get("status") != "working":
-            if not verify_mapping(value, secret):
-                engine.jobs.complete(
-                    job_id,
-                    {"status": "error", "error": "callback signature failed"},
-                )
+    try:
+        secret = load_or_create_secret()
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            job = engine.jobs.get(job_id)
+            value = read_json(path)
+            if value is not None:
+                if (not isinstance(value, dict) or not verify_mapping(value, secret)
+                        or value.get("callback_id") != callback_id):
+                    raise ValueError("Callback signature or identity rejected")
+                if value.get("status") != "working":
+                    value.pop("signature", None)
+                    engine.jobs.complete(job_id, value)
+                    return
+            if job.cancel_requested:
+                engine.jobs.complete(job_id, {
+                    "status": "unknown_outcome", "callback_id": callback_id,
+                    "error": "Observation cancelled; remote request was NOT cancelled",
+                })
                 return
-            value.pop("signature", None)
-            engine.jobs.complete(job_id, value)
-            return
-        time.sleep(0.1)
-    engine.jobs.complete(
-        job_id,
-        {
-            "status": "unknown_outcome",
+            time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+        engine.jobs.complete(job_id, {
+            "status": "unknown_outcome", "callback_id": callback_id,
             "error": "REST callback did not complete before its deadline",
-            "callback_id": callback_id,
-        },
-    )
+        })
+    except Exception as error:
+        engine.jobs.complete(job_id, {
+            "status": "unknown_outcome", "callback_id": callback_id,
+            "error": f"Callback observation failed: {type(error).__name__}",
+        })
 
 
 @mcp.tool(annotations=GUARDED, structured_output=True)
@@ -265,6 +268,7 @@ def md_workflow_execute(
     confirmation_token: str | None = None,
     timeout: float = 120.0,
     as_job: bool = False,
+    prepared_action_id: str | None = None,
 ) -> dict[str, Any]:
     """Execute a vetted multi-call workflow, optionally returning a durable local job handle."""
     arguments = arguments or {}
@@ -274,29 +278,15 @@ def md_workflow_execute(
                 "status": "precondition_failed",
                 "error": "REST callback workflows require as_job=true",
             }
-        callback_id = str(uuid.uuid4())
-        callback_arguments = {**arguments, "callback_id": callback_id}
-        accepted = engine.workflow(
-            workflow,
-            callback_arguments,
-            pid=pid,
-            confirmation_token=confirmation_token,
-            timeout=timeout,
-            risk=Risk.EXTERNAL,
+        return submit_callback(
+            engine=engine,
+            store=CallbackSubmissionStore(STATE_ROOT / "prepared-callbacks.sqlite3"),
+            workflow=workflow, arguments=arguments, pid=pid, timeout=timeout,
+            confirmation_token=confirmation_token, prepared_action_id=prepared_action_id,
+            executor=executor, monitor=_monitor_callback, external_risk=Risk.EXTERNAL,
         )
-        if accepted.get("status") != "ok":
-            return accepted
-        job = engine.jobs.create(f"workflow.{workflow}")
-        job.status = "waiting_external"
-        job.result = accepted
-        engine.jobs.put(job)
-        executor.submit(
-            _monitor_callback,
-            job.id,
-            callback_id,
-            float(arguments.get("callback_timeout", 300.0)),
-        )
-        return {"status": "working", "job": job.model_dump(mode="json")}
+    if prepared_action_id is not None:
+        return {"status": "precondition_failed", "error": "prepared_action_id is REST-only"}
     if not as_job:
         return engine.workflow(
             workflow,
@@ -316,6 +306,19 @@ def md_workflow_execute(
         timeout,
     )
     return {"status": "working", "job": job.model_dump(mode="json")}
+
+
+@mcp.tool(annotations=READ_ONLY, structured_output=True)
+def md_edit_plan(
+    snapshot: dict[str, Any],
+    edits: list[dict[str, Any]],
+    output_path: str | None = None,
+) -> dict[str, Any]:
+    """Compile rename/fabric/save steps from supplied data. Does not execute or approve them."""
+    try:
+        return compile_edit_plan(snapshot, edits, output_path=output_path)
+    except (TypeError, ValueError) as error:
+        return {"status": "precondition_failed", "error": str(error)}
 
 
 @mcp.tool(annotations=READ_ONLY, structured_output=True)

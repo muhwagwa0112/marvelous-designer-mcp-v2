@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import hmac
 import os
@@ -11,20 +12,22 @@ from pathlib import Path
 from typing import Any
 
 from .atomic import atomic_write_bytes, atomic_write_json, canonical_json_bytes, read_json
-from .config import CONFIRMATION_TTL_SECONDS, CONFIRMATIONS_PATH, SECRET_PATH, ensure_state_dirs
+from .config import CONFIRMATION_TTL_SECONDS, CONFIRMATIONS_PATH, SECRET_PATH
 from .lock import InterProcessLock
 
 
 def load_or_create_secret(path: Path = SECRET_PATH) -> bytes:
-    ensure_state_dirs()
-    if path.exists():
-        secret = path.read_bytes()
-        if len(secret) < 32:
-            raise ValueError(f"Secret at {path} is too short")
+    path = Path(path)
+    with InterProcessLock("secret-bootstrap", directory=path.parent / "locks"):
+        if path.exists():
+            secret = path.read_bytes()
+            if len(secret) < 32:
+                raise ValueError(f"Secret at {path} is too short")
+            return secret
+        secret = secrets.token_bytes(32)
+        atomic_write_bytes(path, secret)
+        restrict_path_to_current_user(path)
         return secret
-    secret = secrets.token_bytes(32)
-    atomic_write_bytes(path, secret)
-    return secret
 
 
 def sign_mapping(value: dict[str, Any], secret: bytes) -> str:
@@ -61,14 +64,14 @@ class ConfirmationStore:
         raw = canonical_json_bytes(payload)
         mac = hmac.new(self.secret, raw, hashlib.sha256).digest()
         token = base64.urlsafe_b64encode(raw + mac).decode("ascii").rstrip("=")
-        with InterProcessLock("confirmations"):
+        with InterProcessLock("confirmations", directory=self.path.parent / "locks"):
             registry = read_json(self.path, {}) or {}
             registry[token] = {"state": "issued", "summary": summary, **payload}
             atomic_write_json(self.path, registry)
         return Confirmation(token=token, summary=summary, expires_at=payload["expires_at"])
 
     def consume(self, token: str, capability_id: str, arguments: dict[str, Any]) -> bool:
-        with InterProcessLock("confirmations"):
+        with InterProcessLock("confirmations", directory=self.path.parent / "locks"):
             registry = read_json(self.path, {}) or {}
             record = registry.get(token)
             if not record or record.get("state") != "issued":
@@ -84,7 +87,10 @@ class ConfirmationStore:
             ):
                 return False
             padded = token + "=" * (-len(token) % 4)
-            decoded = base64.urlsafe_b64decode(padded)
+            try:
+                decoded = base64.urlsafe_b64decode(padded)
+            except (binascii.Error, ValueError):
+                return False
             if len(decoded) <= hashlib.sha256().digest_size:
                 return False
             raw, supplied = decoded[:-32], decoded[-32:]
