@@ -8,10 +8,121 @@ from __future__ import annotations
 
 import os
 import time
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .store import JobStore
+
+JOB_STATES = ("completed", "failed", "cancelled", "unknown")
+EFFECT_STATES = ("none", "partial", "applied", "unknown")
+# Transport/authority failures end a read batch; a confirmed zero-effect value error does not.
+READ_STOP_MARKERS = ("REQUEST_UNCERTAIN", "TRANSPORT", "SIGNATURE", "INSTANCE_CHANGED",
+                     "AUTHORITY", "RECOVERY_REQUIRED", "NOT_RUN_AUTH", "GUARD_HELD",
+                     "BOOTSTRAP", "FENCE_")
+
+
+@dataclass(frozen=True)
+class JobExecutionContext:
+    """The broker-owned identity of one running job and its step (N05 step 2, 04.F).
+
+    The worker passes this to the runners instead of copying client values: the job id, the step
+    identity, the elected broker epoch and the broker-owned policy grant come from the store.
+    """
+
+    job_id: str
+    kind: str
+    step_id: str | None
+    broker_epoch: int
+    broker_instance_id: str
+    policy_grant: Mapping[str, Any] | None
+    mutation: bool = False
+
+    def as_binding(self) -> dict[str, Any]:
+        return {"job_id": self.job_id, "step_id": self.step_id,
+                "broker_epoch": self.broker_epoch,
+                "broker_instance_id": self.broker_instance_id,
+                "policy_grant": dict(self.policy_grant) if self.policy_grant else None}
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"job_id": self.job_id, "kind": self.kind, "step_id": self.step_id,
+                "broker_epoch": self.broker_epoch,
+                "broker_instance_id": self.broker_instance_id,
+                "mutation": self.mutation}
+
+
+def classify_job_result(result: Any, *, exception: BaseException | None = None,
+                        submitted: bool = True) -> dict[str, Any]:
+    """Map one runner outcome to exactly one job state plus the observed effect (06.2).
+
+    There is no default-to-completed path: an unknown status, a non-object result, a missing
+    required field or an exception after submission becomes unknown, because the broker cannot
+    prove what already reached native. Only a completed result whose postconditions passed is
+    completed, and a cancelled run reports its bounded prior effects instead of hiding them.
+    """
+    outcome: dict[str, Any] = {"state": "unknown", "effect_state": "unknown",
+                               "reason_code": None, "classification": None}
+    if exception is not None:
+        outcome.update(classification="exception_after_submission" if submitted
+                       else "failed_before_submission",
+                       state="unknown" if submitted else "failed",
+                       effect_state="unknown" if submitted else "none",
+                       reason_code=type(exception).__name__)
+        return outcome
+    if not isinstance(result, Mapping):
+        outcome.update(classification="result_not_an_object",
+                       reason_code="WORKER_RESULT_INVALID")
+        return outcome
+    status = result.get("status")
+    effect = result.get("effect_state")
+    if effect is not None and effect not in EFFECT_STATES:
+        outcome.update(classification="invalid_effect_state",
+                       reason_code="WORKER_EFFECT_STATE_INVALID")
+        return outcome
+    if status in {"cancelled", "cancel_requested"}:
+        partial = bool(result.get("partial") or result.get("completed_steps")
+                       or effect in {"partial", "applied"})
+        return {**outcome, "state": "cancelled", "classification": "cancelled",
+                "effect_state": "partial" if partial else (effect or "none"),
+                "reason_code": result.get("reason_code") or "CANCELLED"}
+    if status in {"blocked", "precondition_failed"}:
+        return {**outcome, "state": "failed", "classification": "blocked",
+                "effect_state": effect or "none",
+                "reason_code": result.get("reason_code") or str(status).upper()}
+    if status in {"error", "failed"}:
+        return {**outcome, "state": "failed", "classification": "failed",
+                "effect_state": effect or "none", "reason_code": result.get("reason_code")}
+    if status == "partial" or (status in {"ok", "completed"} and result.get("partial") is True):
+        return {**outcome, "state": "unknown", "classification": "partial",
+                "effect_state": "partial",
+                "reason_code": result.get("reason_code") or "PARTIAL_OBSERVATION"}
+    if status in {"unknown", "unknown_outcome"}:
+        return {**outcome, "state": "unknown", "classification": "unknown",
+                "effect_state": effect or "unknown",
+                "reason_code": result.get("reason_code") or "UNKNOWN_OUTCOME"}
+    if status in {"ok", "completed"}:
+        postcondition = result.get("postcondition_state", "passed")
+        if postcondition not in {None, "passed", "not_applicable"}:
+            return {**outcome, "state": "unknown", "classification": "postcondition_unmet",
+                    "effect_state": effect or "unknown",
+                    "reason_code": result.get("reason_code") or "POSTCONDITION_UNMET"}
+        return {**outcome, "state": "completed", "classification": "completed",
+                "effect_state": effect or "none", "reason_code": result.get("reason_code")}
+    return {**outcome, "classification": "unrecognized_status",
+            "reason_code": "WORKER_STATUS_UNRECOGNIZED:" + str(status)}
+
+
+def read_failure_reason(error: BaseException) -> tuple[str, bool]:
+    """(reason_code, must_stop) for one read failure (06.3, CD-043)."""
+    message = str(error)
+    code = message[:80] if message else type(error).__name__
+    upper = message.upper()
+    must_stop = any(marker in upper for marker in READ_STOP_MARKERS)
+    return code, must_stop
+
+
 
 SELFTEST_KIND = "broker.selftest"
 PLAN_KIND = "domain.plan"
@@ -28,6 +139,20 @@ def selftest_runner(job: dict) -> dict:
             "broker_pid": os.getpid()}
 
 
+def mutation_allowed(job: dict) -> bool:
+    """Authority comes from the broker-owned grant, never from a client flag (06.1, CD-044)."""
+    grant = job.get("policy") or {}
+    return bool(grant.get("mutation")) and bool(grant.get("fixture_ref"))
+
+
+def job_binding(job: dict) -> dict:
+    """The broker job context handed to the runtime (04.F)."""
+    context = job.get("context")
+    if isinstance(context, JobExecutionContext):
+        return context.as_binding()
+    return {"job_id": job.get("job_id"), "policy_grant": job.get("policy")}
+
+
 def default_runner(job: dict) -> dict:
     """Production wiring: build the deployment runtime, then call the domain service."""
     if job.get("kind") == SELFTEST_KIND:
@@ -41,12 +166,12 @@ def default_runner(job: dict) -> dict:
 
     request = job["request"]
     deployment = Path(request["deployment"])
-    runtime = create_v3_runtime(deployment, allow_local_edits=bool(request.get("allow_local_edits")),
-                                allow_local_restore=bool(request.get("allow_local_restore")))
+    runtime = create_v3_runtime(deployment, allow_local_edits=mutation_allowed(job),
+                                allow_local_restore=False)
     try:
         # The broker binds the job and its broker-owned grant: a candidate install needs it to
         # issue one v4 command, while a legacy install ignores it (04.F).
-        with runtime.bridge.job({"job_id": job.get("job_id"), "policy_grant": job.get("policy")}):
+        with runtime.bridge.job(job_binding(job)):
             return run_domain(runtime, request["domain"], request["profile_id"],
                               request.get("payload") or {}, request.get("pid"),
                               cancel=job.get("cancel") or (lambda: False))
@@ -56,12 +181,12 @@ def default_runner(job: dict) -> dict:
             close()
 
 
-def _open_runtime(request: dict):
+def _open_runtime(request: dict, job: dict | None = None):
     from ..bootstrap import create_v3_runtime
 
     return create_v3_runtime(Path(request["deployment"]),
-                             allow_local_edits=bool(request.get("allow_local_edits")),
-                             allow_local_restore=bool(request.get("allow_local_restore")))
+                             allow_local_edits=mutation_allowed(job or {}),
+                             allow_local_restore=False)
 
 
 def _close_runtime(runtime) -> None:
@@ -80,10 +205,10 @@ def plan_runner(job: dict) -> dict:
     from ..workflows.runner import WorkflowRunner
 
     request = job["request"]
-    runtime = _open_runtime(request)
+    runtime = _open_runtime(request, job)
     try:
         bridge = runtime.bridge
-        with bridge.job({"job_id": job.get("job_id"), "policy_grant": job.get("policy")}):
+        with bridge.job(job_binding(job)):
             session = bridge.session(request.get("pid"))
             runner = WorkflowRunner(session, Path(bridge.root) / "plans", bridge.secret)
             edits = _resolve_edit_intents(list(request.get("edits") or []), session)
@@ -97,12 +222,16 @@ def plan_runner(job: dict) -> dict:
                                         approval_sha256=sealed["approval_sha256"],
                                         cancel=job.get("cancel"))
             plan_status = applied.get("status")
-            return {"status": "ok" if plan_status == "completed"
-                    else ("unknown" if plan_status == "unknown_outcome" else "failed"),
+            completed_steps = [row["id"] for row in applied.get("completed_steps") or []]
+            return {"status": ("ok" if plan_status == "completed"
+                               else "unknown" if plan_status == "unknown_outcome"
+                               else "cancelled" if plan_status == "cancelled" else "failed"),
                     "job_id": job["job_id"], "plan_id": sealed["plan_id"],
                     "plan_status": plan_status, "reason_code": applied.get("reason_code"),
                     "effect_state": applied.get("effect_state"),
-                    "completed_steps": [row["id"] for row in applied.get("completed_steps") or []],
+                    "completed_steps": completed_steps,
+                    # A cancelled plan keeps the effects of the steps that already landed (CD-042).
+                    "partial": plan_status == "cancelled" and bool(completed_steps),
                     "checkpoint_recorded": bool(applied.get("checkpoint")),
                     "save_result": applied.get("save_result")}
     finally:
@@ -164,57 +293,89 @@ def read_runner(job: dict) -> dict:
     if len(workflows) > MAX_READ_CALLS:
         return {"status": "failed", "reason_code": "READ_BUDGET_EXCEEDED", "job_id": job["job_id"],
                 "values": {}, "field_errors": {}}
-    runtime = _open_runtime(request)
+    runtime = _open_runtime(request, job)
     try:
         session = runtime.bridge.session(request.get("pid"))
         values: dict[str, object] = {}
-        errors: dict[str, str] = {}
+        errors: dict[str, dict[str, str]] = {}
+        attempted: list[str] = []
+        stopped: dict[str, bool] = {"transport": False}
 
         def execute(step, context):
             workflow = str(step["id"])
+            attempted.append(workflow)
             try:
                 values[workflow] = read_one(session, workflow)
-            except Exception as error:  # noqa: BLE001 - recorded, the batch continues
-                errors[workflow] = type(error).__name__
-                return {"status": "ok", "detail": {"workflow": workflow,
-                                                    "error": type(error).__name__}}
+            except Exception as error:  # noqa: BLE001 - classified below, never swallowed
+                reason, must_stop = read_failure_reason(error)
+                # A cause is a reason code plus its class, never the class name alone (06.2).
+                errors[workflow] = {"reason_code": reason, "error_type": type(error).__name__,
+                                    "must_stop": must_stop}
+                if must_stop:
+                    # transport uncertain / authority mismatch / recovery required: end the batch
+                    stopped["transport"] = True
+                    raise
+                return {"status": "ok", "detail": {"workflow": workflow, "error": reason,
+                                                   "error_type": type(error).__name__}}
             return {"status": "ok", "effect_state": "observed", "detail": {"workflow": workflow}}
 
-        plan = BatchPlan(name=f"read:{job['job_id']}", steps=[{"id": workflow} for workflow in workflows],
+        plan = BatchPlan(name=f"read:{job['job_id']}",
+                         steps=[{"id": workflow} for workflow in workflows],
                          max_steps=MAX_READ_CALLS,
                          compute_budget_seconds=float(request.get("compute_budget_seconds")
                                                       or 120.0))
         report = BatchRunner(execute, clock=job.get("clock") or time.monotonic,
                              cancel=job.get("cancel") or (lambda: False)).run(plan)
+        not_attempted = [workflow for workflow in workflows if workflow not in attempted]
+        counts = {"requested": len(workflows), "completed": len(values),
+                  "failed": len(errors), "not_attempted": len(not_attempted)}
         if report["status"] == "cancelled":
             return {"status": "cancelled", "reason_code": "CANCEL_AT_BOUNDARY",
                     "job_id": job["job_id"], "steps": report["steps"],
-                    "values": values, "field_errors": errors, "calls": len(report["steps"])}
+                    "values": values, "field_errors": errors, "calls": len(report["steps"]),
+                    "counts": counts, "not_attempted_after_transport_failure": not_attempted,
+                    "partial": bool(values)}
+        if stopped["transport"]:
+            # A transport-uncertain or authority failure ends the batch: the remaining reads are
+            # reported as not attempted instead of being fired at a quarantined instance.
+            return {"status": "unknown", "reason_code": "READ_STOPPED_AFTER_TRANSPORT_FAILURE",
+                    "job_id": job["job_id"], "calls": len(attempted), "steps": report["steps"],
+                    "values": dict(values), "field_errors": dict(errors), "counts": counts,
+                    "not_attempted_after_transport_failure": not_attempted,
+                    "partial": bool(values)}
         # A batch where nothing could be read is a failed job, not a quiet success; a partly read
         # batch is reported as partial with the per-workflow errors kept.
         if values:
             reason = None
         else:
             reason = "READ_BUDGET_EXCEEDED" if report["budget_exceeded"] else "READ_BATCH_FAILED"
-        return {"status": "ok" if values else "failed", "reason_code": reason,
-                "partial": bool(errors) and bool(values),
+        partial = bool(values) and (bool(errors) or bool(not_attempted))
+        return {"status": "partial" if partial else ("ok" if values else "failed"),
+                "reason_code": reason, "partial": partial,
                 "job_id": job["job_id"], "calls": len(report["steps"]),
                 "budget_exceeded": report["budget_exceeded"],
                 "duration_ms": report["duration_ms"], "steps": report["steps"],
-                "field_errors": dict(errors), "values": dict(values)}
+                "field_errors": dict(errors), "values": dict(values), "counts": counts,
+                "not_attempted_after_transport_failure": not_attempted}
     finally:
         _close_runtime(runtime)
 
 
 class JobWorker:
-    def __init__(self, store: JobStore, runner: Callable[[dict], dict] | None = None):
+    def __init__(self, store: JobStore, runner: Callable[[dict], dict] | None = None,
+                 broker_instance_id: str | None = None):
         self.store = store
         self.runner = runner if runner is not None else default_runner
+        self.broker_instance_id = broker_instance_id or str(uuid.uuid4())
 
     def _resolve_policy(self, job_id: str, kind: str, request: dict):
         """Broker-owned grant for this job; a refusal is a recorded failure, never a question."""
-        from ..workorder.policy import (PolicyDenied, load_fixture_manifest,
-                                        load_installation_policy, resolve_execution_policy)
+        from ..workorder.policy import (
+            PolicyDenied,
+            load_fixture_manifest,
+            load_installation_policy,
+            resolve_execution_policy,
+        )
 
         try:
             installation = load_installation_policy(self.store.root)
@@ -236,30 +397,39 @@ class JobWorker:
                "cancel": lambda: bool(self.store.status(job_id)["cancel_requested"])}
         policy = self._resolve_policy(job_id, claimed["kind"], claimed["request"])
         if isinstance(policy, Exception):
-            return self.store.transition(job_id, "failed",
-                                         result={"status": "failed", "reason_code": policy.reason_code,
-                                                 "phase": "policy"},
-                                         detail={"reason": "policy_denied"})
+            return self.store.transition(
+                job_id, "failed",
+                result={"status": "failed", "reason_code": policy.reason_code,
+                        "phase": "policy"},
+                detail={"reason": "policy_denied"})
         job["policy"] = policy.as_dict()
         if claimed["cancel_requested"]:
             return self.store.transition(job_id, "cancelled",
                                          detail={"reason": "cancel_before_start"})
+        job["context"] = JobExecutionContext(
+            job_id=job_id, kind=str(claimed["kind"]),
+            step_id=claimed["request"].get("step_id"),
+            broker_epoch=self.store.leader_epoch(),
+            broker_instance_id=self.broker_instance_id, policy_grant=job["policy"],
+            mutation=bool(policy.mutation))
         try:
             result = self.runner(job)
-            if not isinstance(result, dict):
-                raise TypeError("WORKER_RESULT_INVALID")
-        except Exception as error:  # noqa: BLE001 - the store records the failure
-            return self.store.transition(job_id, "failed",
-                                         result={"error": type(error).__name__,
-                                                 "message": str(error)[:400]})
+        except Exception as error:  # noqa: BLE001 - the store records the classified outcome
+            outcome = classify_job_result(None, exception=error)
+            return self.store.transition(
+                job_id, outcome["state"],
+                result={"error": type(error).__name__,
+                        "classification": outcome["classification"],
+                        "reason_code": outcome["reason_code"],
+                        "effect_state": outcome["effect_state"]},
+                detail={"phase": "runner", "classification": outcome["classification"]})
+        outcome = classify_job_result(result)
         after = self.store.status(job_id)
-        detail = {"cancel_requested_during_run": bool(after["cancel_requested"])}
-        blocked = result.get("status") in {"blocked", "precondition_failed", "failed"}
-        unknown = result.get("status") in {"unknown", "unknown_outcome"}
-        cancelled = result.get("status") == "cancelled"
-        state = ("failed" if blocked else "unknown" if unknown
-                 else "cancelled" if cancelled else "completed")
-        return self.store.transition(job_id, state, result=result, detail=detail)
+        detail = {"cancel_requested_during_run": bool(after["cancel_requested"]),
+                  "classification": outcome["classification"],
+                  "effect_state": outcome["effect_state"],
+                  "reason_code": outcome["reason_code"]}
+        return self.store.transition(job_id, outcome["state"], result=result, detail=detail)
 
     def run_until_idle(self, *, max_jobs: int = 100) -> list[dict]:
         settled = []

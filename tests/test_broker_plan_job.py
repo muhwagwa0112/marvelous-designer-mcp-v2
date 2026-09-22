@@ -175,7 +175,9 @@ def test_cancel_before_native_work_leaves_the_document_untouched(wired):
     job = plan_job()
     job["cancel"] = lambda: True
     result = plan_runner(job)
-    assert result["status"] == "failed" and result["plan_status"] == "cancelled"
+    # Cancelled before any native step: a cancellation with no effect, never a failure (06.2).
+    assert result["status"] == "cancelled" and result["plan_status"] == "cancelled"
+    assert result["partial"] is False and result["completed_steps"] == []
     assert result["reason_code"] == "CANCEL_BEFORE_NATIVE"
     assert backend.calls == [] and backend.checkpoints == 0
 
@@ -195,8 +197,12 @@ def test_cancel_during_the_plan_stops_at_the_next_step_boundary(wired):
     job["cancel"] = lambda: state["cancel"]
     result = plan_runner(job)
     assert result["plan_status"] == "cancelled"
-    assert len(backend.calls) == 1                # the running step completed; the next never started
-    assert result["effect_state"] == "partial"    # what did land is retained, not rolled back silently
+    assert result["status"] == "cancelled" and result["partial"] is True
+    # The running step completed; the next never started.
+    assert len(backend.calls) == 1
+    # What did land is retained, not rolled back silently.
+    assert result["effect_state"] == "partial"
+    assert result["completed_steps"]              # the finished step is preserved, not collapsed
     assert backend.state["patterns"][0]["name"] == "Bodice"
     assert backend.state["patterns"][0]["fabric_index"] == 0
 
@@ -233,12 +239,16 @@ def test_read_job_collects_one_bounded_batch(wired):
     result = read_runner({"job_id": str(uuid4()), "kind": "domain.read",
                           "request": {"deployment": "D:/fixture/deployment.json", "pid": 1,
                                       "workflows": ["scene_info", "list_patterns", "missing"]}})
-    assert result["status"] == "ok" and result["calls"] == 3
+    # A partly read batch is a partial observation, never a quiet ok (06.3).
+    assert result["status"] == "partial" and result["calls"] == 3
     assert result["values"]["scene_info"]["project_path"] == "D:/fixture/current.zprj"
-    assert result["field_errors"] == {"missing": "ValueError"}
+    assert result["field_errors"]["missing"] == {"reason_code": "WORKFLOW_UNAVAILABLE",
+                                                 "error_type": "ValueError", "must_stop": False}
+    assert result["counts"] == {"requested": 3, "completed": 2, "failed": 1, "not_attempted": 0}
     assert backend.reads == ["scene_info", "list_patterns", "missing"]
     assert [step["id"] for step in result["steps"]] == ["scene_info", "list_patterns", "missing"]
-    assert result["steps"][2]["detail"]["error"] == "ValueError"
+    assert result["steps"][2]["detail"]["error"] == "WORKFLOW_UNAVAILABLE"
+    assert result["steps"][2]["detail"]["error_type"] == "ValueError"
     assert result["budget_exceeded"] is False and result["partial"] is True
 
 
@@ -318,7 +328,67 @@ def test_unknown_plan_outcome_is_not_reported_as_completed(tmp_path, wired, gran
     backend, _, _ = wired
     backend.unknown_step = True
     store = JobStore(tmp_path / "broker")
-    submitted = store.submit("domain.plan", grant_mutation(store, plan_job()["request"]))
+    store.submit("domain.plan", grant_mutation(store, plan_job()["request"]))
     settled = JobWorker(store).run_once()
     assert settled["state"] == "unknown"
     assert settled["result"]["reason_code"] == "NATIVE_UNCERTAIN"
+
+
+def test_cd040_an_unknown_runner_status_is_never_completed(tmp_path):
+    """No default-to-completed path: an unrecognized status becomes unknown (06.2)."""
+    from marvd_mcp.broker.worker import classify_job_result
+
+    assert classify_job_result({"status": "new_typo"})["state"] == "unknown"
+    assert classify_job_result({"status": "new_typo"})["reason_code"] == \
+        "WORKER_STATUS_UNRECOGNIZED:new_typo"
+    assert classify_job_result({})["state"] == "unknown"
+    assert classify_job_result(None)["state"] == "unknown"           # non-object result
+    assert classify_job_result(None, exception=RuntimeError("x"))["state"] == "unknown"
+    assert classify_job_result({"status": "ok", "postcondition_state": "failed"})["state"] == \
+        "unknown"
+    assert classify_job_result({"status": "ok"})["state"] == "completed"
+    store = JobStore(tmp_path)
+    job = store.submit("domain.read", {})
+    settled = JobWorker(store, runner=lambda payload: {"status": "new_typo"}).run_once()
+    assert settled["state"] == "unknown"
+    assert store.status(job["job_id"])["state"] == "unknown"
+    assert store.events(job["job_id"])[-1]["detail"]["detail"]["classification"] == \
+        "unrecognized_status"
+
+
+def test_cd043_a_transport_failure_ends_the_read_batch_with_no_further_calls(wired):
+    backend, _, _ = wired
+    original = backend.read
+
+    def flaky(workflow, kwargs=None):
+        if workflow == "list_patterns":
+            backend.reads.append(workflow)
+            raise RuntimeError("REQUEST_UNCERTAIN")
+        return original(workflow, kwargs)
+
+    backend.read = flaky
+    result = read_runner({"job_id": str(uuid4()), "kind": "domain.read",
+                          "request": {"deployment": "D:/fixture/deployment.json", "pid": 1,
+                                      "workflows": ["scene_info", "list_patterns",
+                                                    "list_fabrics"]}})
+    assert result["status"] == "unknown"
+    assert result["reason_code"] == "READ_STOPPED_AFTER_TRANSPORT_FAILURE"
+    assert backend.reads == ["scene_info", "list_patterns"]        # no native call after the stop
+    assert result["counts"] == {"requested": 3, "completed": 1, "failed": 1, "not_attempted": 1}
+    assert result["not_attempted_after_transport_failure"] == ["list_fabrics"]
+    assert result["values"]["scene_info"]["project_path"] == "D:/fixture/current.zprj"
+
+
+def test_cd044_a_client_flag_never_widens_broker_authority(tmp_path, monkeypatch):
+    """allow_local_edits is deprecated: it is a validation error, not extra authority (06.1)."""
+    from marvd_mcp.broker.worker import mutation_allowed
+
+    assert mutation_allowed({}) is False
+    assert mutation_allowed({"policy": {"mutation": True}}) is False          # no owned fixture
+    assert mutation_allowed({"policy": {"mutation": True, "fixture_ref": "own-1"}}) is True
+    store = JobStore(tmp_path)
+    job = store.submit("domain.recipe", {"allow_local_edits": True})
+    settled = JobWorker(store).run_once()
+    assert settled["state"] == "failed"
+    assert settled["result"]["reason_code"] == "DEPRECATED_AUTHORITY_FIELD"
+    assert store.events(job["job_id"])[-1]["detail"]["detail"]["reason"] == "policy_denied"

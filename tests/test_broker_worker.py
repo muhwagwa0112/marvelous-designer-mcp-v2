@@ -1,6 +1,5 @@
 """Worker slice: durable claim, settlement, cancel semantics and the policy gate (LR09 shape)."""
 import hashlib
-import json
 
 from marvd_mcp.broker import JobStore
 from marvd_mcp.broker.worker import JobWorker
@@ -67,7 +66,7 @@ def test_two_workers_claim_each_job_exactly_once(tmp_path):
     seen = []
     workers = [JobWorker(first, runner=lambda job: seen.append(job["job_id"]) or {"status": "ok"}),
                JobWorker(second, runner=lambda job: seen.append(job["job_id"]) or {"status": "ok"})]
-    jobs = [first.submit("domain.read", {"workflows": [f"scene_info"]})["job_id"]
+    jobs = [first.submit("domain.read", {"workflows": ["scene_info"]})["job_id"]
             for index in range(2)]
     settled = [workers[0].run_once(), workers[1].run_once()]
     assert sorted(row["job_id"] for row in settled) == sorted(jobs)
@@ -76,6 +75,7 @@ def test_two_workers_claim_each_job_exactly_once(tmp_path):
 
 
 def test_runner_failure_is_recorded_without_dying(tmp_path):
+    """An exception after the runner started is unknown until the journal proves the effect (CD-041)."""
     store = JobStore(tmp_path)
 
     def runner(job):
@@ -83,9 +83,12 @@ def test_runner_failure_is_recorded_without_dying(tmp_path):
 
     job = store.submit("domain.read", {"workflows": ["scene_info"]})
     settled = JobWorker(store, runner=runner).run_once()
-    assert settled["state"] == "failed"
+    assert settled["state"] == "unknown"
     assert settled["result"]["error"] == "RuntimeError"
-    assert "INSTANCE_BUSY" in settled["result"]["message"]
+    assert settled["result"]["classification"] == "exception_after_submission"
+    assert settled["result"]["effect_state"] == "unknown"
+    assert settled["result"]["reason_code"] == "RuntimeError"
+    assert store.status(job["job_id"])["state"] == "unknown"
 
 
 def test_a_result_cancelled_at_a_boundary_settles_as_cancelled(tmp_path):

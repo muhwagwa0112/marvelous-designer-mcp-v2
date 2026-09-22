@@ -214,3 +214,28 @@ v4 wire·journal·receipt를 실제 기존 진입 경로에 연결했습니다. 
   recovery·broker·fence·ipc·candidate subset 94 passed. native 호출 0, 사용자 MD 미접촉.
 - **다음(N05)**: broker 업무 수명·상태·입력 policy와 결과 분류표(06 §1-3)를 실제 job 경로에 연결합니다.
 
+## N05 완료 (CDWO-20260922-r1, 2026-09-23)
+
+broker 업무 수명·상태·입력 policy를 일원화했습니다.
+
+- **결과 분류(CD-040/041/042)**: `classify_job_result`가 runner 결과를 job 상태 하나로만 매핑합니다.
+  알 수 없는 status·비객체 결과·미충족 postcondition은 completed가 될 수 없고(unknown), runner 예외는
+  제출 이후이므로 journal 확인 전까지 unknown입니다. 취소는 `cancelled` + 이전에 land한 step의
+  `partial` 효과를 보존하며(plan_runner가 status cancelled/partial/completed_steps를 반환), 부분 관측은
+  `ok + partial=false`로 승격되지 않습니다.
+- **job context(04.F 연동)**: `JobExecutionContext`(job/step/broker epoch/broker instance/grant)를
+  worker가 만들어 runner와 runtime에 전달하고, runner는 `bridge.job(context.as_binding())`으로 v4 issuer에
+  넘깁니다.
+- **입력 권한(CD-044)**: runner는 request의 `allow_local_edits`/`allow_local_restore`를 더 이상 읽지 않고
+  broker-owned grant(`mutation` + `owned_fixture_ref`)만 사용합니다. client가 flag를 주입하면 policy
+  단계에서 `DEPRECATED_AUTHORITY_FIELD`로 실패하며 권한이 늘지 않습니다.
+- **read batch(CD-043)**: transport uncertain/authority/signature/recovery-required 실패는 batch를 즉시
+  끝내고(`READ_STOPPED_AFTER_TRANSPORT_FAILURE`) 남은 read를 `not_attempted_after_transport_failure`로
+  보고합니다. 확인된 zero-effect 값 오류만 계속하며, 반환에 requested/completed/failed/not_attempted
+  count와 원인 reason code + class를 함께 남깁니다.
+- **control/수명(CD-039/045)**: control plane은 계속 store-only이고(`test_broker_control_plane`의
+  purity 시험 유지), client 종료·client 소실에도 broker와 job이 지속되는 시험이 그대로 통과합니다.
+- **실측**: 전체 `pytest -q` **810 passed in 95.77s**(통합 1회), broker worker/plan/service/control
+  subset 46 passed(신규 CD-040/043/044 포함). native 호출 0, 사용자 MD 미접촉.
+- **다음(N06)**: bootstrap과 ticket-free dispatch를 실제 broker 경로에 연결합니다.
+
