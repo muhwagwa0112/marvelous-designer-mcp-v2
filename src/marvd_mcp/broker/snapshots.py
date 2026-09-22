@@ -40,9 +40,13 @@ class ReadBatch:
                 "field_errors": dict(self.field_errors), "stale": list(self.stale)}
 
 
-def _read_one(session, workflow: str) -> Any:
+def read_one(session, workflow: str) -> Any:
+    """Single reviewed read; the one place that knows the per-workflow read arguments."""
     kwargs = {"details": True} if workflow == "list_patterns" else None
     return session.read(workflow, kwargs) if kwargs else session.read(workflow)
+
+
+_read_one = read_one
 
 
 def collect_read_batch(session, *, workflows: Sequence[str] = DEFAULT_READ_PLAN,

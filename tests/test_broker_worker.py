@@ -67,6 +67,17 @@ def test_runner_failure_is_recorded_without_dying(tmp_path):
     assert "INSTANCE_BUSY" in settled["result"]["message"]
 
 
+def test_a_result_cancelled_at_a_boundary_settles_as_cancelled(tmp_path):
+    """Cancellation that reached the work is reported as cancelled, not as a quiet completion."""
+    store = JobStore(tmp_path)
+    job = store.submit("domain.read", {})
+    settled = JobWorker(store, runner=lambda _job: {"status": "cancelled",
+                                                   "reason_code": "CANCEL_AT_BOUNDARY",
+                                                   "calls": 0}).run_once()
+    assert settled["job_id"] == job["job_id"] and settled["state"] == "cancelled"
+    assert settled["result"]["reason_code"] == "CANCEL_AT_BOUNDARY"
+
+
 def test_default_runner_wires_the_domain_service(tmp_path, monkeypatch):
     """Production wiring: the worker builds the runtime and calls run_domain, not a stub."""
     from marvd_mcp import bootstrap, domain_services

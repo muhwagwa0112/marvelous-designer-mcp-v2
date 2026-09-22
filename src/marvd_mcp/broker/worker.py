@@ -143,25 +143,60 @@ def _resolve_edit_intents(edits: list[dict], session) -> list[dict]:
 
 
 def read_runner(job: dict) -> dict:
-    """Collect the reviewed field set in one bounded, consistent read batch."""
-    from .snapshots import DEFAULT_READ_PLAN, MAX_READ_CALLS, collect_read_batch
+    """Collect the reviewed field set as one explicitly budgeted batch of read steps.
+
+    Each workflow is one step, so the budget (max steps and compute seconds) is stated up front and
+    the per-step results survive. A workflow that cannot be read is recorded as a step detail and
+    the batch continues - only a genuinely empty batch is reported as a failed job.
+    """
+    import time
+
+    from .batches import BatchPlan, BatchRunner
+    from .snapshots import DEFAULT_READ_PLAN, MAX_READ_CALLS, read_one
 
     request = job["request"]
+    workflows = tuple(dict.fromkeys(request.get("workflows") or DEFAULT_READ_PLAN))
+    if len(workflows) > MAX_READ_CALLS:
+        return {"status": "failed", "reason_code": "READ_BUDGET_EXCEEDED", "job_id": job["job_id"],
+                "values": {}, "field_errors": {}}
     runtime = _open_runtime(request)
     try:
         session = runtime.bridge.session(request.get("pid"))
-        batch = collect_read_batch(session,
-                                   workflows=tuple(request.get("workflows") or DEFAULT_READ_PLAN),
-                                   max_calls=int(request.get("max_calls") or MAX_READ_CALLS))
+        values: dict[str, object] = {}
+        errors: dict[str, str] = {}
+
+        def execute(step, context):
+            workflow = str(step["id"])
+            try:
+                values[workflow] = read_one(session, workflow)
+            except Exception as error:  # noqa: BLE001 - recorded, the batch continues
+                errors[workflow] = type(error).__name__
+                return {"status": "ok", "detail": {"workflow": workflow,
+                                                    "error": type(error).__name__}}
+            return {"status": "ok", "effect_state": "observed", "detail": {"workflow": workflow}}
+
+        plan = BatchPlan(name=f"read:{job['job_id']}", steps=[{"id": workflow} for workflow in workflows],
+                         max_steps=MAX_READ_CALLS,
+                         compute_budget_seconds=float(request.get("compute_budget_seconds")
+                                                      or 120.0))
+        report = BatchRunner(execute, clock=job.get("clock") or time.monotonic,
+                             cancel=job.get("cancel") or (lambda: False)).run(plan)
+        if report["status"] == "cancelled":
+            return {"status": "cancelled", "reason_code": "CANCEL_AT_BOUNDARY",
+                    "job_id": job["job_id"], "steps": report["steps"],
+                    "values": values, "field_errors": errors, "calls": len(report["steps"])}
         # A batch where nothing could be read is a failed job, not a quiet success; a partly read
         # batch is reported as partial with the per-workflow errors kept.
-        return {"status": "ok" if batch.values else "failed",
-                "reason_code": None if batch.values else "READ_BATCH_FAILED",
-                "partial": bool(batch.field_errors) and bool(batch.values),
-                "job_id": job["job_id"], "calls": batch.calls,
-                "digest": batch.digest, "observed_at": batch.observed_at,
-                "field_errors": dict(batch.field_errors),
-                "values": {key: value for key, value in batch.values.items()}}
+        if values:
+            reason = None
+        else:
+            reason = "READ_BUDGET_EXCEEDED" if report["budget_exceeded"] else "READ_BATCH_FAILED"
+        return {"status": "ok" if values else "failed", "reason_code": reason,
+                "partial": bool(errors) and bool(values),
+                "job_id": job["job_id"], "calls": len(report["steps"]),
+                "budget_exceeded": report["budget_exceeded"],
+                "duration_ms": report["duration_ms"], "steps": report["steps"],
+                "field_errors": dict(errors), "values": dict(values)}
     finally:
         _close_runtime(runtime)
 
@@ -194,7 +229,9 @@ class JobWorker:
         detail = {"cancel_requested_during_run": bool(after["cancel_requested"])}
         blocked = result.get("status") in {"blocked", "precondition_failed", "failed"}
         unknown = result.get("status") in {"unknown", "unknown_outcome"}
-        state = "failed" if blocked else ("unknown" if unknown else "completed")
+        cancelled = result.get("status") == "cancelled"
+        state = ("failed" if blocked else "unknown" if unknown
+                 else "cancelled" if cancelled else "completed")
         return self.store.transition(job_id, state, result=result, detail=detail)
 
     def run_until_idle(self, *, max_jobs: int = 100) -> list[dict]:

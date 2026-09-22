@@ -86,3 +86,13 @@
 4. **edit intent 해석(2차 반영)**: 클라이언트가 snapshot ref를 들고 다니지 않도록 `domain.plan`이
    `pattern_index`/`pattern_name`(필요 시 `fabric_index`/`fabric_name`)을 **자기 세션의 관측**에서
    해석합니다. 0개/복수 일치는 추측하지 않고 `EDIT_TARGET_UNRESOLVED`/`EDIT_FABRIC_UNRESOLVED`로 거부합니다.
+5. **read batch의 유한성 명시(2차 반영)**: `domain.read`가 `snapshots.collect_read_batch` 대신
+   `BatchPlan`/`BatchRunner`로 실행됩니다. 워크플로당 1 step, `max_steps=MAX_READ_CALLS(12)`,
+   `compute_budget_seconds`(기본 120, 요청서로 지정 가능)를 **사전에** 정하고, step별 결과를 그대로
+   반환합니다. 읽기 실패는 그 step의 `detail.error`로 남고 batch는 계속 진행하며, 전부 실패하면 job은
+   `failed`(+`READ_BATCH_FAILED` 또는 예산 초과 시 `READ_BUDGET_EXCEEDED`)입니다. 취소는 boundary에서만
+   적용되고 그때 job 상태는 `cancelled`(`CANCEL_AT_BOUNDARY`)입니다.
+6. **산출물 경로 규율은 기존 검증 재사용**: `save_copy` → `bridge.validate_path`가
+   `validate_output_path(output_roots=…, reserved_roots=(state_root, bundle_root, deployment_dir))`를
+   강제하므로(`native_runtime.py:160-170`) 저장은 승인된 output root 밖/예약 경로로 나갈 수 없습니다.
+   실패 후 정리 대상은 격리 staging의 신규 파일뿐이고, 원본 fixture source hash는 변하지 않아야 합니다.

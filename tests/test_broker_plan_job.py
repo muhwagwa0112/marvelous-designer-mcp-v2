@@ -225,6 +225,40 @@ def test_read_job_collects_one_bounded_batch(wired):
     assert result["values"]["scene_info"]["project_path"] == "D:/fixture/current.zprj"
     assert result["field_errors"] == {"missing": "ValueError"}
     assert backend.reads == ["scene_info", "list_patterns", "missing"]
+    assert [step["id"] for step in result["steps"]] == ["scene_info", "list_patterns", "missing"]
+    assert result["steps"][2]["detail"]["error"] == "ValueError"
+    assert result["budget_exceeded"] is False and result["partial"] is True
+
+
+def test_read_job_states_its_compute_budget(wired):
+    backend, _, _ = wired
+    ticks = iter([0.0, 100.0, 200.0, 300.0])
+    result = read_runner({"job_id": str(uuid4()), "kind": "domain.read", "clock": lambda: next(ticks),
+                          "request": {"deployment": "D:/fixture/deployment.json", "pid": 1,
+                                      "workflows": ["scene_info", "list_patterns"],
+                                      "compute_budget_seconds": 50.0}})
+    assert result["budget_exceeded"] is True
+    assert result["status"] == "failed" and result["reason_code"] == "READ_BUDGET_EXCEEDED"
+    assert backend.reads == []
+
+
+def test_read_job_cancel_is_reported_at_the_boundary(wired):
+    backend, _, _ = wired
+    result = read_runner({"job_id": str(uuid4()), "kind": "domain.read",
+                          "cancel": lambda: True,
+                          "request": {"deployment": "D:/fixture/deployment.json", "pid": 1,
+                                      "workflows": ["scene_info"]}})
+    assert result["status"] == "cancelled" and result["reason_code"] == "CANCEL_AT_BOUNDARY"
+    assert result["calls"] == 0 and backend.reads == []
+
+
+def test_reader_refuses_more_workflows_than_the_read_budget(wired):
+    backend, _, _ = wired
+    result = read_runner({"job_id": str(uuid4()), "kind": "domain.read",
+                          "request": {"deployment": "D:/fixture/deployment.json", "pid": 1,
+                                      "workflows": [f"workflow-{index}" for index in range(20)]}})
+    assert result["status"] == "failed" and result["reason_code"] == "READ_BUDGET_EXCEEDED"
+    assert backend.reads == []
 
 
 def test_read_job_that_reads_nothing_is_a_failure_not_a_quiet_success(wired):
