@@ -322,7 +322,9 @@ def ping():
 
 def test_valid_signed_response_accepted(tmp_path):
     client, calls = ipc_case(tmp_path, lambda r: None)
-    result = client.submit(ping(), Risk.READ_ONLY, timeout=0.5)
+    # The budget must cover the delivery thread plus the witness poll on a loaded machine; the
+    # property under test is that a valid signed response is accepted, not the 500ms latency.
+    result = client.submit(ping(), Risk.READ_ONLY, timeout=2.0)
     assert result["status"] == "ok" and len(calls) == 1
 
 
@@ -330,7 +332,7 @@ def test_valid_signed_response_accepted(tmp_path):
                                          ("route", "python_api"), ("protocol_version", 99)])
 def test_signed_wrong_response_is_quarantined(tmp_path, field, value):
     client, calls = ipc_case(tmp_path, lambda r: r.update({field: value}))
-    result = client.submit(ping(), Risk.MUTATING, timeout=0.5)
+    result = client.submit(ping(), Risk.MUTATING, timeout=2.0)
     assert result["status"] == "unknown_outcome" and len(calls) == 1
     assert list((tmp_path / "responses/quarantine").glob("*.json"))
 

@@ -28,6 +28,10 @@ class ReadBatch:
     observed_at: str
     field_errors: Mapping[str, str] = field(default_factory=dict)
     stale: tuple[str, ...] = ()
+    # A fresh batch is a new sequence position and carries the document state it observed, so a
+    # later comparison never reuses an older expectation (N07 step 5).
+    sequence: int = 0
+    expected_state: Mapping[str, Any] = field(default_factory=dict)
 
     def get(self, workflow: str) -> Any:
         if workflow in self.stale:
@@ -37,7 +41,9 @@ class ReadBatch:
     def as_dict(self) -> dict[str, Any]:
         return {"values": {key: deepcopy(value) for key, value in self.values.items()},
                 "calls": self.calls, "digest": self.digest, "observed_at": self.observed_at,
-                "field_errors": dict(self.field_errors), "stale": list(self.stale)}
+                "field_errors": dict(self.field_errors), "stale": list(self.stale),
+                "sequence": self.sequence,
+                "expected_state": dict(self.expected_state)}
 
 
 def read_one(session, workflow: str) -> Any:
@@ -47,6 +53,20 @@ def read_one(session, workflow: str) -> Any:
 
 
 _read_one = read_one
+
+
+def _next_batch(session, *, values, calls, payload, errors, clock,
+                stale: tuple[str, ...] = ()) -> ReadBatch:
+    """Build the next batch, advancing the session sequence and carrying its expected state."""
+    sequence = int(getattr(session, "read_sequence", 0)) + 1
+    try:
+        session.read_sequence = sequence
+    except AttributeError:  # a frozen/foreign session still gets a usable batch
+        sequence = 1
+    expected = dict(getattr(session, "expected_state", {}) or {})
+    return ReadBatch(values=values, calls=calls, digest=digest(payload),
+                     observed_at=iso_time(clock()), field_errors=errors, stale=stale,
+                     sequence=sequence, expected_state=expected)
 
 
 def collect_read_batch(session, *, workflows: Sequence[str] = DEFAULT_READ_PLAN,
@@ -68,8 +88,8 @@ def collect_read_batch(session, *, workflows: Sequence[str] = DEFAULT_READ_PLAN,
         except Exception as error:  # noqa: BLE001 - a partial batch is reported, not hidden
             errors[workflow] = type(error).__name__
     payload = {key: values[key] for key in sorted(values)}
-    return ReadBatch(values=values, calls=calls, digest=digest(payload), observed_at=iso_time(clock()),
-                     field_errors=errors)
+    return _next_batch(session, values=values, calls=calls, payload=payload, errors=errors,
+                       clock=clock)
 
 
 def refresh_read_batch(batch: ReadBatch, session, *, workflows: Sequence[str],
@@ -91,5 +111,5 @@ def refresh_read_batch(batch: ReadBatch, session, *, workflows: Sequence[str],
             errors[workflow] = type(error).__name__
     stale = tuple(sorted(set(values) - set(requested)))
     payload = {key: values[key] for key in sorted(values)}
-    return ReadBatch(values=values, calls=calls, digest=digest(payload), observed_at=iso_time(clock()),
-                     field_errors=errors, stale=stale)
+    return _next_batch(session, values=values, calls=calls, payload=payload, errors=errors,
+                       clock=clock, stale=stale)

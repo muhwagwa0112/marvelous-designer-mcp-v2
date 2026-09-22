@@ -268,3 +268,30 @@ bootstrap 권한·ticket-free dispatch·shadow entry를 연결했습니다.
   12 passed, `tests/test_v3_state.py` 25 passed. native 호출 0, 사용자 MD 미접촉.
 - **다음(N07)**: artifact root와 live 문서 세션 분리(06 §5)를 실제 경로에 연결합니다.
 
+## N07 완료 (CDWO-20260922-r1, 2026-09-23)
+
+경로 artifact와 live 문서 세션을 분리했습니다.
+
+- **artifact 보존(step 1)**: 기존 path UUID를 `artifact_id`로 명시하고 `document_identity`는 그 alias로
+  남겼습니다(hist 호출·기존 ref 그대로). 새 `document_artifacts` 표는 legacy `documents` 행을
+  `legacy_document_id`와 함께 backfill하며, `DocumentRegistry`는 계속 같은 값을 돌려줍니다.
+- **broker 발급 문서 세션(CD-052/053)**: `DocumentSessionRegistry`가 (nonce 없는 physical instance key,
+  artifact)별로 document_id를 발급합니다. 같은 path라도 MD pid가 다르면 다른 document_id이고(artifact는
+  동일), 확인된 재시작(same physical/plugin/nonce/generation)은 id를 재사용합니다. 확인되지 않은 세션은
+  `renewed`로 새 id를 받습니다.
+- **전이 관측(CD-054/055/056)**: `observe_document_transition`이 confirmed import/reopen에 generation+1·
+  ref 무효화를, Save-As에 동일 document_id·alias 추가를, manual same-path reopen에 `detected=false`·
+  `guard_scope=path_only`·관측 한계 문구를 돌려줍니다. `mark_transition`/`add_alias`/`aliases_for`가
+  그 결과를 durable하게 기록합니다.
+- **runtime 연결**: `NativeSession.bind_document_path`가 candidate profile에서 registry로 document_id를
+  받고(cd052 시험), fresh snapshot 후 `expected_state`(document_id/generation/topology_epoch/
+  snapshot_digest)를 갱신하며 `document_observation`에 `manual_reopen_detected=false`와 guard scope를
+  명시합니다. `broker/snapshots.py`의 ReadBatch는 `sequence`와 `expected_state`를 함께 반환합니다.
+- **경로 정규화(step 6)**: `normalize_path`는 Windows path를 비-Windows host에서 문법만 normalize하고
+  파일 존재를 판정하지 않습니다(`windows_syntax_path`). `Path.resolve()`를 foreign path에 적용하지
+  않습니다.
+- **실측**: 전체 `pytest -q` **821 passed in 246.45s**(통합 1회), 신규 `tests/test_document_session_v4.py`(6)
+  + `tests/test_broker_documents.py`(5) 통과. 기준 flake 1건(offline hardening의 0.5s 예산)은 동일 커밋에서
+  격리 실행 시 통과·부하 시 5건 실패로 재현되어 예산만 현실화했습니다(판정 성질 유지). native 호출 0, MD 미접촉.
+- **다음(N08)**: 기존 제작 workflow 단일 경로(06 §5-6)를 실제 job 경로에 연결합니다.
+

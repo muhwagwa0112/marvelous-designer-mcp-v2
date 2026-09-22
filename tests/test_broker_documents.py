@@ -54,9 +54,26 @@ def test_registry_refuses_a_rewritten_identity(tmp_path):
 
 
 def test_two_instances_of_one_document_share_the_identity(tmp_path):
-    """A second broker process (fresh registry) derives the same identity from the path."""
+    """A second broker process derives the same *artifact* from the path (N07 keeps this stable)."""
     document = tmp_path / "fixture.zprj"
     document.write_bytes(b"zprj")
     first = DocumentRegistry(JobStore(tmp_path / "broker-a")).identify(document)
     second = DocumentRegistry(JobStore(tmp_path / "broker-b")).identify(document)
     assert first["document_id"] == second["document_id"]
+
+
+def test_the_live_document_session_is_not_the_path_artifact(tmp_path):
+    """CD-052: the artifact is stable, the live document is broker-issued per instance."""
+    from marvd_mcp.broker.documents import DocumentSessionRegistry, artifact_id
+
+    document = tmp_path / "fixture.zprj"
+    document.write_bytes(b"zprj")
+    artifact = DocumentRegistry(JobStore(tmp_path / "broker")).identify(document)["document_id"]
+    assert artifact == artifact_id(document)
+    registry = DocumentSessionRegistry(JobStore(tmp_path / "broker"))
+    first = registry.identify(instance_process_key="process-a", artifact=artifact, path=document,
+                              session_confirmed=True)
+    second = registry.identify(instance_process_key="process-b", artifact=artifact, path=document,
+                               session_confirmed=True)
+    assert first["artifact_id"] == second["artifact_id"] == artifact
+    assert first["document_id"] != second["document_id"]

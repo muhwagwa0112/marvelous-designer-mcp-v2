@@ -225,6 +225,9 @@ class NativeSession:
         self.document_id = str(uuid.uuid4())
         self.document_bound = False
         self.document_generation = 0
+        self.document_session: dict[str, Any] | None = None
+        self._document_registry_cache = None
+        self.expected_state: dict[str, Any] = {}
         self.topology_epoch = 0
         self.recovery_required = False
         self._active_path = None
@@ -234,6 +237,58 @@ class NativeSession:
         self._fabric_epochs = {}
         self._runtime_snapshot = None
         self.ui = UIWorkerClient(instance=instance.to_dict())
+
+    def _document_registry(self):
+        """Broker-issued document sessions exist for the candidate profile only (N07)."""
+        if getattr(self.bridge, "profile_version", 3) != CANDIDATE_PROFILE_VERSION:
+            return None
+        if self._document_registry_cache is None:
+            from .broker.documents import DocumentSessionRegistry
+            from .broker.store import JobStore
+
+            self._document_registry_cache = DocumentSessionRegistry(
+                JobStore(self.bridge.authority_root))
+        return self._document_registry_cache
+
+    def bind_document_path(self, path: str) -> dict[str, Any]:
+        """Resolve this session's live document identity for one observed path (CD-052/053).
+
+        The historic path UUID stays the artifact id; the document id is broker-issued per physical
+        MD process, so the same path in another process is a different document. Without the
+        candidate profile the historic path identity is kept exactly as before.
+        """
+        from .broker.documents import artifact_id
+        from .shared.fence import physical_instance_key
+
+        artifact = artifact_id(path)
+        registry = self._document_registry()
+        previous_generation = self.document_generation
+        if registry is None:
+            stable, generation, state = artifact, self.document_generation, "legacy_path_identity"
+            if not self.document_bound or stable != self.document_id:
+                generation = self.document_generation + 1
+        else:
+            session = registry.identify(
+                instance_process_key=physical_instance_key(self.instance), artifact=artifact,
+                path=path, plugin_nonce=self.instance.plugin_session_nonce,
+                session_confirmed=True)
+            self.document_session = session
+            stable, generation, state = (str(session["document_id"]), int(session["generation"]),
+                                         str(session["state"]))
+        changed_path = self._path_observed and path != self._active_path
+        if not self.document_bound or stable != self.document_id:
+            self.document_id = stable
+            self.document_bound = True
+            self.document_generation = max(generation, previous_generation + 1)
+            if changed_path:
+                # Manual open is not the same managed document, even in the same PID.
+                self.topology_epoch += 1
+            self.original_path = path
+        elif generation > previous_generation:
+            self.document_generation = generation
+        return {"document_id": self.document_id, "artifact_id": artifact,
+                "document_generation": self.document_generation, "state": state,
+                "changed_path": changed_path}
 
     @staticmethod
     def new_id() -> str:
@@ -636,20 +691,9 @@ class NativeSession:
         scene = self.read("scene_info")
         path = scene.get("project_path")
         if path is not None:
-            # Identity comes from the document path through a fixed namespace, so every client and
-            # every restart of the same document agrees on one document_id (R5). A random id is
-            # never minted while the document is observable.
-            from .broker.documents import document_identity
-
-            stable = document_identity(path)
-            if not self.document_bound or stable != self.document_id:
-                changed = self._path_observed and path != self._active_path
-                self.document_id, self.document_bound = stable, True
-                self.document_generation += 1
-                if changed:
-                    # Manual open is not the same managed document, even in the same PID.
-                    self.topology_epoch += 1
-                self.original_path = path
+            # The live document identity is broker-issued per physical instance (N07); the path
+            # UUID remains the artifact identity for historic references.
+            self.bind_document_path(path)
         elif not self._path_observed:
             self.original_path = path
         if path is not None:
@@ -661,7 +705,16 @@ class NativeSession:
             topology_epoch=self.topology_epoch)
         observed.value["document_observation"] = {"original_path": self.original_path,
             "active_path": path, "dirty": None, "dirty_observed": False,
-            "identity_limitation": "managed session identity; same-path native reopen has no observed generation API"}
+            "document_id": self.document_id, "document_generation": self.document_generation,
+            "artifact_id": (self.document_session or {}).get("artifact_id"),
+            "identity_limitation": "managed session identity; same-path native reopen has no observed generation API",
+            "manual_reopen_detected": False, "guard_scope": "path+dirty-unobserved"}
+        # A fresh snapshot is the new expected state for later guards (N07 step 5).
+        self.expected_state = {"document_id": self.document_id,
+            "document_generation": self.document_generation,
+            "topology_epoch": self.topology_epoch, "snapshot_digest": digest(observed.value),
+            "observed_at": observed.value.get("observed_at")}
+        observed.value["expected_state"] = dict(self.expected_state)
         catalog = {row["index"]: row.get("name") for row in observed.value["fabrics"]}
         for index in self._fabric_catalog.keys() | catalog.keys():
             if index in self._fabric_catalog and self._fabric_catalog.get(index) != catalog.get(index):
