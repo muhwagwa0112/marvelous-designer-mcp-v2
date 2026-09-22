@@ -37,10 +37,25 @@
 
 ## 남은 한계(정직한 기록)
 
-1. **legacy 증거의 closure가 얕습니다**: 기존 73건은 테스트 파일·로그만 hash했고 소스 모듈 digest가 없어,
-   공용 모듈 변경 시 전부 보수 재검증 대상이 됩니다. R4 이후 새로 기록되는 증거부터 소스 closure를
-   포함해야 이 비용이 줄어듭니다(기존 증거는 수정·재서명하지 않음).
-2. **blocker registry는 최소 구현**입니다. `blocked` 판정은 지원하지만, 조건 fingerprint를 자동으로
-   생성·관리하는 R6의 registry는 아직 없습니다.
-3. **gate 승격은 여전히 운영 판단**입니다. 이 모듈은 판정 근거를 만들 뿐, 어떤 capability를 승격할지는
-   별도 승인 절차입니다.
+1. **legacy 증거의 closure 심화(2026-09-22 2차)**: 기존 73건은 테스트 파일·로그만 hash했지만,
+   `src/marvd_mcp/qualification/closure.py`가 테스트의 **정적 import closure**(저장소 로컬 모듈 한정,
+   depth/file 상한)를 현재 트리에서 계산해 기록된 closure와 병합합니다(기록된 digest가 우선).
+   - 일반 서버 모듈(`broker/`, `state/`, `qualification/` 등) 변경은 **각 케이스의 closure가 판정**합니다:
+     closure 안에 있으면 `required_retest`, 밖이면 `reuse`.
+   - wire/kernel 계약 표면(`src/marvd_mcp/shared/`, `plugin/`, `ipc_v3.py`, `bundle.py`, `results.py`)은
+     동적 로딩·양측 공유라서 종전대로 **보수적으로 그룹 재검증**(`retest_group`)합니다.
+   - closure가 비었거나 상한에 걸려 `truncated`면 독립을 증명할 수 없으므로 `retest_group`.
+   실측(`--assume-changed`, 파일은 수정하지 않는 후보 시뮬레이션):
+   - `src/marvd_mcp/state/coordinator.py` → `required_retest 33 / retest_group 3 / reuse 37`
+     (`artifacts/applicability/report-assume-coordinator.json`) — closure가 판정한 정밀 결과.
+   - `src/marvd_mcp/shared/codec.py` → `required_retest 60 / retest_group 13 / reuse 0`
+     (`artifacts/applicability/report-assume-codec.json`) — 계약 표면 변경의 보수 결과.
+   테스트: `tests/test_dependency_closure.py`(6).
+2. **정적 탐색의 한계**: `importlib.import_module`, monkeypatch, 커널이 로드하는 파일은 import 문으로
+   드러나지 않습니다. 그래서 계약 표면은 blanket 규칙으로 남기고, 상한 초과는 `retest_group`으로 처리합니다.
+3. **기존 증거는 수정·재서명하지 않습니다**: closure 병합은 *판정 시점* 계산이며 저장된 레코드는 그대로입니다.
+4. **조건 처리는 R6 registry 소관**입니다: 적용성 엔진은 `conditions=`로 받은 열린 조건을 `not_run`
+   (실행 경로가 불확실하면 `blocked`)으로만 표시하고, 조건 자체의 판단·해소는
+   `observation/conditions.py`가 담당합니다.
+5. **gate 승격은 여전히 운영 판단**입니다. 이 모듈은 판정 근거를 만들 뿐, 어떤 capability를 승격할지는
+   별도 절차입니다(`scripts/qualify_release.py`가 사다리 상태만 보고).

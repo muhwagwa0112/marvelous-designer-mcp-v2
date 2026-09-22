@@ -66,6 +66,20 @@ def test_legacy_records_without_source_digests_are_retested_on_a_codec_change():
     assert quiet["decisions"][0]["decision"] == "reuse"
 
 
+def test_ordinary_server_change_is_decided_by_each_case_closure():
+    """A broker/state change is not blanket: only cases whose closure executes it are retested."""
+    touched = record("AC-042", closure={"tests/test_x.py": "d" * 64,
+                                        "src/marvd_mcp/broker/store.py": "old"})
+    untouched = record("AC-043", closure={"tests/test_y.py": "e" * 64,
+                                          "src/marvd_mcp/cli.py": "f" * 64})
+    report = evaluate_applicability([touched, untouched],
+                                    changes={"src/marvd_mcp/broker/store.py": "new"},
+                                    deployment_integrity=True)
+    decisions = {row["case_id"]: row["decision"] for row in report["decisions"]}
+    assert decisions == {"AC-042": "required_retest", "AC-043": "reuse"}
+    assert report["common_dependency_changes"] == []
+
+
 def test_unknown_closure_is_retested_conservatively():
     report = evaluate_applicability([record(closure={})],
                                     changes={"src/marvd_mcp/anything.py": "c" * 64})

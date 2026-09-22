@@ -20,6 +20,7 @@ sys.path.insert(0, str(REPO / "src"))
 from marvd_mcp.qualification import (ApplicabilityRecord, aggregate_gate, evaluate_applicability,  # noqa: E402
                                      capability_group_for_level)
 from marvd_mcp.observation import ConditionRegistry  # noqa: E402
+from marvd_mcp.qualification.closure import closure_for_tests, merge_closures  # noqa: E402
 
 DEFAULT_EVIDENCE = (Path(r"C:\Users\lufth\AppData\Local\MarvD\MCP"
                          r"\v3-workorder-sewing-live-resume-2\states"
@@ -60,9 +61,16 @@ def load_records(evidence_dir: Path) -> list[ApplicabilityRecord]:
     records: list[ApplicabilityRecord] = []
     for path in sorted(evidence_dir.glob("*.json")):
         payload = json.loads(path.read_text(encoding="utf-8"))
-        closure = {relative(artifact["path"]): artifact["sha256"]
+        recorded = {relative(artifact["path"]): artifact["sha256"]
                    for artifact in payload.get("artifacts") or []
                    if isinstance(artifact, dict) and "path" in artifact and "sha256" in artifact}
+        # Legacy records hash the test and its log only. Merging the *current* static import closure
+        # lets a changed source module invalidate them, without pretending to know their tree.
+        observed = closure_for_tests([name for name in recorded if name.startswith("tests/")],
+                                     root=REPO)
+        closure = merge_closures(recorded, observed)
+        if observed.truncated:
+            closure["__closure_truncated__"] = "true"
         key = payload.get("key") or {}
         cases = payload.get("case_ids") or []
         layer = str(payload.get("layer") or "offline_unit")
@@ -85,6 +93,12 @@ def main() -> int:
     parser.add_argument("--evidence-dir", type=Path, default=DEFAULT_EVIDENCE)
     parser.add_argument("--changed-path", action="append", default=[],
                         help="treat this path as changed (digest taken from the working tree)")
+    parser.add_argument("--changed-since", default=None,
+                        help="git revision; every path changed since it becomes part of the change "
+                             "set with its current digest")
+    parser.add_argument("--assume-changed", action="append", default=[],
+                        help="hypothetical candidate change (no file is modified); used to show how "
+                             "a closure decides retest versus blanket invalidation")
     parser.add_argument("--conditions", type=Path,
                         default=REPO / "artifacts" / "host-fixtures"
                         / "condition-registry-20260922.json",
@@ -93,9 +107,23 @@ def main() -> int:
     args = parser.parse_args()
     records = load_records(args.evidence_dir)
     changes = working_tree_changes()
+    if args.changed_since:
+        diff = subprocess.run(["git", "diff", "--name-only", args.changed_since, "--"], cwd=REPO,
+                              capture_output=True, text=True)
+        if diff.returncode != 0:
+            print(json.dumps({"error": diff.stderr.strip() or "GIT_DIFF_FAILED"}))
+            return 2
+        for name in diff.stdout.splitlines():
+            name = name.strip()
+            if not name:
+                continue
+            candidate = REPO / name
+            changes[name] = digest(candidate) if candidate.is_file() else "deleted"
     for path in args.changed_path:
         candidate = REPO / path
         changes[path.replace("\\", "/")] = digest(candidate) if candidate.is_file() else "changed"
+    for path in args.assume_changed:
+        changes[path.replace("\\", "/")] = "assumed-change"
     registry = args.conditions if args.conditions and args.conditions.is_file() else None
     conditions = ConditionRegistry(registry).case_conditions() if registry else {}
     report = evaluate_applicability(records, changes=changes, conditions=conditions)

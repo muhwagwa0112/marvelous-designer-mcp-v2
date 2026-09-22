@@ -16,15 +16,20 @@ from typing import Any, Iterable, Mapping
 
 METADATA_FIELDS = ("source_scope", "display_name", "deployment_name", "note", "profile_name")
 UNDECIDED = "undecided"
-# A change here can affect any case: shared codec/fence/broker kernel and the plugin kernel itself.
-COMMON_DEPENDENCY_PREFIXES = ("src/marvd_mcp/shared/", "src/marvd_mcp/broker/",
-                              "src/marvd_mcp/state/", "src/marvd_mcp/ipc_v3.py", "plugin/")
+# The wire/kernel contract surface: these files decide what code the kernel loads and how both sides
+# encode it, so a change here is conservatively retested by every case that does not prove otherwise.
+# Ordinary server modules (broker/, state/, qualification/, ...) are decided by each case's own
+# import closure instead of being blanket-invalidated.
+COMMON_DEPENDENCY_PREFIXES = ("src/marvd_mcp/shared/", "plugin/")
+COMMON_DEPENDENCY_FILES = ("src/marvd_mcp/ipc_v3.py", "src/marvd_mcp/bundle.py",
+                           "src/marvd_mcp/results.py")
 
 
 def common_changes(changes: Mapping[str, str]) -> list[str]:
     """Changed paths whose impact cannot be decided from one case's closure alone."""
     return sorted(path for path in changes
-                  if any(path.startswith(prefix) for prefix in COMMON_DEPENDENCY_PREFIXES))
+                  if path in COMMON_DEPENDENCY_FILES
+                  or any(path.startswith(prefix) for prefix in COMMON_DEPENDENCY_PREFIXES))
 
 
 @dataclass(frozen=True)
@@ -77,6 +82,9 @@ def impacted(dependency: CaseDependency, changes: Mapping[str, str]) -> str:
     purpose: the caller must then retest the whole group instead of assuming it is unaffected.
     """
     if not dependency.closure:
+        return UNDECIDED
+    if dependency.closure.get("__closure_truncated__") == "true":
+        # A bounded walk that ran out of budget cannot prove independence.
         return UNDECIDED
     for path, digest in dependency.closure.items():
         if path in changes and changes[path] != digest:
