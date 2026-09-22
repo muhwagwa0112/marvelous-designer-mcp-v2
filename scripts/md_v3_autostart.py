@@ -172,20 +172,23 @@ def main():
     note(f"watcher started deployment={args.deployment}")
     if not args.no_notice_suppression:
         suppress_notices(note)
+    last_state: dict[int, str] = {}
     while True:
         for pid in md_pids():
             instance_key = f"md:{pid}"
             receipt = bootstrap_receipt_path(deployment["sidecar_path"], pid)
             if receipt.is_file():
                 verified = verify_receipt(deployment, pid)
-                authority.record(instance_key, fingerprint(
-                    md_build=md_build, phase="bootstrap", error_code=None,
-                    broker_digest=deployment["bundle_id"],
-                    kernel_digest=deployment["wrapper_sha256"],
-                    contract_digest=deployment["config_sha256"]),
-                    {"receipt_verified": verified["receipt_verified"],
-                     "reason_code": verified["reason_code"]})
-                note(f"pid={pid} receipt={verified['reason_code']}")
+                if last_state.get(pid) != verified["reason_code"]:
+                    authority.record(instance_key, fingerprint(
+                        md_build=md_build, phase="bootstrap", error_code=None,
+                        broker_digest=deployment["bundle_id"],
+                        kernel_digest=deployment["wrapper_sha256"],
+                        contract_digest=deployment["config_sha256"]),
+                        {"receipt_verified": verified["receipt_verified"],
+                         "reason_code": verified["reason_code"]})
+                    note(f"pid={pid} receipt={verified['reason_code']}")
+                    last_state[pid] = verified["reason_code"]
                 continue
             history = authority.state(instance_key)
             last_reason = history[0]["reason_code"] if history else None
