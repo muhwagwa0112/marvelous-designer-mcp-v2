@@ -77,6 +77,16 @@
   않습니다. 테스트: `tests/test_plugin_entry.py`(5) — v3 선택, 정확한 경로, ticket-free 호출,
   등록 누락/모호성 거부.
 - live 실행은 사용자 재개 요청 후 1회만 수행합니다(현재 정지 유지).
+
+## 구조 확인 — static export는 animation에 묶여 있지 않음 (R5)
+
+수용 기준 "static export가 animation 미완 때문에 차단되지 않음"은 코드 구조로 확인됩니다(라이브 증거는 재개 시 기록).
+
+- `src/marvd_mcp/domain_runtime.py:16`의 `export_factory`는 `configuration("export", profile_id)`만 읽습니다.
+- animation은 별도 팩토리(`domain_runtime.py:176 animation_factory`)와 별도 프로필 도메인이며, export 경로가
+  animation 프로필이나 recording/cache 상태를 조회하지 않습니다.
+- `src/marvd_mcp/workflows/export.py:95`의 animation seam은 **명시적 바인딩이 있을 때만** 사용되는 선택 경로입니다.
+  따라서 미완의 animation 기록이 있어도 static export job은 그대로 실행됩니다.
 3. **취소 전파(2차 반영)**: broker의 `cancel_requested`가 실제 실행 경로에 연결되었습니다.
    `JobWorker`가 job마다 cancel 프로브를 넘기고, `WorkflowRunner.apply_plan(cancel=...)`이
    **native 진입 전**(claim 직후, 문서 변경 0)과 **각 step 경계**에서만 취소를 확인합니다. 이미 land한
