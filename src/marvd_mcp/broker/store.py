@@ -1,0 +1,162 @@
+"""Durable broker job store: append-only job rows and events, shared across processes.
+
+The broker owns job lifetime here, not the caller: a submitted job row and its events survive the
+client process. Nothing in this module knows how to talk to MD.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+TERMINAL_STATES = {"completed", "failed", "cancelled", "unknown"}
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    request_json TEXT NOT NULL,
+    state TEXT NOT NULL,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    result_json TEXT,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id TEXT NOT NULL,
+    at REAL NOT NULL,
+    kind TEXT NOT NULL,
+    detail_json TEXT
+);
+CREATE INDEX IF NOT EXISTS events_job ON events(job_id, seq);
+"""
+
+
+def broker_root() -> Path:
+    override = os.environ.get("MARVD_BROKER_ROOT")
+    if override:
+        return Path(override)
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "MarvD" / "broker"
+
+
+class JobStore:
+    def __init__(self, root: Path | None = None, *, clock=time.time):
+        self.root = Path(root) if root is not None else broker_root()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.path = self.root / "jobs.sqlite3"
+        self.clock = clock
+        with self._connect() as connection:
+            connection.executescript(SCHEMA)
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(str(self.path), timeout=10.0, isolation_level=None)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA journal_mode=WAL")
+        connection.execute("PRAGMA busy_timeout=10000")
+        return connection
+
+    @staticmethod
+    def _validate(job_id: str) -> str:
+        if type(job_id) is not str or str(uuid.UUID(job_id)) != job_id:
+            raise ValueError("JOB_ID_INVALID")
+        return job_id
+
+    def _event(self, connection, job_id: str, kind: str, detail: dict | None = None) -> None:
+        connection.execute("INSERT INTO events(job_id, at, kind, detail_json) VALUES(?,?,?,?)",
+                           (job_id, self.clock(), kind,
+                            json.dumps(detail, sort_keys=True) if detail is not None else None))
+
+    def submit(self, kind: str, request: dict, *, job_id: str | None = None) -> dict:
+        if type(kind) is not str or not kind.strip():
+            raise ValueError("JOB_KIND_INVALID")
+        if type(request) is not dict:
+            raise ValueError("JOB_REQUEST_INVALID")
+        identifier = job_id or str(uuid.uuid4())
+        self._validate(identifier)
+        now = self.clock()
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                connection.execute(
+                    "INSERT INTO jobs(id, kind, request_json, state, created_at, updated_at) "
+                    "VALUES(?,?,?,?,?,?)",
+                    (identifier, kind, json.dumps(request, sort_keys=True), "queued", now, now))
+                self._event(connection, identifier, "submitted", {"kind": kind})
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return self.status(identifier)
+
+    def _row(self, connection, job_id: str):
+        row = connection.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            raise LookupError("JOB_NOT_FOUND")
+        return row
+
+    def status(self, job_id: str) -> dict:
+        self._validate(job_id)
+        with self._connect() as connection:
+            row = self._row(connection, job_id)
+            pending = connection.execute("SELECT COUNT(*) FROM events WHERE job_id=?",
+                                         (job_id,)).fetchone()[0]
+            return {"job_id": row["id"], "kind": row["kind"], "state": row["state"],
+                    "cancel_requested": bool(row["cancel_requested"]),
+                    "created_at": row["created_at"], "updated_at": row["updated_at"],
+                    "events": pending, "result": json.loads(row["result_json"])
+                    if row["result_json"] else None}
+
+    def events(self, job_id: str, *, after: int = 0) -> list[dict]:
+        self._validate(job_id)
+        with self._connect() as connection:
+            self._row(connection, job_id)
+            rows = connection.execute(
+                "SELECT seq, at, kind, detail_json FROM events WHERE job_id=? AND seq>? ORDER BY seq",
+                (job_id, int(after))).fetchall()
+            return [{"seq": row["seq"], "at": row["at"], "kind": row["kind"],
+                     "detail": json.loads(row["detail_json"]) if row["detail_json"] else None}
+                    for row in rows]
+
+    def cancel(self, job_id: str) -> dict:
+        self._validate(job_id)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._row(connection, job_id)
+                if row["state"] in TERMINAL_STATES:
+                    self._event(connection, job_id, "cancel_ignored", {"state": row["state"]})
+                elif row["cancel_requested"]:
+                    self._event(connection, job_id, "cancel_duplicate", None)
+                else:
+                    connection.execute(
+                        "UPDATE jobs SET cancel_requested=1, updated_at=? WHERE id=?",
+                        (self.clock(), job_id))
+                    self._event(connection, job_id, "cancel_requested", None)
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return self.status(job_id)
+
+    def transition(self, job_id: str, state: str, *, result: dict | None = None,
+                   detail: dict | None = None) -> dict:
+        self._validate(job_id)
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                self._row(connection, job_id)
+                connection.execute(
+                    "UPDATE jobs SET state=?, result_json=?, updated_at=? WHERE id=?",
+                    (state, json.dumps(result, sort_keys=True) if result is not None else None,
+                     self.clock(), job_id))
+                self._event(connection, job_id, "state", {"state": state, "detail": detail})
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return self.status(job_id)
