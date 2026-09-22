@@ -1,23 +1,30 @@
 """Versioned bridge session: all live calls share policy, preparation and ownership."""
 from __future__ import annotations
 
-import time
 import sqlite3
+import time
 import uuid
-from contextlib import contextmanager
+from collections.abc import Mapping
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
-from .shared.bootstrap import BootstrapMismatch, bootstrap_probe, verify_bundle
+from .ipc_v3 import DispatcherClientV3, QueuePaths
+from .policy.paths import lexical_path, validate_output_path
+from .shared.bootstrap import (
+    CANDIDATE_PROFILE_VERSION,
+    BootstrapMismatch,
+    bootstrap_probe,
+    bundled_profile,
+    verify_bundle,
+)
 from .shared.codec import canonical_bytes, digest, loads
 from .shared.config_codec import compute_config_digest, load_bridge_config, read_secret
-from .shared.protocol import InstanceIdentity, iso_time
+from .shared.protocol import InstanceIdentity, iso_time, signed
 from .state.coordinator import InstanceCoordinator
 from .state.db import InstanceBusy, StateDatabase
 from .state.prepared import PreparedActionStore
-from .ipc_v3 import DispatcherClientV3, QueuePaths
-from .policy.paths import validate_output_path, lexical_path
 from .ui_worker import UIWorkerClient
 
 
@@ -34,16 +41,20 @@ class NativeBridge:
         self.kernel_logic_drift: tuple[str, ...] = ()
         self.config_sha256 = compute_config_digest(self.config)
         self.bundle_root = Path(self.deployment["wrapper_path"]).parent
-        verify_bundle(self.bundle_root, self.deployment["bundle_id"])
+        self.manifest = verify_bundle(self.bundle_root, self.deployment["bundle_id"])
+        # The installed profile decides the wire; a candidate install is v4 (04.A/04.F).
+        self.profile = bundled_profile(self.manifest)
+        self.profile_version = int(self.profile["version"])
+        self.accepted_command_versions = tuple(self.profile["accepted_versions"])
+        self.job_context: dict[str, Any] | None = None
         if self.server_bundle_drift:
             # LR16: a server-side change is allowed while the wire ABI still matches the installed
             # kernel. Wire drift is fatal (reinstall required); kernel logic drift is recorded.
             from .config import PACKAGE_ROOT
             from .shared.kernel_abi import compare_kernel_sources
 
-            manifest = loads((Path(self.bundle_root) / "manifest.json").read_bytes())
             report = compare_kernel_sources(bundle_root=self.bundle_root, package_root=PACKAGE_ROOT,
-                                            bundle_files=set(manifest.get("files") or {}))
+                                            bundle_files=set(self.manifest.get("files") or {}))
             if not report["compatible"]:
                 raise ValueError("KERNEL_WIRE_ABI_DRIFT:" + ",".join(report["wire_drift"]))
             self.kernel_logic_drift = tuple(report["logic_drift"])
@@ -73,10 +84,12 @@ class NativeBridge:
             SeamInventoryObserver())
         # Reviewed advanced UI semantic observers (WP14). They read host UIA state only;
         # they never click, confirm a dialog or submit a nested native request.
-        from .advanced_observers import (animation_editor_observed,
-                                         animation_editor_preconditions,
-                                         animation_record_observed,
-                                         animation_record_preconditions)
+        from .advanced_observers import (
+            animation_editor_observed,
+            animation_editor_preconditions,
+            animation_record_observed,
+            animation_record_preconditions,
+        )
         self.observation_adapters.setdefault('animation_editor_v1', animation_editor_observed)
         self.observation_adapters.setdefault('animation_editor_v1_preconditions',
                                              animation_editor_preconditions)
@@ -156,6 +169,39 @@ class NativeBridge:
             existing = NativeSession(self, identity, receipt)
             self._sessions[pid] = existing
         return existing
+
+    @property
+    def authority_root(self) -> Path:
+        """The broker store root this installation is pinned to (jobs.sqlite3 lives here)."""
+        from .broker.store import broker_root
+
+        if self.profile_version != CANDIDATE_PROFILE_VERSION:
+            return Path(broker_root())
+        recorded = self.profile["authority_root"]
+        if not recorded:
+            raise ValueError("CANDIDATE_AUTHORITY_ROOT_MISSING")
+        return Path(recorded)
+
+    def verify_authority_root(self) -> Path:
+        """A v4 command is only valid for the broker store the bundle was built for (CD-017)."""
+        from .broker.store import broker_root
+
+        configured = self.authority_root
+        actual = Path(broker_root()).resolve()
+        if self.profile_version == CANDIDATE_PROFILE_VERSION and actual != configured.resolve():
+            raise ValueError("CANDIDATE_AUTHORITY_ROOT_MISMATCH")
+        return configured
+
+    @contextmanager
+    def job(self, context: Mapping[str, Any] | None):
+        """Bind the broker job context (job id plus its broker-owned grant) for one job."""
+        if self.job_context is not None:
+            raise ValueError("JOB_CONTEXT_ALREADY_BOUND")
+        self.job_context = dict(context or {})
+        try:
+            yield self
+        finally:
+            self.job_context = None
 
     def validate_path(self, path: str, *, internal_checkpoint: bool = False) -> dict[str, Any]:
         if internal_checkpoint:
@@ -349,7 +395,8 @@ class NativeSession:
     def call(self, operation: dict[str, Any], *, timeout: float = 120,
              internal_checkpoint: bool = False, internal_restore: bool = False,
              observed_preconditions: tuple[str, ...] = (),
-             target_preconditions: dict[str, Any] | None = None) -> dict[str, Any]:
+             target_preconditions: dict[str, Any] | None = None,
+             job_context: Mapping[str, Any] | None = None) -> dict[str, Any]:
         from .policy import OperationContext, evaluate_effects
         operation = loads(canonical_bytes(operation))
         if "__marvd_guard_v3" in operation["kwargs"]:
@@ -389,6 +436,10 @@ class NativeSession:
                 outputs.append(self.bridge.validate_path(value, internal_checkpoint=internal_checkpoint))
             elif not Path(value).is_file():
                 raise ValueError("PATH_INPUT_MISSING")
+        if self.bridge.profile_version == CANDIDATE_PROFILE_VERSION:
+            return self._call_v4(operation, binding=binding, outputs=outputs, effects=effects,
+                                 timeout=timeout, target_preconditions=target_preconditions,
+                                 job_context=dict(job_context or self.bridge.job_context or {}))
         with self.writer() as owner:
             if effects - {"scene_read"}:
                 scene = self.read("scene_info")
@@ -441,6 +492,116 @@ class NativeSession:
             self._advance_topology_epoch(binding, result)
             return result
 
+    def _call_v4(self, operation: dict[str, Any], *, binding: dict[str, Any],
+                 outputs: list[dict[str, Any]], effects: frozenset[str], timeout: float,
+                 target_preconditions: dict[str, Any] | None,
+                 job_context: Mapping[str, Any]) -> dict[str, Any]:
+        """Candidate wire (04.F): one broker-owned grant, one v4 command, one signed receipt.
+
+        The broker fixes the request/permit/job identity, records the immutable command and its
+        issued permit in one transaction, publishes it to this exact instance queue and wakes the
+        candidate entry once. Entry is the kernel's CAS under the physical guard; the broker only
+        records what it observes (entry, then the returned receipt).
+        """
+        from .broker.ownership import OwnershipStore, validate_policy_grant
+        from .broker.store import JobStore
+        from .ipc_v4 import CommandPaths, DispatcherClientV4
+        from .state.execution import ExecutionStore
+
+        job_id = job_context.get("job_id")
+        grant = job_context.get("policy_grant")
+        try:
+            resolved_job = str(uuid.UUID(str(job_id)))
+        except (ValueError, TypeError, AttributeError):
+            raise ValueError("JOB_CONTEXT_REQUIRED") from None
+        if resolved_job != job_id or not grant:
+            raise ValueError("JOB_CONTEXT_REQUIRED")
+        grant_hash = validate_policy_grant(grant)
+        authority_root = self.bridge.verify_authority_root()
+        ownership = OwnershipStore(JobStore(authority_root))
+        recorded = ownership.state(self.instance.key)
+        permit_id = self.new_id()
+        step_id = str(operation["capability_id"])
+        document_generation = int(self.document_generation)
+        with self.writer():
+            guarded = dict(operation)
+            if effects - {"scene_read"}:
+                scene = self.read("scene_info")
+                expected_path = self._active_path if self._path_observed else scene.get("project_path")
+                if expected_path is None or scene.get("project_path") != expected_path:
+                    raise ValueError("DOCUMENT_TARGET_STALE")
+                guarded["kwargs"] = {**guarded["kwargs"],
+                                     "__marvd_guard_v3": {"project_path": expected_path,
+                                                          **(target_preconditions or {})}}
+            request = signed({
+                "protocol_version": 3, "request_id": self.new_id(),
+                "session_id": self.bridge.session_id,
+                "instance": self.instance.to_dict(), "document_id": self.document_id,
+                "transaction_id": self.new_id(), "prepared_action_id": self.new_id(),
+                "plan_sha256": digest(guarded), "config_sha256": self.bridge.config_sha256,
+                "contract_sha256": binding["contract_sha256"],
+                "deadline_at": iso_time(time.time() + timeout), "operation": guarded},
+                self.bridge.secret)
+            paths = CommandPaths(self.bridge.root / "queue", self.instance)
+            client = DispatcherClientV4(
+                paths, ExecutionStore(self.bridge.database), secret=self.bridge.secret,
+                broker_id=str(recorded["broker_instance_id"]), authority_root=str(authority_root),
+                epoch=int(recorded["leadership_epoch"]), trigger=self._v4_trigger,
+                clock=time.time, monotonic=time.monotonic, sleep=time.sleep,
+                accepted_versions=self.bridge.accepted_command_versions)
+            result = client.publish(
+                request, fence_fields={"job_id": job_id, "step_id": step_id,
+                                       "permit_id": permit_id,
+                                       "document_generation": document_generation},
+                policy_hash=grant_hash, document_id=self.document_id,
+                document_generation=document_generation,
+                instance_process_key=self.instance.key,
+                plugin_nonce=self.instance.plugin_session_nonce, job_id=job_id, step_id=step_id,
+                permit_id=permit_id, timeout=timeout)
+            self._reconcile_v4(ownership, request, result, job_id=job_id, step_id=step_id,
+                               permit_id=permit_id)
+            self._advance_topology_epoch(binding, result)
+            if result["transport_state"] != "responded":
+                self.recovery_required = True
+            return result
+
+    def _v4_trigger(self, request_id: str, budget: float) -> None:
+        """One ticket-free wakeup of the exact candidate entry."""
+        self.ui.timeout = min(8.0, budget)
+        self.ui.invoke_dispatcher(request_id)
+
+    def _reconcile_v4(self, ownership, request: dict[str, Any], result: dict[str, Any],
+                      *, job_id: str, step_id: str, permit_id: str) -> None:
+        """Record observed entry and return separately; a client timeout never claims either."""
+        command = None
+        try:
+            from .state.execution import ExecutionStore
+
+            command = ExecutionStore(self.bridge.database).command(request["request_id"])
+        except Exception:  # noqa: BLE001 - the ownership record must not mask the receipt axes
+            command = None
+        state = str((command or {}).get("state") or "")
+        if state in {"entering", "receipted", "unknown"}:
+            entry_evidence = ("execution_event_entered" if state in {"entering", "receipted"}
+                              else "entered_marker")
+            with suppress(Exception):
+                # Already-recorded entry is not a new failure; the receipt decides the outcome.
+                ownership.enter_native_v4(self.instance.key, permit_id=permit_id, job_id=job_id,
+                                          step_id=step_id,
+                                          command_sha256=str((command or {}).get("command_sha256")
+                                                             or "0" * 64),
+                                          entered_at=time.time(), evidence=entry_evidence)
+        if result.get("transport_state") == "responded":
+            settled = (result.get("effect_state") in {"none", "applied"}
+                       and result.get("postcondition_state") in {"passed", "not_applicable"})
+            outcome = "completed" if settled else "unknown"
+            with suppress(Exception):
+                # The signed receipt file stays authoritative if this projection cannot be written.
+                ownership.finish_native(self.instance.key, outcome=outcome,
+                                        evidence={"request_id": request["request_id"],
+                                                  "permit_id": permit_id,
+                                                  "effect_state": result.get("effect_state")})
+
     def _advance_topology_epoch(self, binding: dict, result: dict) -> None:
         """Invalidate old refs on confirmed or uncertain structural native effects."""
         if (binding.get('invalidates_topology') is True
@@ -465,8 +626,8 @@ class NativeSession:
         return decoded
 
     def inspect(self):
-        from .scene import collect_snapshot
         from .contracts import runtime_fingerprint
+        from .scene import collect_snapshot
         if self._runtime_snapshot is None:
             self._runtime_snapshot = self.read("runtime_manifest")
         fingerprint = runtime_fingerprint(self._runtime_snapshot)
@@ -562,7 +723,6 @@ class NativeSession:
             raise ValueError("APPROVAL_STALE")
 
     def checkpoint(self, record: dict[str, Any], *, timeout: float = 120) -> dict[str, Any]:
-        from .fabric_checkpoint import FabricCatalogCheckpoint
         with self.writer():
             return self._checkpoint_owned(record, timeout=timeout)
 

@@ -6,7 +6,7 @@ import os
 import platform
 import re
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,11 @@ from .codec import canonical_bytes, digest, loads, sign, verify
 from .config_codec import absolute_path, compute_config_digest, load_bridge_config, read_secret
 
 MAX_BOOTSTRAP_BYTES = 128 * 1024
+LEGACY_PROFILE_VERSION = 3
+CANDIDATE_PROFILE_VERSION = 4
+CANDIDATE_PROFILE_TITLE = "MarvD MCP Candidate CDWO"
+CANDIDATE_ACCEPTED_VERSIONS = (CANDIDATE_PROFILE_VERSION,)
+PROFILE_FIELDS = frozenset({"version", "accepted_command_versions", "authority_root", "title"})
 
 
 class BootstrapMismatch(ValueError):
@@ -107,7 +112,7 @@ def prepare_bootstrap_trigger(sidecar_path: str | Path, *, process: dict[str, An
     ticket = {"schema_version": 1, "kind": "bootstrap_only", "challenge": str(uuid.uuid4()),
               "process": identity, "wrapper_path": str(wrapper), "wrapper_sha256": expected_wrapper_sha256,
               "bundle_id": bundle_id, "config_sha256": compute_config_digest(config),
-              "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=lifetime_seconds)).isoformat()}
+              "expires_at": (datetime.now(UTC) + timedelta(seconds=lifetime_seconds)).isoformat()}
     ticket["signature"] = sign(ticket, read_secret(config))
     path = bootstrap_trigger_path(sidecar_path, pid)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -145,7 +150,7 @@ def retire_expired_bootstrap_intent(sidecar_path: str | Path, *, pid: int, secre
     if not isinstance(ticket, dict) or not verify(ticket, secret):
         raise BootstrapMismatch("BOOTSTRAP_INTENT_SIGNATURE_INVALID")
     expires_at = timestamp(ticket.get("expires_at"))
-    moment = datetime.now(timezone.utc).timestamp() if now is None else now
+    moment = datetime.now(UTC).timestamp() if now is None else now
     if expires_at > moment:
         raise BootstrapMismatch("BOOTSTRAP_INTENT_STILL_PENDING")
     archived = path.with_name(path.name[: -len(".json")] + ".expired-" + str(uuid.uuid4()) + ".json")
@@ -184,7 +189,7 @@ def read_bootstrap_trigger(sidecar_path: str | Path, *, config: dict[str, Any],
         raise BootstrapMismatch("BOOTSTRAP_INTENT_MISMATCH")
     from .protocol import strict_uuid, timestamp
     strict_uuid(ticket["challenge"])
-    if timestamp(ticket["expires_at"]) <= datetime.now(timezone.utc).timestamp():
+    if timestamp(ticket["expires_at"]) <= datetime.now(UTC).timestamp():
         raise BootstrapMismatch("BOOTSTRAP_INTENT_EXPIRED")
     return ticket
 
@@ -221,7 +226,7 @@ def observe_process_identity(pid: int) -> dict[str, Any]:
         if not kernel.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
             raise ctypes.WinError(ctypes.get_last_error())
         ticks = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
-        created = datetime(1601, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=ticks // 10)
+        created = datetime(1601, 1, 1, tzinfo=UTC) + timedelta(microseconds=ticks // 10)
         return {"pid": pid, "process_created_at": created.isoformat(),
                 "executable_identity": file_digest(Path(buffer.value)),
                 "executable_version": executable_version_resource(Path(buffer.value)),
@@ -277,6 +282,40 @@ def validate_instance(instance: Any) -> dict[str, Any]:
     return dict(instance)
 
 
+def bundled_profile(manifest: Any) -> dict[str, Any]:
+    """Explicit install-profile branch on the verified bundle manifest (04.A, 04.F).
+
+    A manifest without a profile record is the legacy v3 host. A candidate manifest records
+    version=4, the accepted command versions and the installation authority root the kernel must
+    match, so no incoming request can select either.
+    """
+    if not isinstance(manifest, dict):
+        raise BootstrapMismatch("BUNDLE_MANIFEST_INVALID")
+    profile = manifest.get("profile")
+    if profile is None:
+        return {"version": LEGACY_PROFILE_VERSION,
+                "accepted_versions": (LEGACY_PROFILE_VERSION,), "authority_root": None,
+                "title": None}
+    if not isinstance(profile, dict) or set(profile) != PROFILE_FIELDS:
+        raise BootstrapMismatch("BUNDLE_PROFILE_INVALID")
+    versions = profile["accepted_command_versions"]
+    if not isinstance(versions, list) or not versions:
+        raise BootstrapMismatch("BUNDLE_PROFILE_INVALID")
+    if profile["version"] == CANDIDATE_PROFILE_VERSION:
+        if (tuple(versions) != CANDIDATE_ACCEPTED_VERSIONS
+                or profile["title"] != CANDIDATE_PROFILE_TITLE
+                or not isinstance(profile["authority_root"], str)
+                or not profile["authority_root"].strip()):
+            raise BootstrapMismatch("BUNDLE_PROFILE_INVALID")
+        return {"version": CANDIDATE_PROFILE_VERSION, "accepted_versions": tuple(versions),
+                "authority_root": profile["authority_root"], "title": profile["title"]}
+    if profile["version"] == LEGACY_PROFILE_VERSION \
+            and tuple(versions) == (LEGACY_PROFILE_VERSION,):
+        return {"version": LEGACY_PROFILE_VERSION, "accepted_versions": tuple(versions),
+                "authority_root": None, "title": profile["title"]}
+    raise BootstrapMismatch("BUNDLE_PROFILE_VERSION_UNSUPPORTED")
+
+
 def verify_bundle(bundle_root: str | Path, bundle_id: str) -> dict[str, Any]:
     root = absolute_path(str(bundle_root))
     with (root / "manifest.json").open("rb") as stream:
@@ -323,7 +362,7 @@ def write_bootstrap_receipt(sidecar_path: str | Path, *, config: dict[str, Any],
         "shared_codec_sha256": config["shared_codec_sha256"],
         "wrapper_path": str(wrapper), "wrapper_sha256": file_digest(wrapper),
         "python_version": platform.python_version(), "md_build": md_build,
-        "instance": instance, "observed_at": datetime.now(timezone.utc).isoformat(),
+        "instance": instance, "observed_at": datetime.now(UTC).isoformat(),
         "registration_verified": False,
         "bootstrap_challenge": challenge,
     }
@@ -385,7 +424,7 @@ def bootstrap_probe(sidecar_path: str | Path, *, pid: int, wrapper_path: str | P
     timestamp = datetime.fromisoformat(receipt["observed_at"].replace("Z", "+00:00"))
     if timestamp.tzinfo is None:
         raise BootstrapMismatch("BOOTSTRAP_TIME_INVALID", receipt)
-    age = (datetime.now(timezone.utc) - timestamp).total_seconds()
+    age = (datetime.now(UTC) - timestamp).total_seconds()
     if age < -5 or age > max_age_seconds:
         raise BootstrapMismatch("BOOTSTRAP_STALE", receipt)
     verify_bundle(Path(wrapper_path).resolve().parent, bundle_id)

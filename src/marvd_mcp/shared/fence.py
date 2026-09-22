@@ -22,7 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .protocol import strict_uuid
+from .codec import digest
+from .protocol import InstanceIdentity, strict_uuid
 
 GUARD_PREFIX = "marvd-mcp-guard-"
 EXECUTION_GUARD_PREFIX = "Local\\MarvDExecV4."
@@ -132,6 +133,37 @@ def current_session_id() -> int | None:
     return int(session.value)
 
 
+def session_id_for_pid(pid: int) -> int | None:
+    """Windows session id of one *other* process, so both sides name the same mutex (03.4)."""
+    import ctypes
+    from ctypes import wintypes
+
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid < 1:
+        raise ValueError("A resolved positive PID is required")
+    session = wintypes.DWORD(0)
+    if not _kernel32().ProcessIdToSessionId(wintypes.DWORD(pid), ctypes.byref(session)):
+        return None
+    return int(session.value)
+
+
+def physical_instance_key(identity: InstanceIdentity | dict[str, Any], *,
+                          sid: str | None = None, session_id: int | None = None) -> str:
+    """Nonce-free physical identity: SID + Windows session + PID + creation + executable digest.
+
+    The plugin session nonce correlates commands only; two nonces of the same MD process must
+    resolve to exactly this key, or a second execution mutex would appear (03.4, CD-021).
+    """
+    values = identity.to_dict() if isinstance(identity, InstanceIdentity) else dict(identity)
+    resolved: dict[str, Any] = {}
+    for name in ("pid", "process_created_at", "executable_identity"):
+        if name not in values:
+            raise ValueError("PHYSICAL_IDENTITY_REQUIRED:" + name)
+        resolved[name] = values[name]
+    resolved_sid = current_sid_string() if sid is None else sid
+    resolved_session = session_id_for_pid(resolved["pid"]) if session_id is None else session_id
+    return digest({"sid": resolved_sid, "session_id": resolved_session, **resolved})
+
+
 def execution_guard_name(*, sid: str | None = None, process_key: str) -> str:
     """D023 identity: SID + session + PID + creation + executable digest, nonce-independent."""
     sid_value = sid or current_sid_string() or "unknown-sid"
@@ -178,11 +210,22 @@ class InstanceGuard:
     (recursive re-acquisition on that thread is not used by this API and raises).
     """
 
-    def __init__(self, instance_key: str, *, timeout_ms: int = 0) -> None:
-        self.name = guard_name(instance_key)
+    def __init__(self, instance_key: str, *, timeout_ms: int = 0,
+                 name: str | None = None) -> None:
+        self.name = name if name else guard_name(instance_key)
         self.timeout_ms = int(timeout_ms)
         self._handle = None
         self.result: GuardResult | None = None
+
+    @classmethod
+    def for_instance(cls, identity: InstanceIdentity | dict[str, Any], *,
+                     timeout_ms: int = 0, sid: str | None = None,
+                     session_id: int | None = None) -> InstanceGuard:
+        """Guard one physical MD process: the session nonce never changes this mutex (CD-021)."""
+        resolved_sid = current_sid_string() if sid is None else sid
+        key = physical_instance_key(identity, sid=resolved_sid, session_id=session_id)
+        return cls("", timeout_ms=timeout_ms,
+                   name=execution_guard_name(sid=resolved_sid, process_key=key))
 
     @property
     def held(self) -> bool:
@@ -351,6 +394,55 @@ class FenceAuthority:
     def __init__(self, root: str | os.PathLike) -> None:
         self.root = Path(root)
         self.store_path = self.root / "jobs.sqlite3"
+
+    def _connect(self):
+        import sqlite3
+
+        if not self.store_path.exists():
+            return None
+        try:
+            db = sqlite3.connect(self.store_path.as_uri() + "?mode=ro", uri=True, timeout=0)
+        except sqlite3.Error:
+            return None
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA query_only=ON")
+        return db
+
+    def leadership(self, instance_key: str) -> dict[str, Any] | None:
+        """The recorded leadership for one instance; None when no row exists yet."""
+        db = self._connect()
+        if db is None:
+            raise FenceUnavailable("FENCE_AUTHORITY_UNAVAILABLE")
+        try:
+            db.execute("BEGIN")
+            row = db.execute("SELECT * FROM ownership WHERE instance_key=?",
+                             (instance_key,)).fetchone()
+        except Exception as error:  # noqa: BLE001 - an unreadable authority is never guessed
+            raise FenceUnavailable("FENCE_AUTHORITY_UNREADABLE") from error
+        finally:
+            db.close()
+        if row is None:
+            return None
+        return {"instance_key": row["instance_key"],
+                "leadership_epoch": row["leadership_epoch"],
+                "broker_instance_id": row["broker_instance_id"],
+                "native_state": row["native_state"]}
+
+    def check_v4(self, instance_key: str, fence: FenceV4) -> str | None:
+        """v4 entry authority: the recorded broker leadership must still match the fence (CD-022).
+
+        The permit/command CAS lives in the v4 execution tables, so this check only answers
+        "is this still the elected broker epoch for this instance". An unreadable or unrecorded
+        authority is refused; the kernel never enters native on a fence it cannot confirm.
+        """
+        recorded = self.leadership(instance_key)
+        if recorded is None:
+            return "FENCE_OWNERSHIP_UNRECORDED"
+        if int(recorded["leadership_epoch"]) != int(fence.epoch):
+            return "FENCE_EPOCH_STALE"
+        if str(recorded["broker_instance_id"]) != str(fence.broker_instance_id):
+            return "FENCE_BROKER_MISMATCH"
+        return None
 
     def check(self, instance_key: str, fence: Fence, *, job_id: str | None = None,
               step_id: str | None = None) -> str | None:

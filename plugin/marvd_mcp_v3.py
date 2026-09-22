@@ -34,10 +34,7 @@ from .contracts.model import ArgumentValidator
 
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 MAX_QUEUE_SCAN = 128
-CANDIDATE_TITLE = "MarvD MCP Candidate CDWO"
-LEGACY_PROFILE_VERSION = 3
 CANDIDATE_PROFILE_VERSION = 4
-PROFILE_FIELDS = frozenset({"version", "accepted_command_versions", "authority_root", "title"})
 NATIVE_MODULES = frozenset({"export_api", "import_api", "pattern_api", "fabric_api", "utility_api", "rest_api"})
 SAFE_LEGACY_WORKFLOWS = frozenset({"scene_info", "list_patterns", "list_fabrics", "save_project", "checkpoint"})
 _REFUSAL_CODES = frozenset({
@@ -68,28 +65,12 @@ def bundle_profile(manifest: dict[str, Any]) -> dict[str, Any]:
     candidate bundle records version=4 together with the authority root this installation must
     match, so the kernel never takes that root from an incoming request.
     """
-    profile = manifest.get("profile")
-    if profile is None:
-        return {"version": LEGACY_PROFILE_VERSION,
-                "accepted_versions": (LEGACY_PROFILE_VERSION,), "authority_root": None,
-                "title": None}
-    if not isinstance(profile, dict) or set(profile) != PROFILE_FIELDS:
-        raise ValueError("BUNDLE_PROFILE_INVALID")
-    versions = profile["accepted_command_versions"]
-    if not isinstance(versions, list):
-        raise ValueError("BUNDLE_PROFILE_INVALID")
-    if profile["version"] == CANDIDATE_PROFILE_VERSION:
-        if (tuple(versions) != (CANDIDATE_PROFILE_VERSION,) or profile["title"] != CANDIDATE_TITLE
-                or not isinstance(profile["authority_root"], str)
-                or not profile["authority_root"].strip()):
-            raise ValueError("BUNDLE_PROFILE_INVALID")
-        return {"version": CANDIDATE_PROFILE_VERSION, "accepted_versions": tuple(versions),
-                "authority_root": profile["authority_root"], "title": profile["title"]}
-    if profile["version"] == LEGACY_PROFILE_VERSION \
-            and tuple(versions) == (LEGACY_PROFILE_VERSION,):
-        return {"version": LEGACY_PROFILE_VERSION, "accepted_versions": tuple(versions),
-                "authority_root": None, "title": profile["title"]}
-    raise ValueError("BUNDLE_PROFILE_VERSION_UNSUPPORTED")
+    from .shared.bootstrap import BootstrapMismatch, bundled_profile
+
+    try:
+        return bundled_profile(manifest)
+    except BootstrapMismatch as error:
+        raise ValueError(error.reason_code) from None
 
 
 def _legacy_helpers(path: Path, config: dict[str, Any]) -> dict[str, Any]:
@@ -1071,7 +1052,7 @@ def _command_fence_scope(request: dict[str, Any], *, instance: InstanceIdentity,
     root = request.get("broker_root") or config.get("broker_root")
     if not isinstance(root, str) or not root:
         raise ValueError("FENCE_AUTHORITY_REQUIRED")
-    guard = InstanceGuard(instance.key, timeout_ms=0)
+    guard = InstanceGuard.for_instance(instance, timeout_ms=0)
     if not guard.acquire().acquired:
         raise ValueError("FENCE_GUARD_BUSY")
     try:
@@ -1200,6 +1181,7 @@ def dispatch_one_v4(*, config: dict[str, Any], instance: InstanceIdentity, secre
     from .ipc_files import quarantine, read_envelope
     from .ipc_v4 import CommandPaths, DispatcherPortV4, ExecutionRefused
     from .shared.command_v4 import parse_command
+    from .shared.fence import FenceAuthority
     from .state.execution import ExecutionStore
 
     paths = CommandPaths(Path(config["state_root"]) / "queue", instance)
@@ -1230,7 +1212,8 @@ def dispatch_one_v4(*, config: dict[str, Any], instance: InstanceIdentity, secre
         port = DispatcherPortV4(paths, execution, secret=secret, authority_root=authority_root,
                                 config_sha256=compute_config_digest(config),
                                 contract_sha256=binding["contract_sha256"],
-                                instance_process_key=instance.key, clock=clock)
+                                instance_process_key=instance.key, clock=clock,
+                                authority=FenceAuthority(authority_root))
         try:
             with port.claim(request_id) as claimed:
                 started = False

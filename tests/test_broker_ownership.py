@@ -1,11 +1,32 @@
 """Ownership states stay separate: leadership, native slot, document trust, workflow (R2)."""
+
 import uuid
 
 import pytest
 
 from marvd_mcp.broker import JobStore
-from marvd_mcp.broker.ownership import OwnershipConflict, OwnershipStore
+from marvd_mcp.broker.ownership import OwnershipConflict, OwnershipStore, VerifiedResolutionProof
 from marvd_mcp.shared.fence import Fence
+
+
+def trust_with_resolution(ownership, instance_key, *, classification="no_native_permit",
+                          settled_requests=(), guard_abandoned=False):
+    """Promote document trust the way recovery does: a recorded resolution plus a typed proof.
+
+    A nonempty dict is not evidence any more (CD-029); this helper records the resolution first so
+    the proof can be verified against persisted broker state.
+    """
+    resolution = ownership.record_resolution(
+        instance_key, "orphan_adopted",
+        detail={"classification": classification, "epoch": 1,
+                "guard_abandoned": guard_abandoned,
+                "unsettled_before": list(settled_requests)})
+    proof = VerifiedResolutionProof(resolution_id=resolution["resolution_id"],
+                                    classification=classification,
+                                    settled_requests=tuple(settled_requests),
+                                    guard_abandoned=guard_abandoned)
+    return ownership.set_document_trust(instance_key, "trusted", reason=classification,
+                                        evidence=proof)
 
 BROKER = str(uuid.uuid4())
 
@@ -15,8 +36,7 @@ def owned(tmp_path, *, trust=True):
     ownership = OwnershipStore(store)
     ownership.claim_leadership("instance-a", broker_instance_id=BROKER, epoch=1)
     if trust:
-        ownership.set_document_trust("instance-a", "trusted", reason="fixture",
-                                     evidence={"basis": "fixture"})
+        trust_with_resolution(ownership, "instance-a")
     return store, ownership
 
 
@@ -26,8 +46,7 @@ def test_document_trust_must_be_trusted_before_a_permit(tmp_path):
     with pytest.raises(OwnershipConflict) as refusal:
         ownership.issue_permit("instance-a", job_id="job-1")
     assert str(refusal.value) == "DOCUMENT_TRUST_UNRESOLVED"
-    ownership.set_document_trust("instance-a", "trusted", reason="evidence",
-                                 evidence={"resolution": "none-required-for-fixture"})
+    trust_with_resolution(ownership, "instance-a")
     assert ownership.issue_permit("instance-a", job_id="job-1")["consumed_at"] is None
 
 
@@ -106,12 +125,13 @@ def test_workflow_reservation_is_a_single_slot(tmp_path):
 
 def test_resolutions_and_events_are_append_only(tmp_path):
     _, ownership = owned(tmp_path)
+    baseline = [row["resolution_id"] for row in ownership.resolutions("instance-a")]
     first = ownership.record_resolution("instance-a", "orphan_adopted", detail={"n": 1})
     second = ownership.record_resolution("instance-a", "late_receipt_accepted", detail={"n": 2})
     listed = ownership.resolutions("instance-a")
-    assert [row["resolution_id"] for row in listed] == [first["resolution_id"],
-                                                        second["resolution_id"]]
+    assert [row["resolution_id"] for row in listed] == baseline + [first["resolution_id"],
+                                                                  second["resolution_id"]]
     assert ownership.resolution(first["resolution_id"])["detail"] == {"n": 1}
     kinds = [row["kind"] for row in ownership.events("instance-a")]
-    assert kinds == ["leadership_claimed", "document_trust", "resolution_recorded",
-                     "resolution_recorded"]
+    assert kinds == ["leadership_claimed", "resolution_recorded", "document_trust",
+                     "resolution_recorded", "resolution_recorded"]

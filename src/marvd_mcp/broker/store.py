@@ -11,7 +11,6 @@ import sqlite3
 import time
 import uuid
 from pathlib import Path
-from typing import Any
 
 TERMINAL_STATES = {"completed", "failed", "cancelled", "unknown"}
 
@@ -256,6 +255,17 @@ class JobStore:
         with self.connect() as connection:
             row = connection.execute("SELECT value FROM meta WHERE key='leader_epoch'").fetchone()
         return int(row["value"]) if row is not None else 0
+
+    def latest_ownership_event_at(self, instance_key: str, kinds: tuple[str, ...]) -> float | None:
+        """Newest recorded ownership event of the given kinds; None when none was recorded."""
+        if not kinds:
+            return None
+        placeholders = ",".join("?" for _ in kinds)
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT MAX(at) AS latest FROM ownership_events WHERE instance_key=? "
+                "AND kind IN (" + placeholders + ")", (instance_key, *kinds)).fetchone()
+        return None if row is None or row["latest"] is None else float(row["latest"])
 
     def claim_next(self) -> dict | None:
         """Atomically move the oldest queued job to running; None when nothing is queued."""

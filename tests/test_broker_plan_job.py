@@ -99,8 +99,20 @@ def edits():
 @pytest.fixture
 def wired(tmp_path, monkeypatch):
     backend = ScriptedBackend()
+    contexts = []
+
+    class JobContext:
+        def __init__(self, value):
+            self.value = value
+        def __enter__(self):
+            contexts.append(self.value)
+            return self
+        def __exit__(self, *exc):
+            return None
+
     bridge = SimpleNamespace(root=tmp_path / "state", secret=b"s" * 32,
-                             session=lambda pid=None: backend)
+                             session=lambda pid=None: backend,
+                             job=lambda value: JobContext(value), contexts=contexts)
     runtime = SimpleNamespace(bridge=bridge, closed=False)
 
     def fake_runtime(deployment, **kwargs):

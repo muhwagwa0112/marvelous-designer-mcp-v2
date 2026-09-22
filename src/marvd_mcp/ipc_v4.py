@@ -28,7 +28,7 @@ from .shared.command_v4 import (
     parse_command,
     validate_receipt_v4,
 )
-from .shared.fence import FenceV4, InstanceGuard
+from .shared.fence import FenceAuthority, FenceUnavailable, FenceV4, InstanceGuard
 from .shared.protocol import (
     InstanceIdentity,
     ProtocolError,
@@ -259,6 +259,7 @@ class DispatcherPortV4:
                  authority_root: str, config_sha256: str, contract_sha256: str,
                  instance_process_key: str, clock: Callable[[], float] = None,
                  guard_timeout_ms: int = 0,
+                 authority: FenceAuthority | None = None,
                  accepted_versions: tuple[int, ...] = CANDIDATE_ACCEPTED_VERSIONS) -> None:
         if not isinstance(secret, bytes) or not secret:
             raise ValueError("An existing dedicated key is required")
@@ -272,6 +273,9 @@ class DispatcherPortV4:
         self.clock = clock or _time.time
         self.guard_timeout_ms = int(guard_timeout_ms)
         self.accepted_versions = accepted_versions
+        # The recorded broker leadership (jobs.sqlite3) is separate from the v4 execution tables;
+        # a stale epoch must be refused before the entry CAS (CD-022).
+        self.authority = authority
 
     def _load(self, request_id: str) -> ParsedCommand:
         path = self.paths.file("commands", request_id)
@@ -296,7 +300,8 @@ class DispatcherPortV4:
         fence = parsed.fence
         if fence is None:  # pragma: no cover - parse_command already guarantees a fence
             raise ExecutionRefused("FENCE_MISSING")
-        guard = InstanceGuard(self.paths.instance.key, timeout_ms=self.guard_timeout_ms)
+        # The guard is the physical MD process, never a plugin session nonce (03.4, CD-021).
+        guard = InstanceGuard.for_instance(self.paths.instance, timeout_ms=self.guard_timeout_ms)
         acquired = guard.acquire()
         if not acquired.acquired:
             raise ExecutionRefused(acquired.reason_code or "NATIVE_GUARD_HELD")
@@ -304,6 +309,13 @@ class DispatcherPortV4:
             guard.release()
             raise ExecutionRefused("CONSISTENCY_UNPROVEN", {"abandoned": True})
         try:
+            if self.authority is not None:
+                try:
+                    refusal = self.authority.check_v4(self.paths.instance.key, fence)
+                except FenceUnavailable as error:
+                    raise ExecutionRefused(str(error)) from None
+                if refusal is not None:
+                    raise ExecutionRefused(refusal)
             entered = self.execution.enter_native(
                 request_id=request_id, command_sha256=parsed.command_sha256,
                 permit_id=fence.permit_id, instance_process_key=self.instance_process_key,

@@ -27,11 +27,12 @@ Classifications (``RecoveryPlan.classification``):
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from ..shared.fence import InstanceGuard
-from .ownership import OwnershipStore
+from .ownership import OwnershipStore, VerifiedResolutionProof
 from .store import JobStore
 
 ADOPTABLE = {"empty_orphan", "no_native_permit", "late_receipt"}
@@ -221,14 +222,14 @@ def apply_recovery(plan: RecoveryPlan, *, coordinator, store: JobStore, ownershi
                                                resolution_id=resolution["resolution_id"],
                                                reason_code=plan.classification)
         trust = "trusted"
+        proof = VerifiedResolutionProof(
+            resolution_id=resolution["resolution_id"],
+            classification=plan.classification,
+            settled_requests=tuple(settled_here),
+            native_started_requests=tuple(plan.native_started),
+            guard_abandoned=bool(result.abandoned))
         state = ownership.set_document_trust(
-            plan.instance_key, trust,
-            reason=plan.classification,
-            evidence={"resolution_id": resolution["resolution_id"],
-                      "classification": plan.classification,
-                      "unsettled_settled_here": settled_here,
-                      "native_started": list(plan.native_started),
-                      "guard_abandoned": result.abandoned})
+            plan.instance_key, trust, reason=plan.classification, evidence=proof)
         leadership = ownership.state(plan.instance_key)
         return {"status": "adopted", "classification": plan.classification,
                 "resolution_id": resolution["resolution_id"], "epoch": epoch,

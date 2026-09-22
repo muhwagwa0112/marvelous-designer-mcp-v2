@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from marvd_mcp.broker.ownership import OwnershipStore
+from marvd_mcp.broker.store import JobStore
 from marvd_mcp.bundle import (
     CANDIDATE_TITLE,
     PLUGIN_TITLE,
@@ -95,13 +97,20 @@ def _request(identity: InstanceIdentity, config: dict, binding: dict) -> dict:
                                  "workflow": None, "args": [], "kwargs": {}}}, SECRET)
 
 
-def _client(deployment, identity: InstanceIdentity, database: StateDatabase) -> DispatcherClientV4:
+def _leadership(deployment, identity: InstanceIdentity, *, broker_id: str, epoch: int = 1) -> None:
+    """Record the broker's elected leadership the kernel checks before entry (CD-022)."""
+    OwnershipStore(JobStore(Path(deployment["authority_root"]))).claim_leadership(
+        identity.key, broker_instance_id=broker_id, epoch=epoch)
+
+
+def _client(deployment, identity: InstanceIdentity, database: StateDatabase,
+            broker_id: str) -> DispatcherClientV4:
     from marvd_mcp.state.execution import ExecutionStore
 
     paths = CommandPaths(Path(deployment["config"]["state_root"]) / "queue", identity)
     return DispatcherClientV4(
         paths, ExecutionStore(database, clock=time.time), secret=SECRET,
-        broker_id=str(uuid.uuid4()),
+        broker_id=broker_id,
         authority_root=deployment["authority_root"], epoch=1,
         trigger=lambda request_id, budget: None, clock=time.time, monotonic=time.monotonic,
         sleep=time.sleep)
@@ -188,7 +197,9 @@ def test_candidate_entry_runs_native_once_and_writes_one_receipt(plugin, candida
     database_path = Path(config["state_root"]) / "state-v3.sqlite3"
     database = StateDatabase(database_path, clock=time.time)
     request = _request(identity, config, binding)
-    client = _client(candidate, identity, database)
+    broker_id = str(uuid.uuid4())
+    _leadership(candidate, identity, broker_id=broker_id)
+    client = _client(candidate, identity, database, broker_id)
     fields = _fence_fields()
     published = client.publish(
         request, fence_fields=fields, policy_hash="e" * 64, document_id="fixture-document",
@@ -247,4 +258,3 @@ def test_candidate_entry_refuses_a_legacy_v3_command_and_never_reads_the_v3_inbo
     assert len(quarantined) == 1
     assert loads(quarantined[0].read_bytes()) == legacy          # original bytes preserved
     assert queued.exists() and not paths.file("receipts", legacy["request_id"]).exists()
-

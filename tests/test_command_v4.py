@@ -160,3 +160,50 @@ def test_envelope_v4_requires_a_real_authority_and_returns_json_serialisable_byt
         envelope_v4(v3_request(), fence=fence(), broker_root="  ", secret=SECRET)
     command, _ = envelope()
     assert json.loads(json.dumps(command, sort_keys=True)) == command
+
+
+
+def test_n03_policy_grant_is_validated_before_any_publication():
+    """A grant the broker cannot vouch for never becomes a fence (03.5, 04.C.2)."""
+    from marvd_mcp.broker.ownership import validate_policy_grant
+    from marvd_mcp.shared.fence import FenceV4 as WireFence
+
+    grant = {"policy_id": "cdwo-candidate-default", "job_kind": "domain.read",
+             "profile": "candidate", "mutation": False, "fixture_ref": None,
+             "fixture_manifest_sha256": None, "document_session_ref": None,
+             "allowed_output_roots": []}
+    grant_hash = validate_policy_grant(grant)
+    assert len(grant_hash) == 64
+    carried = WireFence(epoch=1, broker_instance_id=str(uuid4()), permit_id=str(uuid4()),
+                        job_id=str(uuid4()), step_id="domain.read", request_id=str(uuid4()),
+                        document_generation=0, policy_grant_sha256=grant_hash)
+    command = envelope_v4(v3_request(), fence=carried, broker_root=AUTHORITY, secret=SECRET)
+    parsed = parse_command(command, SECRET, instance=INSTANCE, authority_root=AUTHORITY)
+    assert parsed.fence is not None and parsed.fence.policy_grant_sha256 == grant_hash
+    for broken, reason in (({**grant, "allow_local_edits": True}, "POLICY_GRANT_FIELDS_INVALID"),
+                           ({**grant, "mutation": True}, "POLICY_GRANT_FIXTURE_REQUIRED"),
+                           ({**grant, "mutation": "no"}, "POLICY_GRANT_TYPE_INVALID:mutation"),
+                           ({**grant, "mutation": True, "fixture_ref": "own-1",
+                             "fixture_manifest_sha256": "not-a-digest"},
+                            "POLICY_GRANT_MANIFEST_REQUIRED")):
+        with pytest.raises(ValueError) as refusal:
+            validate_policy_grant(broken)
+        assert str(refusal.value) == reason
+    owned = {**grant, "mutation": True, "fixture_ref": "own-1",
+             "fixture_manifest_sha256": "a" * 64, "allowed_output_roots": ["C:/fixture"]}
+    assert validate_policy_grant(owned) != grant_hash
+    moved = {**owned, "fixture_manifest_sha256": "b" * 64}
+    assert validate_policy_grant(moved) != validate_policy_grant(owned)
+
+
+def test_n03_physical_guard_key_ignores_the_session_nonce():
+    from marvd_mcp.shared.fence import execution_guard_name, physical_instance_key
+
+    first = InstanceIdentity(4242, "2030-01-01T00:00:00+00:00", "a" * 64, str(uuid4()))
+    second = InstanceIdentity(4242, "2030-01-01T00:00:00+00:00", "a" * 64, str(uuid4()))
+    assert first.key != second.key                       # correlation identity still differs
+    key = physical_instance_key(first, sid="S-1-5-21-1", session_id=2)
+    assert key == physical_instance_key(second, sid="S-1-5-21-1", session_id=2)
+    assert key != physical_instance_key(first, sid="S-1-5-21-1", session_id=3)
+    assert execution_guard_name(sid="S-1-5-21-1", process_key=key).startswith("Local")
+

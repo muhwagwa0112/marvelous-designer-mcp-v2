@@ -18,14 +18,109 @@ and every change writes an ``ownership_events`` row. Nothing here calls MD, and 
 from __future__ import annotations
 
 import json
+import re
 import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
+from ..shared.codec import digest
 from ..shared.fence import Fence
 from .store import JobStore
 
 NATIVE_STATES = ("idle", "executing", "unknown")
 DOCUMENT_STATES = ("trusted", "recovery_required", "unknown")
+POLICY_GRANT_FIELDS = frozenset({"policy_id", "job_kind", "profile", "mutation", "fixture_ref",
+                                 "fixture_manifest_sha256", "document_session_ref",
+                                 "allowed_output_roots"})
+# Only the recovery classifications that end with every request settled may promote trust.
+TRUST_PROOF_KINDS = ("empty_orphan", "no_native_permit", "legacy_effect_unknown", "late_receipt")
+TRUST_RESOLUTION_KINDS = frozenset({"orphan_adopted", "no_native_permit",
+                                    "legacy_effect_unknown", "late_receipt"})
+NATIVE_ENTRY_EVIDENCE = ("execution_event_entered", "entered_marker")
+_EVIDENCE_INVALIDATING_KINDS = ("native_begin", "native_unknown", "native_enter_v4",
+                               "document_untrusted")
+
+
+def validate_policy_grant(grant: Mapping[str, Any] | Any, *, mutation: bool | None = None) -> str:
+    """Validate a broker-owned execution grant and return the hash a v4 fence must pin.
+
+    The grant comes from the installation policy resolver (03.5); a request can neither add
+    fields, widen output roots, nor declare a mutation without an owned fixture whose manifest
+    digest was recorded. The same canonical hash is written into permits_v4.grant_hash, so a
+    forged or stale grant can never enter native (CD-022, 04.C.2).
+    """
+    if not isinstance(grant, Mapping) or set(grant) != POLICY_GRANT_FIELDS:
+        raise ValueError("POLICY_GRANT_FIELDS_INVALID")
+    if not isinstance(grant["policy_id"], str) or not grant["policy_id"]:
+        raise ValueError("POLICY_GRANT_POLICY_REQUIRED")
+    if not isinstance(grant["job_kind"], str) or not grant["job_kind"]:
+        raise ValueError("POLICY_GRANT_JOB_KIND_REQUIRED")
+    if not isinstance(grant["profile"], str) or not grant["profile"]:
+        raise ValueError("POLICY_GRANT_PROFILE_REQUIRED")
+    if type(grant["mutation"]) is not bool:
+        raise ValueError("POLICY_GRANT_TYPE_INVALID:mutation")
+    if mutation is not None and grant["mutation"] is not mutation:
+        raise ValueError("POLICY_GRANT_SCOPE_MISMATCH")
+    roots = grant["allowed_output_roots"]
+    if (not isinstance(roots, list)
+            or any(not isinstance(root, str) or not root for root in roots)):
+        raise ValueError("POLICY_GRANT_ROOTS_INVALID")
+    session_ref = grant["document_session_ref"]
+    if session_ref is not None and (not isinstance(session_ref, str) or not session_ref):
+        raise ValueError("POLICY_GRANT_SESSION_INVALID")
+    if grant["mutation"]:
+        if not isinstance(grant["fixture_ref"], str) or not grant["fixture_ref"]:
+            raise ValueError("POLICY_GRANT_FIXTURE_REQUIRED")
+        if not re.fullmatch(r"[0-9a-f]{64}", str(grant["fixture_manifest_sha256"] or "")):
+            raise ValueError("POLICY_GRANT_MANIFEST_REQUIRED")
+        if not roots:
+            raise ValueError("POLICY_GRANT_ROOTS_REQUIRED")
+    elif grant["fixture_ref"] is not None or grant["fixture_manifest_sha256"] is not None:
+        raise ValueError("POLICY_GRANT_READ_MUST_NOT_BIND_A_FIXTURE")
+    return digest({name: grant[name] for name in sorted(POLICY_GRANT_FIELDS)})
+
+
+@dataclass(frozen=True)
+class VerifiedResolutionProof:
+    """Typed proof for a trusted promotion; a nonempty dict is not evidence (CD-029)."""
+
+    resolution_id: str
+    classification: str
+    settled_requests: tuple[str, ...] = ()
+    native_started_requests: tuple[str, ...] = ()
+    guard_abandoned: bool = False
+
+    def __post_init__(self) -> None:
+        if str(uuid.UUID(self.resolution_id)) != self.resolution_id:
+            raise ValueError("TRUST_PROOF_RESOLUTION_INVALID")
+        if self.classification not in TRUST_PROOF_KINDS:
+            raise ValueError("TRUST_PROOF_KIND_UNSUPPORTED")
+        if type(self.guard_abandoned) is not bool:
+            raise ValueError("TRUST_PROOF_GUARD_INVALID")
+        for name, value in (("settled_requests", self.settled_requests),
+                            ("native_started_requests", self.native_started_requests)):
+            if not isinstance(value, tuple) or any(
+                    str(uuid.UUID(str(item))) != str(item) for item in value):
+                raise ValueError("TRUST_PROOF_REQUEST_INVALID:" + name)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"resolution_id": self.resolution_id, "classification": self.classification,
+                "settled_requests": list(self.settled_requests),
+                "native_started_requests": list(self.native_started_requests),
+                "guard_abandoned": self.guard_abandoned}
+
+    @classmethod
+    def from_mapping(cls, value: Mapping[str, Any]) -> VerifiedResolutionProof:
+        if not isinstance(value, Mapping) or set(value) != {
+                "resolution_id", "classification", "settled_requests", "native_started_requests",
+                "guard_abandoned"}:
+            raise ValueError("TRUST_PROOF_FIELDS_INVALID")
+        return cls(resolution_id=str(value["resolution_id"]),
+                   classification=str(value["classification"]),
+                   settled_requests=tuple(value["settled_requests"] or ()),
+                   native_started_requests=tuple(value["native_started_requests"] or ()),
+                   guard_abandoned=bool(value["guard_abandoned"]))
 
 
 class OwnershipConflict(RuntimeError):
@@ -206,6 +301,45 @@ class OwnershipStore:
                 raise
         return self.state(instance_key)
 
+    def enter_native_v4(self, instance_key: str, *, permit_id: str, job_id: str, step_id: str,
+                        command_sha256: str, entered_at: float,
+                        evidence: str = "execution_event_entered") -> dict[str, Any]:
+        """Record an observed v4 native entry; entry never implies a return (04.C.4/D).
+
+        The broker calls this only after the kernel committed the issued->entered CAS, so the
+        permit is not spent at submission time and a client timeout cannot consume the entry right.
+        The return is recorded separately by finish_native once a receipt arrives.
+        """
+        if str(uuid.UUID(permit_id)) != permit_id or str(uuid.UUID(job_id)) != job_id:
+            raise ValueError("NATIVE_ENTRY_IDENTITY_INVALID")
+        if not isinstance(step_id, str) or not step_id:
+            raise ValueError("NATIVE_ENTRY_STEP_INVALID")
+        if not re.fullmatch(r"[0-9a-f]{64}", str(command_sha256)):
+            raise ValueError("NATIVE_ENTRY_COMMAND_INVALID")
+        if type(entered_at) is bool or not isinstance(entered_at, (int, float)) or entered_at <= 0:
+            raise ValueError("NATIVE_ENTRY_TIME_INVALID")
+        if evidence not in NATIVE_ENTRY_EVIDENCE:
+            raise ValueError("NATIVE_ENTRY_EVIDENCE_INVALID")
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._row(db, instance_key)
+                if (row["native_state"] == "executing"
+                        and row["native_job_id"] not in (None, job_id)):
+                    raise OwnershipConflict("NATIVE_IN_PROGRESS")
+                db.execute("UPDATE ownership SET native_state='executing', native_job_id=?, "
+                           "native_step_id=?, updated_at=? WHERE instance_key=?",
+                           (job_id, step_id, self.clock(), instance_key))
+                self._event(db, instance_key, "native_enter_v4",
+                            {"permit_id": permit_id, "job_id": job_id, "step_id": step_id,
+                             "command_sha256": command_sha256, "entered_at": entered_at,
+                             "evidence": evidence})
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+        return self.state(instance_key)
+
     def finish_native(self, instance_key: str, *, outcome: str, evidence: dict | None = None) -> dict:
         """Close the native slot. ``unknown`` also marks the document untrusted; never deletes."""
         if outcome not in ("completed", "unknown"):
@@ -254,26 +388,74 @@ class OwnershipStore:
 
     # -- document trust ----------------------------------------------------------
     def set_document_trust(self, instance_key: str, trust: str, *, reason: str | None = None,
-                           evidence: dict | None = None) -> dict[str, Any]:
-        """``trusted`` requires evidence; a handed-over OS mutex is not evidence (LR18)."""
+                           evidence: VerifiedResolutionProof | Mapping[str, Any] | None = None
+                           ) -> dict[str, Any]:
+        """A trusted promotion requires a typed proof, never a nonempty dict (CD-029, LR18).
+
+        The proof is checked against the recorded resolution for this instance: same kind, same
+        detail classification, no abandoned guard, only requests that resolution already declared
+        unsettled, and a resolution recorded after the newest native event.
+        """
         if trust not in DOCUMENT_STATES:
             raise ValueError("DOCUMENT_TRUST_INVALID")
-        if trust == "trusted" and not evidence:
-            raise OwnershipConflict("TRUST_EVIDENCE_REQUIRED")
+        proof: VerifiedResolutionProof | None = None
+        if trust == "trusted":
+            if evidence is None:
+                raise OwnershipConflict("TRUST_EVIDENCE_REQUIRED")
+            if isinstance(evidence, VerifiedResolutionProof):
+                proof = evidence
+            else:
+                try:
+                    proof = VerifiedResolutionProof.from_mapping(evidence)
+                except (ValueError, TypeError):
+                    raise OwnershipConflict("TRUST_PROOF_INVALID") from None
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._row(db, instance_key)
+                recorded = None
+                if proof is not None:
+                    recorded = self._verified_proof_row(db, instance_key, proof)
                 db.execute("UPDATE ownership SET document_trust=?, document_reason=?, "
                            "updated_at=? WHERE instance_key=?",
                            (trust, reason, self.clock(), instance_key))
                 self._event(db, instance_key, "document_trust",
-                            {"trust": trust, "reason": reason, "evidence": evidence})
+                            {"trust": trust, "reason": reason,
+                             "evidence": proof.as_dict() if proof else None,
+                             "verified_resolution": recorded})
+                if trust != "trusted":
+                    # A later promotion needs a resolution newer than this refusal.
+                    self._event(db, instance_key, "document_untrusted",
+                                {"trust": trust, "reason": reason})
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
                 raise
         return self.state(instance_key)
+
+    def _verified_proof_row(self, db, instance_key: str,
+                            proof: VerifiedResolutionProof) -> dict[str, Any]:
+        row = db.execute("SELECT * FROM resolutions WHERE resolution_id=? AND instance_key=?",
+                         (proof.resolution_id, instance_key)).fetchone()
+        if row is None:
+            raise OwnershipConflict("TRUST_PROOF_UNKNOWN_RESOLUTION")
+        if str(row["kind"]) not in TRUST_RESOLUTION_KINDS:
+            raise OwnershipConflict("TRUST_PROOF_KIND_MISMATCH")
+        detail = json.loads(row["detail_json"] or "{}")
+        if detail.get("classification") != proof.classification:
+            raise OwnershipConflict("TRUST_PROOF_DETAIL_MISMATCH")
+        if bool(detail.get("guard_abandoned")) != proof.guard_abandoned:
+            raise OwnershipConflict("TRUST_PROOF_GUARD_MISMATCH")
+        if proof.guard_abandoned:
+            raise OwnershipConflict("TRUST_PROOF_GUARD_ABANDONED")
+        unsettled = {str(item) for item in detail.get("unsettled_before") or ()}
+        if not set(proof.settled_requests) <= unsettled:
+            raise OwnershipConflict("TRUST_PROOF_SETTLEMENT_MISMATCH")
+        latest = self.store.latest_ownership_event_at(instance_key, _EVIDENCE_INVALIDATING_KINDS)
+        if latest is not None and float(row["recorded_at"]) < float(latest):
+            raise OwnershipConflict("TRUST_PROOF_STALE")
+        return {"resolution_id": row["resolution_id"], "kind": row["kind"],
+                "recorded_at": row["recorded_at"]}
 
     # -- resolutions -------------------------------------------------------------
     def record_resolution(self, instance_key: str, kind: str, *, request_id: str | None = None,

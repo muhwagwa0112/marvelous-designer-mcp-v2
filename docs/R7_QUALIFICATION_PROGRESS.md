@@ -149,3 +149,42 @@ v4 wire·journal·receipt를 실제 기존 진입 경로에 연결했습니다. 
   physical identity 적용은 N03 수정 목록(`src/marvd_mcp/native_runtime.py`, N03 심볼
   `new:enter_native_v4`/`new:validate_policy_grant`)에서 이어서 수행합니다.
 
+## N03 완료 (CDWO-20260922-r1, 2026-09-23)
+
+물리 실행 guard·단회 permit·권한 proof를 실제 진입 경로에 연결했습니다.
+
+- **물리 guard identity(CD-021)**: `shared/fence.py`에 `physical_instance_key`(SID + Windows session +
+  PID + creation + executable digest, nonce 제외)와 `InstanceGuard.for_instance`를 추가했습니다. guard
+  이름은 `Local\\MarvDExecV4.<sid_sha256_12>.<process_key_sha256_32>`이고, 같은 MD 프로세스의 다른
+  `plugin_session_nonce`는 **같은 mutex**를 씁니다(다른 프로세스 identity는 다른 mutex). kernel(v4 port,
+  v3 fence scope)과 broker(recovery guard) 모두 이 이름을 씁니다.
+- **ctypes 유지(CD-026)**: 공통 경로는 pywin32 없이 import·mutex 획득이 가능함을 subprocess 시험으로
+  확인했습니다(win32/pythoncom import 차단 상태에서 `shared/fence`, `shared/command_v4`, `ipc_v4` import).
+- **epoch/authority(CD-022)**: `FenceAuthority.leadership/check_v4`가 broker store(`authority_root/jobs.sqlite3`)
+  의 현재 leadership과 fence의 epoch/broker를 대조하고, v4 port는 guard 안에서 **CAS 이전에** 거부합니다
+  (`FENCE_EPOCH_STALE`/`FENCE_BROKER_MISMATCH`/`FENCE_OWNERSHIP_UNRECORDED`/`FENCE_AUTHORITY_UNAVAILABLE`).
+  `NativeBridge.verify_authority_root`는 설치 profile의 authority root와 실제 broker root가 다르면 v4
+  명령을 만들지 않습니다.
+- **exact permit(CD-023)**: 다른 request의 permit으로는 `permits_v4`의 exact-binding CAS가
+  `PERMIT_NOT_FOUND`/scope mismatch로 거부합니다(native 0회, command는 issued 유지).
+- **entry와 return 분리(CD-024/025)**: `OwnershipStore.enter_native_v4`가 커널의 entered CAS를 관측한
+  뒤에만 native slot을 executing으로 기록하고, 반환은 `finish_native`가 receipt로만 닫습니다. 제출 시
+  consumed/native_started를 미리 설정하지 않으므로 client timeout은 진입 권리를 소비하지 않습니다
+  (issued + permit issued + receipt 부재 → uncertain/not_entered; CAS 후 crash → entry_committed/effect
+  unknown, 완료 주장 없음).
+- **abandoned(CD-027)**: 소유 프로세스가 mutex를 쥔 채 종료하면 `WAIT_ABANDONED`로 관측되며 v4 port는
+  `CONSISTENCY_UNPROVEN`으로 일반 mutation을 거부합니다(상속 handle은 증거가 아님).
+- **DB tx(CD-028)**: native 호출 동안 열린 SQL transaction이 없음을 확인했습니다(claim 내부에서 별도
+  connection으로 command/ownership 조회가 응답).
+- **typed proof(CD-029)**: `VerifiedResolutionProof`를 도입하고 `set_document_trust("trusted")`가 기록된
+  resolution(동일 kind/detail classification/guard_abandoned, 미결 요청 집합, native event·untrusted
+  이후 기록)을 검증하도록 했습니다. nonempty dict, 미지 resolution, abandoned 증거는 거부됩니다.
+  `broker/recovery.py`는 이 typed proof를 사용합니다.
+- **runtime 연결(04.F)**: `NativeBridge`가 설치 profile을 읽고(`bundled_profile`), `bridge.job(...)`가
+  broker job context를 job 단위로 바인딩합니다. `NativeSession.call`은 candidate profile에서 v4 issuer
+  (`DispatcherClientV4`)로 명령을 게시하고 entry/return을 분리 기록하며, `broker/worker.py`의
+  default/plan runner가 그 context를 바인딩합니다. legacy profile은 기존 v3 경로를 그대로 사용합니다.
+- **실측**: 전체 `pytest -q` **797 passed in 86.04s**(통합 1회), `tests/test_native_fence_v4.py`(14),
+  `tests/test_command_v4.py`(10, N03 2건 추가), `tests/test_broker_ownership.py`+recovery+fence+plan+worker
+  관련 subset 84 passed. native 호출 0, MD·등록·키 접촉 없음.
+

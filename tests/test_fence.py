@@ -3,13 +3,33 @@ import subprocess
 import sys
 import textwrap
 import threading
-import time
 import uuid
 
 import pytest
 
+from marvd_mcp.broker.ownership import VerifiedResolutionProof
 from marvd_mcp.shared import fence as fence_module
 from marvd_mcp.shared.fence import Fence, InstanceGuard, guard_name, validate_fence
+
+
+def trust_with_resolution(ownership, instance_key, *, classification="no_native_permit",
+                          settled_requests=(), guard_abandoned=False):
+    """Promote document trust the way recovery does: a recorded resolution plus a typed proof.
+
+    A nonempty dict is not evidence any more (CD-029); this helper records the resolution first so
+    the proof can be verified against persisted broker state.
+    """
+    resolution = ownership.record_resolution(
+        instance_key, "orphan_adopted",
+        detail={"classification": classification, "epoch": 1,
+                "guard_abandoned": guard_abandoned,
+                "unsettled_before": list(settled_requests)})
+    proof = VerifiedResolutionProof(resolution_id=resolution["resolution_id"],
+                                    classification=classification,
+                                    settled_requests=tuple(settled_requests),
+                                    guard_abandoned=guard_abandoned)
+    return ownership.set_document_trust(instance_key, "trusted", reason=classification,
+                                        evidence=proof)
 
 
 def test_fence_round_trip_and_refusals():
@@ -128,8 +148,7 @@ def test_fence_authority_reads_the_broker_store(tmp_path):
     assert authority.check(instance, unknown_permit) == "fence_ownership_unrecorded"
     assert missing.check(instance, unknown_permit) == "fence_authority_unavailable"
     ownership.claim_leadership(instance, broker_instance_id=broker_id, epoch=1)
-    ownership.set_document_trust(instance, "trusted", reason="fixture",
-                                 evidence={"basis": "fixture"})
+    trust_with_resolution(ownership, instance)
     permit = ownership.issue_permit(instance, job_id="job-1", step_id="step-1")
     fence = Fence(epoch=1, broker_instance_id=broker_id, permit_id=permit["permit_id"],
                   job_id="job-1", step_id="step-1")

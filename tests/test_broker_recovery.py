@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 
 from marvd_mcp.broker import JobStore
-from marvd_mcp.broker.ownership import OwnershipStore
+from marvd_mcp.broker.ownership import OwnershipStore, VerifiedResolutionProof
 from marvd_mcp.broker.recovery import (RecoveryBlocked, apply_recovery, classify_outcome,
                                        plan_recovery)
 from marvd_mcp.ipc_v3 import DispatcherClientV3, DispatcherPortV3, QueuePaths, _publish
@@ -17,6 +17,26 @@ from marvd_mcp.shared.protocol import InstanceIdentity, iso_time, make_receipt
 from marvd_mcp.state import (InstanceBusy, InstanceCoordinator, PreparedActionStore, StateDatabase)
 
 BROKER = str(uuid4())
+
+def trust_with_resolution(ownership, instance_key, *, classification="no_native_permit",
+                          settled_requests=(), guard_abandoned=False):
+    """Promote document trust the way recovery does: a recorded resolution plus a typed proof.
+
+    A nonempty dict is not evidence any more (CD-029); this helper records the resolution first so
+    the proof can be verified against persisted broker state.
+    """
+    resolution = ownership.record_resolution(
+        instance_key, "orphan_adopted",
+        detail={"classification": classification, "epoch": 1,
+                "guard_abandoned": guard_abandoned,
+                "unsettled_before": list(settled_requests)})
+    proof = VerifiedResolutionProof(resolution_id=resolution["resolution_id"],
+                                    classification=classification,
+                                    settled_requests=tuple(settled_requests),
+                                    guard_abandoned=guard_abandoned)
+    return ownership.set_document_trust(instance_key, "trusted", reason=classification,
+                                        evidence=proof)
+
 
 
 class Clock:
@@ -167,8 +187,7 @@ def test_fenced_permit_absence_adopts_without_an_operator(instance):
     request = publish(instance)
     ownership = instance["ownership"]
     ownership.claim_leadership(instance["identity"].key, broker_instance_id=BROKER, epoch=1)
-    ownership.set_document_trust(instance["identity"].key, "trusted", reason="fixture",
-                                 evidence={"basis": "fixture"})
+    trust_with_resolution(ownership, instance["identity"].key)
     ownership.issue_permit(instance["identity"].key, job_id="job-1")   # never consumed
     plan_ = plan(instance)
     assert plan_.classification == "no_native_permit"
@@ -306,7 +325,6 @@ def test_an_unknown_effect_cannot_be_unlocked_by_release_or_rollback(instance):
     with pytest.raises(Exception) as upgrade:
         ownership.set_document_trust(instance["identity"].key, "trusted", reason="rollback")
     assert "EVIDENCE" in str(upgrade.value)
-    state = ownership.set_document_trust(instance["identity"].key, "trusted", reason="document_observed",
-                                         evidence={"observation": "document_side_read"})
+    state = trust_with_resolution(ownership, instance["identity"].key)
     assert state["document_trust"] == "trusted"
     assert rows(instance)["requests"][0]["state"] == "unknown"   # the request itself stays unknown

@@ -44,9 +44,12 @@ def default_runner(job: dict) -> dict:
     runtime = create_v3_runtime(deployment, allow_local_edits=bool(request.get("allow_local_edits")),
                                 allow_local_restore=bool(request.get("allow_local_restore")))
     try:
-        return run_domain(runtime, request["domain"], request["profile_id"],
-                          request.get("payload") or {}, request.get("pid"),
-                          cancel=job.get("cancel") or (lambda: False))
+        # The broker binds the job and its broker-owned grant: a candidate install needs it to
+        # issue one v4 command, while a legacy install ignores it (04.F).
+        with runtime.bridge.job({"job_id": job.get("job_id"), "policy_grant": job.get("policy")}):
+            return run_domain(runtime, request["domain"], request["profile_id"],
+                              request.get("payload") or {}, request.get("pid"),
+                              cancel=job.get("cancel") or (lambda: False))
     finally:
         close = getattr(runtime, "close", None)
         if callable(close):
@@ -80,26 +83,28 @@ def plan_runner(job: dict) -> dict:
     runtime = _open_runtime(request)
     try:
         bridge = runtime.bridge
-        session = bridge.session(request.get("pid"))
-        runner = WorkflowRunner(session, Path(bridge.root) / "plans", bridge.secret)
-        edits = _resolve_edit_intents(list(request.get("edits") or []), session)
-        sealed = runner.seal_plan(edits,
-                                  output_path=request.get("output_path"))
-        if sealed.get("status") != "ready":
-            return {"status": "blocked", "reason_code": "PLAN_BLOCKED", "job_id": job["job_id"],
-                    "blockers": sorted(set(sealed.get("blockers") or [])),
-                    "intent": sealed.get("intent")}
-        applied = runner.apply_plan(sealed["plan_id"], approval_sha256=sealed["approval_sha256"],
-                                    cancel=job.get("cancel"))
-        plan_status = applied.get("status")
-        return {"status": "ok" if plan_status == "completed"
-                else ("unknown" if plan_status == "unknown_outcome" else "failed"),
-                "job_id": job["job_id"], "plan_id": sealed["plan_id"],
-                "plan_status": plan_status, "reason_code": applied.get("reason_code"),
-                "effect_state": applied.get("effect_state"),
-                "completed_steps": [row["id"] for row in applied.get("completed_steps") or []],
-                "checkpoint_recorded": bool(applied.get("checkpoint")),
-                "save_result": applied.get("save_result")}
+        with bridge.job({"job_id": job.get("job_id"), "policy_grant": job.get("policy")}):
+            session = bridge.session(request.get("pid"))
+            runner = WorkflowRunner(session, Path(bridge.root) / "plans", bridge.secret)
+            edits = _resolve_edit_intents(list(request.get("edits") or []), session)
+            sealed = runner.seal_plan(edits, output_path=request.get("output_path"))
+            if sealed.get("status") != "ready":
+                return {"status": "blocked", "reason_code": "PLAN_BLOCKED",
+                        "job_id": job["job_id"],
+                        "blockers": sorted(set(sealed.get("blockers") or [])),
+                        "intent": sealed.get("intent")}
+            applied = runner.apply_plan(sealed["plan_id"],
+                                        approval_sha256=sealed["approval_sha256"],
+                                        cancel=job.get("cancel"))
+            plan_status = applied.get("status")
+            return {"status": "ok" if plan_status == "completed"
+                    else ("unknown" if plan_status == "unknown_outcome" else "failed"),
+                    "job_id": job["job_id"], "plan_id": sealed["plan_id"],
+                    "plan_status": plan_status, "reason_code": applied.get("reason_code"),
+                    "effect_state": applied.get("effect_state"),
+                    "completed_steps": [row["id"] for row in applied.get("completed_steps") or []],
+                    "checkpoint_recorded": bool(applied.get("checkpoint")),
+                    "save_result": applied.get("save_result")}
     finally:
         _close_runtime(runtime)
 

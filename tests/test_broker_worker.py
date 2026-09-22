@@ -105,8 +105,19 @@ def test_default_runner_wires_the_domain_service(tmp_path, monkeypatch):
 
     recorded = {}
 
+    class Bridge:
+        def job(self, context):
+            recorded["job_context"] = context
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
     class Runtime:
-        bridge = object()
+        bridge = Bridge()
 
         def close(self):
             recorded["closed"] = True

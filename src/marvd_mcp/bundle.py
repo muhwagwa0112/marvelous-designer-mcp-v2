@@ -13,15 +13,19 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .shared.bootstrap import verify_bundle
+from .shared.bootstrap import (
+    CANDIDATE_ACCEPTED_VERSIONS,
+    CANDIDATE_PROFILE_TITLE,
+    CANDIDATE_PROFILE_VERSION,
+    LEGACY_PROFILE_VERSION,
+    bundled_profile,
+    verify_bundle,
+)
 from .shared.codec import canonical_bytes, digest
 from .shared.config_codec import absolute_path, compute_config_digest, validate_bridge_config
 
 PLUGIN_TITLE = "MarvD MCP Dispatcher v3"
-CANDIDATE_TITLE = "MarvD MCP Candidate CDWO"
-LEGACY_PROFILE_VERSION = 3
-CANDIDATE_PROFILE_VERSION = 4
-CANDIDATE_ACCEPTED_VERSIONS = (CANDIDATE_PROFILE_VERSION,)
+CANDIDATE_TITLE = CANDIDATE_PROFILE_TITLE
 V4_ONLY_FILES = ("ipc_files.py", "ipc_v4.py")
 REQUIRED_SHARED = {"codec.py", "config_codec.py", "bootstrap.py", "protocol.py"}
 
@@ -189,6 +193,7 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
         manifest["profile"] = {"version": CANDIDATE_PROFILE_VERSION,
                                "accepted_command_versions": list(CANDIDATE_ACCEPTED_VERSIONS),
                                "authority_root": authority, "title": CANDIDATE_TITLE}
+    bundled_profile(manifest)     # build-time self-check: the profile record must be readable
     bundle_id = digest(manifest)
     config = validate_bridge_config({
         "schema_version": 1, "protocol_version": 3, "profile_id": profile_id,
