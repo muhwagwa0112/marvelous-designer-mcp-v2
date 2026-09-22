@@ -4,6 +4,15 @@
 `228a3a26272d46e2729875b3202eb9f8222e0587`, 후보 브랜치 `codex/md-mcp-closed-decisions-20260922`,
 산출물 root `artifacts/cdwo-20260922-r1/<run-id>`.
 
+## 0. 종결 상태 (2026-09-23)
+
+N00→N11을 로컬 브랜치에서 순서대로 구현했습니다. code/offline gate는 실제 수행(전체 suite 841 passed,
+2026-09-23)했고, host gate는 이 호스트의 MD가 사용자 소유(pid 16860)뿐이라 own 인스턴스를 만들 수 없어
+NOT_RUN_PROTECTED_STATE로 종결했습니다. 사용자 MD는 관측만 했고 kill/reopen/mutation은 0회입니다.
+종결 영수증·gate 상태·residual은 docs/CLOSED_DECISIONS_IMPLEMENTATION_RECEIPT.md,
+docs/CLOSED_DECISIONS_VERIFICATION.json, docs/CLOSED_DECISIONS_RESIDUALS.json에 기록했습니다.
+원격 push·main 병합·운영 cutover·기본 MCP 전환·기존 plugin 교체는 수행하지 않았습니다(production=not_touched).
+
 ## 1. 권위 순서
 
 1. 이번 사용자 요청과 이 패키지의 고정 범위(00_START_HERE, 02_EXECUTION_AUTHORITY, `data/DECISIONS.json`,

@@ -513,8 +513,10 @@ class OwnershipStore:
 
     def resolutions(self, instance_key: str) -> list[dict[str, Any]]:
         with self.store.connect() as db:
-            rows = db.execute("SELECT * FROM resolutions WHERE instance_key=? ORDER BY recorded_at, "
-                              "resolution_id", (instance_key,)).fetchall()
+            # Append order is the insertion order: a coarse clock gives two rows the same
+            # recorded_at, so the implicit rowid is the only stable tiebreak (N11 flake fix).
+            rows = db.execute("SELECT * FROM resolutions WHERE instance_key=? "
+                              "ORDER BY recorded_at, rowid", (instance_key,)).fetchall()
         return [{**dict(row), "detail": json.loads(row["detail_json"])} for row in rows]
 
     def events(self, instance_key: str, *, after: int = 0) -> list[dict[str, Any]]:

@@ -5,6 +5,13 @@
 > `data/DECISIONS.json` · `data/DEFAULTS.json` · `data/RESOLUTION_MATRIX.json`이 정합니다. 이 README와
 > 과거 문서의 '사용자 결정 / 재개 요청 / 준비되면' 규칙은 그 범위에서 대체되었고, 역사 기록은 보존됩니다.
 > 후보 브랜치 `codex/md-mcp-closed-decisions-20260922`, 기준 커밋 `228a3a2`.
+>
+> 구현 영수증: [docs/CLOSED_DECISIONS_IMPLEMENTATION_RECEIPT.md](docs/CLOSED_DECISIONS_IMPLEMENTATION_RECEIPT.md)
+> gate별 상태: [docs/CLOSED_DECISIONS_VERIFICATION.json](docs/CLOSED_DECISIONS_VERIFICATION.json)
+> 미실행·residual: [docs/CLOSED_DECISIONS_RESIDUALS.json](docs/CLOSED_DECISIONS_RESIDUALS.json)
+> code/offline gate는 실제 수행(841 passed, 2026-09-23)했고, host gate는 own 인스턴스가 없어
+> NOT_RUN_PROTECTED_STATE로 종결했습니다(통과 주장 없음). N00→N11 로컬 커밋만 있고 원격 push·main 변경·
+> 기본 MCP 전환은 하지 않았습니다.
 
 The 2026-09-21 v3 work order is **in progress**. The registered shadow is an
 intermediate candidate, not a qualified replacement for the default server.
