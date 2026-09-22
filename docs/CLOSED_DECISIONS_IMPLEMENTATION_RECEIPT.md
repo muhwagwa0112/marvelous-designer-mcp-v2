@@ -1,8 +1,8 @@
 # MD-MCP-CDWO-20260922-r1 구현 영수증
 
 - 기준 commit: 228a3a26272d46e2729875b3202eb9f8222e0587
-- 이수 commit: N00→N11 로컬 커밋 12개 (원격 push 없음)
-- 변경 파일: 91개
+- 이수 commit: N00→N11 로컬 커밋 (원격 push 없음)
+- 변경 파일: 95개
 - 검증 gate: code=passed, consumer=NOT_RUN_ENVIRONMENT, host=NOT_RUN_PROTECTED_STATE, offline=passed
 
 ## task별 상태

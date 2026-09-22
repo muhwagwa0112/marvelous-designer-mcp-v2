@@ -82,7 +82,7 @@ def build_delivery_receipt(*, base: str = BASELINE_SHA, path: str | Path = RECEI
         f"# {PACKAGE_ID} 구현 영수증",
         "",
         f"- 기준 commit: {base}",
-        f"- 이수 commit: N00→N11 로컬 커밋 {len(commits)}개 (원격 push 없음)",
+        "- 이수 commit: N00→N11 로컬 커밋 (원격 push 없음)",
         f"- 변경 파일: {len(files)}개",
         "- 검증 gate: " + ", ".join(f"{name}={row.get('status')}" for name, row in
                                      sorted(verification.get("gates", {}).items())),
