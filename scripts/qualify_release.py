@@ -19,14 +19,17 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-from marvd_mcp.observation import ConditionRegistry  # noqa: E402
-from marvd_mcp.qualification import (aggregate_gate, capability_group_for_level,  # noqa: E402
-                                     evaluate_applicability, load_legacy_catalog)
-from marvd_mcp.qualification.closure import static_closure  # noqa: E402
 from marvd_mcp.evidence import PROFILE_CASES  # noqa: E402
+from marvd_mcp.observation import ConditionRegistry  # noqa: E402
+from marvd_mcp.qualification import evaluate_applicability, load_legacy_catalog  # noqa: E402
+from marvd_mcp.qualification.closure import static_closure  # noqa: E402
 
 sys.path.insert(0, str(REPO))
-from scripts.report_applicability import DEFAULT_EVIDENCE, load_records, working_tree_changes  # noqa: E402
+from scripts.report_applicability import (  # noqa: E402
+    DEFAULT_EVIDENCE,
+    load_records,
+    working_tree_changes,
+)
 
 IGNORED = ("tests/test_advanced_runtime.py",)   # pre-existing collection error, recorded separately
 TEST_GLOB = "test_*.py"
@@ -84,7 +87,8 @@ def run_pytest(selected: list[str] | None = None) -> dict:
     if selected is not None:
         command = [sys.executable, "-m", "pytest", *selected, "-q"]
     completed = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
-    tail = [line.strip() for line in (completed.stdout + completed.stderr).splitlines() if line.strip()]
+    combined = completed.stdout + completed.stderr
+    tail = [line.strip() for line in combined.splitlines() if line.strip()]
     summary = tail[-1] if tail else ""
     failed = sorted(set(re.findall(r"^FAILED ([\w/.:]+)", completed.stdout + completed.stderr,
                                    flags=re.MULTILINE)))
@@ -113,7 +117,6 @@ def main() -> int:
     records = load_records(args.evidence_dir) if args.evidence_dir.is_dir() else []
     applicability = evaluate_applicability(records, changes=working_tree_changes(),
                                            conditions=conditions)
-    gate = aggregate_gate(applicability["decisions"])
     if args.skip_tests:
         tests, selection = {"skipped": True}, {"mode": "skipped", "selected_tests": []}
     elif args.scope_changed:
@@ -173,7 +176,8 @@ def main() -> int:
               "cutover_performed": False,
               "note": ("promotion readiness only; md_fixture/consumer/UI cases stay host_required "
                        "and no cutover is implied")}
-    out = args.out or REPO / "docs" / "verification" / f"qualify-release-{report['generated_at']}.json"
+    out = args.out or (REPO / "docs" / "verification"
+                       / f"qualify-release-{report['generated_at']}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
     print(json.dumps({"report": str(out), "pytest": tests.get("summary"),

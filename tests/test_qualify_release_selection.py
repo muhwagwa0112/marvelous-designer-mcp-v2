@@ -20,7 +20,8 @@ def test_a_source_change_selects_only_the_tests_that_execute_it():
 def test_unrelated_or_empty_changes_select_nothing():
     assert select_tests_for_changes({}, root=REPO) == []
     assert select_tests_for_changes({"docs/architecture.md": "changed"}, root=REPO) == []
-    assert select_tests_for_changes({"scripts/collect_loop_incident.py": "changed"}, root=REPO) == []
+    unrelated = select_tests_for_changes({"scripts/collect_loop_incident.py": "changed"}, root=REPO)
+    assert unrelated == []
 
 
 def test_contract_surface_change_selects_every_test():
