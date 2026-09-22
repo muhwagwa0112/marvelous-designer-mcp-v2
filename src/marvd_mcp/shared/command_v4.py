@@ -18,7 +18,14 @@ from typing import Any
 
 from .codec import canonical_bytes, verify
 from .fence import FenceV4
-from .protocol import InstanceIdentity, ProtocolError, signed, validate_request
+from .protocol import (
+    InstanceIdentity,
+    ProtocolError,
+    sha256,
+    signed,
+    validate_request,
+    validate_result,
+)
 
 COMMAND_VERSION = 4
 LEGACY_COMMAND_VERSION = 3
@@ -28,6 +35,14 @@ V3_FIELDS = ("request_id", "session_id", "instance", "document_id", "transaction
              "deadline_at", "operation")
 V4_FIELDS = (*V3_FIELDS, "fence", "broker_root")
 V4_ENVELOPE_FIELDS = frozenset((*V4_FIELDS, "protocol_version", "signature"))
+NATIVE_ENTRY_STATES = ("not_entered", "entry_committed", "returned", "async_pending")
+RETURN_KINDS = ("synchronous", "starts_async_job", "persistent_mode")
+V4_RECEIPT_FIELDS = frozenset({
+    "protocol_version", "request_id", "command_sha256", "permit_id", "broker_id", "epoch",
+    "job_id", "step_id", "physical_instance_key", "plugin_nonce", "document_id",
+    "document_generation", "contract_sha256", "config_sha256", "native_entry_state",
+    "transport_state", "api_outcome", "postcondition_state", "effect_state", "return_kind",
+    "artifacts", "operation_result", "signature"})
 
 
 @dataclass(frozen=True)
@@ -163,6 +178,72 @@ def parse_strict_json(data: bytes | str) -> Mapping[str, Any]:
         raise ProtocolError("ENVELOPE_MUST_BE_AN_OBJECT")
     _reject_non_finite(value, math)
     return value
+
+
+def make_receipt_v4(parsed: ParsedCommand, result: Mapping[str, Any], *, secret: bytes,
+                    native_entry_state: str, physical_instance_key: str, plugin_nonce: str,
+                    document_id: str, return_kind: str = "synchronous") -> dict[str, Any]:
+    """Immutable signed v4 receipt; ``native_entry_state`` never claims completion (04.E)."""
+    if parsed.fence is None or parsed.wire_version != COMMAND_VERSION:
+        raise ProtocolError("V4_RECEIPT_REQUIRES_A_V4_COMMAND")
+    if native_entry_state not in NATIVE_ENTRY_STATES:
+        raise ProtocolError("NATIVE_ENTRY_STATE_INVALID")
+    if return_kind not in RETURN_KINDS:
+        raise ProtocolError("RETURN_KIND_INVALID")
+    validate_result(dict(result), parsed.request_id)
+    if result["transport_state"] != "responded":
+        raise ProtocolError("A final receipt must be responded")
+    payload = {
+        "protocol_version": COMMAND_VERSION, "request_id": parsed.request_id,
+        "command_sha256": parsed.command_sha256, "permit_id": parsed.fence.permit_id,
+        "broker_id": parsed.fence.broker_instance_id, "epoch": parsed.fence.epoch,
+        "job_id": parsed.fence.job_id, "step_id": parsed.fence.step_id,
+        "physical_instance_key": physical_instance_key, "plugin_nonce": plugin_nonce,
+        "document_id": document_id, "document_generation": parsed.fence.document_generation,
+        "config_sha256": parsed.request_view["config_sha256"],
+        "contract_sha256": parsed.request_view["contract_sha256"],
+        "native_entry_state": native_entry_state, "transport_state": result["transport_state"],
+        "api_outcome": result["api_outcome"], "postcondition_state": result["postcondition_state"],
+        "effect_state": result["effect_state"], "return_kind": return_kind,
+        "artifacts": list(result.get("artifacts") or []), "operation_result": dict(result),
+    }
+    return signed(payload, secret)
+
+
+def validate_receipt_v4(value: Any, parsed: ParsedCommand, *, secret: bytes,
+                        physical_instance_key: str | None = None,
+                        plugin_nonce: str | None = None) -> dict[str, Any]:
+    """Exact-field, signed, correlation-checked receipt; a foreign receipt never matches."""
+    if parsed.fence is None:
+        raise ProtocolError("V4_RECEIPT_REQUIRES_A_V4_COMMAND")
+    if not isinstance(value, Mapping) or set(value) != V4_RECEIPT_FIELDS:
+        raise ProtocolError("V4_RECEIPT_FIELDS_INVALID")
+    if not verify(dict(value), secret):
+        raise ProtocolError("V4_RECEIPT_SIGNATURE_INVALID")
+    fence = parsed.fence
+    expected = {"protocol_version": COMMAND_VERSION, "request_id": parsed.request_id,
+                "command_sha256": parsed.command_sha256, "permit_id": fence.permit_id,
+                "broker_id": fence.broker_instance_id, "epoch": fence.epoch,
+                "job_id": fence.job_id, "step_id": fence.step_id,
+                "document_generation": fence.document_generation,
+                "config_sha256": parsed.request_view["config_sha256"],
+                "contract_sha256": parsed.request_view["contract_sha256"]}
+    if physical_instance_key is not None:
+        expected["physical_instance_key"] = physical_instance_key
+    if plugin_nonce is not None:
+        expected["plugin_nonce"] = plugin_nonce
+    for key, item in expected.items():
+        if value[key] != item:
+            raise ProtocolError("V4_RECEIPT_CORRELATION_MISMATCH:" + key)
+    if value["native_entry_state"] not in NATIVE_ENTRY_STATES:
+        raise ProtocolError("NATIVE_ENTRY_STATE_INVALID")
+    if value["return_kind"] not in RETURN_KINDS:
+        raise ProtocolError("RETURN_KIND_INVALID")
+    validate_result(dict(value["operation_result"]), parsed.request_id)
+    if value["transport_state"] != "responded":
+        raise ProtocolError("Not a final receipt")
+    sha256(value["signature"])
+    return dict(value)
 
 
 def _reject_non_finite(value: Any, math_module) -> None:

@@ -111,3 +111,41 @@ R7 단계의 게이트/선택 구현에서 확인된 결함을 아래와 같이 
   `test_qualification_gates.py`(8), `test_qualify_release_selection.py`(8), `test_dependency_closure.py`(10).
   scoped 자격 실행은 29개 테스트·2 batch·`union_ok=true`·collection 오류 0으로 기록되었습니다
   (`artifacts/cdwo-20260922-r1/run-20260922T232001Z/qualify-n01-scoped.json`).
+
+## N02 완료 (CDWO-20260922-r1, 2026-09-22)
+
+v4 wire·journal·receipt를 실제 기존 진입 경로에 연결했습니다. 운영 v3 계약과 기존 bundle bytes는 그대로
+보존하고, candidate profile에서만 새 경로가 기본입니다.
+
+- **wire 분리(CD-014/015/016)**: `shared/command_v4.py`의 `ParsedCommand`가 raw signed envelope와
+  unsigned `request_view`를 분리하고, `command_sha256`은 canonical unsigned outer envelope 해시입니다.
+  v4 view를 v3 `validate_request(secret)`에 다시 통과시키지 않으며, candidate `accepted_command_versions=[4]`
+  에서 v3 파일은 `LEGACY_COMMAND_VERSION_REJECTED`로 native 이전에 거부·quarantine됩니다.
+- **authority·strictness(CD-017/019)**: `broker_root`는 서명돼 있어도 설치 profile record의
+  `authority_root`와 일치해야 하고, v4 outer field 집합·fence 필드·duplicate key/NaN/size 초과는
+  native 이전에 거부됩니다.
+- **물리 guard·execution 표**: `shared/fence.py`에 ctypes 전용 Win32 mutex(`InstanceGuard`)와
+  `execution_guard_name`/`guard_state`를 추가했고(`Local\MarvDExecV4.<sid12>.<process32>`),
+  `state/migrations.py`가 `PRAGMA user_version` 3→4를 backup과 함께 순차 등록해
+  `commands_v4`/`permits_v4`/`execution_events_v4`/`receipts_v4`/`document_sessions_v4`/
+  `automatic_decisions_v1`을 만듭니다. 기존 jobs/ownership/state-v3 표와 행은 변환·삭제하지 않습니다.
+- **transport(04.C-E)**: `ipc_files.py`로 publish/read/quarantine 공통부만 분리(v3 계약 불변)하고,
+  `ipc_v4.py`의 `DispatcherClientV4`/`DispatcherPortV4`가 게시 1회·wakeup 1회·guard 안 issued→entered
+  CAS 1회·signed receipt 파일 우선 기록·DB 반영 순서를 담당합니다. 동일 바이트 재게시는 native를 다시
+  호출하지 않고 기존 receipt를 반환합니다(CD-020). 다른 request/permit/job의 receipt는 검증 실패로
+  원문 격리되고 command는 unknown으로 남습니다(CD-018).
+- **client timeout 의미 정정**: permit 만료는 서명된 request deadline으로 고정하고(ack/wakeup 예산과 분리),
+  client timeout은 `mark_unknown`으로 이벤트만 남기며 미소비 permit의 진입 권리를 소비하지 않습니다.
+  진입 후 receipt가 없을 때만 command가 `unknown`이 됩니다(04.C.6).
+- **profile 분기와 bundle 포함(04.F)**: `bundle.py`가 candidate bundle에 `ipc_v4.py`/`ipc_files.py`와
+  설치 profile record(`version=4`, `accepted_command_versions=[4]`, `authority_root`, title
+  `MarvD MCP Candidate CDWO`)를 함께 서명·manifest에 넣고, `plugin/marvd_mcp_v3.py`의 dispatcher는
+  `bundle_profile()`으로 profile version을 명시 분기합니다. candidate entry는 v3 inbox를 스캔하지 않고
+  이 instance의 v4 command만 claim하며, legacy bundle은 manifest key 추가 없이 이전과 동일합니다.
+- **실측**: 전체 `pytest -q` **781 passed in 73.87s**(통합 1회), 관련 subset
+  `test_command_v4.py`(8), `test_state_migration.py`(4), `test_fence.py`(6), `test_ipc_v4.py`(7),
+  `test_candidate_profile_v4.py`(6), `test_v3_bundle.py`(26). native 호출 0, 등록/키/MD 접촉 없음.
+- **다음(N03)**: `native_runtime.NativeSession.call`의 broker job context → v4 issuer 연결과 guard key의
+  physical identity 적용은 N03 수정 목록(`src/marvd_mcp/native_runtime.py`, N03 심볼
+  `new:enter_native_v4`/`new:validate_policy_grant`)에서 이어서 수행합니다.
+

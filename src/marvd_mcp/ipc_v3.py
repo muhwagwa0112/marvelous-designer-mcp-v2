@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 from uuid import uuid4
 
+from .ipc_files import QueuePaths, publish, quarantine, read_envelope, sync_directory
 from .shared.codec import canonical_bytes, loads
 from .shared.protocol import (
     InstanceIdentity, ProtocolError, make_marker, make_receipt, positive_seconds, sha256,
@@ -24,106 +25,16 @@ from .state.db import StateConflict
 from .state.prepared import redact_result, require_secret_free
 
 
-@dataclass(frozen=True)
-class QueuePaths:
-    """root must be the bootstrapped, dedicated v3 queue root (never the v2 root)."""
-    root: Path
-    instance: InstanceIdentity
-
-    def __post_init__(self):
-        object.__setattr__(self, "root", Path(self.root).resolve())
-        if not isinstance(self.instance, InstanceIdentity):
-            raise ValueError("Full instance identity required")
-
-    @property
-    def base(self) -> Path:
-        return self.root / self.instance.key
-
-    @property
-    def inbox(self) -> Path:
-        return self.base / "inbox"
-
-    @property
-    def processing(self) -> Path:
-        return self.base / "processing"
-
-    @property
-    def responses(self) -> Path:
-        return self.base / "responses"
-
-    @property
-    def markers(self) -> Path:
-        return self.base / "markers"
-
-    @property
-    def quarantine(self) -> Path:
-        return self.base / "quarantine"
-
-    def ensure(self) -> None:
-        for directory in (self.inbox, self.processing, self.responses, self.markers, self.quarantine):
-            directory.mkdir(parents=True, exist_ok=True)
-            if not directory.resolve().is_relative_to(self.root):
-                raise ProtocolError("Queue directory escapes configured root")
-
-    def file(self, area: str, request_id: str, suffix: str = ".json") -> Path:
-        strict_uuid(request_id)
-        if area not in {"inbox", "processing", "responses", "markers", "quarantine"}:
-            raise ProtocolError("Unknown queue area")
-        if suffix not in {".json", ".claimed.json", ".native_started.json"}:
-            raise ProtocolError("Invalid marker suffix")
-        path = getattr(self, area) / (request_id + suffix)
-        if path.is_symlink() or not path.resolve().is_relative_to(self.root):
-            raise ProtocolError("Queue path escapes configured root")
-        return path
-
-
-def _sync_directory(directory: Path) -> None:
-    # POSIX directory durability when available; Windows file bytes use fsync.
-    if hasattr(os, "O_DIRECTORY"):
-        descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-
-
 def _publish(path: Path, value: dict[str, Any], *, max_bytes: int = 4 * 1024 * 1024) -> None:
-    data = canonical_bytes(value)
-    if len(data) > max_bytes:
-        raise ProtocolError("Envelope exceeds size limit")
-    temporary = path.parent / ("." + str(uuid4()) + ".tmp")
-    try:
-        with temporary.open("xb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        # Atomic no-clobber publication on local NTFS/POSIX. No replace-on-retry.
-        os.link(temporary, path)
-        _sync_directory(path.parent)
-    finally:
-        temporary.unlink(missing_ok=True)
+    publish(path, value, max_bytes=max_bytes)
 
 
 def _read(path: Path, *, max_bytes: int = 4 * 1024 * 1024) -> dict[str, Any]:
-    if path.is_symlink():
-        raise ProtocolError("Symlink envelope rejected")
-    with path.open("rb") as stream:
-        data = stream.read(max_bytes + 1)
-    if len(data) > max_bytes:
-        raise ProtocolError("Envelope exceeds size limit")
-    value = loads(data)
-    if not isinstance(value, dict):
-        raise ProtocolError("Envelope must be an object")
-    return value
+    return read_envelope(path, max_bytes=max_bytes)
 
 
 def _quarantine(paths: QueuePaths, path: Path) -> None:
-    # Keep all rejected evidence; never overwrite a previous rejection.
-    target = paths.quarantine / (path.name + "." + str(uuid4()) + ".rejected")
-    if path.exists():
-        os.link(path, target)
-        path.unlink()
-        _sync_directory(paths.quarantine)
+    quarantine(paths.quarantine, path)
 
 
 class DispatcherPortV3:
@@ -162,7 +73,7 @@ class DispatcherPortV3:
             destination = self.paths.file("processing", request_id)
             os.link(source, destination)
             source.unlink()
-            _sync_directory(destination.parent)
+            sync_directory(destination.parent)
             marker = make_marker(request, "claimed", self.clock(), self.secret)
             _publish(self.paths.file("markers", request_id, ".claimed.json"), marker)
             return request

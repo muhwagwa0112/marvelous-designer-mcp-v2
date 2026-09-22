@@ -34,14 +34,62 @@ from .contracts.model import ArgumentValidator
 
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 MAX_QUEUE_SCAN = 128
+CANDIDATE_TITLE = "MarvD MCP Candidate CDWO"
+LEGACY_PROFILE_VERSION = 3
+CANDIDATE_PROFILE_VERSION = 4
+PROFILE_FIELDS = frozenset({"version", "accepted_command_versions", "authority_root", "title"})
 NATIVE_MODULES = frozenset({"export_api", "import_api", "pattern_api", "fabric_api", "utility_api", "rest_api"})
 SAFE_LEGACY_WORKFLOWS = frozenset({"scene_info", "list_patterns", "list_fabrics", "save_project", "checkpoint"})
+_REFUSAL_CODES = frozenset({
+    "CONFIG_HASH_MISMATCH", "CAPABILITY_NOT_APPROVED", "CONTRACT_HASH_MISMATCH",
+    "CAPABILITY_ROUTE_MISMATCH", "WORKFLOW_ADAPTER_NOT_REVIEWED",
+    "EXECUTION_PRECONDITION_REQUIRED", "DOCUMENT_TARGET_STALE", "TARGET_PRECONDITION_REQUIRED",
+    "TARGET_STALE", "FABRIC_PRECONDITION_REQUIRED", "FABRIC_TARGET_STALE",
+    "SEAM_GUARD_REQUIRED", "SEAM_TARGET_STALE", "SEAM_LINE_STALE",
+    "FENCE_AUTHORITY_REQUIRED", "FENCE_GUARD_BUSY", "FENCE_MALFORMED",
+    "FENCE_EPOCH_STALE", "FENCE_BROKER_MISMATCH", "FENCE_MISSING",
+    "FENCE_NATIVE_NOT_RESERVED", "FENCE_PERMIT_UNCONSUMED", "FENCE_PERMIT_UNKNOWN",
+    "FENCE_PERMIT_REFUSED", "FENCE_OWNERSHIP_UNRECORDED",
+    "FENCE_AUTHORITY_UNAVAILABLE", "FENCE_AUTHORITY_UNREADABLE",
+    "FENCE_JOB_MISMATCH", "FENCE_STEP_MISMATCH",
+})
 _SESSIONS: dict[str, dict[str, Any]] = {}
 
 
 def _main_thread() -> None:
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError("MD_NATIVE_MAIN_THREAD_REQUIRED")
+
+
+def bundle_profile(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Explicit branch on the installed profile version (04.A/04.F).
+
+    A bundle without a profile record is the legacy v3 host and behaves exactly as before. A
+    candidate bundle records version=4 together with the authority root this installation must
+    match, so the kernel never takes that root from an incoming request.
+    """
+    profile = manifest.get("profile")
+    if profile is None:
+        return {"version": LEGACY_PROFILE_VERSION,
+                "accepted_versions": (LEGACY_PROFILE_VERSION,), "authority_root": None,
+                "title": None}
+    if not isinstance(profile, dict) or set(profile) != PROFILE_FIELDS:
+        raise ValueError("BUNDLE_PROFILE_INVALID")
+    versions = profile["accepted_command_versions"]
+    if not isinstance(versions, list):
+        raise ValueError("BUNDLE_PROFILE_INVALID")
+    if profile["version"] == CANDIDATE_PROFILE_VERSION:
+        if (tuple(versions) != (CANDIDATE_PROFILE_VERSION,) or profile["title"] != CANDIDATE_TITLE
+                or not isinstance(profile["authority_root"], str)
+                or not profile["authority_root"].strip()):
+            raise ValueError("BUNDLE_PROFILE_INVALID")
+        return {"version": CANDIDATE_PROFILE_VERSION, "accepted_versions": tuple(versions),
+                "authority_root": profile["authority_root"], "title": profile["title"]}
+    if profile["version"] == LEGACY_PROFILE_VERSION \
+            and tuple(versions) == (LEGACY_PROFILE_VERSION,):
+        return {"version": LEGACY_PROFILE_VERSION, "accepted_versions": tuple(versions),
+                "authority_root": None, "title": profile["title"]}
+    raise ValueError("BUNDLE_PROFILE_VERSION_UNSUPPORTED")
 
 
 def _legacy_helpers(path: Path, config: dict[str, Any]) -> dict[str, Any]:
@@ -1125,19 +1173,7 @@ def dispatch_one(*, config: dict[str, Any], instance: InstanceIdentity, secret: 
         except Exception as error:
             # Exception strings can contain paths/credentials; expose a fixed code.
             reason = "NATIVE_CALL_OR_SERIALIZATION_UNCERTAIN" if started else "DISPATCH_PRECONDITION_FAILED"
-            if not started and isinstance(error, ValueError) and str(error) in {
-                "CONFIG_HASH_MISMATCH", "CAPABILITY_NOT_APPROVED", "CONTRACT_HASH_MISMATCH",
-                "CAPABILITY_ROUTE_MISMATCH", "WORKFLOW_ADAPTER_NOT_REVIEWED",
-                "EXECUTION_PRECONDITION_REQUIRED", "DOCUMENT_TARGET_STALE", "TARGET_PRECONDITION_REQUIRED",
-                "TARGET_STALE", "FABRIC_PRECONDITION_REQUIRED", "FABRIC_TARGET_STALE",
-                "SEAM_GUARD_REQUIRED", "SEAM_TARGET_STALE", "SEAM_LINE_STALE",
-                "FENCE_AUTHORITY_REQUIRED", "FENCE_GUARD_BUSY", "FENCE_MALFORMED",
-                "FENCE_EPOCH_STALE", "FENCE_BROKER_MISMATCH", "FENCE_MISSING",
-                "FENCE_NATIVE_NOT_RESERVED", "FENCE_PERMIT_UNCONSUMED", "FENCE_PERMIT_UNKNOWN",
-                "FENCE_PERMIT_REFUSED", "FENCE_OWNERSHIP_UNRECORDED",
-                "FENCE_AUTHORITY_UNAVAILABLE", "FENCE_AUTHORITY_UNREADABLE",
-                "FENCE_JOB_MISMATCH", "FENCE_STEP_MISMATCH",
-            }:
+            if not started and isinstance(error, ValueError) and str(error) in _REFUSAL_CODES:
                 reason = str(error)
             result = evaluate_result(
                 request_id=request_id, rule=binding["return_rule"] if binding else "Unresolved",
@@ -1149,10 +1185,100 @@ def dispatch_one(*, config: dict[str, Any], instance: InstanceIdentity, secret: 
     return None
 
 
+def dispatch_one_v4(*, config: dict[str, Any], instance: InstanceIdentity, secret: bytes,
+                    bindings: dict[str, Any], helpers: dict[str, Any], database: StateDatabase,
+                    authority_root: str, accepted_versions: tuple[int, ...],
+                    clock=time.time) -> dict[str, Any] | None:
+    """Candidate kernel entry (04.D): claim one exact v4 command, call native once, publish receipt.
+
+    The v4 path never reads the legacy v3 inbox: a command that is not published to this exact
+    instance queue is never executed, and a refused original is quarantined with its bytes instead
+    of being deleted or retried. The OS execution guard is held across entry, the native call and
+    the signed receipt file.
+    """
+    _main_thread()
+    from .ipc_files import quarantine, read_envelope
+    from .ipc_v4 import CommandPaths, DispatcherPortV4, ExecutionRefused
+    from .shared.command_v4 import parse_command
+    from .state.execution import ExecutionStore
+
+    paths = CommandPaths(Path(config["state_root"]) / "queue", instance)
+    paths.ensure()
+    execution = ExecutionStore(database, clock=clock)
+    candidates = []
+    with os.scandir(paths.commands) as entries:
+        for entry in entries:
+            if len(candidates) >= MAX_QUEUE_SCAN:
+                break
+            if entry.is_file(follow_symlinks=False) and entry.name.endswith(".json"):
+                candidates.append(Path(entry.path))
+    for source in sorted(candidates):
+        try:
+            request_id = strict_uuid(source.stem)
+            parsed = parse_command(read_envelope(source), secret, instance=instance, now=clock(),
+                                   authority_root=authority_root,
+                                   accepted_versions=accepted_versions)
+            if parsed.request_id != request_id:
+                raise ValueError("COMMAND_ID_MISMATCH")
+        except (ValueError, OSError):
+            quarantine(paths.quarantine, source)
+            continue
+        request = dict(parsed.request_view)
+        binding = bindings.get(request["operation"]["capability_id"])
+        if not isinstance(binding, dict):
+            continue
+        port = DispatcherPortV4(paths, execution, secret=secret, authority_root=authority_root,
+                                config_sha256=compute_config_digest(config),
+                                contract_sha256=binding["contract_sha256"],
+                                instance_process_key=instance.key, clock=clock)
+        try:
+            with port.claim(request_id) as claimed:
+                started = False
+                try:
+                    native_request = {**request, "operation": {
+                        **request["operation"], "kwargs": {
+                            key: value for key, value in request["operation"]["kwargs"].items()
+                            if key != "__marvd_guard_v3"}}}
+                    binding = _binding(request, bindings, config["profile_id"])
+                    from .shared.call_binding import normalize_call
+                    native_request["operation"] = normalize_call(
+                        native_request["operation"], binding)
+                    call, codec = _prepare_call(native_request, binding, helpers)
+                    readback = _prepare_postcondition(
+                        request["operation"], binding, config,
+                        execution_guard=request["operation"]["kwargs"].get("__marvd_guard_v3"))
+                    _assert_execution_guard(request, binding, helpers)
+                    started = True
+                    result = _evaluate_call(native_request, binding, call, readback, codec)
+                    entry_state = "returned"
+                except Exception as error:
+                    # Exception strings can contain paths/credentials; expose a fixed code.
+                    reason = ("NATIVE_CALL_OR_SERIALIZATION_UNCERTAIN" if started
+                              else "DISPATCH_PRECONDITION_FAILED")
+                    if (not started and isinstance(error, ValueError)
+                            and str(error) in _REFUSAL_CODES):
+                        reason = str(error)
+                    result = evaluate_result(
+                        request_id=request_id,
+                        rule=binding["return_rule"] if binding else "Unresolved",
+                        effects=frozenset(binding["effects"]) if binding else frozenset(),
+                        native_started=started, exception=error,
+                        evidence_origin="md_native" if started else "host_observation",
+                    ).to_dict()
+                    result["reason_code"] = reason
+                    entry_state = "entry_committed"
+                return port.write_receipt(claimed, result, native_entry_state=entry_state,
+                                          return_kind=binding.get("return_kind", "synchronous"))
+        except ExecutionRefused:
+            continue
+    return None
+
+
 def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any] | None:
     _main_thread()
     root = Path(__file__).resolve().parent
     manifest = verify_bundle(root, bundle_id)
+    profile = bundle_profile(manifest)
     config = load_bridge_config(sidecar_path)
     if (config["plugin_bundle_sha256"] != bundle_id
             or config["server_bundle_sha256"] != manifest["server_bundle_sha256"]
@@ -1216,7 +1342,15 @@ def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any]
     database_path = Path(config["state_root"]) / "state-v3.sqlite3"
     if not database_path.is_file():
         return None  # Bootstrap-only invocation, with no queue/native mutation.
-    coordinator = InstanceCoordinator(StateDatabase(database_path, clock=time.time, busy_timeout=0))
-    return dispatch_one(config=config, instance=InstanceIdentity.from_mapping(session["instance"]),
-                        secret=secret, bindings=bindings, helpers=session["helpers"],
-                        coordinator=coordinator, plugin_session=session)
+    database = StateDatabase(database_path, clock=time.time, busy_timeout=0)
+    instance = InstanceIdentity.from_mapping(session["instance"])
+    if profile["version"] == CANDIDATE_PROFILE_VERSION:
+        # The candidate profile dispatches only the v4 wire (CD-016); the legacy v3 inbox is never
+        # scanned here and the authority root comes from the installed profile record (CD-017).
+        return dispatch_one_v4(config=config, instance=instance, secret=secret, bindings=bindings,
+                               helpers=session["helpers"], database=database,
+                               authority_root=profile["authority_root"],
+                               accepted_versions=profile["accepted_versions"])
+    return dispatch_one(config=config, instance=instance, secret=secret, bindings=bindings,
+                        helpers=session["helpers"], coordinator=InstanceCoordinator(database),
+                        plugin_session=session)

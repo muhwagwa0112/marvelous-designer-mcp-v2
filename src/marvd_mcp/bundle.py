@@ -18,6 +18,11 @@ from .shared.codec import canonical_bytes, digest
 from .shared.config_codec import absolute_path, compute_config_digest, validate_bridge_config
 
 PLUGIN_TITLE = "MarvD MCP Dispatcher v3"
+CANDIDATE_TITLE = "MarvD MCP Candidate CDWO"
+LEGACY_PROFILE_VERSION = 3
+CANDIDATE_PROFILE_VERSION = 4
+CANDIDATE_ACCEPTED_VERSIONS = (CANDIDATE_PROFILE_VERSION,)
+V4_ONLY_FILES = ("ipc_files.py", "ipc_v4.py")
 REQUIRED_SHARED = {"codec.py", "config_codec.py", "bootstrap.py", "protocol.py"}
 
 
@@ -45,7 +50,8 @@ def compute_server_bundle_digest(source_root: str | Path | None = None) -> str:
     return digest(inventory)
 
 
-def _source_files(source_root: str | Path | None) -> tuple[dict[str, bytes], str]:
+def _source_files(source_root: str | Path | None,
+                  profile_version: int = LEGACY_PROFILE_VERSION) -> tuple[dict[str, bytes], str]:
     if source_root is not None:
         root = absolute_path(str(source_root))
         package = root / "src" / "marvd_mcp"
@@ -65,6 +71,11 @@ def _source_files(source_root: str | Path | None) -> tuple[dict[str, bytes], str
         files[name] = plugins.joinpath(name).read_bytes()
     files["ipc_v3.py"] = package.joinpath("ipc_v3.py").read_bytes()
     files["results.py"] = package.joinpath("results.py").read_bytes()
+    if profile_version == CANDIDATE_PROFILE_VERSION:
+        # The candidate profile carries the v4 wire, the shared queue mechanics and the ctypes
+        # fence helper in the same manifest-verified bundle (04.B, 04.F).
+        for name in V4_ONLY_FILES:
+            files[name] = package.joinpath(name).read_bytes()
     for name in ("external_native.py", "external_plugin.py", "secret_store.py"):
         files[name] = package.joinpath(name).read_bytes()
     for directory in ("state", "contracts", "docs_api"):
@@ -127,6 +138,8 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
                           state_root: str | Path, artifact_roots: list[str | Path],
                           secret_ref: str, profile_id: str = "core",
                           source_root: str | Path | None = None,
+                          profile_version: int = LEGACY_PROFILE_VERSION,
+                          authority_root: str | Path | None = None,
                           native_bindings: dict[str, Any] | None = None,
                           domain_profiles: dict[str, Any] | None = None) -> dict[str, Any]:
     """Create files only. ``source_root`` explicitly selects development sources.
@@ -140,7 +153,19 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
     sidecar = absolute_path(str(sidecar_path))
     if sidecar.name != "bridge-v3.json":
         raise ValueError("The isolated sidecar must be named bridge-v3.json")
-    files, server_hash = _source_files(source_root)
+    if profile_version not in (LEGACY_PROFILE_VERSION, CANDIDATE_PROFILE_VERSION):
+        raise ValueError("Only the legacy (3) and candidate (4) install profiles exist")
+    if profile_version == CANDIDATE_PROFILE_VERSION:
+        if authority_root is None:
+            raise ValueError("The candidate profile requires the installation authority root")
+        authority = str(absolute_path(str(authority_root)))
+        plugin_title = CANDIDATE_TITLE
+    else:
+        if authority_root is not None:
+            raise ValueError("An authority root is a candidate-profile field")
+        authority = None
+        plugin_title = PLUGIN_TITLE
+    files, server_hash = _source_files(source_root, profile_version)
     if native_bindings is not None and not isinstance(native_bindings, dict):
         raise ValueError("Native bindings must be a reviewed mapping")
     bindings = dict(native_bindings) if native_bindings is not None else {}
@@ -158,6 +183,12 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
         "server_bundle_sha256": server_hash,
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
     }
+    if profile_version == CANDIDATE_PROFILE_VERSION:
+        # Profile manifest record (04.A): the candidate accepts only v4 commands and pins the
+        # installation authority root the kernel must match, never one taken from a request.
+        manifest["profile"] = {"version": CANDIDATE_PROFILE_VERSION,
+                               "accepted_command_versions": list(CANDIDATE_ACCEPTED_VERSIONS),
+                               "authority_root": authority, "title": CANDIDATE_TITLE}
     bundle_id = digest(manifest)
     config = validate_bridge_config({
         "schema_version": 1, "protocol_version": 3, "profile_id": profile_id,
@@ -211,7 +242,10 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
             "wrapper_path": str(target / "dispatch_v3.py"),
             "wrapper_sha256": hashlib.sha256(wrapper).hexdigest(),
             "sidecar_path": str(sidecar), "config": config,
-            "config_sha256": compute_config_digest(config), "plugin_title": PLUGIN_TITLE,
+            "config_sha256": compute_config_digest(config), "plugin_title": plugin_title,
+            "profile_version": profile_version, "authority_root": authority,
+            "accepted_command_versions": ([CANDIDATE_PROFILE_VERSION]
+                                          if profile_version == CANDIDATE_PROFILE_VERSION else [3]),
             "native_bindings": bindings,
             "registration_performed": False, "key_provisioned": False,
             "acl_configured": False}
