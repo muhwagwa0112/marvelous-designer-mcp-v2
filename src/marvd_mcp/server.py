@@ -655,9 +655,27 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         return workflow_runner(pid).seal_plan(edits, output_path=output_path)
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
-    def md_plan_apply(plan_id: str, approval_sha256: str, pid: int | None = None) -> dict[str, Any]:
-        """Apply an immutable server plan. A digest echo is not trusted policy approval."""
-        return workflow_runner(pid).apply_plan(plan_id, approval_sha256=approval_sha256)
+    def md_plan_apply(plan_id: str, approval_sha256: str, pid: int | None = None,
+                      execution_policy_id: str | None = None,
+                      owned_fixture_ref: str | None = None) -> dict[str, Any]:
+        """Apply an immutable server plan through the broker's single workflow path (N08).
+
+        A digest echo is not trusted policy approval: the broker job carries the plan reference and
+        the grant, and the broker-owned policy decides whether it may run.
+        """
+        from .domain_services import deployment_anchor, submit_domain_job
+        deployment = deployment_anchor(context)
+        if deployment is None:
+            return {"status": "precondition_failed",
+                    "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED",
+                    "requires": "an installed deployment runtime"}
+        request: dict[str, Any] = {"deployment": deployment, "domain": "plan", "plan_id": plan_id,
+                                   "approval_sha256": approval_sha256, "pid": pid}
+        if execution_policy_id is not None:
+            request["execution_policy_id"] = execution_policy_id
+        if owned_fixture_ref is not None:
+            request["owned_fixture_ref"] = owned_fixture_ref
+        return submit_domain_job(kind="domain.plan", request=request)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_plan_status(plan_id: str, pid: int | None = None) -> dict[str, Any]:
@@ -718,27 +736,31 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     @mcp.tool(annotations=GUARDED, structured_output=True)
     def md_domain_run(domain: Literal["recipe", "export", "simulation", "animation", "advanced"],
                       profile_id: str, payload: dict[str, Any], pid: int | None = None,
-                      as_job: bool = False) -> dict[str, Any]:
-        """Run a runtime-configured typed domain workflow through common ownership and policy."""
-        from .domain_services import run_domain
-        if not as_job:
-            return run_domain(context, domain, profile_id, payload, pid)
-        job = engine.jobs.create(f"domain.{domain}.{profile_id}")
-        def run():
-            if not engine.jobs.start(job.id):
-                return
-            try:
-                value = run_domain(context, domain, profile_id, payload, pid,
-                                   cancel=lambda: engine.jobs.get(job.id).cancel_requested)
-            except Exception as error:
-                value = {"status": "unknown_outcome", "effect_state": "unknown",
-                         "reason_code": getattr(error, "reason_code", type(error).__name__)}
-            # JobStore distinguishes actual partial/completed effects from a requested cancel.
-            if value.get("status") == "completed":
-                value = {**value, "workflow_status": "completed", "status": "ok"}
-            engine.jobs.complete(job.id, value)
-        executor.submit(run)
-        return {"status": "working", "job": job.model_dump(mode="json")}
+                      as_job: bool = False,
+                      execution_policy_id: str | None = None,
+                      owned_fixture_ref: str | None = None) -> dict[str, Any]:
+        """Run a typed domain workflow; every mutation domain is one durable broker job (N08).
+
+        The in-process thread path is gone: the broker owns the runtime, the policy grant and the
+        ticket-free wakeup, and a client-side flag can never create authority. A runtime without an
+        installed deployment anchor refuses instead of executing directly.
+        """
+        from .domain_services import (MUTATION_DOMAINS, deployment_anchor, run_domain,
+                                      submit_domain_job)
+        if as_job or domain in MUTATION_DOMAINS:
+            deployment = deployment_anchor(context)
+            if deployment is None:
+                return {"status": "precondition_failed",
+                        "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED",
+                        "requires": "an installed deployment runtime"}
+            request: dict[str, Any] = {"deployment": deployment, "domain": domain,
+                                       "profile_id": profile_id, "payload": payload, "pid": pid}
+            if execution_policy_id is not None:
+                request["execution_policy_id"] = execution_policy_id
+            if owned_fixture_ref is not None:
+                request["owned_fixture_ref"] = owned_fixture_ref
+            return submit_domain_job(kind=f"domain.{domain}", request=request)
+        return run_domain(context, domain, profile_id, payload, pid)
 
     mcp.marvd_engine = engine
     @mcp.tool(annotations=READ_ONLY, structured_output=True)

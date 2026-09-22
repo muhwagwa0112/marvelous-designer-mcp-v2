@@ -295,3 +295,32 @@ bootstrap 권한·ticket-free dispatch·shadow entry를 연결했습니다.
   격리 실행 시 통과·부하 시 5건 실패로 재현되어 예산만 현실화했습니다(판정 성질 유지). native 호출 0, MD 미접촉.
 - **다음(N08)**: 기존 제작 workflow 단일 경로(06 §5-6)를 실제 job 경로에 연결합니다.
 
+## N08 완료 (CDWO-20260922-r1, 2026-09-23)
+
+기존 제작 workflow를 단일 broker 경로로 통일했습니다.
+
+- **public tool 단일 경로(CD-057)**: `domain_services.submit_domain_job`가 유일한 제출 경로이고,
+  `md_domain_run`의 mutation domain(export/simulation/animation/advanced)과 `as_job` 호출, 그리고
+  `md_plan_apply`가 항상 broker job으로 갑니다. in-process thread 실행 우회는 제거했고, 설치된
+  deployment anchor가 없으면 직접 실행 대신 `DEPLOYMENT_ANCHOR_REQUIRED`로 거부합니다. grant
+  (`execution_policy_id`/`owned_fixture_ref`)는 선택 입력이며 broker-owned policy가 판정합니다.
+- **같은 context의 plan 실행(step 2)**: `plan_runner`가 `plan_id`를 받으면 이미 seal된 plan을 같은
+  session/context에서 apply하고, 아니면 seal→apply를 수행합니다. 상태 매핑은 `_plan_outcome` 한 곳으로
+  모아 cancelled/partial/completed_steps 규칙을 유지합니다.
+- **순차 expected state(CD-058)**: rename 뒤 같은 pattern의 fabric 변경 step은 새 이름과 그때의
+  fabric_index를 expectation으로 사용합니다(실측: 1단계 expected_before={name:Front}, 2단계
+  expected_before={name:Bodice, fabric_index:0}).
+- **checkpoint 1회(CD-059)**: 3-step workflow도 workflow당 초기 checkpoint 1개만 남습니다(실측
+  checkpoints=1, calls=3). scripted backend가 ref별 pattern을 해석하도록 보강했습니다.
+- **원단 보존(CD-060)**: `FabricCatalogCheckpoint.capture`가 사용 여부와 무관하게 catalog 전체(미사용
+  원단 포함)를 각각 ZFab asset + GetFabricInfo properties로 보존함을 실측했고, 원본 catalog는 변형되지
+  않습니다.
+- **이름 독립(CD-061)**: sewing_bindings는 manifest 능력(pattern_sewing)으로만 결정하며 prefix/표시명으로
+  기능을 만들지 않습니다. `ProfileManifest`의 selection/policy digest는 display_name 변경에 불변이고,
+  installer(register_candidate.py)는 `--capabilities`로 능력을 선언합니다.
+- **static 분리(CD-062)**: 고정 자격 그룹에서 static_export의 reuse/retest 결정은 animation의
+  not_run/blocked와 무관함을 실측했습니다.
+- **실측**: 전체 `pytest -q` **827 passed in 83.50s**(통합 1회), 신규 `tests/test_workflow_v4_e2e.py`(6) +
+  `tests/test_broker_plan_job.py`(19) 통과. native 호출 0, MD 미접촉.
+- **다음(N09)**: 자체 fixture·모션·geometry 관측 대체 구현.
+

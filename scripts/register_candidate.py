@@ -29,6 +29,11 @@ from marvd_mcp.animation_bindings import animation_bindings
 from marvd_mcp.native_profiles import build_profile_bindings
 from marvd_mcp.simulation_probe import bounded_simulation_binding
 from marvd_mcp.install_v3 import rollback_shadow, shadow_install
+
+
+def declared_capabilities(value: str | None) -> frozenset[str]:
+    """Install-time capability declaration; the profile name never infers one (N08 step 5)."""
+    return frozenset(part.strip() for part in str(value or "").split(",") if part.strip())
 from marvd_mcp.install_v3 import verify_shadow_registration_retirement
 from marvd_mcp.shared.codec import digest, loads
 from marvd_mcp.shared.config_codec import load_bridge_config
@@ -301,8 +306,10 @@ def register(args):
     official = loads(OFFICIAL_MANIFEST_PATH.read_bytes())
     bindings = build_profile_bindings(official, runtime, profile_id=args.profile)
     for builder in (fixture_bindings, geometry_probe_bindings, geometry_schema_bindings, internal_shape_bindings,
-                    simulation_observation_bindings, sewing_bindings, animation_bindings):
+                    simulation_observation_bindings, animation_bindings):
         bindings.update(builder(runtime, profile_id=args.profile))
+    bindings.update(sewing_bindings(runtime, profile_id=args.profile,
+                                    capabilities=declared_capabilities(args.capabilities)))
     bindings['api.export_api.ExportOBJW'] = build_calibration_binding(runtime, profile_id=args.profile)
     bindings['api.export_api.ExportFBXW'] = build_calibration_binding(runtime, profile_id=args.profile,
         function='ExportFBXW', signature=FBX_SIGNATURE)
@@ -392,6 +399,9 @@ if __name__ == '__main__':
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, required=True)
     parser.add_argument('--profile', required=True)
+    parser.add_argument('--capabilities', default='',
+                        help='comma-separated manifest capabilities the profile declares; '
+                             'a name prefix never grants a capability')
     parser.add_argument('--blender', type=Path,
                         default=Path('C:/Program Files/Blender Foundation/Blender 4.5/blender.exe'))
     parser.add_argument('--prior-registration-evidence', type=Path,

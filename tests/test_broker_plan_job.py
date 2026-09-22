@@ -58,8 +58,14 @@ class ScriptedBackend:
         self.checkpoints += 1
         return {"valid": True, "fixture_only": True}
 
+    def _pattern(self, reference):
+        rows = [row for row in self.state["patterns"] if row["ref"] == reference]
+        if len(rows) != 1:
+            raise ValueError("PATTERN_REF_UNRESOLVED")
+        return rows[0]
+
     def inspect_target(self, reference):
-        return deepcopy(self.state["patterns"][0])
+        return deepcopy(self._pattern(reference))
 
     def inspect_fabric(self, reference):
         return deepcopy(self.state["fabrics"][0])
@@ -70,10 +76,11 @@ class ScriptedBackend:
             return {"api_outcome": "unknown", "effect_state": "unknown",
                     "reason_code": "NATIVE_UNCERTAIN"}
         action = step["action"]
+        row = self._pattern(action["pattern_ref"])
         if action["kind"] == "rename":
-            self.state["patterns"][0]["name"] = action["name"]
+            row["name"] = action["name"]
         else:
-            self.state["patterns"][0]["fabric_index"] = 1
+            row["fabric_index"] = 1
         return {"api_outcome": "success", "effect_state": "applied", "evidence_origin": "scripted"}
 
     def save_copy(self, path):

@@ -196,11 +196,12 @@ def _close_runtime(runtime) -> None:
 
 
 def plan_runner(job: dict) -> dict:
-    """Run one sealed edit plan end-to-end inside the broker process (rename -> fabric -> save).
+    """Run the workflow plan inside the broker: seal+apply, or apply one sealed plan (N08).
 
     Sealing, approval and step execution happen in the same instance/session, so later steps are
-    derived from observed successful effects instead of being re-planned by a client. The broker
-    owns the writer, the checkpoint and the save; a client can be gone for all of it.
+    derived from observed successful effects instead of being re-planned by a client. A request
+    that carries a plan_id applies that already sealed plan through exactly the same context, so a
+    public tool call cannot become a second, direct native caller.
     """
     from ..workflows.runner import WorkflowRunner
 
@@ -211,6 +212,13 @@ def plan_runner(job: dict) -> dict:
         with bridge.job(job_binding(job)):
             session = bridge.session(request.get("pid"))
             runner = WorkflowRunner(session, Path(bridge.root) / "plans", bridge.secret)
+            if request.get("plan_id"):
+                applied = runner.apply_plan(
+                    str(request["plan_id"]),
+                    approval_sha256=str(request.get("approval_sha256") or ""),
+                    cancel=job.get("cancel"))
+                return {**_plan_outcome(applied, job["job_id"]),
+                        "plan_id": str(request["plan_id"])}
             edits = _resolve_edit_intents(list(request.get("edits") or []), session)
             sealed = runner.seal_plan(edits, output_path=request.get("output_path"))
             if sealed.get("status") != "ready":
@@ -221,21 +229,25 @@ def plan_runner(job: dict) -> dict:
             applied = runner.apply_plan(sealed["plan_id"],
                                         approval_sha256=sealed["approval_sha256"],
                                         cancel=job.get("cancel"))
-            plan_status = applied.get("status")
-            completed_steps = [row["id"] for row in applied.get("completed_steps") or []]
-            return {"status": ("ok" if plan_status == "completed"
-                               else "unknown" if plan_status == "unknown_outcome"
-                               else "cancelled" if plan_status == "cancelled" else "failed"),
-                    "job_id": job["job_id"], "plan_id": sealed["plan_id"],
-                    "plan_status": plan_status, "reason_code": applied.get("reason_code"),
-                    "effect_state": applied.get("effect_state"),
-                    "completed_steps": completed_steps,
-                    # A cancelled plan keeps the effects of the steps that already landed (CD-042).
-                    "partial": plan_status == "cancelled" and bool(completed_steps),
-                    "checkpoint_recorded": bool(applied.get("checkpoint")),
-                    "save_result": applied.get("save_result")}
+            return _plan_outcome(applied, job["job_id"], plan_id=sealed["plan_id"])
     finally:
         _close_runtime(runtime)
+
+
+def _plan_outcome(record: dict, job_id: str, *, plan_id: str | None = None) -> dict:
+    """Map one applied plan record to the runner status vocabulary (06.2, CD-042)."""
+    plan_status = record.get("status")
+    completed_steps = [row["id"] for row in record.get("completed_steps") or []]
+    return {"status": ("ok" if plan_status == "completed"
+                       else "unknown" if plan_status == "unknown_outcome"
+                       else "cancelled" if plan_status == "cancelled" else "failed"),
+            "job_id": job_id, "plan_id": plan_id or record.get("plan_id"),
+            "plan_status": plan_status, "reason_code": record.get("reason_code"),
+            "effect_state": record.get("effect_state"), "completed_steps": completed_steps,
+            # A cancelled plan keeps the effects of the steps that already landed (CD-042).
+            "partial": plan_status == "cancelled" and bool(completed_steps),
+            "checkpoint_recorded": bool(record.get("checkpoint")),
+            "save_result": record.get("save_result")}
 
 
 def _resolve_edit_intents(edits: list[dict], session) -> list[dict]:

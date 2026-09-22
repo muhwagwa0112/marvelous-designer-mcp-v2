@@ -25,6 +25,7 @@ ALLOWED_REQUEST_FIELDS = frozenset({
     "compute_budget_seconds", "edits", "output_path", "execution_policy_id", "owned_fixture_ref",
     "pattern_index", "pattern_name", "fabric_index", "fabric_name", "kind", "name", "scope",
     "fabric_ref", "pattern_ref", "request_id", "document_session_ref", "sleep_seconds",
+    "plan_id", "approval_sha256",
 })
 DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "data" / "cdwo" / "DEFAULTS.json"
 INSTALLATION_POLICY_FILE = "installation_policy.json"

@@ -10,11 +10,14 @@ fixture result is recorded.
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from .contracts import runtime_fingerprint
 from .shared.codec import digest
 
-PROBE_PROFILE_PREFIX = "sewing-probe"
-SEWING_PROFILE_PREFIX = "sewing"
+# The *manifest capability* decides whether these bindings exist: a profile id or display name
+# that merely starts with "sewing" never does (N08 step 5, CD-061).
+SEWING_CAPABILITY = "pattern_sewing"
 
 # One capability per documented overload. The suffix keeps each signature exact instead
 # of collapsing three different argument shapes into one permissive declaration.
@@ -48,12 +51,18 @@ def _runtime_spellings(runtime: dict) -> list[str]:
     return spellings
 
 
-def sewing_bindings(runtime: dict, *, profile_id: str) -> dict:
-    """Bind the three runtime-observed sewing overloads for probe profiles only."""
-    if not profile_id.startswith(SEWING_PROFILE_PREFIX):
+def sewing_bindings(runtime: dict, *, profile_id: str,
+                   capabilities: Iterable[str] | None = None) -> dict:
+    """Bind the runtime-observed sewing overloads for capability-declaring profiles.
+
+    The caller states the manifest capabilities; a name prefix is never a capability (CD-061).
+    The probe flag still decides how much the raw return may be interpreted.
+    """
+    declared = frozenset(capabilities or ())
+    if SEWING_CAPABILITY not in declared:
         return {}
     from .adapters.sewing import DOCUMENTED_SIGNATURES, OBSERVED_RETURN_RULE
-    probe = profile_id.startswith(PROBE_PROFILE_PREFIX)
+    probe = "sewing_probe" in declared or profile_id.endswith("-probe")
     fingerprint = runtime_fingerprint(runtime)
     if fingerprint is None:
         raise ValueError("RUNTIME_FINGERPRINT_UNRESOLVED")
