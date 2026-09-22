@@ -108,8 +108,8 @@ class JobStore:
             return {"job_id": row["id"], "kind": row["kind"], "state": row["state"],
                     "cancel_requested": bool(row["cancel_requested"]),
                     "created_at": row["created_at"], "updated_at": row["updated_at"],
-                    "events": pending, "result": json.loads(row["result_json"])
-                    if row["result_json"] else None}
+                    "events": pending, "request": json.loads(row["request_json"]),
+                    "result": json.loads(row["result_json"]) if row["result_json"] else None}
 
     def events(self, job_id: str, *, after: int = 0) -> list[dict]:
         self._validate(job_id)
@@ -142,6 +142,30 @@ class JobStore:
                 connection.execute("ROLLBACK")
                 raise
         return self.status(job_id)
+
+    def claim_next(self) -> dict | None:
+        """Atomically move the oldest queued job to running; None when nothing is queued."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT id FROM jobs WHERE state='queued' ORDER BY created_at, id LIMIT 1"
+                ).fetchone()
+                if row is None:
+                    connection.execute("COMMIT")
+                    return None
+                updated = connection.execute(
+                    "UPDATE jobs SET state='running', updated_at=? WHERE id=? AND state='queued'",
+                    (self.clock(), row["id"]))
+                if updated.rowcount != 1:
+                    connection.execute("ROLLBACK")
+                    return None
+                self._event(connection, row["id"], "started", None)
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return self.status(row["id"])
 
     def transition(self, job_id: str, state: str, *, result: dict | None = None,
                    detail: dict | None = None) -> dict:

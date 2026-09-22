@@ -741,6 +741,42 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         return {"status": "working", "job": job.model_dump(mode="json")}
 
     mcp.marvd_engine = engine
+    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    def md_broker_submit(kind: str, request: dict[str, Any]) -> dict[str, Any]:
+        """Queue one durable broker job. The broker, not this client, owns execution."""
+        from .broker import control
+        try:
+            return control.submit(kind, request)
+        except (TypeError, ValueError) as error:
+            return {"status": "precondition_failed", "reason_code": str(error)}
+
+    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    def md_broker_status(job_id: str) -> dict[str, Any]:
+        """Durable job state; answers without MD, bootstrap or a writer claim."""
+        from .broker import control
+        try:
+            return control.status(job_id)
+        except (LookupError, ValueError) as error:
+            return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
+
+    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    def md_broker_events(job_id: str, after: int = 0) -> dict[str, Any]:
+        """Append-only broker events since a sequence number (no native call)."""
+        from .broker import control
+        try:
+            return {"job_id": job_id, "events": control.events(job_id, after=after)}
+        except (LookupError, ValueError) as error:
+            return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
+
+    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    def md_broker_cancel(job_id: str) -> dict[str, Any]:
+        """Request cancellation of a queued job; finished work is observed, not rewritten."""
+        from .broker import control
+        try:
+            return control.cancel(job_id)
+        except (LookupError, ValueError) as error:
+            return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
+
     mcp.marvd_exports = SimpleNamespace(**{name: value for name, value in locals().items()
                                           if name.startswith("md_") or name in {"engine", "executor"}})
     mcp.close = close

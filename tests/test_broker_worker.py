@@ -1,0 +1,100 @@
+"""Worker slice of R1: durable claim, settlement and cancel semantics (LR09 shape)."""
+from marvd_mcp.broker import JobStore
+from marvd_mcp.broker.worker import JobWorker
+
+
+def test_worker_runs_job_and_records_result(tmp_path):
+    store = JobStore(tmp_path)
+    calls = []
+    worker = JobWorker(store, runner=lambda job: calls.append(job["job_id"]) or {"status": "ok"})
+    job = store.submit("domain.recipe", {"domain": "recipe", "profile_id": "outline_recipe"})
+    settled = worker.run_once()
+    assert settled["job_id"] == job["job_id"] and settled["state"] == "completed"
+    assert settled["result"] == {"status": "ok"} and calls == [job["job_id"]]
+    kinds = [row["kind"] for row in store.events(job["job_id"])]
+    assert kinds == ["submitted", "started", "state"]
+    assert worker.run_once() is None
+
+
+def test_cancel_before_start_never_calls_runner(tmp_path):
+    store = JobStore(tmp_path)
+    calls = []
+    worker = JobWorker(store, runner=lambda job: calls.append(job) or {"status": "ok"})
+    job = store.submit("domain.recipe", {})
+    store.cancel(job["job_id"])
+    settled = worker.run_once()
+    assert settled["state"] == "cancelled" and calls == []
+    assert settled["result"] is None
+
+
+def test_cancel_during_run_keeps_the_real_result(tmp_path):
+    store = JobStore(tmp_path)
+
+    def runner(job):
+        store.cancel(job["job_id"])          # remote cancel arrives while native work runs
+        return {"status": "ok", "observed": "native_finished"}
+
+    job = store.submit("domain.recipe", {})
+    settled = JobWorker(store, runner=runner).run_once()
+    assert settled["state"] == "completed"           # never reported as cancelled (LR09)
+    assert settled["result"]["observed"] == "native_finished"
+    detail = [row for row in store.events(job["job_id"]) if row["kind"] == "state"][-1]["detail"]
+    assert detail["detail"]["cancel_requested_during_run"] is True
+
+
+def test_two_workers_claim_each_job_exactly_once(tmp_path):
+    first, second = JobStore(tmp_path), JobStore(tmp_path)
+    seen = []
+    workers = [JobWorker(first, runner=lambda job: seen.append(job["job_id"]) or {"status": "ok"}),
+               JobWorker(second, runner=lambda job: seen.append(job["job_id"]) or {"status": "ok"})]
+    jobs = [first.submit("domain.recipe", {"n": index})["job_id"] for index in range(2)]
+    settled = [workers[0].run_once(), workers[1].run_once()]
+    assert sorted(row["job_id"] for row in settled) == sorted(jobs)
+    assert len(seen) == 2 and sorted(seen) == sorted(jobs)
+    assert workers[0].run_once() is None
+
+
+def test_runner_failure_is_recorded_without_dying(tmp_path):
+    store = JobStore(tmp_path)
+
+    def runner(job):
+        raise RuntimeError("INSTANCE_BUSY: existing writer requires explicit release")
+
+    job = store.submit("domain.recipe", {})
+    settled = JobWorker(store, runner=runner).run_once()
+    assert settled["state"] == "failed"
+    assert settled["result"]["error"] == "RuntimeError"
+    assert "INSTANCE_BUSY" in settled["result"]["message"]
+
+
+def test_default_runner_wires_the_domain_service(tmp_path, monkeypatch):
+    """Production wiring: the worker builds the runtime and calls run_domain, not a stub."""
+    from marvd_mcp import bootstrap, domain_services
+
+    recorded = {}
+
+    class Runtime:
+        bridge = object()
+
+        def close(self):
+            recorded["closed"] = True
+
+    def fake_runtime(deployment, **kwargs):
+        recorded["deployment"] = str(deployment)
+        return Runtime()
+
+    def fake_run_domain(context, domain, profile_id, payload, pid, *, cancel=lambda: False):
+        recorded.update(domain=domain, profile_id=profile_id, payload=payload, pid=pid,
+                        context=context)
+        return {"status": "ok", "domain": domain}
+
+    monkeypatch.setattr(bootstrap, "create_v3_runtime", fake_runtime)
+    monkeypatch.setattr(domain_services, "run_domain", fake_run_domain)
+    store = JobStore(tmp_path)
+    store.submit("domain.recipe", {"deployment": str(tmp_path / "deployment.json"),
+                                   "domain": "recipe", "profile_id": "outline_recipe",
+                                   "payload": {"recipe": {}}, "pid": 4242})
+    settled = JobWorker(store).run_once()
+    assert settled["state"] == "completed"
+    assert recorded["domain"] == "recipe" and recorded["pid"] == 4242
+    assert recorded["payload"] == {"recipe": {}} and recorded["closed"] is True
