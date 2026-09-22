@@ -38,7 +38,20 @@
 - **없는 것(이번 설계의 핵심)**: 상주 broker 프로세스, fence 토큰을 통한 orphan adoption, bootstrap의 유한화(현재는 수동 트리거+재시도 루프), 배포 해시와 무관한 의존성 기반 증거 적용성.
 - **이번 세션에서 실제로 관측한 고착 사례**(R0 입력): ① 프로브 강제 종료 → writer lease 잔류 → `INSTANCE_BUSY`로 해당 인스턴스 영구 차단, ② 감시기 `INTENT_STILL_LIVE` 반복(트리거가 소비되지 않아 같은 intent로 재시도), ③ `live_outline_recipe_v3.py`가 `phase=checkpoint`에서 정지(MCP 인-프로세스 세션 단계, journal 요청 0건).
 
-## 5. 즉시 다음 단계
+## 5. 진행 상태 (2026-09-22)
+
+| ID | 상태 | 기록 |
+|---|---|---|
+| R0 | 완료 | `docs/LOOP_RECOVERY_AUTHORITY.md`, `docs/incidents/20260922T114447Z-e2592177/` |
+| R1 | 완료(로컬 실측) | `docs/R1_BROKER_PROGRESS.md`, `docs/verification/R1_BROKER_LIFETIME_20260922.md` |
+| R2 | 코드+오프라인 실측 완료, MD fixture 판정 남음 | `docs/R2_RECOVERY_PROGRESS.md`, `docs/verification/recovery-qualification-20260922T120514Z.json` |
+| R3 | 완료(라이브 bootstrap/알림/시작프로그램 확인) | `docs/R3_BOOTSTRAP_PROGRESS.md` |
+| R4 | 미착수 | 증거 provenance·의존성 적용성 |
+| R5 | 미착수(편집 workflow의 broker 이관) | R2/R3에 의존 |
+| R6 | 미착수 | 조건부 blocker registry |
+| R7 | 미착수(승인된 cutover 필요) | fenced kernel 설치·단계 승격 |
+
+## 6. 즉시 다음 단계
 
 1. **R0**: 위 3개 고착 사례를 error code·build·hash·phase 조합으로 정식 기록하고, 재현/비재현 조건을 분리한다(새 증거 수집이 목적).
 2. **R1**: 상주 broker 최소 수직 단면을 만들고 기존 MCP/CLI 경로에 연결한다(편집 1건이 broker→도메인→kernel→receipt→status로 끝까지 흐르는지).

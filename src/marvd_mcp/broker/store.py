@@ -80,6 +80,16 @@ CREATE TABLE IF NOT EXISTS resolutions (
     detail_json TEXT NOT NULL,
     recorded_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bootstrap_attempts (
+    instance_key TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    attempts INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    reason_code TEXT,
+    first_at REAL NOT NULL,
+    last_at REAL NOT NULL,
+    PRIMARY KEY (instance_key, fingerprint)
+);
 """
 
 
