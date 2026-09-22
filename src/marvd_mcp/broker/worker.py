@@ -82,7 +82,8 @@ def plan_runner(job: dict) -> dict:
         bridge = runtime.bridge
         session = bridge.session(request.get("pid"))
         runner = WorkflowRunner(session, Path(bridge.root) / "plans", bridge.secret)
-        sealed = runner.seal_plan(list(request.get("edits") or []),
+        edits = _resolve_edit_intents(list(request.get("edits") or []), session)
+        sealed = runner.seal_plan(edits,
                                   output_path=request.get("output_path"))
         if sealed.get("status") != "ready":
             return {"status": "blocked", "reason_code": "PLAN_BLOCKED", "job_id": job["job_id"],
@@ -100,6 +101,44 @@ def plan_runner(job: dict) -> dict:
                 "save_result": applied.get("save_result")}
     finally:
         _close_runtime(runtime)
+
+
+def _resolve_edit_intents(edits: list[dict], session) -> list[dict]:
+    """Turn index/name edit intents into snapshot refs inside the job's own session.
+
+    A client should not have to hold document refs between calls: the refs belong to the observed
+    snapshot, and the snapshot belongs to the job. Edits that already carry ``pattern_ref`` are left
+    alone. An intent that matches zero or several rows is refused instead of guessed.
+    """
+    if not any("pattern_ref" not in edit or "fabric_ref" not in edit for edit in edits):
+        return edits
+    snapshot = session.inspect().value
+    patterns = snapshot.get("patterns") or []
+    fabrics = snapshot.get("fabrics") or []
+    resolved: list[dict] = []
+    for edit in edits:
+        entry = dict(edit)
+        if not entry.get("pattern_ref"):
+            index, name = entry.get("pattern_index"), entry.get("pattern_name")
+            matches = [row for row in patterns
+                       if (index is None or row.get("index") == index)
+                       and (name is None or row.get("name") == name)]
+            if len(matches) != 1:
+                raise ValueError("EDIT_TARGET_UNRESOLVED")
+            entry["pattern_ref"] = matches[0]["ref"]
+        if entry.get("kind") == "assign_fabric" and not entry.get("fabric_ref"):
+            index, name = entry.get("fabric_index"), entry.get("fabric_name")
+            matches = [row for row in fabrics
+                       if (index is None or row.get("index") == index)
+                       and (name is None or row.get("name") == name)]
+            if len(matches) != 1:
+                raise ValueError("EDIT_FABRIC_UNRESOLVED")
+            entry["fabric_ref"] = matches[0]["ref"]
+        # Intent-only keys (index/name) are not executable fields: the sealed plan accepts exactly
+        # {kind, pattern_ref, name} or {kind, pattern_ref, fabric_ref, scope}.
+        resolved.append({key: entry[key] for key in ("kind", "pattern_ref", "name", "fabric_ref",
+                                                     "scope") if key in entry})
+    return resolved
 
 
 def read_runner(job: dict) -> dict:

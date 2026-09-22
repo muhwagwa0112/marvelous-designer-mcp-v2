@@ -136,6 +136,31 @@ def test_plan_job_runs_rename_fabric_and_save_in_one_session(wired):
     assert (bridge.root / "plans").is_dir()             # the sealed plan lives under the state root
 
 
+def test_plan_job_resolves_index_intents_inside_its_own_snapshot(wired):
+    """The client submits intents, not refs: the job resolves them against its own observation."""
+    backend, _, _ = wired
+    intents = [{"kind": "rename", "pattern_index": 0, "name": "Bodice"},
+               {"kind": "assign_fabric", "pattern_index": 0, "fabric_index": 1,
+                "scope": "current_colorway"}]
+    result = plan_runner(plan_job(edits=intents))
+    assert result["status"] == "ok" and result["plan_status"] == "completed"
+    assert backend.state["patterns"][0]["name"] == "Bodice"
+    assert backend.state["patterns"][0]["fabric_index"] == 1
+    assert len(backend.calls) == 2
+
+
+def test_unresolvable_edit_intent_is_refused_not_guessed(wired):
+    backend, _, _ = wired
+    with pytest.raises(ValueError, match="EDIT_TARGET_UNRESOLVED"):
+        plan_runner(plan_job(edits=[{"kind": "rename", "pattern_index": 7,
+                                     "name": "Nowhere"}]))
+    assert backend.calls == []
+    with pytest.raises(ValueError, match="EDIT_FABRIC_UNRESOLVED"):
+        plan_runner(plan_job(edits=[{"kind": "assign_fabric", "pattern_index": 0,
+                                     "fabric_name": "Missing"}]))
+    assert backend.calls == []
+
+
 def test_plan_job_reports_blockers_without_touching_native(wired):
     backend, _, _ = wired
     backend.blockers = ["MOTION_FIXTURE_REQUIRED"]
