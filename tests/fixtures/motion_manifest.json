@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "note": "Reviewed motion fixtures for animation recording/cache continuity. Entries are recorded even when they are NOT provided, so the missing prerequisite stays visible instead of turning into an endless probe.",
+  "fixtures": [
+    {
+      "id": "U07",
+      "name": "walk-cycle-loop",
+      "provided": false,
+      "requires": ["reviewed avatar rig", "animation timeline fixture", "user-owned motion source"],
+      "covers": ["AC-081", "AC-082", "AC-083"],
+      "owner": "user",
+      "recorded_at": "2026-09-22"
+    },
+    {
+      "id": "U08",
+      "name": "single-frame-pose",
+      "provided": true,
+      "source": "artifacts/host-fixtures/stock-mannequin-avatar.avt",
+      "covers": ["AC-080"],
+      "owner": "session",
+      "recorded_at": "2026-09-22",
+      "limitation": "static pose only; no continuity guarantee"
+    }
+  ]
+}
