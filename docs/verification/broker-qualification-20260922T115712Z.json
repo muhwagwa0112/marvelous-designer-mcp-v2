@@ -1,0 +1,74 @@
+{
+  "broker": {
+    "epoch": 1,
+    "instance_id": "609a4ed2-6972-4d96-8fac-cb86b6345fee",
+    "pid": 46636,
+    "pipe": "\\\\.\\pipe\\marvd-mcp-broker-9b33a6abfbfa6f09",
+    "schema_version": 1,
+    "session_id": 3
+  },
+  "descriptor_removed": true,
+  "generated_at": "20260922T115712Z",
+  "host": {
+    "cwd": "D:\\MarvD-work-order-20260921",
+    "python": "3.12.10"
+  },
+  "launch": {
+    "command": [
+      "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe",
+      "-m",
+      "marvd_mcp.cli",
+      "--root",
+      "D:\\MarvD-work-order-20260921\\artifacts\\broker-qualification\\20260922T115712Z\\state",
+      "broker-serve"
+    ],
+    "creation_flags": "breakaway",
+    "pid": 36236
+  },
+  "lr01": {
+    "broker_in_job_object": true,
+    "broker_pid": 46636,
+    "broker_pid_alive_after_client_death": true,
+    "case": "LR01",
+    "child_killed_while_running": true,
+    "client_in_job_object": true,
+    "client_pid": 39480,
+    "executed_by_broker_pid": 46636,
+    "executed_once": true,
+    "job_id": "0269fa22-c01c-4548-9108-6257cc3728e7",
+    "level": "windows_host_local_scope",
+    "md_started": false,
+    "same_process": true,
+    "state_after_client_death": "completed"
+  },
+  "lr10": {
+    "calls": 20,
+    "case": "LR10",
+    "level": "offline_integration",
+    "md_started": false,
+    "native_calls": 0,
+    "note": "control answered by the broker pipe; no MD, bootstrap or writer claim",
+    "status_ms_max": 24.79,
+    "status_ms_p50": 21.942
+  },
+  "lr19": {
+    "case": "LR19",
+    "level": "offline_integration_and_windows",
+    "md_started": false,
+    "other_user_or_session_peer": "host_required: needs a second logon session",
+    "oversized_frame": "frame_too_large",
+    "remote_clients_refused_by_flag": true,
+    "reused_request_identity": {
+      "first": "queued",
+      "second": "request_identity_reused"
+    },
+    "stale_instance_nonce": "instance_nonce_invalid"
+  },
+  "root": "D:\\MarvD-work-order-20260921\\artifacts\\broker-qualification\\20260922T115712Z\\state",
+  "schema_version": 1,
+  "shutdown": {
+    "root": "D:\\MarvD-work-order-20260921\\artifacts\\broker-qualification\\20260922T115712Z\\state",
+    "status": "stopping",
+    "stopped": true
+  }
+}
