@@ -433,6 +433,29 @@ class OwnershipStore:
                 raise
         return self.state(instance_key)
 
+    def validate_resolution_proof(
+            self, instance_key: str,
+            proof: VerifiedResolutionProof | Mapping[str, Any] | None) -> dict[str, Any]:
+        """Read-only verification of one trust proof against recorded state (CD-029, N04).
+
+        Raises OwnershipConflict with a machine reason code when the proof is missing, malformed,
+        unknown, stale or internally inconsistent with the resolution it names.
+        """
+        if proof is None:
+            raise OwnershipConflict("TRUST_EVIDENCE_REQUIRED")
+        resolved = proof
+        if not isinstance(resolved, VerifiedResolutionProof):
+            try:
+                resolved = VerifiedResolutionProof.from_mapping(resolved)
+            except (ValueError, TypeError):
+                raise OwnershipConflict("TRUST_PROOF_INVALID") from None
+        with self.store.connect() as db:
+            db.execute("BEGIN")
+            try:
+                return self._verified_proof_row(db, instance_key, resolved)
+            finally:
+                db.execute("ROLLBACK")
+
     def _verified_proof_row(self, db, instance_key: str,
                             proof: VerifiedResolutionProof) -> dict[str, Any]:
         row = db.execute("SELECT * FROM resolutions WHERE resolution_id=? AND instance_key=?",

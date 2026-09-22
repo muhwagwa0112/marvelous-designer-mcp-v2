@@ -188,3 +188,29 @@ v4 wire·journal·receipt를 실제 기존 진입 경로에 연결했습니다. 
   `tests/test_command_v4.py`(10, N03 2건 추가), `tests/test_broker_ownership.py`+recovery+fence+plan+worker
   관련 subset 84 passed. native 호출 0, MD·등록·키 접촉 없음.
 
+## N04 완료 (CDWO-20260922-r1, 2026-09-23)
+
+요청별 복구·legacy 봉인·own fixture 복원을 구현했습니다.
+
+- **요청별 근거(CD-030/031)**: `classify_request_evidence`가 요청 하나의 journal 상태·receipt·marker·
+  v4 command/permit(정확 `request_id` join)만으로 `settled / reconciled / unknown_effect / no_effect /
+  legacy_unknown`을 분류합니다. plan의 `native_started`는 **unsettled와의 교집합**이라 과거 완료 native가
+  현재 요청을 unknown으로 만들지 못하고, 다른 요청의 permit은 이 요청의 미실행 근거가 되지 못합니다.
+- **guard 안 재분류(CD-032)**: `apply_recovery`는 물리 guard(`InstanceGuard.for_instance`)를 잡고 나서
+  원본 version/owner/requests/receipts를 다시 읽어 plan과 다르면 `EVIDENCE_CHANGED_UNDER_GUARD`로
+  중단합니다. 반복해 읽는 done 판정을 하지 않습니다.
+- **late receipt(CD-033)**: 최종 receipt가 있는 요청만 reconcile하고 native를 다시 호출하지 않습니다.
+- **stale executing(CD-034)**: ownership이 executing인데 guard가 free면 그 job의 정확한 receipt 존재 여부를
+  확인해 증거가 있을 때만 `finish_native(completed)`로 행을 닫고, 기록된 프로세스가 살아 있거나 receipt가
+  없으면 takeover하지 않습니다(`OLD_PROCESS_NOT_PROVEN_ENDED` / `STALE_EXECUTING_WITHOUT_RECEIPT`).
+- **legacy 봉인(CD-035)**: unfenced unknown은 cancelled/no-effect로 **승격하지 않고** 보존합니다. operator
+  decision은 resolution·`recovery_required`·writer 미해제로 "sealed"만 기록하며 qualification 근거가 되지
+  않습니다. 정확 join이 없는 v3 permit도 같은 규칙으로 봉인됩니다.
+- **own 복원(CD-037/038)**: `state/recovery.py`의 `RecoveryGrant`/`issue_recovery_grant`/
+  `restore_owned_fixture`가 own checkpoint 1건·owned staging root만 허용하고, 단 1회 시도·readback 검증
+  이후에만 trust 승격 자격을 줍니다. guard busy/무효 checkpoint는 재시도 없이 원본을 보존한 채 quarantine
+  이동하며, `OwnershipStore.validate_resolution_proof`가 승격 전에 기록된 resolution을 검증합니다.
+- **실측**: 전체 `pytest -q` **807 passed in 87.35s**(통합 1회), 신규 `tests/test_recovery_proof_v4.py`(10),
+  recovery·broker·fence·ipc·candidate subset 94 passed. native 호출 0, 사용자 MD 미접촉.
+- **다음(N05)**: broker 업무 수명·상태·입력 policy와 결과 분류표(06 §1-3)를 실제 job 경로에 연결합니다.
+

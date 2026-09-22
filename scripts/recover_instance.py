@@ -49,6 +49,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--state-db", type=Path, required=True,
                         help="path to the v3 state database (state-v3.sqlite3)")
     parser.add_argument("--broker-root", type=Path, default=None)
+    parser.add_argument("--print-evidence", action="store_true",
+                        help="include the per-request recovery classification in the output")
     parser.add_argument("--instance-key", action="append", default=[])
     parser.add_argument("--all-quarantined", action="store_true")
     parser.add_argument("--operator-decision")
@@ -87,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
                              ownership=ownership, paths=paths)
         entry: dict[str, Any] = {"instance_key": instance_key, "classification": plan.classification,
                                  "plan": plan.as_dict()}
+        if args.print_evidence:
+            entry["evidence"] = [row for row in plan.evidence]
         if not args.apply:
             entry["status"] = "planned"
             results.append(entry)

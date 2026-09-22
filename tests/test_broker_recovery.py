@@ -173,30 +173,36 @@ def test_unfenced_unsettled_work_needs_an_operator_decision(instance):
         adopt(instance, plan_)
     assert blocked.value.reason_code == "LEGACY_EFFECT_UNKNOWN"
     assert rows(instance)["writers"]                              # nothing was released silently
+    before = rows(instance)["requests"][0]
     outcome = adopt(instance, plan_, operator_decision={"decision_id": str(uuid4()),
                                                        "reason_code": "OPERATOR_RESOLUTION"})
-    assert outcome["status"] == "adopted" and outcome["settled_without_effect"]
+    assert outcome["status"] == "sealed" and outcome["promotion"] == "none"
+    assert outcome["settled_without_effect"] == []            # never promoted to no-effect
     settled = rows(instance)["requests"][0]
-    assert settled["state"] == "cancelled" and settled["reason_code"] == "OPERATOR_RESOLUTION"
+    assert settled["state"] == before["state"]                 # the row is preserved
+    assert settled["reason_code"] == before["reason_code"]
     assert settled["native_started"] == 0
-    journal_kinds = [row["state"] for row in rows(instance)["journal"]]
-    assert "cancelled" in journal_kinds
+    assert outcome["document_trust"] == "recovery_required"
+    assert outcome["retirement"] is None
+    assert rows(instance)["retired"] == []                    # sealed: nothing is released
+    assert rows(instance)["writers"]                          # the quarantined writer stays
 
 
-def test_fenced_permit_absence_adopts_without_an_operator(instance):
-    request = publish(instance)
+def test_an_unjoinable_v3_permit_never_proves_non_execution(instance):
+    """A permit without an exact request join cannot settle any request (N04 CD-031)."""
+    publish(instance)
     ownership = instance["ownership"]
     ownership.claim_leadership(instance["identity"].key, broker_instance_id=BROKER, epoch=1)
     trust_with_resolution(ownership, instance["identity"].key)
     ownership.issue_permit(instance["identity"].key, job_id="job-1")   # never consumed
     plan_ = plan(instance)
-    assert plan_.classification == "no_native_permit"
-    assert plan_.unconsumed_permits
-    outcome = adopt(instance, plan_)
-    assert outcome["status"] == "adopted"
-    settled = rows(instance)["requests"][0]
-    assert settled["id"] == request["request_id"] and settled["state"] == "cancelled"
-    assert settled["reason_code"] == "NATIVE_NOT_ENTERED_UNDER_FENCE"
+    assert plan_.classification == "legacy_effect_unknown"
+    assert plan_.unconsumed_permits and plan_.no_effect == ()
+    assert [row["classification"] for row in plan_.evidence] == ["legacy_unknown"]
+    with pytest.raises(RecoveryBlocked) as blocked:
+        adopt(instance, plan_)
+    assert blocked.value.reason_code == "LEGACY_EFFECT_UNKNOWN"
+    assert rows(instance)["requests"][0]["state"] != "cancelled"
 
 
 def test_recovery_waits_while_the_native_guard_is_held(instance):
@@ -207,7 +213,7 @@ def test_recovery_waits_while_the_native_guard_is_held(instance):
     held, release = {}, threading.Event()
 
     def hold():
-        guard = InstanceGuard(instance["identity"].key, timeout_ms=0)
+        guard = InstanceGuard.for_instance(instance["identity"], timeout_ms=0)
         held["result"] = guard.acquire()
         release.wait(30)
         guard.release()

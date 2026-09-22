@@ -2,13 +2,139 @@
 from __future__ import annotations
 
 import hashlib
+import re
+import shutil
 import sqlite3
+import time
+import uuid
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from ..shared.codec import loads
 from ..shared.protocol import validate_marker, validate_receipt
 from .coordinator import InstanceCoordinator
+
+
+@dataclass(frozen=True)
+class RecoveryGrant:
+    """One own-fixture restore authorisation (N04 CD-037).
+
+    The grant is deliberately narrow: one instance, one checkpoint file, one owned staging root.
+    It is not a general policy widening and it never authorises an arbitrary path or a
+    non-owned fixture, so an unresolved native effect does not have to be resolved before an own
+    checkpoint can be restored (that circular condition is what this grant removes).
+    """
+
+    grant_id: str
+    instance_key: str
+    checkpoint_path: str
+    checkpoint_sha256: str
+    staging_root: str
+    purpose: str = "own_fixture_restore"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"grant_id": self.grant_id, "instance_key": self.instance_key,
+                "checkpoint_path": self.checkpoint_path,
+                "checkpoint_sha256": self.checkpoint_sha256,
+                "staging_root": self.staging_root, "purpose": self.purpose}
+
+
+class RecoveryGrantRefused(RuntimeError):
+    """The grant cannot authorise this restore; the message is a machine reason code."""
+
+
+def _sha256_file(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _inside(path: Path, roots: tuple[Path, ...]) -> bool:
+    for root in roots:
+        try:
+            if path == root or path.is_relative_to(root):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
+def issue_recovery_grant(*, instance_key: str, checkpoint_path: str | Path,
+                         checkpoint_sha256: str, staging_root: str | Path,
+                         owned_roots: tuple[str | Path, ...]) -> RecoveryGrant:
+    """Authorise exactly one own-fixture restore, or refuse with a machine reason code."""
+    if not isinstance(instance_key, str) or not instance_key:
+        raise RecoveryGrantRefused("INSTANCE_KEY_REQUIRED")
+    if not re.fullmatch(r"[0-9a-f]{64}", str(checkpoint_sha256 or "")):
+        raise RecoveryGrantRefused("CHECKPOINT_DIGEST_REQUIRED")
+    snapshot = Path(checkpoint_path).resolve()
+    staging = Path(staging_root).resolve()
+    roots = tuple(Path(root).resolve() for root in owned_roots)
+    if not roots:
+        raise RecoveryGrantRefused("OWNED_ROOTS_REQUIRED")
+    if not _inside(staging, roots):
+        raise RecoveryGrantRefused("STAGING_ROOT_NOT_OWNED")
+    if not snapshot.is_file():
+        raise RecoveryGrantRefused("CHECKPOINT_MISSING")
+    if _sha256_file(snapshot) != checkpoint_sha256:
+        raise RecoveryGrantRefused("CHECKPOINT_HASH_MISMATCH")
+    return RecoveryGrant(grant_id=str(uuid.uuid4()), instance_key=instance_key,
+                         checkpoint_path=str(snapshot), checkpoint_sha256=checkpoint_sha256,
+                         staging_root=str(staging))
+
+
+def restore_owned_fixture(*, grant: RecoveryGrant, restore_call: Callable[[RecoveryGrant], dict],
+                          owned_roots: tuple[str | Path, ...],
+                          quarantine_root: str | Path | None = None,
+                          clock: Callable[[], float] = time.time) -> dict[str, Any]:
+    """Single-attempt own-fixture restore with a verified readback; never retried (CD-037/038).
+
+    The original checkpoint file is never modified: an invalid or refused restore copies it aside
+    with its hash (quarantine) and reports the reason, and the caller keeps the document
+    untrusted until a readback actually verifies.
+    """
+    snapshot = Path(grant.checkpoint_path)
+    roots = tuple(Path(root).resolve() for root in owned_roots)
+    if not _inside(Path(grant.staging_root).resolve(), roots):
+        raise RecoveryGrantRefused("STAGING_ROOT_NOT_OWNED")
+    invalid = None
+    if not snapshot.is_file():
+        invalid = "CHECKPOINT_MISSING"
+    elif _sha256_file(snapshot) != grant.checkpoint_sha256:
+        invalid = "CHECKPOINT_HASH_MISMATCH"
+    if invalid is not None:
+        quarantined = None
+        if quarantine_root is not None and snapshot.is_file():
+            directory = Path(quarantine_root)
+            directory.mkdir(parents=True, exist_ok=True)
+            target = directory / (snapshot.name + "." + grant.grant_id + ".quarantined")
+            if not target.exists():
+                shutil.copy2(snapshot, target)
+            quarantined = str(target)
+        return {"status": "quarantined", "reason_code": invalid, "native_calls": 0,
+                "quarantined_path": quarantined, "original_preserved": snapshot.is_file(),
+                "checked_at": clock()}
+    try:
+        result = restore_call(grant)
+    except Exception as error:  # noqa: BLE001 - the reason is reported, never retried
+        return {"status": "failed", "reason_code": "RESTORE_REFUSED",
+                "detail": type(error).__name__, "native_calls": 0, "checked_at": clock()}
+    readback = result.get("readback") if isinstance(result, dict) else None
+    verified = bool(isinstance(result, dict) and result.get("api_outcome") == "success"
+                    and result.get("postcondition_state") == "passed"
+                    and isinstance(readback, dict) and readback.get("matches") is True)
+    return {"status": "restored" if verified else "unknown", "native_calls": 1,
+            "readback_verified": verified,
+            "trust_promotion": "eligible" if verified else "none",
+            "reason_code": None if verified else (result or {}).get("reason_code",
+                                                                    "READBACK_UNVERIFIED"),
+            "checked_at": clock()}
 
 
 def _fingerprint(path: Path, max_bytes: int) -> dict[str, Any]:
