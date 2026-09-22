@@ -1,0 +1,48 @@
+# R7 지원 환경 인수·단계 승격 기록 (2026-09-22)
+
+`05_IMPLEMENTATION_TASKS.json` R7의 진행 상황입니다. cutover는 사용자 승인 사항이라 수행하지 않았고,
+승격 판단에 필요한 **자격 스크립트와 사다리 상태**를 만들었습니다.
+
+## 완료
+
+1. **자격 스크립트** (`scripts/qualify_release.py`): 지원 환경(현재 Python 3.12.10)에서 오프라인/윈도우
+   호스트 테스트 부분집합을 1회 실행하고, 저장된 증거를 현재 작업 트리에 대해 R4 적용성으로 판정한 뒤
+   `evidence.PROFILE_CASES`(프로필별 필수 케이스) 기준으로 그룹별 상태를 계산합니다.
+   각 케이스는 `evidence_ready` / `required_retest` / `blocked` / `not_recorded` / `host_required`로 나뉘고,
+   그룹 `ready`는 **필수 케이스 전부가 적용 가능한 증거를 갖고, 재시험이나 미해결 blocker, host 세션이
+   없을 때만** true입니다. `cutover_performed: false`를 항상 기록합니다.
+2. **사다리 실측** (`docs/verification/qualify-release-20260922T122739Z.json`):
+
+   | capability | 필수 | 증거 적용 가능 | host 필요 | 미기록 | 재시험 | ready |
+   |---|---|---|---|---|---|---|
+   | package | 3 | 3 | 0 | 0 | 0 | **true** |
+   | core_readonly | 24 | 23 | 4 | 1 | 0 | false |
+   | first_edit | 66 | 58 | 11 | 8 | 0 | false |
+   | static_export | 11 | 8 | 3 | 3 | 0 | false |
+   | pattern_sewing | 8 | 6 | 2 | 2 | 0 | false |
+   | simulation | 8 | 6 | 2 | 2 | 0 | false |
+   | animation | 14 | 8 | 6 | 6 | 0 | false |
+   | advanced_external | 12 | 8 | 4 | 4 | 0 | false |
+
+   - 테스트: `3 failed, 689 passed` — 실패 3건은 이전 HEAD에서 재현된 기존 실패입니다(스크립트가 종료
+     코드 1로 알리며 숨기지 않습니다).
+   - `required_retest 0`: 현재 작업 트리 변경(신규 broker/observation/qualification 파일)이 기존 증거의
+     closure를 건드리지 않았기 때문입니다. R4 문서에 적은 대로 legacy closure가 얕다는 한계가 그대로
+     드러납니다(공용 codec 변경 시 전부 재검증 대상이 됨).
+   - 조건부 blocker 6건(AC-073/079/081/082/083/086)은 재시험이 아니라 `blocked`로 남습니다(R6 registry).
+3. **클라이언트 종료·broker 재시작 관측**(R7 인수 조건 일부): R1 라이브(LR01, 클라이언트 kill 후 같은
+   broker가 완료)와 R5의 리더 재시작 정산(`leader_lost` → job `unknown`, 재시도·삭제 없음)으로 확인했습니다.
+4. **MD 재시작이 복구의 기본 수단이 아님**: writer quarantine은 R2의 `scripts/recover_instance.py`로
+   같은 MD 프로세스에서 복구됩니다(2026-09-22 라이브 적용, resolution `0b7d4cd4-…`).
+5. **rollback 규율**: 구 package로 되돌려도 unknown 문서 상태를 성공으로 바꾸지 않는다는 규칙은
+   R0 권위 문서와 R2 분류(`effect_unresolved` 유지, 성공 전환 코드 없음)로 고정되어 있습니다.
+
+## 아직 하지 않은 것(승인·host 필요)
+
+1. **cutover/재등록**: 새 fenced kernel을 MD에 설치하고 legacy producer를 멈추는 것은 사용자 승인 단계이며,
+   objective에서도 금지되어 있습니다. 현재 MD에는 이전 bundle(`cbc02478…`)이 등록되어 있습니다.
+2. **고급 capability 승격**: R6의 조건부 blocker가 해소되기 전에는 animation/advanced_external 승격이
+   불가합니다(모션 fixture·consumer 세션 필요).
+3. **live 편집 단면**: `domain.plan`(rename→fabric→save)은 코드·오프라인 통합까지 검증했지만, 라이브에서는
+   MD 쪽 dispatch loop가 요청을 소비하지 않아(요청이 inbox에 남고 `REQUEST_UNCERTAIN`) 아직 실행되지
+   않았습니다. 이 해소가 R5/R7의 남은 핵심 전제입니다.
