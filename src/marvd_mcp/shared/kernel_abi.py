@@ -8,9 +8,58 @@ stays fixed; the active kernel pointer only moves at an idle approval boundary.
 from __future__ import annotations
 
 import hashlib
+import os
+from pathlib import Path
 from typing import Any, Mapping
 
 KERNEL_ABI_VERSION = 1
+
+# The wire contract between server and kernel: these must match byte for byte, because both sides
+# encode the same documents with them.
+WIRE_ABI_FILES = ("shared/__init__.py", "shared/codec.py", "shared/protocol.py",
+                  "shared/config_codec.py", "ipc_v3.py", "results.py")
+# Kernel logic that the plugin runs locally. A server-side change here is reported as drift and
+# recorded, but it does not force a re-registration: the wire contract is unchanged.
+KERNEL_LOGIC_FILES = ("external_native.py", "external_plugin.py", "secret_store.py",
+                      "adapters/project.py", "presets/export_profiles.py")
+KERNEL_LOGIC_PREFIXES = ("state/", "contracts/", "docs_api/")
+
+
+def compare_kernel_sources(*, bundle_root: str | os.PathLike, package_root: str | os.PathLike,
+                           bundle_files: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """Compare the installed kernel's bytes with the running server package.
+
+    ``wire`` drift is fatal (the server and the plugin would disagree about the encoding).
+    ``logic`` drift is reported so it can be recorded as an observation; unrelated server files
+    (broker, server.py, qualification, ...) are not part of the kernel contract at all.
+    """
+    bundle = Path(bundle_root)
+    package = Path(package_root)
+    listed = set(bundle_files or ())
+
+    def in_scope(name: str) -> bool:
+        return not listed or name in listed
+
+    wire_drift, logic_drift = [], []
+    for name in WIRE_ABI_FILES:
+        if not in_scope(name):
+            continue
+        installed, running = bundle / name, package / name
+        if not installed.is_file() or not running.is_file():
+            wire_drift.append(name)
+        elif installed.read_bytes() != running.read_bytes():
+            wire_drift.append(name)
+    for name in [entry for entry in listed
+                 if entry in KERNEL_LOGIC_FILES or entry.startswith(KERNEL_LOGIC_PREFIXES)]:
+        installed, running = bundle / name, package / name
+        if not installed.is_file() or not running.is_file():
+            logic_drift.append(name)
+        elif installed.read_bytes() != running.read_bytes():
+            logic_drift.append(name)
+    return {"compatible": not wire_drift,
+            "reason_codes": [f"WIRE_ABI_DRIFT:{name}" for name in sorted(wire_drift)],
+            "wire_drift": sorted(wire_drift), "logic_drift": sorted(logic_drift),
+            "checked_files": len(listed) if listed else None}
 
 
 def _digest_tree(files: Mapping[str, bytes]) -> dict[str, str]:

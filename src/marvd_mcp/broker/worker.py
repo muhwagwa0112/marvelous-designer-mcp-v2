@@ -14,6 +14,8 @@ from typing import Any, Callable
 from .store import JobStore
 
 SELFTEST_KIND = "broker.selftest"
+PLAN_KIND = "domain.plan"
+READ_KIND = "domain.read"
 
 
 def selftest_runner(job: dict) -> dict:
@@ -30,6 +32,10 @@ def default_runner(job: dict) -> dict:
     """Production wiring: build the deployment runtime, then call the domain service."""
     if job.get("kind") == SELFTEST_KIND:
         return selftest_runner(job)
+    if job.get("kind") == PLAN_KIND:
+        return plan_runner(job)
+    if job.get("kind") == READ_KIND:
+        return read_runner(job)
     from ..bootstrap import create_v3_runtime
     from ..domain_services import run_domain
 
@@ -45,6 +51,79 @@ def default_runner(job: dict) -> dict:
         close = getattr(runtime, "close", None)
         if callable(close):
             close()
+
+
+def _open_runtime(request: dict):
+    from ..bootstrap import create_v3_runtime
+
+    return create_v3_runtime(Path(request["deployment"]),
+                             allow_local_edits=bool(request.get("allow_local_edits")),
+                             allow_local_restore=bool(request.get("allow_local_restore")))
+
+
+def _close_runtime(runtime) -> None:
+    close = getattr(runtime, "close", None)
+    if callable(close):
+        close()
+
+
+def plan_runner(job: dict) -> dict:
+    """Run one sealed edit plan end-to-end inside the broker process (rename -> fabric -> save).
+
+    Sealing, approval and step execution happen in the same instance/session, so later steps are
+    derived from observed successful effects instead of being re-planned by a client. The broker
+    owns the writer, the checkpoint and the save; a client can be gone for all of it.
+    """
+    from ..workflows.runner import WorkflowRunner
+
+    request = job["request"]
+    runtime = _open_runtime(request)
+    try:
+        bridge = runtime.bridge
+        session = bridge.session(request.get("pid"))
+        runner = WorkflowRunner(session, Path(bridge.root) / "plans", bridge.secret)
+        sealed = runner.seal_plan(list(request.get("edits") or []),
+                                  output_path=request.get("output_path"))
+        if sealed.get("status") != "ready":
+            return {"status": "blocked", "reason_code": "PLAN_BLOCKED", "job_id": job["job_id"],
+                    "blockers": sorted(set(sealed.get("blockers") or [])),
+                    "intent": sealed.get("intent")}
+        applied = runner.apply_plan(sealed["plan_id"], approval_sha256=sealed["approval_sha256"])
+        plan_status = applied.get("status")
+        return {"status": "ok" if plan_status == "completed"
+                else ("unknown" if plan_status == "unknown_outcome" else "failed"),
+                "job_id": job["job_id"], "plan_id": sealed["plan_id"],
+                "plan_status": plan_status, "reason_code": applied.get("reason_code"),
+                "effect_state": applied.get("effect_state"),
+                "completed_steps": [row["id"] for row in applied.get("completed_steps") or []],
+                "checkpoint_recorded": bool(applied.get("checkpoint")),
+                "save_result": applied.get("save_result")}
+    finally:
+        _close_runtime(runtime)
+
+
+def read_runner(job: dict) -> dict:
+    """Collect the reviewed field set in one bounded, consistent read batch."""
+    from .snapshots import DEFAULT_READ_PLAN, MAX_READ_CALLS, collect_read_batch
+
+    request = job["request"]
+    runtime = _open_runtime(request)
+    try:
+        session = runtime.bridge.session(request.get("pid"))
+        batch = collect_read_batch(session,
+                                   workflows=tuple(request.get("workflows") or DEFAULT_READ_PLAN),
+                                   max_calls=int(request.get("max_calls") or MAX_READ_CALLS))
+        # A batch where nothing could be read is a failed job, not a quiet success; a partly read
+        # batch is reported as partial with the per-workflow errors kept.
+        return {"status": "ok" if batch.values else "failed",
+                "reason_code": None if batch.values else "READ_BATCH_FAILED",
+                "partial": bool(batch.field_errors) and bool(batch.values),
+                "job_id": job["job_id"], "calls": batch.calls,
+                "digest": batch.digest, "observed_at": batch.observed_at,
+                "field_errors": dict(batch.field_errors),
+                "values": {key: value for key, value in batch.values.items()}}
+    finally:
+        _close_runtime(runtime)
 
 
 class JobWorker:
@@ -72,9 +151,10 @@ class JobWorker:
                                                  "message": str(error)[:400]})
         after = self.store.status(job_id)
         detail = {"cancel_requested_during_run": bool(after["cancel_requested"])}
-        blocked = result.get("status") in {"blocked", "precondition_failed"}
-        return self.store.transition(job_id, "failed" if blocked else "completed",
-                                     result=result, detail=detail)
+        blocked = result.get("status") in {"blocked", "precondition_failed", "failed"}
+        unknown = result.get("status") in {"unknown", "unknown_outcome"}
+        state = "failed" if blocked else ("unknown" if unknown else "completed")
+        return self.store.transition(job_id, state, result=result, detail=detail)
 
     def run_until_idle(self, *, max_jobs: int = 100) -> list[dict]:
         settled = []

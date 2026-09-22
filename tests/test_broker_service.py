@@ -46,6 +46,38 @@ def test_one_broker_per_state_root(tmp_path):
     assert read_descriptor(tmp_path) is None
 
 
+def test_a_new_leader_settles_jobs_left_running_by_a_dead_one(tmp_path):
+    """Broker crash orphan: the job becomes unknown with the real result kept, never replayed."""
+    store = JobStore(tmp_path)
+    abandoned = store.submit("broker.selftest", {"sleep_seconds": 0})["job_id"]
+    finished = store.submit("broker.selftest", {"sleep_seconds": 0})["job_id"]
+    assert store.claim_next()["job_id"] == abandoned          # owned by the process that died
+    store.transition(finished, "completed", result={"status": "ok"})
+    reconciled = JobStore(tmp_path).reconcile_running()
+    assert reconciled == [abandoned]
+    status = store.status(abandoned)
+    assert status["state"] == "unknown"
+    assert status["result"] == {"status": "unknown", "error": "LEADER_LOST"}
+    kinds = [row["kind"] for row in store.events(abandoned)]
+    assert kinds == ["submitted", "started", "leader_lost"]
+    assert store.status(finished)["state"] == "completed"     # settled work is untouched
+
+
+def test_broker_start_reconciles_a_running_row_left_behind(tmp_path):
+    root = tmp_path / "broker"
+    store = JobStore(root)
+    job_id = store.submit("broker.selftest", {"sleep_seconds": 0})["job_id"]
+    assert store.claim_next()["job_id"] == job_id
+    broker = BrokerService(root, poll_seconds=0.05)
+    broker.start()
+    try:
+        assert store.status(job_id)["state"] == "unknown"
+        log = (root / "broker.log").read_text(encoding="utf-8")
+        assert "reconciled_running" in log and job_id in log
+    finally:
+        broker.stop()
+
+
 def test_leader_epoch_increments_per_start(tmp_path):
     store = JobStore(tmp_path)
     assert store.claim_epoch() == 1

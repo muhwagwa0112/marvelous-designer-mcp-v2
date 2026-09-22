@@ -1,6 +1,7 @@
 """Kernel ABI vs server integrity: a broker-only change never re-registers MD (LR16)."""
 from marvd_mcp.shared.kernel_abi import (KERNEL_ABI_VERSION, broker_manifest, check_compatibility,
-                                         kernel_manifest, plan_kernel_switch)
+                                         compare_kernel_sources, kernel_manifest, plan_kernel_switch)
+import pytest
 
 KERNEL_FILES = {"dispatch_v3.py": b"kernel-entry", "shared/fence.py": b"fence"}
 ENTRY = "dispatch_v3.py"
@@ -58,9 +59,49 @@ def test_active_kernel_moves_only_at_an_idle_boundary():
 
 
 def test_kernel_manifest_requires_the_fixed_entry():
-    import pytest
-
     with pytest.raises(ValueError):
         kernel_manifest(KERNEL_FILES, entry="missing.py")
     with pytest.raises(ValueError):
         kernel_manifest(KERNEL_FILES, entry="")
+
+
+def tree(root, files):
+    for name, payload in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(payload)
+    return root
+
+
+def test_wire_abi_drift_is_fatal_but_kernel_logic_drift_is_reported(tmp_path):
+    base = {"shared/codec.py": b"codec", "shared/protocol.py": b"protocol",
+            "shared/config_codec.py": b"config", "shared/__init__.py": b"",
+            "ipc_v3.py": b"ipc", "results.py": b"results",
+            "state/coordinator.py": b"coordinator-v1"}
+    bundle = tree(tmp_path / "bundle", base)
+    package = tree(tmp_path / "package", base)
+    clean = compare_kernel_sources(bundle_root=bundle, package_root=package, bundle_files=set(base))
+    assert clean["compatible"] is True and clean["logic_drift"] == []
+    (package / "state" / "coordinator.py").write_bytes(b"coordinator-v2")
+    drift = compare_kernel_sources(bundle_root=bundle, package_root=package, bundle_files=set(base))
+    assert drift["compatible"] is True
+    assert drift["logic_drift"] == ["state/coordinator.py"]
+    assert drift["wire_drift"] == []
+    (package / "shared" / "codec.py").write_bytes(b"codec-v2")
+    broken = compare_kernel_sources(bundle_root=bundle, package_root=package, bundle_files=set(base))
+    assert broken["compatible"] is False
+    assert broken["wire_drift"] == ["shared/codec.py"]
+    assert broken["reason_codes"] == ["WIRE_ABI_DRIFT:shared/codec.py"]
+
+
+def test_server_files_outside_the_kernel_contract_are_ignored(tmp_path):
+    base = {"shared/codec.py": b"codec", "shared/protocol.py": b"protocol",
+            "shared/config_codec.py": b"config", "shared/__init__.py": b"",
+            "ipc_v3.py": b"ipc", "results.py": b"results"}
+    bundle = tree(tmp_path / "bundle", base)
+    package = tree(tmp_path / "package", base)
+    tree(package, {"broker/service.py": b"broker-v2", "server.py": b"server-v2",
+                   "qualification/dependencies.py": b"new"})
+    report = compare_kernel_sources(bundle_root=bundle, package_root=package,
+                                    bundle_files=set(base))
+    assert report["compatible"] is True and report["logic_drift"] == []

@@ -1,0 +1,217 @@
+"""The broker (not a client) runs a sealed edit plan and a bounded read batch (R5)."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+from copy import deepcopy
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from marvd_mcp.broker import JobStore
+from marvd_mcp.broker.worker import JobWorker, plan_runner, read_runner
+from marvd_mcp.scene import ObservedSnapshot
+from marvd_mcp.shared.codec import digest
+
+
+class ScriptedBackend:
+    """Same scripted seam the sealed-plan tests use: no MD, no native, no evidence claim."""
+
+    evidence_origin = "scripted"
+
+    def __init__(self):
+        self.document_id = str(uuid4())
+        self.state = {"document_id": self.document_id, "topology_epoch": 0,
+                      "patterns": [{"ref": "front", "index": 0, "name": "Front",
+                                    "fabric_index": 0, "topology_epoch": 0,
+                                    "resolution": "resolved", "field_errors": {}}],
+                      "fabrics": [{"ref": "silk", "index": 1, "name": "Silk",
+                                   "topology_epoch": 0, "resolution": "resolved"}]}
+        self.checkpoints = 0
+        self.calls = []
+        self.blockers = []
+        self.reads = []
+        self.unknown_step = False
+
+    def new_id(self):
+        return str(uuid4())
+
+    def inspect(self):
+        return ObservedSnapshot(deepcopy(self.state), self)
+
+    def plan_blockers(self, intent):
+        return list(self.blockers)
+
+    def approval_scope(self, intent, snapshot):
+        return {"intent": intent["plan_sha256"], "snapshot": digest(snapshot),
+                "document_id": self.document_id}
+
+    def authorize(self, scope):
+        if scope["document_id"] != self.document_id:
+            raise ValueError("APPROVAL_STALE")
+
+    @contextmanager
+    def writer(self, record):
+        yield
+
+    def checkpoint(self, record):
+        self.checkpoints += 1
+        return {"valid": True, "fixture_only": True}
+
+    def inspect_target(self, reference):
+        return deepcopy(self.state["patterns"][0])
+
+    def inspect_fabric(self, reference):
+        return deepcopy(self.state["fabrics"][0])
+
+    def execute_step(self, step, snapshot):
+        self.calls.append(deepcopy(step))
+        if self.unknown_step:
+            return {"api_outcome": "unknown", "effect_state": "unknown",
+                    "reason_code": "NATIVE_UNCERTAIN"}
+        action = step["action"]
+        if action["kind"] == "rename":
+            self.state["patterns"][0]["name"] = action["name"]
+        else:
+            self.state["patterns"][0]["fabric_index"] = 1
+        return {"api_outcome": "success", "effect_state": "applied", "evidence_origin": "scripted"}
+
+    def save_copy(self, path):
+        return {"valid": True, "fixture_only": True, "path": path}
+
+    def read(self, workflow, kwargs=None):
+        self.reads.append(workflow)
+        values = {"scene_info": {"project_path": "D:/fixture/current.zprj"},
+                  "runtime_manifest": {"md_build": "synthetic"},
+                  "list_patterns": [{"index": 0, "name": self.state["patterns"][0]["name"]}],
+                  "list_fabrics": [{"index": 1, "name": "Silk"}]}
+        if workflow not in values:
+            raise ValueError("WORKFLOW_UNAVAILABLE")
+        return deepcopy(values[workflow])
+
+
+def edits():
+    return [{"kind": "rename", "pattern_ref": "front", "name": "Bodice"},
+            {"kind": "assign_fabric", "pattern_ref": "front", "fabric_ref": "silk",
+             "scope": "current_colorway"}]
+
+
+@pytest.fixture
+def wired(tmp_path, monkeypatch):
+    backend = ScriptedBackend()
+    bridge = SimpleNamespace(root=tmp_path / "state", secret=b"s" * 32,
+                             session=lambda pid=None: backend)
+    runtime = SimpleNamespace(bridge=bridge, closed=False)
+
+    def fake_runtime(deployment, **kwargs):
+        runtime.closed = False
+        return runtime
+
+    def close():
+        runtime.closed = True
+
+    runtime.close = close
+    monkeypatch.setattr("marvd_mcp.bootstrap.create_v3_runtime", fake_runtime)
+    return backend, bridge, runtime
+
+
+def plan_job(**request_overrides):
+    request = {"deployment": "D:/fixture/deployment.json", "pid": 4242, "edits": edits(),
+               "output_path": "D:/fixture/result.zprj", **request_overrides}
+    return {"job_id": str(uuid4()), "kind": "domain.plan", "request": request}
+
+
+def test_plan_job_runs_rename_fabric_and_save_in_one_session(wired):
+    backend, bridge, runtime = wired
+    result = plan_runner(plan_job())
+    assert result["status"] == "ok" and result["plan_status"] == "completed"
+    assert result["completed_steps"] == ["rename", "assign_fabric"] or \
+        len(result["completed_steps"]) == 2
+    assert backend.state["patterns"][0]["name"] == "Bodice"
+    assert backend.state["patterns"][0]["fabric_index"] == 1
+    assert backend.checkpoints == 1 and len(backend.calls) == 2
+    assert result["checkpoint_recorded"] is True
+    assert result["save_result"]["valid"] is True
+    assert runtime.closed is True                       # the broker closes its own runtime
+    assert (bridge.root / "plans").is_dir()             # the sealed plan lives under the state root
+
+
+def test_plan_job_reports_blockers_without_touching_native(wired):
+    backend, _, _ = wired
+    backend.blockers = ["MOTION_FIXTURE_REQUIRED"]
+    result = plan_runner(plan_job())
+    assert result["status"] == "blocked" and result["reason_code"] == "PLAN_BLOCKED"
+    assert result["blockers"] == ["MOTION_FIXTURE_REQUIRED"]
+    assert backend.calls == [] and backend.checkpoints == 0
+
+
+def test_plan_job_keeps_an_unknown_native_outcome_unknown(wired):
+    backend, _, _ = wired
+    backend.unknown_step = True
+    result = plan_runner(plan_job())
+    assert result["status"] == "unknown"
+    assert result["plan_status"] == "unknown_outcome"
+    assert result["completed_steps"] == []
+    assert backend.checkpoints == 1
+
+
+def test_read_job_collects_one_bounded_batch(wired):
+    backend, _, _ = wired
+    result = read_runner({"job_id": str(uuid4()), "kind": "domain.read",
+                          "request": {"deployment": "D:/fixture/deployment.json", "pid": 1,
+                                      "workflows": ["scene_info", "list_patterns", "missing"]}})
+    assert result["status"] == "ok" and result["calls"] == 3
+    assert result["values"]["scene_info"]["project_path"] == "D:/fixture/current.zprj"
+    assert result["field_errors"] == {"missing": "ValueError"}
+    assert backend.reads == ["scene_info", "list_patterns", "missing"]
+
+
+def test_read_job_that_reads_nothing_is_a_failure_not_a_quiet_success(wired):
+    backend, _, _ = wired
+
+    def broken(workflow, kwargs=None):
+        raise ValueError("WORKFLOW_UNAVAILABLE")
+
+    backend.read = broken
+    result = read_runner({"job_id": str(uuid4()), "kind": "domain.read",
+                          "request": {"deployment": "D:/fixture/deployment.json", "pid": 1,
+                                      "workflows": ["scene_info", "list_patterns"]}})
+    assert result["status"] == "failed" and result["reason_code"] == "READ_BATCH_FAILED"
+    assert sorted(result["field_errors"]) == ["list_patterns", "scene_info"]
+
+
+def test_worker_marks_a_failed_result_as_a_failed_job(tmp_path, wired):
+    backend, _, _ = wired
+
+    def broken(workflow, kwargs=None):
+        raise ValueError("WORKFLOW_UNAVAILABLE")
+
+    backend.read = broken
+    store = JobStore(tmp_path / "broker")
+    submitted = store.submit("domain.read", {"deployment": "D:/fixture/deployment.json",
+                                              "pid": 1, "workflows": ["scene_info"]})
+    settled = JobWorker(store).run_once()
+    assert settled["job_id"] == submitted["job_id"]
+    assert settled["state"] == "failed"
+    assert settled["result"]["reason_code"] == "READ_BATCH_FAILED"
+
+
+def test_worker_settles_a_plan_job_with_the_real_status(tmp_path, wired):
+    store = JobStore(tmp_path / "broker")
+    submitted = store.submit("domain.plan", plan_job()["request"])
+    settled = JobWorker(store).run_once()
+    assert settled["job_id"] == submitted["job_id"]
+    assert settled["state"] == "completed"
+    assert settled["result"]["plan_status"] == "completed"
+    kinds = [row["kind"] for row in store.events(submitted["job_id"])]
+    assert kinds == ["submitted", "started", "state"]
+
+
+def test_unknown_plan_outcome_is_not_reported_as_completed(tmp_path, wired):
+    backend, _, _ = wired
+    backend.unknown_step = True
+    store = JobStore(tmp_path / "broker")
+    submitted = store.submit("domain.plan", plan_job()["request"])
+    settled = JobWorker(store).run_once()
+    assert settled["state"] == "unknown"
+    assert settled["result"]["reason_code"] == "NATIVE_UNCERTAIN"

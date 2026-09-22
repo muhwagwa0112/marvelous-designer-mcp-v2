@@ -90,6 +90,13 @@ CREATE TABLE IF NOT EXISTS bootstrap_attempts (
     last_at REAL NOT NULL,
     PRIMARY KEY (instance_key, fingerprint)
 );
+CREATE TABLE IF NOT EXISTS documents (
+    path TEXT PRIMARY KEY,
+    document_id TEXT NOT NULL,
+    first_seen REAL NOT NULL,
+    last_seen REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS documents_identity ON documents(document_id);
 """
 
 
@@ -218,6 +225,32 @@ class JobStore:
                 connection.execute("ROLLBACK")
                 raise
         return epoch
+
+    def reconcile_running(self, *, reason_code: str = "LEADER_LOST") -> list[str]:
+        """A new leader settles jobs left ``running`` by a dead one: unknown, never replayed.
+
+        The work is not deleted and not retried automatically. Its effect state is genuinely unknown
+        once the process that owned it disappeared, so a human (or a reviewed recovery plan) decides
+        what happens next.
+        """
+        reconciled: list[str] = []
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                rows = connection.execute("SELECT id FROM jobs WHERE state='running' "
+                                          "ORDER BY created_at").fetchall()
+                for row in rows:
+                    connection.execute("UPDATE jobs SET state='unknown', result_json=?, "
+                                       "updated_at=? WHERE id=?",
+                                       (json.dumps({"status": "unknown",
+                                                    "error": reason_code}), self.clock(), row["id"]))
+                    self._event(connection, row["id"], "leader_lost", {"reason_code": reason_code})
+                    reconciled.append(row["id"])
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return reconciled
 
     def leader_epoch(self) -> int:
         with self.connect() as connection:

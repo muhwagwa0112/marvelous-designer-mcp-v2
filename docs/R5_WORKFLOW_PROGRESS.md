@@ -1,0 +1,68 @@
+# R5 제작 workflow의 broker 통합 진행 기록 (2026-09-22)
+
+`05_IMPLEMENTATION_TASKS.json` R5의 진행 상황입니다. 이번 단계에서 broker는 **실제 MD 바운드
+작업(읽기)을 자기 프로세스에서 수행**했고, 그 과정에서 발생한 실제 실패 경계를 R2 복구 경로로
+정리했습니다.
+
+## 완료
+
+1. **문서 정체성 고정** (`broker/documents.py`, `native_runtime.py`): 문서 `document_id`를 경로에서
+   결정적으로 유도합니다(`uuid5(고정 namespace, 정규화 경로)`). 이전에는 세션마다 `uuid4()`를 새로
+   발급했기 때문에 같은 문서를 보는 클라이언트마다 승인·체크포인트·ref가 어긋났습니다. 이제 같은 MD
+   문서는 어떤 프로세스/재시작에서도 같은 id를 갖고, `documents` 테이블에 first/last seen을 남깁니다.
+2. **일관 관측 배치** (`broker/snapshots.py`): 검토된 필드 집합을 한 번에 읽고 호출 수를 예산으로
+   제한합니다(`MAX_READ_CALLS=12`). 부분 실패는 `field_errors`로 남기고, 돌려주는 값은 항상 복사본이며
+   `refresh`는 다시 읽지 않은 workflow를 `stale`로 표시합니다.
+3. **유한 배치 실행** (`broker/batches.py`): 단계 수 상한·계산 예산을 계획 시점에 고정하고, 취소는
+   단계 경계에서만 인정합니다. 실패 단계는 배치를 멈추고 그때까지의 결과를 보존합니다.
+4. **broker job 종류 추가** (`broker/worker.py`):
+   - `domain.plan`: 한 인스턴스/세션에서 inspect → seal → apply(rename→fabric→save)까지 수행.
+     client는 관여하지 않고, 결과는 `plan_status`·`completed_steps`·`effect_state`·`save_result`로 남습니다.
+   - `domain.read`: 경계가 있는 read batch 1회. 전부 실패하면 `failed/READ_BATCH_FAILED`, 일부만 실패하면
+     `partial=true`와 `field_errors`를 남깁니다.
+   - job 결과 `failed`도 job 상태 `failed`로 반영하도록 worker 매핑을 고쳤습니다(이전에는 완료로 표시될 수 있었음).
+5. **broker 재시작 정리** (`broker/store.py`, `broker/service.py`): 새 리더가 죽은 리더의 `running` job을
+   `unknown` + `leader_lost` 이벤트로 정산합니다. 재시도·삭제는 하지 않습니다.
+6. **서버 변경과 kernel 등록 분리** (`shared/kernel_abi.py`, `native_runtime.py`): 이제 서버 전체 해시가
+   배포 기록과 달라도, **wire 계약 파일**(`shared/codec.py`, `shared/protocol.py`, `shared/config_codec.py`,
+   `ipc_v3.py`, `results.py`)이 설치된 kernel과 같으면 통과하고 나머지 drift는 `kernel_logic_drift`로
+   기록합니다. wire drift는 `KERNEL_WIRE_ABI_DRIFT`로 거부합니다(LR16).
+7. **운영 복구 도구** (`scripts/recover_instance.py`): 상태 DB와 broker store를 읽어 계획을 세우고,
+   `--apply`일 때만 적용합니다. `legacy_effect_unknown`·`effect_unresolved`는 `--operator-decision`
+   없이는 거부합니다.
+
+## 라이브 실측 (2026-09-22 21:19–21:22 KST)
+
+- 배포 `64580abe…`(MD pid 16860)에 대해 **broker가 detached 프로세스로** `domain.read` job
+  (`d019acbc-79dc-4f9f-bf72-374a0a2687cd`)을 실행했습니다. 클라이언트는 제출 후 폴링만 했습니다.
+- 결과(원본: broker store `C:\Users\lufth\AppData\Local\MarvD\broker\jobs.sqlite3`):
+  `calls=4`, `field_errors={scene_info: ValueError, runtime_manifest/list_patterns/list_fabrics: InstanceBusy}`,
+  `observed_at=2026-09-22T12:21:50Z`. 즉 첫 읽기는 `REQUEST_UNCERTAIN`으로 확정 불가, 이후 읽기는 그
+  인스턴스가 quarantine되어 `INSTANCE_BUSY`로 거부됐습니다 — **문제 1(writer lease 잔류로 인스턴스 차단)이
+  live에서 그대로 재현**되었습니다.
+- 고정 사건: `artifacts/incidents/20260922T122209Z-dcce2f25`(writers 9, unknown 요청 9, DB 일관 사본).
+- 복구: `scripts/recover_instance.py`로 인스턴스 `14aad362…`를 `legacy_effect_unknown`으로 분류 →
+  operator decision(`aa969da0-3450-4b47-b76b-f42f356a3365`)으로 적용 → resolution
+  `0b7d4cd4-c1db-4b06-90e5-725b79999a95`.
+  - 요청 `6b35cabe…`: `state=cancelled`, `reason_code=OPERATOR_RESOLUTION`, payload 1050B 그대로, receipt 없음.
+  - journal: `ready → dispatching → unknown(REQUEST_UNCERTAIN) → cancelled(OPERATOR_RESOLUTION:0b7d4cd4…)`.
+  - writer 행 제거 + `retired_instances` 기록, **요청/journal/영수증 행 삭제 0**(총 요청 161, unknown 8로 복귀).
+  - 이후 같은 MD 인스턴스가 새 identity로 claim/release 가능함을 확인(`CLAIM_OK`/`RELEASE_OK`).
+- 종료: 작업이 끝난 뒤 broker 프로세스를 정지했습니다(다음 job 제출 시 단일 인스턴스로 자동 기동).
+
+## 테스트
+
+- 신규: `tests/test_broker_documents.py`(4), `tests/test_broker_batches.py`(10),
+  `tests/test_broker_plan_job.py`(8), `tests/test_broker_service.py`에 재시작 정산 2건,
+  `tests/test_kernel_abi.py`에 drift 구분 2건.
+- 전체 스위트: **682 passed, 3 failed**(실패 3건은 이전 HEAD에서 재현된 기존 실패).
+
+## 남은 것(host-required)
+
+1. **live 편집 단면**: `domain.plan`은 코드·오프라인 통합까지 검증했지만 실제 fixture 문서에서의
+   rename→fabric→save는 MD fixture 문서가 필요합니다(원본 문서 mutation 금지).
+2. **MD 쪽 dispatch loop**: 이번 읽기가 `REQUEST_UNCERTAIN`이 된 직접 원인은 요청이 inbox에 남은 채
+   MD가 queue를 소비하지 않은 것입니다(트리거는 전달됐지만 사용자 상호작용이 필요). fenced kernel 설치와
+   타이머/dispatch loop 정상화가 R7의 전제입니다.
+3. **취소 전파**: worker의 취소는 아직 claim 이전 단계에만 적용됩니다. 실행 중 취소는 배치 경계
+   (`BatchRunner`)에서만 유효하며, 단일 native 호출 중단은 R2의 `effect_unresolved` 경로로 다룹니다.

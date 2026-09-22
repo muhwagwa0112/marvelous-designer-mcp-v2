@@ -28,11 +28,25 @@ class NativeBridge:
         self.deployment = loads(self.deployment_path.read_bytes())
         self.config = load_bridge_config(self.deployment["sidecar_path"])
         from .bundle import compute_server_bundle_digest
-        if compute_server_bundle_digest() != self.config["server_bundle_sha256"]:
-            raise ValueError("RUNNING_SERVER_BUNDLE_MISMATCH")
+        server_digest = compute_server_bundle_digest()
+        self.server_bundle_sha256 = server_digest
+        self.server_bundle_drift = server_digest != self.config["server_bundle_sha256"]
+        self.kernel_logic_drift: tuple[str, ...] = ()
         self.config_sha256 = compute_config_digest(self.config)
         self.bundle_root = Path(self.deployment["wrapper_path"]).parent
         verify_bundle(self.bundle_root, self.deployment["bundle_id"])
+        if self.server_bundle_drift:
+            # LR16: a server-side change is allowed while the wire ABI still matches the installed
+            # kernel. Wire drift is fatal (reinstall required); kernel logic drift is recorded.
+            from .config import PACKAGE_ROOT
+            from .shared.kernel_abi import compare_kernel_sources
+
+            manifest = loads((Path(self.bundle_root) / "manifest.json").read_bytes())
+            report = compare_kernel_sources(bundle_root=self.bundle_root, package_root=PACKAGE_ROOT,
+                                            bundle_files=set(manifest.get("files") or {}))
+            if not report["compatible"]:
+                raise ValueError("KERNEL_WIRE_ABI_DRIFT:" + ",".join(report["wire_drift"]))
+            self.kernel_logic_drift = tuple(report["logic_drift"])
         self.bindings = loads((self.bundle_root / "native_bindings.json").read_bytes())
         domains_path = self.bundle_root / "domain_profiles.json"
         self.domain_profiles = loads(domains_path.read_bytes()) if domains_path.is_file() else {}
@@ -163,6 +177,7 @@ class NativeSession:
     def __init__(self, bridge: NativeBridge, instance: InstanceIdentity, bootstrap: dict[str, Any]):
         self.bridge, self.instance, self.bootstrap = bridge, instance, bootstrap
         self.document_id = str(uuid.uuid4())
+        self.document_bound = False
         self.document_generation = 0
         self.topology_epoch = 0
         self.recovery_required = False
@@ -459,12 +474,21 @@ class NativeSession:
             raise ValueError("RUNTIME_FINGERPRINT_UNRESOLVED")
         scene = self.read("scene_info")
         path = scene.get("project_path")
-        if self._path_observed and path is not None and path != self._active_path:
-            # Manual open is not the same managed document, even in the same PID.
-            self.document_id = self.new_id()
-            self.document_generation += 1
-            self.topology_epoch += 1
-            self.original_path = path
+        if path is not None:
+            # Identity comes from the document path through a fixed namespace, so every client and
+            # every restart of the same document agrees on one document_id (R5). A random id is
+            # never minted while the document is observable.
+            from .broker.documents import document_identity
+
+            stable = document_identity(path)
+            if not self.document_bound or stable != self.document_id:
+                changed = self._path_observed and path != self._active_path
+                self.document_id, self.document_bound = stable, True
+                self.document_generation += 1
+                if changed:
+                    # Manual open is not the same managed document, even in the same PID.
+                    self.topology_epoch += 1
+                self.original_path = path
         elif not self._path_observed:
             self.original_path = path
         if path is not None:

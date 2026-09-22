@@ -95,6 +95,9 @@ class BrokerService:
                 "pipe": pipe_name(self.root), "started_at": self._started_at,
             }
             atomic_write_json(descriptor_path(self.root), self.descriptor)
+            reconciled = self.store.reconcile_running()
+            if reconciled:
+                self.log("reconciled_running", {"jobs": reconciled, "reason_code": "LEADER_LOST"})
             self.pipe = PipeServer(self.descriptor["pipe"], self.handle,
                                    max_bytes=self.max_frame_bytes, on_event=self.log)
             self._threads = [
