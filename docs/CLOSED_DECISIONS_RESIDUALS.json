@@ -23,16 +23,18 @@
     {
       "id": "R-BASELINE-TEST-FAILURES",
       "task": "N01",
-      "record_code": "BASELINE_FAILURE_RECORDED",
-      "detail": "기준 커밋에서 재현된 실패 3건(test_engine_guard 2, test_pattern_drafts 1). 이번 실행 경로와의 관계를 N01에서 판정해 관련 결함은 수정하고 무관한 실패는 residual로 분리.",
-      "artifacts": []
+      "record_code": "TEST_FAILED_OR_FIXED",
+      "detail": "기준 커밋 실패 3건을 수정해 해소했다: test_engine_guard 2건은 제거된 marvd_mcp.engine.UIAutomation 대신 runtime-context seam을 patch, test_pattern_drafts 1건은 confirmation 해석을 preview 재검증보다 먼저 수행하도록 guard 순서 수정. 전체 pytest 762 passed.",
+      "status": "resolved",
+      "artifacts": ["tests/test_engine_guard.py", "src/marvd_mcp/engine.py"]
     },
     {
       "id": "R-ADVANCED-RUNTIME-COLLECTION",
       "task": "N01",
-      "record_code": "UNCLASSIFIED_FAILURE_RECORDED",
-      "detail": "tests/test_advanced_runtime.py 수집 오류(ReviewedMenuExecutor 이름 불일치). 상시 --ignore를 제거하고 collection 진단으로 드러낸 뒤 수정 여부를 N01에서 결정.",
-      "artifacts": []
+      "record_code": "TEST_FAILED_OR_FIXED",
+      "detail": "tests/test_advanced_runtime.py 수집 오류를 import 교정(ReviewedMenuExecutor -> ReviewedUIExecutor)으로 해소했다. 상시 --ignore는 제거되었고 collection smoke가 오류 0을 보고한다.",
+      "status": "resolved",
+      "artifacts": ["tests/test_advanced_runtime.py"]
     },
     {
       "id": "R-HOST-NATIVE-NOT-RUN",

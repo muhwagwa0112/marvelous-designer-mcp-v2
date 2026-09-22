@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 METADATA_FIELDS = ("source_scope", "display_name", "deployment_name", "note", "profile_name")
 UNDECIDED = "undecided"
 # The wire/kernel contract surface: these files decide what code the kernel loads and how both sides
-# encode it, so a change here is conservatively retested by every case that does not prove otherwise.
+# encode it, so a change here is conservatively retested by every case that cannot prove otherwise.
 # Ordinary server modules (broker/, state/, qualification/, ...) are decided by each case's own
 # import closure instead of being blanket-invalidated.
 COMMON_DEPENDENCY_PREFIXES = ("src/marvd_mcp/shared/", "plugin/")

@@ -17,10 +17,14 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-from marvd_mcp.qualification import (ApplicabilityRecord, aggregate_gate, evaluate_applicability,  # noqa: E402
-                                     capability_group_for_level)
 from marvd_mcp.observation import ConditionRegistry  # noqa: E402
-from marvd_mcp.qualification.closure import closure_for_tests, merge_closures  # noqa: E402
+from marvd_mcp.qualification import (  # noqa: E402
+    ApplicabilityRecord,
+    aggregate_gate,
+    capability_group_for_level,
+    evaluate_applicability,
+)
+from marvd_mcp.qualification.closure import closure_for_tests  # noqa: E402
 
 DEFAULT_EVIDENCE = (Path(r"C:\Users\lufth\AppData\Local\MarvD\MCP"
                          r"\v3-workorder-sewing-live-resume-2\states"
@@ -64,13 +68,11 @@ def load_records(evidence_dir: Path) -> list[ApplicabilityRecord]:
         recorded = {relative(artifact["path"]): artifact["sha256"]
                    for artifact in payload.get("artifacts") or []
                    if isinstance(artifact, dict) and "path" in artifact and "sha256" in artifact}
-        # Legacy records hash the test and its log only. Merging the *current* static import closure
-        # lets a changed source module invalidate them, without pretending to know their tree.
+        # The recorded closure is whatever the receipt itself pinned. The current static import
+        # closure is kept separately and used only to search for impact: substituting it for the
+        # recorded one would pretend we know the tree the evidence came from (D060).
         observed = closure_for_tests([name for name in recorded if name.startswith("tests/")],
                                      root=REPO)
-        closure = merge_closures(recorded, observed)
-        if observed.truncated:
-            closure["__closure_truncated__"] = "true"
         key = payload.get("key") or {}
         cases = payload.get("case_ids") or []
         layer = str(payload.get("layer") or "offline_unit")
@@ -79,13 +81,33 @@ def load_records(evidence_dir: Path) -> list[ApplicabilityRecord]:
                 case_id=str(case_id), capability=capability_group_for_level(layer),
                 evidence_id=str(payload.get("id")), evidence_sha256=hashlib.sha256(
                     path.read_bytes()).hexdigest(),
-                test_id=next((name for name in closure if name.startswith("tests/")), "unknown"),
-                test_revision=next((value for name, value in closure.items()
+                test_id=next((name for name in recorded if name.startswith("tests/")), "unknown"),
+                test_revision=next((value for name, value in recorded.items()
                                     if name.startswith("tests/")), "unknown"),
                 assertions=tuple(str(row.get("name")) for row in payload.get("assertions") or []),
-                closure=closure, fixture=key.get("fixture") if isinstance(key, dict) else None,
+                closure=recorded, observed_closure=dict(observed.files),
+                closure_flags={"truncated": observed.truncated,
+                               "unresolved_dynamic": bool(observed.unresolved_dynamic),
+                               "import_error": bool(observed.import_error),
+                               "parser_version": observed.parser_version},
+                fixture=key.get("fixture") if isinstance(key, dict) else None,
                 evaluator="pytest", build=str(payload.get("native_axes") or "")))
     return records
+
+
+def load_case_tests(evidence_dir: Path) -> dict[str, set[str]]:
+    """case id -> the test files that witnessed it, so this run's result can be attributed."""
+    mapping: dict[str, set[str]] = {}
+    for path in sorted(Path(evidence_dir).glob("*.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        tests = {relative(artifact["path"]) for artifact in payload.get("artifacts") or []
+                 if isinstance(artifact, dict) and str(artifact.get("path", "")).endswith(".py")}
+        for case_id in payload.get("case_ids") or []:
+            mapping.setdefault(str(case_id), set()).update(tests)
+    return mapping
 
 
 def main() -> int:
@@ -97,8 +119,8 @@ def main() -> int:
                         help="git revision; every path changed since it becomes part of the change "
                              "set with its current digest")
     parser.add_argument("--assume-changed", action="append", default=[],
-                        help="hypothetical candidate change (no file is modified); used to show how "
-                             "a closure decides retest versus blanket invalidation")
+                        help="hypothetical candidate change (no file is modified); shows how a "
+                             "closure decides retest versus blanket invalidation")
     parser.add_argument("--conditions", type=Path,
                         default=REPO / "artifacts" / "host-fixtures"
                         / "condition-registry-20260922.json",

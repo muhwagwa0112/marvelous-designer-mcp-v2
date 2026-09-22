@@ -7,7 +7,8 @@ promoted, and promotion never reuses a qualification-only observation as product
 """
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 CAPABILITY_GROUPS = ("core_readonly", "first_edit", "static_export", "pattern_sewing",
                      "simulation", "animation", "advanced_external", "package")

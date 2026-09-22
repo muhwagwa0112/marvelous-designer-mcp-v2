@@ -8,8 +8,9 @@ assertion.
 from __future__ import annotations
 
 import time
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 from .dependencies import UNDECIDED, CaseDependency, closure_digest, common_changes, impacted
 
@@ -30,6 +31,8 @@ class ApplicabilityRecord:
     test_revision: str
     assertions: tuple[str, ...]
     closure: Mapping[str, str]
+    observed_closure: Mapping[str, str] = field(default_factory=dict)
+    closure_flags: Mapping[str, Any] = field(default_factory=dict)
     fixture: str | None = None
     evaluator: str | None = None
     build: str | None = None
@@ -60,7 +63,12 @@ def evaluate_applicability(records: Iterable[ApplicabilityRecord], *,
                            changes: Mapping[str, str],
                            conditions: Mapping[str, Mapping[str, Any]] | None = None,
                            deployment_integrity: bool = True) -> dict[str, Any]:
-    """Decide per case whether stored evidence still applies to the candidate change set."""
+    """Decide per case whether stored evidence still applies to the candidate change set.
+
+    Only the closure the record itself pinned may prove that a change is unrelated. A current-tree
+    closure is an impact *search*: when it is the only thing intersecting the change set the record
+    has a ``provenance_gap`` and the case is retested conservatively (D060).
+    """
     conditions = dict(conditions or {})
     common = common_changes(changes)
     decisions: list[dict[str, Any]] = []
@@ -80,10 +88,19 @@ def evaluate_applicability(records: Iterable[ApplicabilityRecord], *,
                 decision, reason = "not_run", "CONDITION_OPEN"
         else:
             impact = impacted(dependency, changes)
+            observed_hit = any(changed in record.observed_closure for changed in changes)
+            flagged = bool(record.closure_flags.get("truncated")
+                           or record.closure_flags.get("unresolved_dynamic")
+                           or record.closure_flags.get("import_error"))
             if impact == "yes":
                 decision, reason = "required_retest", "DEPENDENCY_CHANGED"
+            elif flagged:
+                decision, reason = "retest_group", "CLOSURE_INCOMPLETE"
             elif impact == UNDECIDED:
-                decision, reason = "retest_group", "DEPENDENCY_CLOSURE_UNKNOWN"
+                decision, reason = (("required_retest", "PROVENANCE_GAP") if observed_hit
+                                    else ("retest_group", "DEPENDENCY_CLOSURE_UNKNOWN"))
+            elif observed_hit:
+                decision, reason = "required_retest", "PROVENANCE_GAP"
             elif common:
                 # A shared codec/fence/kernel change invalidates the group conservatively: the
                 # record's own closure cannot prove it is unaffected.
@@ -94,6 +111,8 @@ def evaluate_applicability(records: Iterable[ApplicabilityRecord], *,
                           "decision": decision, "reason_code": reason,
                           "evidence_id": record.evidence_id,
                           "closure_digest": closure_digest(record.closure),
+                          "provenance_gap": reason == "PROVENANCE_GAP",
+                          "closure_flags": dict(record.closure_flags),
                           "metadata": dict(record.metadata),
                           "condition": dict(condition) if condition else None})
     counts = {kind: sum(1 for row in decisions if row["decision"] == kind) for kind in DECISIONS}

@@ -84,3 +84,30 @@ cutover는 **out-of-scope (사용자 미요청)** 로 기록하며, 이 항목�
 | `scripts/qualify_release.py` | 동일 |
 | `tests/test_broker_recovery.py` | 동일(R2에서 작성) |
 | `tests/test_evidence_applicability.py` | `tests/test_qualification_applicability.py` + `tests/test_dependency_closure.py` |
+
+## N01 정정 (CDWO-20260922-r1, 2026-09-22)
+
+R7 단계의 게이트/선택 구현에서 확인된 결함을 아래와 같이 수정했습니다(과거 기록은 위에 보존).
+
+- **F01 게이트**: `host_required`를 계층만 보고 증가시키던 계산을 폐기하고
+  `qualification/gates.py:evaluate_gate`로 분리했습니다. layer는 시험 장소, verdict는 충족 여부이며
+  유효한 host 증거는 `reusable_verified/current_passed`로 fulfilled 처리됩니다. `host_case_count`와
+  `missing_host_evidence_count`를 분리하고, profile aggregate도 각자 계산합니다(D056, CD-005/006/007).
+- **F02 선택 절단**: `MAX_SELECTED_TESTS=60` 의미 상한을 제거했습니다. 선택된 모든 테스트를
+  `execution_batch_size=20` 물리 batch로 나눠 실행하고 `union(batches) == selected`를 보고서에 남깁니다(D057, CD-008).
+- **closure(D058)**: 기본 `depth=8/files=2000`, `truncated/unresolved_dynamic/import_error` flag를
+  결과에 보존하며 flag가 있으면 독립을 증명하지 않고 관련 group을 선택합니다. cache key는
+  `path + source blob hash + dependency manifest hash + parser version`입니다(CD-009).
+- **변경 집합(D059)**: `compute_candidate_changes()`가 `startSHA...HEAD` + staged + unstaged +
+  untracked + 명시 경로의 **동일 union**을 만들고, selection과 적용성 판정에 같은 dict를 전달합니다(CD-010/011).
+- **legacy provenance(D060)**: 기록된 closure를 현재 소스 hash로 보충하지 않습니다. 현재 closure는
+  영향 탐색에만 쓰고, 그것만 걸리면 `PROVENANCE_GAP`으로 재시험합니다(CD-012).
+- **영구 ignore 제거(D061)**: `IGNORED=(tests/test_advanced_runtime.py,)`를 삭제하고 collection smoke를
+  먼저 수행합니다. collection 오류(`ReviewedMenuExecutor` 이름 불일치)는 import 교정으로 수정했고(CD-013),
+  기준 실패 3건도 수정했습니다 — `test_engine_guard` 2건은 제거된 `marvd_mcp.engine.UIAutomation` 대신
+  runtime-context `ui_factory`/`dependencies` seam을 patch하도록 고쳤고, `test_pattern_drafts` 1건은
+  확인(confirmation) 해석을 preview 재검증보다 먼저 수행하도록 guard 순서를 바로잡았습니다.
+- **실측**: `pytest -q` 전체 **762 passed**(기준 실패 3건 포함 전부 green), 신규/수정 테스트
+  `test_qualification_gates.py`(8), `test_qualify_release_selection.py`(8), `test_dependency_closure.py`(10).
+  scoped 자격 실행은 29개 테스트·2 batch·`union_ok=true`·collection 오류 0으로 기록되었습니다
+  (`artifacts/cdwo-20260922-r1/run-20260922T232001Z/qualify-n01-scoped.json`).

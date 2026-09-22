@@ -6,9 +6,11 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from marvd_mcp.qualification.closure import (  # noqa: E402
+    ClosureCache,
     ImportClosure,
+    closure_cache_key,
     closure_for_tests,
-    merge_closures,
+    dependency_manifest_hash,
     module_file,
     module_name,
     static_closure,
@@ -24,7 +26,9 @@ def test_closure_follows_repository_imports():
         assert expected in files, expected
     # A module from an unrelated area is not dragged in by the walk.
     assert "src/marvd_mcp/qualification/profiles.py" not in files
-    assert closure.truncated is False
+    # The work order fixes depth 8. This import graph is deeper, so the walk must *report* the
+    # truncation instead of pretending the closure is complete (D058).
+    assert closure.truncated is True and closure.as_dict()["truncated"] is True
     assert "marvd_mcp.broker.store" in closure.modules
 
 
@@ -59,11 +63,55 @@ def test_missing_test_file_contributes_nothing(tmp_path):
     assert module_name(REPO / "tests/test_x.py", REPO) == "tests.test_x"
 
 
-def test_recorded_digests_win_over_the_observed_closure(tmp_path):
-    observed = ImportClosure(files={"src/marvd_mcp/cli.py": "observed",
-                                    "tests/test_x.py": "test"})
-    merged = merge_closures({"src/marvd_mcp/cli.py": "recorded"}, observed)
-    assert merged == {"src/marvd_mcp/cli.py": "recorded", "tests/test_x.py": "test"}
+def test_closure_cache_key_covers_bytes_manifest_and_parser_version(tmp_path):
+    source = tmp_path / "module.py"
+    source.write_text("X = 1\n", encoding="utf-8")
+    first = closure_cache_key(source, dependency_manifest_hash="m1")
+    assert first == closure_cache_key(source, dependency_manifest_hash="m1")
+    assert first != closure_cache_key(source, dependency_manifest_hash="m2")
+    source.write_text("X = 2\n", encoding="utf-8")
+    assert closure_cache_key(source, dependency_manifest_hash="m1") != first
+    assert dependency_manifest_hash(files=["module.py"], root=tmp_path) != \
+        dependency_manifest_hash(files=[], root=tmp_path)
+
+
+def test_dynamic_import_and_parse_error_are_reported_not_dropped(tmp_path):
+    (tmp_path / "src" / "pkg").mkdir(parents=True)
+    (tmp_path / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    test = tmp_path / "tests" / "test_flags.py"
+    test.write_text("import importlib\n\ndef test_x(name):\n    importlib.import_module(name)\n",
+                    encoding="utf-8")
+    flagged = static_closure(test, root=tmp_path)
+    assert flagged.incomplete is True and flagged.unresolved_dynamic
+    assert flagged.as_dict()["incomplete"] is True
+    broken = tmp_path / "src" / "pkg" / "broken.py"
+    broken.write_text("def (:\n", encoding="utf-8")
+    test.write_text("from pkg import broken\n", encoding="utf-8")
+    errored = static_closure(test, root=tmp_path)
+    assert errored.import_error and errored.incomplete is True
+    literal = tmp_path / "tests" / "test_literal.py"
+    literal.write_text("import importlib\n\ndef test_x():\n    importlib.import_module('json')\n",
+                       encoding="utf-8")
+    clean = static_closure(literal, root=tmp_path)
+    assert clean.unresolved_dynamic == () and clean.incomplete is False
+
+
+def test_closure_cache_reuses_only_an_unchanged_source(tmp_path):
+    (tmp_path / "src" / "pkg").mkdir(parents=True)
+    (tmp_path / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "src" / "pkg" / "value.py").write_text("X = 1\n", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    test = tmp_path / "tests" / "test_cache.py"
+    test.write_text("from pkg import value\n", encoding="utf-8")
+    cache = ClosureCache(manifest_provider=lambda: dependency_manifest_hash(
+        files=["src/pkg/value.py"], root=tmp_path))
+    first = closure_for_tests(["tests/test_cache.py"], root=tmp_path, cache=cache)
+    second = closure_for_tests(["tests/test_cache.py"], root=tmp_path, cache=cache)
+    assert first.files == second.files and cache.hits == 1
+    (tmp_path / "src" / "pkg" / "value.py").write_text("X = 2\n", encoding="utf-8")
+    third = closure_for_tests(["tests/test_cache.py"], root=tmp_path, cache=cache)
+    assert third.files != first.files and cache.misses == 2
 
 
 def test_closure_of_a_real_test_makes_a_source_change_decidable():

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from marvd_mcp.bootstrap import create_offline_runtime
 from marvd_mcp.engine import Engine
 from marvd_mcp.security import ConfirmationStore
 
@@ -53,18 +54,15 @@ def test_destructive_confirmation_is_consumed_once_before_dispatch(tmp_path, mon
 
 
 def test_external_ui_action_requires_confirmation_before_any_ui_call(tmp_path, monkeypatch):
-    engine = Engine()
+    # The UI seam lives on the runtime context (``marvd_mcp.ui.UIAutomation`` is created by the
+    # Windows runtime); the guard must short-circuit before that factory is ever used.
+    context = create_offline_runtime()
+    context.dependencies = lambda: {"zbrush_goz": {"available": True, "operational": True}}
+    context.ui_factory = lambda pid: (_ for _ in ()).throw(AssertionError("UI must not be reached"))
+    engine = Engine(context)
     engine.confirmations = ConfirmationStore(
         path=tmp_path / "confirmations.json",
         secret=b"e" * 32,
-    )
-    monkeypatch.setattr(
-        "marvd_mcp.engine.UIAutomation",
-        lambda pid: (_ for _ in ()).throw(AssertionError("UI must not be reached")),
-    )
-    monkeypatch.setattr(
-        "marvd_mcp.engine.dependency_status",
-        lambda: {"zbrush_goz": {"available": True, "operational": True}},
     )
     result = engine.ui_invoke("ui.goz", "click")
     assert result["status"] == "input_required"
@@ -72,14 +70,8 @@ def test_external_ui_action_requires_confirmation_before_any_ui_call(tmp_path, m
 
 
 def test_goz_runtime_license_precondition_blocks_ui(monkeypatch):
-    engine = Engine()
-    monkeypatch.setattr(
-        "marvd_mcp.engine.UIAutomation",
-        lambda pid: (_ for _ in ()).throw(AssertionError("UI must not be reached")),
-    )
-    monkeypatch.setattr(
-        "marvd_mcp.engine.dependency_status",
-        lambda: {
+    context = create_offline_runtime()
+    context.dependencies = lambda: {
             "zbrush_goz": {
                 "available": None,
                 "operational": False,
@@ -87,8 +79,9 @@ def test_goz_runtime_license_precondition_blocks_ui(monkeypatch):
                 "reason": "Active Maxon license required",
                 "required": "Select the license in Maxon App",
             }
-        },
-    )
+        }
+    context.ui_factory = lambda pid: (_ for _ in ()).throw(AssertionError("UI must not be reached"))
+    engine = Engine(context)
 
     result = engine.ui_invoke("ui.goz", "click")
 

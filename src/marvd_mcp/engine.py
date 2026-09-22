@@ -633,7 +633,6 @@ class Engine:
                 )
             if action == "commit":
                 draft_id = str(payload.get("draft_id", ""))
-                scaled = self.pattern_drafts.load_scaled(draft_id)
                 record = self.pattern_drafts.record(draft_id)
                 capability = Capability(
                     id=capability_id,
@@ -654,6 +653,10 @@ class Engine:
                         "selected Marvelous Designer instance. Existing patterns are preserved."
                     )
                     return guarded
+                # The confirmation is resolved before the preview is re-read, so a replayed token
+                # asks for a fresh one-time confirmation instead of reporting the previous commit's
+                # stale preview (the guard is the outer boundary, not the draft state machine).
+                scaled = self.pattern_drafts.load_scaled(draft_id)
                 checkpoint = self._automatic_checkpoint(pid, 120.0)
                 if checkpoint.get("status") != "ok":
                     return checkpoint

@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 from marvd_mcp.adapters.advanced import AdvancedContract
-from marvd_mcp.advanced_runtime import ReviewedMenuExecutor, build_advanced_handler
+from marvd_mcp.advanced_runtime import ReviewedUIExecutor, build_advanced_handler
 from marvd_mcp.external_actions import FixedExecutionContext
 from marvd_mcp.shared.codec import canonical_bytes, sign
 from marvd_mcp.shared.protocol import InstanceIdentity, iso_time
@@ -41,7 +41,7 @@ def test_executor_requires_started_signed_exact_scope():
     session = SimpleNamespace(bridge=SimpleNamespace(secret=secret,
         database=SimpleNamespace(transaction=transaction, clock=time.time)),
         ui=SimpleNamespace(invoke_reviewed_menu=lambda *args, **kw: deliveries.append((args, kw)) or {'trigger_attempted': True}))
-    execute = ReviewedMenuExecutor(session, c)
+    execute = ReviewedUIExecutor(session, c)
     args = dict(context=fixed, request_id=request_id, action='menu_path', selector=c.selector, arguments={}, timeout=5)
     with pytest.raises(StateConflict, match='JOURNAL_REQUIRED'):
         execute(**args)
