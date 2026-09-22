@@ -19,7 +19,7 @@ sys.path.insert(0, str(REPO / "src"))
 
 from marvd_mcp.qualification import (ApplicabilityRecord, aggregate_gate, evaluate_applicability,  # noqa: E402
                                      capability_group_for_level)
-from marvd_mcp.observation import BlockerRegistry  # noqa: E402
+from marvd_mcp.observation import ConditionRegistry  # noqa: E402
 
 DEFAULT_EVIDENCE = (Path(r"C:\Users\lufth\AppData\Local\MarvD\MCP"
                          r"\v3-workorder-sewing-live-resume-2\states"
@@ -85,8 +85,10 @@ def main() -> int:
     parser.add_argument("--evidence-dir", type=Path, default=DEFAULT_EVIDENCE)
     parser.add_argument("--changed-path", action="append", default=[],
                         help="treat this path as changed (digest taken from the working tree)")
-    parser.add_argument("--blockers", type=Path, default=None,
-                        help="blocker registry JSON; unchanged conditions become blocked, not retested")
+    parser.add_argument("--conditions", type=Path,
+                        default=REPO / "artifacts" / "host-fixtures"
+                        / "condition-registry-20260922.json",
+                        help="observation-condition registry; open conditions keep a case not_run")
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
     records = load_records(args.evidence_dir)
@@ -94,13 +96,14 @@ def main() -> int:
     for path in args.changed_path:
         candidate = REPO / path
         changes[path.replace("\\", "/")] = digest(candidate) if candidate.is_file() else "changed"
-    blockers = BlockerRegistry(args.blockers).applicability_blockers() if args.blockers else {}
-    report = evaluate_applicability(records, changes=changes, blockers=blockers)
+    registry = args.conditions if args.conditions and args.conditions.is_file() else None
+    conditions = ConditionRegistry(registry).case_conditions() if registry else {}
+    report = evaluate_applicability(records, changes=changes, conditions=conditions)
     report["evidence_dir"] = str(args.evidence_dir)
     report["records"] = len(records)
     report["changed_paths"] = sorted(changes)
-    report["blockers"] = blockers
-    report["blocker_registry"] = str(args.blockers) if args.blockers else None
+    report["conditions"] = conditions
+    report["condition_registry"] = str(registry) if registry else None
     report["gate"] = aggregate_gate(report["decisions"])
     report["generated_at"] = utc_stamp()
     out = args.out or REPO / "artifacts" / "applicability" / f"report-{report['generated_at']}.json"

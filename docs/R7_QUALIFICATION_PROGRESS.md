@@ -12,7 +12,7 @@ cutover는 **out-of-scope (사용자 미요청)** 로 기록하며, 이 항목�
    각 케이스는 `evidence_ready` / `required_retest` / `blocked` / `not_recorded` / `host_required`로 나뉘고,
    그룹 `ready`는 **필수 케이스 전부가 적용 가능한 증거를 갖고, 재시험이나 미해결 blocker, host 세션이
    없을 때만** true입니다. `cutover_performed: false`를 항상 기록합니다.
-2. **사다리 실측** (`docs/verification/qualify-release-20260922T122739Z.json`):
+2. **사다리 실측** (`docs/verification/qualify-release-20260922T123436Z.json`):
 
    | capability | 필수 | 증거 적용 가능 | host 필요 | 미기록 | 재시험 | ready |
    |---|---|---|---|---|---|---|
@@ -25,12 +25,14 @@ cutover는 **out-of-scope (사용자 미요청)** 로 기록하며, 이 항목�
    | animation | 14 | 8 | 6 | 6 | 0 | false |
    | advanced_external | 12 | 8 | 4 | 4 | 0 | false |
 
-   - 테스트: `3 failed, 689 passed` — 실패 3건은 이전 HEAD에서 재현된 기존 실패입니다(스크립트가 종료
+   - 테스트: `3 failed, 694 passed` — 실패 3건은 이전 HEAD에서 재현된 기존 실패입니다(스크립트가 종료
      코드 1로 알리며 숨기지 않습니다).
    - `required_retest 0`: 현재 작업 트리 변경(신규 broker/observation/qualification 파일)이 기존 증거의
      closure를 건드리지 않았기 때문입니다. R4 문서에 적은 대로 legacy closure가 얕다는 한계가 그대로
      드러납니다(공용 codec 변경 시 전부 재검증 대상이 됨).
-   - 조건부 blocker 6건(AC-073/079/081/082/083/086)은 재시험이 아니라 `blocked`로 남습니다(R6 registry).
+   - 열린 observation 조건 5건(AC-073/081/082/083/086)은 케이스 판정이 아니라 **조건**으로만 남고, 해당
+     케이스의 `execution_state`는 `not_run`입니다(`blocked` 아님). AC-079는 설치된 consumer 실측으로 해소되어
+     조건 목록에서 빠졌습니다. 각 조건의 owner/resolve_with/block_scope는 `docs/R6_OBSERVATION_PROGRESS.md` 참조.
 3. **클라이언트 종료·broker 재시작 관측**(R7 인수 조건 일부): R1 라이브(LR01, 클라이언트 kill 후 같은
    broker가 완료)와 R5의 리더 재시작 정산(`leader_lost` → job `unknown`, 재시도·삭제 없음)으로 확인했습니다.
 4. **MD 재시작이 복구의 기본 수단이 아님**: writer quarantine은 R2의 `scripts/recover_instance.py`로

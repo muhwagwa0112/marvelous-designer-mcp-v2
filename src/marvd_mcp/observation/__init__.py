@@ -1,6 +1,7 @@
-"""Observation limits: conditional blockers and export-based mesh observation (R6)."""
+"""Observation limits: work-order conditions and export-based mesh observation (R6)."""
 
-from .blocker_registry import Blocker, BlockerRegistry
+from .conditions import Condition, ConditionRegistry, condition_fingerprint
 from .mesh_snapshot import MeshSnapshot, observe_mesh
 
-__all__ = ["Blocker", "BlockerRegistry", "MeshSnapshot", "observe_mesh"]
+__all__ = ["Condition", "ConditionRegistry", "condition_fingerprint", "MeshSnapshot",
+           "observe_mesh"]

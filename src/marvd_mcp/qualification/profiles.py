@@ -36,7 +36,7 @@ def aggregate_gate(decisions: Iterable[Mapping[str, Any]]) -> dict[str, dict[str
     for decision in decisions:
         group = str(decision.get("capability", "unknown"))
         bucket = summary.setdefault(group, {"reuse": 0, "required_retest": 0, "retest_group": 0,
-                                           "blocked": 0, "ready": 0})
+                                           "blocked": 0, "not_run": 0, "ready": 0})
         kind = str(decision.get("decision", "blocked"))
         if kind not in bucket:
             kind = "blocked"

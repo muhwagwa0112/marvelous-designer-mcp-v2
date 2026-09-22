@@ -1,0 +1,114 @@
+{
+  "case_verdicts_set": [],
+  "changed_build": "next-build",
+  "decisions": {
+    "PROBLEM-AC073": {
+      "after_condition_change": {
+        "fingerprint": "451df8b8c8e69c0d97189d353ae93b3acbdd9e9b8005b1c7ae1a107477d2fa59",
+        "previous_fingerprint": "2c1f21a1e19e99827d3fd9b475668fbd433d52f2fc092801a266f16e0cafcf50",
+        "reason_code": "CONDITION_CHANGED",
+        "run": true,
+        "supersedes": "2c1f21a1e19e99827d3fd9b475668fbd433d52f2fc092801a266f16e0cafcf50"
+      },
+      "block_scope": "collision observation",
+      "case_ids": [
+        "AC-073"
+      ],
+      "case_state": "not_run",
+      "owner": "runtime",
+      "prerequisites": [
+        "reviewed collision observation primitive"
+      ],
+      "question": "world-position/collision getter absent",
+      "recorded": {
+        "block_scope": "collision observation",
+        "fingerprint": "2c1f21a1e19e99827d3fd9b475668fbd433d52f2fc092801a266f16e0cafcf50",
+        "owner": "runtime",
+        "prerequisites": [
+          "reviewed collision observation primitive"
+        ],
+        "question": "world-position/collision getter absent",
+        "reason_code": "CONDITION_OPEN_UNCHANGED",
+        "requires_user_input": false,
+        "resolve_with": "reviewed collision observation primitive",
+        "run": false
+      },
+      "requires_user_input": false,
+      "resolve_with": "reviewed collision observation primitive"
+    },
+    "RECOVERY-USER-INPUT": {
+      "after_condition_change": {
+        "fingerprint": "6b1dd01d9710adfe134ef1cfcdd91ed326d41e5e41729700ff55ca3f36a4b5d7",
+        "previous_fingerprint": "edd2caf19edb3c1cc38cd8bb2b3ae475e842a3960dd513e7f638ca33e43a7f6a",
+        "reason_code": "CONDITION_CHANGED",
+        "run": true,
+        "supersedes": "edd2caf19edb3c1cc38cd8bb2b3ae475e842a3960dd513e7f638ca33e43a7f6a"
+      },
+      "block_scope": "license/login modal observation",
+      "case_ids": [
+        "AC-086"
+      ],
+      "case_state": "not_run",
+      "owner": "user",
+      "prerequisites": [
+        "interactive MD login"
+      ],
+      "question": "license/login modal observation",
+      "recorded": {
+        "block_scope": "license/login modal observation",
+        "fingerprint": "edd2caf19edb3c1cc38cd8bb2b3ae475e842a3960dd513e7f638ca33e43a7f6a",
+        "owner": "user",
+        "prerequisites": [
+          "interactive MD login"
+        ],
+        "question": "license/login modal observation",
+        "reason_code": "CONDITION_OPEN_UNCHANGED",
+        "requires_user_input": true,
+        "resolve_with": "사용자 자격증명/로그인 입력(자동 정상화 금지)",
+        "run": false
+      },
+      "requires_user_input": true,
+      "resolve_with": "사용자 자격증명/로그인 입력(자동 정상화 금지)"
+    },
+    "U07": {
+      "after_condition_change": {
+        "fingerprint": "6ea95e06f8281874762bd26219bfcd90f74f65eb2f0ef9e7317101b997cc84d3",
+        "previous_fingerprint": "0e4b00fb14df9dc8f1e8c2ef711181c60b63982faf9feb55dc9819e0895473c5",
+        "reason_code": "CONDITION_CHANGED",
+        "run": true,
+        "supersedes": "0e4b00fb14df9dc8f1e8c2ef711181c60b63982faf9feb55dc9819e0895473c5"
+      },
+      "block_scope": "record resume",
+      "case_ids": [
+        "AC-081",
+        "AC-082",
+        "AC-083"
+      ],
+      "case_state": "not_run",
+      "owner": "WP13",
+      "prerequisites": [
+        "short approved motion fixture"
+      ],
+      "question": "animation recording 분할/재개 연속성",
+      "recorded": {
+        "block_scope": "record resume",
+        "fingerprint": "0e4b00fb14df9dc8f1e8c2ef711181c60b63982faf9feb55dc9819e0895473c5",
+        "owner": "WP13",
+        "prerequisites": [
+          "short approved motion fixture"
+        ],
+        "question": "animation recording 분할/재개 연속성",
+        "reason_code": "CONDITION_OPEN_UNCHANGED",
+        "requires_user_input": false,
+        "resolve_with": "short approved motion",
+        "run": false
+      },
+      "requires_user_input": false,
+      "resolve_with": "short approved motion"
+    }
+  },
+  "generated_at": "20260922T123343Z",
+  "native_calls": 0,
+  "registry": "D:\\MarvD-work-order-20260921\\artifacts\\host-fixtures\\condition-registry-20260922.json",
+  "schema_version": 2
+}

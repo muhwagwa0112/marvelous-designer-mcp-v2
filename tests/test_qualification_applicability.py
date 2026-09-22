@@ -73,16 +73,21 @@ def test_unknown_closure_is_retested_conservatively():
     assert report["decisions"][0]["reason_code"] == "DEPENDENCY_CLOSURE_UNKNOWN"
 
 
-def test_registered_blocker_stops_repetition():
-    # LR15: the same unmet condition is BLOCKED, not retried, until the condition changes.
-    blockers = {"AC-081": {"condition": "motion fixture absent", "build": "2026.1",
-                           "fingerprint": "f" * 64, "resolved": False}}
-    report = evaluate_applicability([record("AC-081")], changes={}, blockers=blockers)
-    assert report["decisions"][0]["decision"] == "blocked"
-    assert report["decisions"][0]["blocker"]["condition"] == "motion fixture absent"
-    resolved = {"AC-081": {**blockers["AC-081"], "resolved": True}}
+def test_open_condition_keeps_a_case_not_run_and_only_a_uncertain_path_is_blocked():
+    # LR15: the same unmet condition is not retried, and it does not become a case verdict.
+    conditions = {"AC-081": {"execution_state": "not_run", "blocks_execution": False,
+                             "requires_user_input": False, "owner": "WP13",
+                             "block_scope": "record resume", "sources": []}}
+    report = evaluate_applicability([record("AC-081")], changes={}, conditions=conditions)
+    assert report["decisions"][0]["decision"] == "not_run"
+    assert report["decisions"][0]["reason_code"] == "CONDITION_OPEN"
+    assert report["decisions"][0]["condition"]["block_scope"] == "record resume"
+    assert report["counts"]["blocked"] == 0
+    uncertain = {"AC-081": {**conditions["AC-081"], "blocks_execution": True}}
     assert evaluate_applicability([record("AC-081")], changes={},
-                                  blockers=resolved)["decisions"][0]["decision"] == "reuse"
+                                  conditions=uncertain)["decisions"][0]["decision"] == "blocked"
+    assert evaluate_applicability([record("AC-081")], changes={})["decisions"][0]["decision"] \
+        == "reuse"
 
 
 def test_supersession_requires_a_real_fix_and_newer_observation():
@@ -113,7 +118,7 @@ def test_gate_aggregation_and_promotion_ladder():
     gate = aggregate_gate(report["decisions"])
     # A shared codec change is conservatively retested in every group, including packaging.
     assert gate["package"] == {"reuse": 0, "required_retest": 0, "retest_group": 1,
-                               "blocked": 0, "ready": 0}
+                               "blocked": 0, "not_run": 0, "ready": 0}
     assert gate["first_edit"]["ready"] == 0 and gate["first_edit"]["required_retest"] == 1
     plan = promotion_plan(capability="first_edit", qualification_evidence=["ev-q"],
                           production_evidence=["ev-p"], gate_ready=False)

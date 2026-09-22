@@ -13,7 +13,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from .dependencies import UNDECIDED, CaseDependency, closure_digest, common_changes, impacted
 
-DECISIONS = ("reuse", "required_retest", "retest_group", "blocked")
+DECISIONS = ("reuse", "required_retest", "retest_group", "blocked", "not_run")
 
 
 class SupersessionError(RuntimeError):
@@ -50,19 +50,18 @@ class ApplicabilityRecord:
                 "metadata": dict(self.metadata)}
 
 
-def _blocker_for(case_id: str, blockers: Mapping[str, Mapping[str, Any]]) -> Mapping[str, Any] | None:
-    blocker = blockers.get(case_id)
-    if blocker is None:
-        return None
-    return blocker if not blocker.get("resolved") else None
+def _condition_for(case_id: str,
+                   conditions: Mapping[str, Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    condition = conditions.get(case_id)
+    return condition if condition else None
 
 
 def evaluate_applicability(records: Iterable[ApplicabilityRecord], *,
                            changes: Mapping[str, str],
-                           blockers: Mapping[str, Mapping[str, Any]] | None = None,
+                           conditions: Mapping[str, Mapping[str, Any]] | None = None,
                            deployment_integrity: bool = True) -> dict[str, Any]:
     """Decide per case whether stored evidence still applies to the candidate change set."""
-    blockers = dict(blockers or {})
+    conditions = dict(conditions or {})
     common = common_changes(changes)
     decisions: list[dict[str, Any]] = []
     for record in records:
@@ -71,9 +70,14 @@ def evaluate_applicability(records: Iterable[ApplicabilityRecord], *,
                                     closure=record.closure, fixture=record.fixture,
                                     evaluator=record.evaluator, build=record.build,
                                     assertions=record.assertions, metadata=record.metadata)
-        blocker = _blocker_for(record.case_id, blockers)
-        if blocker is not None:
-            decision, reason = "blocked", "BLOCKED_CONDITION_UNCHANGED"
+        condition = _condition_for(record.case_id, conditions)
+        if condition is not None:
+            # A recorded condition only says the case is not run under it. `blocked` is reserved for
+            # a genuinely uncertain execution path; a scope-limited condition stays `not_run`.
+            if condition.get("blocks_execution"):
+                decision, reason = "blocked", "EXECUTION_PATH_UNCERTAIN"
+            else:
+                decision, reason = "not_run", "CONDITION_OPEN"
         else:
             impact = impacted(dependency, changes)
             if impact == "yes":
@@ -91,11 +95,12 @@ def evaluate_applicability(records: Iterable[ApplicabilityRecord], *,
                           "evidence_id": record.evidence_id,
                           "closure_digest": closure_digest(record.closure),
                           "metadata": dict(record.metadata),
-                          "blocker": dict(blocker) if blocker else None})
+                          "condition": dict(condition) if condition else None})
     counts = {kind: sum(1 for row in decisions if row["decision"] == kind) for kind in DECISIONS}
     return {"schema_version": 1, "decisions": decisions, "counts": counts,
             "deployment_integrity_checked": bool(deployment_integrity),
-            "common_dependency_changes": common, "new_observations": 0}
+            "common_dependency_changes": common, "open_conditions": sorted(conditions),
+            "new_observations": 0}
 
 
 def supersede(*, previous: ApplicabilityRecord, fixed: ApplicabilityRecord, defect_id: str,
