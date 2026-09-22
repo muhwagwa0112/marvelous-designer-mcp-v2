@@ -1,0 +1,232 @@
+"""Resident broker: one process per state root, durable jobs, one sequential worker.
+
+The broker owns execution. Clients (MCP transports, CLI, scripts) submit or inspect jobs over a
+session-scoped named pipe and may disconnect at any time; nothing in this module ties job
+lifetime to a client, and closing a client never cancels or joins a job (LR01).
+"""
+from __future__ import annotations
+
+import json
+import secrets
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from ..atomic import atomic_write_json, read_json
+from ..lock import InterProcessLock
+from . import control
+from .named_pipe import (BrokerUnavailable, MAX_FRAME_BYTES, PipeServer, current_identity,
+                         pipe_name)
+from .store import DuplicateJob, JobStore, broker_root
+from .worker import JobWorker
+
+SCHEMA_VERSION = 1
+DESCRIPTOR_NAME = "broker.json"
+CONTROL_OPS = {"ping", "broker_status", "submit", "status", "events", "cancel", "shutdown"}
+
+
+def descriptor_path(root: Path) -> Path:
+    return Path(root) / DESCRIPTOR_NAME
+
+
+def read_descriptor(root: Path) -> dict | None:
+    try:
+        payload = read_json(descriptor_path(root))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def clear_descriptor(root: Path) -> None:
+    try:
+        descriptor_path(root).unlink()
+    except FileNotFoundError:
+        pass
+
+
+def pid_alive(pid: int) -> bool:
+    """Process liveness without os.kill: on Windows os.kill(pid, 0) terminates the target."""
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    import win32api
+    import win32con
+    import win32process
+
+    try:
+        handle = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    except Exception:  # noqa: BLE001 - an unopenable process is not ours
+        return False
+    try:
+        return win32process.GetExitCodeProcess(handle) == 259  # STILL_ACTIVE
+    finally:
+        win32api.CloseHandle(handle)
+
+
+class BrokerService:
+    def __init__(self, root: Path | None = None, *, runner: Callable[[dict], dict] | None = None,
+                 poll_seconds: float = 0.25, max_frame_bytes: int = MAX_FRAME_BYTES) -> None:
+        self.root = Path(root) if root is not None else broker_root()
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.store = JobStore(self.root)
+        self.worker = JobWorker(self.store, runner=runner)
+        self.poll_seconds = poll_seconds
+        self.max_frame_bytes = max_frame_bytes
+        self.log_path = self.root / "broker.log"
+        self.descriptor: dict[str, Any] = {}
+        self.pipe: PipeServer | None = None
+        self._stop = threading.Event()
+        self._lock = InterProcessLock("broker", timeout=0.0, directory=self.root)
+        self._threads: list[threading.Thread] = []
+        self._started_at = time.time()
+
+    # -- lifecycle ---------------------------------------------------------------
+    def start(self) -> dict[str, Any]:
+        """Become the one broker for this state root. TimeoutError when another one holds it."""
+        self._lock.__enter__()
+        try:
+            identity = current_identity()
+            epoch = self.store.claim_epoch()
+            self.descriptor = {
+                "schema_version": SCHEMA_VERSION, "pid": identity.pid, "sid": identity.sid,
+                "session_id": identity.session_id, "instance_id": str(uuid.uuid4()),
+                "nonce": secrets.token_urlsafe(24), "epoch": epoch, "root": str(self.root),
+                "pipe": pipe_name(self.root), "started_at": self._started_at,
+            }
+            atomic_write_json(descriptor_path(self.root), self.descriptor)
+            self.pipe = PipeServer(self.descriptor["pipe"], self.handle,
+                                   max_bytes=self.max_frame_bytes, on_event=self.log)
+            self._threads = [
+                threading.Thread(target=self.pipe.serve_forever, args=(self._stop,),
+                                 name="marvd-broker-pipe", daemon=True),
+                threading.Thread(target=self._worker_loop, name="marvd-broker-worker", daemon=True),
+            ]
+            for thread in self._threads:
+                thread.start()
+            self.log("started", {"epoch": epoch, "instance_id": self.descriptor["instance_id"]})
+        except BaseException:
+            self._lock.__exit__(None, None, None)
+            clear_descriptor(self.root)
+            raise
+        return dict(self.descriptor)
+
+    def stop(self, *, timeout: float = 10.0) -> dict[str, Any]:
+        self._stop.set()
+        if self.pipe is not None:
+            self.pipe.wake()
+        deadline = time.monotonic() + max(0.0, timeout)
+        for thread in self._threads:
+            thread.join(max(0.0, deadline - time.monotonic()))
+        clear_descriptor(self.root)
+        self.log("stopped", None)
+        try:
+            self._lock.__exit__(None, None, None)
+        except Exception:  # noqa: BLE001 - stopping twice is allowed
+            pass
+        self._threads = []
+        return {"status": "stopped", "root": str(self.root)}
+
+    def serve_forever(self, *, poll_seconds: float | None = None) -> dict[str, Any]:
+        """Run in the foreground until a shutdown request (or Ctrl+C) arrives."""
+        self.start()
+        try:
+            while not self._stop.wait(poll_seconds or 1.0):
+                pass
+        except KeyboardInterrupt:  # pragma: no cover - interactive only
+            pass
+        return self.stop()
+
+    # -- internals ---------------------------------------------------------------
+    def log(self, kind: str, detail: dict | None) -> None:
+        line = json.dumps({"at": time.time(), "pid": self.descriptor.get("pid", 0),
+                           "instance_id": self.descriptor.get("instance_id"), "kind": kind,
+                           "detail": detail}, sort_keys=True)
+        try:
+            with self.log_path.open("a", encoding="utf-8") as handle:
+                handle.write(line + "\n")
+        except OSError:
+            pass
+
+    def _worker_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                settled = self.worker.run_once()
+            except Exception as error:  # noqa: BLE001 - the worker must outlive any job failure
+                self.log("worker_error", {"error": type(error).__name__})
+                settled = None
+            if settled is None:
+                self._stop.wait(max(0.05, self.poll_seconds))
+            else:
+                self.log("job_settled", {"job_id": settled.get("job_id"),
+                                         "state": settled.get("state")})
+
+    def _check_nonce(self, request: dict) -> str | None:
+        if request.get("nonce") != self.descriptor.get("nonce"):
+            return "instance_nonce_invalid"
+        return None
+
+    def handle(self, request: dict, peer=None) -> dict[str, Any]:
+        """Answer one control request. Never touches MD, bootstrap or a writer claim."""
+        op = request.get("op")
+        if op not in CONTROL_OPS:
+            return {"status": "rejected", "reason_code": "op_unknown"}
+        if op in {"ping", "broker_status"}:
+            return self.broker_status()
+        refusal = self._check_nonce(request)
+        if refusal is not None:
+            return {"status": "rejected", "reason_code": refusal}
+        args = request.get("args") or {}
+        if not isinstance(args, dict):
+            return {"status": "rejected", "reason_code": "args_invalid"}
+        try:
+            if op == "submit":
+                return control.submit(args["kind"], args.get("request") or {},
+                                      job_id=args.get("job_id"), root=self.root)
+            if op == "status":
+                return control.status(args["job_id"], root=self.root)
+            if op == "events":
+                return {"job_id": args["job_id"],
+                        "events": control.events(args["job_id"], after=int(args.get("after") or 0),
+                                                 root=self.root)}
+            if op == "cancel":
+                return control.cancel(args["job_id"], root=self.root)
+        except DuplicateJob as error:
+            return {"status": "rejected", "reason_code": "request_identity_reused",
+                    "detail": str(error)}
+        except KeyError as error:
+            return {"status": "rejected", "reason_code": "args_missing", "detail": str(error)}
+        except (TypeError, ValueError) as error:
+            return {"status": "rejected", "reason_code": "args_invalid", "detail": str(error)}
+        except LookupError as error:
+            return {"status": "not_found", "reason_code": "job_not_found", "detail": str(error)}
+        # op == "shutdown": acknowledged first, the loop leaves after the answer is written.
+        self._stop.set()
+        return {"status": "stopping", "root": str(self.root)}
+
+    def broker_status(self) -> dict[str, Any]:
+        return {"status": "ok", "pid": self.descriptor.get("pid"),
+                "instance_id": self.descriptor.get("instance_id"),
+                "epoch": self.descriptor.get("epoch"), "pipe": self.descriptor.get("pipe"),
+                "root": str(self.root), "uptime_seconds": round(time.time() - self._started_at, 3),
+                "schema_version": SCHEMA_VERSION}
+
+
+def broker_ready(root: Path, *, wait_seconds: float = 0.0) -> dict | None:
+    """Descriptor of a broker that is alive and answering right now, else None."""
+    from .named_pipe import call
+
+    deadline = time.monotonic() + max(0.0, wait_seconds)
+    while True:
+        descriptor = read_descriptor(root)
+        if descriptor and pid_alive(int(descriptor.get("pid") or 0)):
+            try:
+                answer = call(str(descriptor.get("pipe")), {"op": "ping"}, wait_ms=500)
+            except BrokerUnavailable:
+                answer = None
+            if answer and answer.get("status") == "ok" \
+                    and answer.get("instance_id") == descriptor.get("instance_id"):
+                return descriptor
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.1)

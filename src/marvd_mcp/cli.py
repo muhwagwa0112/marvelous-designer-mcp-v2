@@ -26,6 +26,11 @@ def main(argv: list[str] | None = None) -> int:
     worker.add_argument("--once", action="store_true", help="process at most one job and exit")
     worker.add_argument("--max-jobs", type=int, default=None)
     worker.add_argument("--poll-seconds", type=float, default=0.5)
+    broker_serve = sub.add_parser("broker-serve",
+                                  help="run the resident broker (pipe + sequential worker)")
+    broker_serve.add_argument("--poll-seconds", type=float, default=0.25)
+    sub.add_parser("broker-status", help="report the live broker for this state root, if any")
+    sub.add_parser("broker-stop", help="ask the live broker to stop")
     args = parser.parse_args(argv)
     root = args.root
     from pathlib import Path
@@ -48,6 +53,25 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 job_worker.loop(poll_seconds=args.poll_seconds, max_jobs=args.max_jobs)
                 result = {"status": "stopped"}
+        elif args.command == "broker-serve":
+            from .broker.service import BrokerService
+            service = BrokerService(root_path, poll_seconds=args.poll_seconds)
+            try:
+                result = service.serve_forever()
+            except TimeoutError:
+                result = {"status": "already_running", "reason_code": "broker_already_running",
+                          "root": str(service.root)}
+        elif args.command == "broker-status":
+            from .broker.client import BrokerClient
+            client = BrokerClient(root_path)
+            live = client.live()
+            result = {"status": "ok", **live} if live else {"status": "not_running",
+                                                           "root": str(client.root)}
+        elif args.command == "broker-stop":
+            from .broker.client import BrokerClient
+            client = BrokerClient(root_path)
+            result = client.shutdown() if client.live() else {"status": "not_running",
+                                                              "root": str(client.root)}
         else:
             result = control.cancel(args.job_id, root=root_path)
     except (ValueError, LookupError) as error:

@@ -14,6 +14,10 @@ from pathlib import Path
 from typing import Any
 
 TERMINAL_STATES = {"completed", "failed", "cancelled", "unknown"}
+
+
+class DuplicateJob(ValueError):
+    """The caller reused a job identity that is already durable (LR19)."""
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
     id TEXT PRIMARY KEY,
@@ -33,6 +37,10 @@ CREATE TABLE IF NOT EXISTS events (
     detail_json TEXT
 );
 CREATE INDEX IF NOT EXISTS events_job ON events(job_id, seq);
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value INTEGER NOT NULL
+);
 """
 
 
@@ -88,6 +96,9 @@ class JobStore:
                     (identifier, kind, json.dumps(request, sort_keys=True), "queued", now, now))
                 self._event(connection, identifier, "submitted", {"kind": kind})
                 connection.execute("COMMIT")
+            except sqlite3.IntegrityError:
+                connection.execute("ROLLBACK")
+                raise DuplicateJob("JOB_ID_ALREADY_EXISTS") from None
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
@@ -142,6 +153,27 @@ class JobStore:
                 connection.execute("ROLLBACK")
                 raise
         return self.status(job_id)
+
+    def claim_epoch(self) -> int:
+        """Increment and return the broker leadership epoch (the R2 fence is built on this)."""
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute("SELECT value FROM meta WHERE key='leader_epoch'").fetchone()
+                epoch = int(row["value"]) + 1 if row is not None else 1
+                connection.execute(
+                    "INSERT INTO meta(key, value) VALUES('leader_epoch', ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (epoch,))
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return epoch
+
+    def leader_epoch(self) -> int:
+        with self._connect() as connection:
+            row = connection.execute("SELECT value FROM meta WHERE key='leader_epoch'").fetchone()
+        return int(row["value"]) if row is not None else 0
 
     def claim_next(self) -> dict | None:
         """Atomically move the oldest queued job to running; None when nothing is queued."""

@@ -1,27 +1,42 @@
 # R1 broker 진행 기록 (2026-09-22)
 
 `05_IMPLEMENTATION_TASKS.json` R1(사용자 세션 broker와 얇은 MCP·CLI)의 진행 상황입니다.
+실측 근거는 `docs/verification/R1_BROKER_LIFETIME_20260922.md`와
+`artifacts/broker-qualification/<utc>/report.json`에 있습니다.
 
-## 완료(이번 단면)
+## 완료
 
-- `src/marvd_mcp/broker/store.py`: **durable job store**. SQLite(WAL, busy_timeout)에 `jobs`/`events` 테이블을 두고
-  submit/status/events/cancel/transition을 트랜잭션으로 처리합니다. 작업 수명이 호출자 프로세스가 아니라 저장소에 있습니다.
-- `src/marvd_mcp/broker/control.py`: **순수 control plane**. store만 의존하며 `bridge`/`bootstrap`/`session`/`ui_worker`를 import하지 않습니다.
-  (테스트가 AST로 import 집합을 고정: `__future__`, `store`, `pathlib`만 허용)
-- `src/marvd_mcp/cli.py`: 얇은 CLI(`submit`/`status`/`events`/`cancel`, `--root`로 broker state root 지정).
-- `src/marvd_mcp/broker/__init__.py`: 패키지 진입점.
-- `tests/test_broker_control_plane.py` (7 passed): 저장소 재개봉 후에도 queued 유지(내구성), cancel 멱등/terminal 무시,
-  MD 없이 status/events/cancel 동작 + native 시도 0(LR10 형태), job id 검증, CLI 왕복.
+1. **durable job store** (`broker/store.py`): SQLite(WAL, busy_timeout) `jobs`/`events`/`meta`,
+   submit/status/events/cancel/transition, `claim_next`(BEGIN IMMEDIATE로 원자적 queued→running),
+   `claim_epoch`(broker 기동마다 리더십 epoch 증가), 동일 job id 재사용은 `DuplicateJob`으로 거부.
+2. **순수 control plane** (`broker/control.py`): store+pathlib만 import(AST로 고정). MD 없이 답한다.
+3. **상주 broker** (`broker/service.py`): state root당 1개(파일 lock), `broker.json` 디스크립터(pid/sid/
+   session/instance_id/nonce/epoch/pipe), pipe 스레드 + 순차 worker 스레드, `broker.log`.
+4. **세션 한정 IPC** (`broker/named_pipe.py`): 길이 prefix 프레임(256 KiB 상한), 현재 SID DACL,
+   `PIPE_REJECT_REMOTE_CLIENTS`, peer SID/session 검증, 원격·과대·malformed·nonce mismatch 거부.
+5. **얇은 클라이언트·CLI** (`broker/client.py`, `cli.py`): `broker-serve`/`broker-status`/`broker-stop`,
+   없으면 detached(`breakaway`) 기동, control op는 살아있는 broker가 있으면 pipe, 없으면 store 직접.
+6. **MCP 도구** (`server.py`): `md_broker_submit/status/events/cancel`. submit은 broker에 접수하고
+   (없으면 기동), status/events/cancel은 MD·bootstrap·writer claim 없이 답한다. MCP close는 broker를
+   종료하거나 join하지 않는다.
+7. **실측(LR01/LR10/LR19)**: 클라이언트를 작업 실행 중 kill해도 같은 broker 프로세스가 1회 실행 후
+   completed로 남았고, control 20회 p50 21.9 ms/max 24.8 ms, 과대 프레임·stale nonce·재사용 id 거부 확인.
+   교차 사용자/세션 peer 거부만 `host_required`로 남겼다.
 
-## 남음(R1 계속)
+## 남음(R2에서 이어짐)
 
-1. **상주 broker 프로세스**: 사용자 interactive 세션당 1개, 단일 startup(named pipe + 현재 SID/logon session ACL). remote pipe·과대 프레임 거부(LR19).
-2. **instance별 순차 worker**: 기존 도메인 실행 함수(`domain_services.run_domain`)를 broker worker에서 호출하는 수직 단면.
-   클라이언트 executor에 작업을 남기지 않습니다(현재 `md_domain_run`은 호출자 프로세스에서 실행).
-3. **얇은 MCP 도구**: `job_submit/status/events/cancel`을 broker 제어 평면에 연결하고, MCP close가 broker 작업을 종료/join하지 않게 합니다.
-4. **Windows Job Object 독립 수명 확인**(LR01/LR09/LR19): 클라이언트 종료 후 작업 유지, cancel이 이미 완료된 native를 취소로 보고하지 않음.
+1. **native fence·orphan adoption**: `writers.recovery_required=1` 8행과 `unknown` 요청 8건을 지우지 않고,
+   broker epoch + OS 프로세스 identity + job/step identity로 근거 기반 복구를 만든다(삭제·TTL 해제 금지).
+2. **kernel 측 command fence**: plugin(`plugin/marvd_mcp_v3.py`)이 최소 fence+append-only receipt 계약으로
+   축소되고, native 진입 직전 epoch 검증을 같은 OS guard에서 수행한다.
+3. **MCP 편집 경로 이관**: 현재 `md_domain_run`은 호출자 프로세스에서 실행된다(R1 경계). R2/R5에서
+   broker job으로 옮기고, broker가 workflow DB 단일 writer가 된다.
+4. **Windows host 잔여**: 다른 사용자/세션 peer 거부, MD fixture와 함께 하는 LR01 전체 판정,
+   abandoned mutex 경로(LR18).
 
 ## 경계(현재 주장하지 않는 것)
 
-- broker-crash orphan 복구는 R2 범위입니다. 지금은 "클라이언트가 죽어도 job 행과 이벤트가 남는다"까지만 주장합니다.
-- status/cancel은 MD가 없어도 응답하지만, 실제 실행(MD 작업)은 아직 기존 `md_domain_run` 경로 그대로입니다.
+- broker-crash orphan 복구는 R2 범위다. 지금은 “클라이언트가 죽어도 job 행·이벤트가 남고 같은 broker가
+  계속 실행한다”까지만 주장한다.
+- broker가 실제로 수행하는 도메인 실행 단면은 `broker.selftest`(비 MD)까지다. MD 편집 작업의 broker 이관은
+  R2/R5의 몫이며, 그 전까지 MD 편집은 기존 경로 그대로다.

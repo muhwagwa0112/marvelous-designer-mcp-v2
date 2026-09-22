@@ -743,37 +743,49 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     mcp.marvd_engine = engine
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_broker_submit(kind: str, request: dict[str, Any]) -> dict[str, Any]:
-        """Queue one durable broker job. The broker, not this client, owns execution."""
-        from .broker import control
+        """Queue one durable broker job. The broker, not this client, owns execution.
+
+        Starts the resident broker for this state root when none is running, then returns the
+        durable job row. Closing this MCP transport does not cancel or join the job.
+        """
+        from .broker.client import BrokerClient
+        from .broker.named_pipe import BrokerUnavailable
+        from .broker.store import DuplicateJob
         try:
-            return control.submit(kind, request)
+            return BrokerClient().submit(kind, request)
+        except DuplicateJob as error:
+            return {"status": "rejected", "reason_code": "request_identity_reused",
+                    "detail": str(error)}
+        except BrokerUnavailable as error:
+            return {"status": "precondition_failed", "reason_code": "broker_unavailable",
+                    "detail": str(error)}
         except (TypeError, ValueError) as error:
             return {"status": "precondition_failed", "reason_code": str(error)}
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_broker_status(job_id: str) -> dict[str, Any]:
         """Durable job state; answers without MD, bootstrap or a writer claim."""
-        from .broker import control
+        from .broker.client import BrokerClient
         try:
-            return control.status(job_id)
+            return BrokerClient().control("status", job_id=job_id)
         except (LookupError, ValueError) as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_broker_events(job_id: str, after: int = 0) -> dict[str, Any]:
         """Append-only broker events since a sequence number (no native call)."""
-        from .broker import control
+        from .broker.client import BrokerClient
         try:
-            return {"job_id": job_id, "events": control.events(job_id, after=after)}
+            return BrokerClient().control("events", job_id=job_id, after=after)
         except (LookupError, ValueError) as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_broker_cancel(job_id: str) -> dict[str, Any]:
         """Request cancellation of a queued job; finished work is observed, not rewritten."""
-        from .broker import control
+        from .broker.client import BrokerClient
         try:
-            return control.cancel(job_id)
+            return BrokerClient().control("cancel", job_id=job_id)
         except (LookupError, ValueError) as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
 

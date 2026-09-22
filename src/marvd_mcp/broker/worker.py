@@ -6,15 +6,30 @@ into the store, so a client can disconnect without stopping the work.
 """
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 from typing import Any, Callable
 
 from .store import JobStore
 
+SELFTEST_KIND = "broker.selftest"
+
+
+def selftest_runner(job: dict) -> dict:
+    """Non-MD job that qualifies broker lifetime, cancel and fence behaviour (LR01/LR09/LR19)."""
+    request = job.get("request") or {}
+    seconds = float(request.get("sleep_seconds") or 0.0)
+    if seconds > 0:
+        time.sleep(min(seconds, 300.0))
+    return {"status": "ok", "job_id": job.get("job_id"), "slept_seconds": seconds,
+            "broker_pid": os.getpid()}
+
 
 def default_runner(job: dict) -> dict:
     """Production wiring: build the deployment runtime, then call the domain service."""
+    if job.get("kind") == SELFTEST_KIND:
+        return selftest_runner(job)
     from ..bootstrap import create_v3_runtime
     from ..domain_services import run_domain
 
