@@ -1,0 +1,45 @@
+{
+  "descriptor_removed": true,
+  "events": [
+    "submitted",
+    "started",
+    "leader_lost"
+  ],
+  "executed_once": true,
+  "first_broker": {
+    "epoch": 1,
+    "instance_id": "0c2937e9-9b22-4b0a-9fa4-7af59a0ef926",
+    "pid": 33772
+  },
+  "first_broker_alive_after_kill": false,
+  "generated_at": "20260922T124523Z",
+  "job_id": "f28360f4-8fb7-4704-9c85-0db8f71c3ae9",
+  "kill_requested": true,
+  "log": [
+    "{\"at\": 1790081124.1501422, \"detail\": {\"epoch\": 1, \"instance_id\": \"0c2937e9-9b22-4b0a-9fa4-7af59a0ef926\"}, \"instance_id\": \"0c2937e9-9b22-4b0a-9fa4-7af59a0ef926\", \"kind\": \"started\", \"pid\": 33772}",
+    "{\"at\": 1790081124.786159, \"detail\": {\"jobs\": [\"f28360f4-8fb7-4704-9c85-0db8f71c3ae9\"], \"reason_code\": \"LEADER_LOST\"}, \"instance_id\": \"9e94e8a6-fb40-4c6b-8696-ba256a0fcb77\", \"kind\": \"reconciled_running\", \"pid\": 43996}",
+    "{\"at\": 1790081124.786159, \"detail\": {\"epoch\": 2, \"instance_id\": \"9e94e8a6-fb40-4c6b-8696-ba256a0fcb77\"}, \"instance_id\": \"9e94e8a6-fb40-4c6b-8696-ba256a0fcb77\", \"kind\": \"started\", \"pid\": 43996}"
+  ],
+  "md_started": false,
+  "replayed": false,
+  "result_after_restart": {
+    "error": "LEADER_LOST",
+    "status": "unknown"
+  },
+  "root": "D:\\MarvD-work-order-20260921\\artifacts\\broker-qualification\\20260922T124523Z\\crash\\state",
+  "running_state": "running",
+  "schema_version": 1,
+  "second_broker": {
+    "epoch": 2,
+    "instance_id": "9e94e8a6-fb40-4c6b-8696-ba256a0fcb77",
+    "pid": 43996
+  },
+  "shutdown": {
+    "root": "D:\\MarvD-work-order-20260921\\artifacts\\broker-qualification\\20260922T124523Z\\crash\\state",
+    "status": "stopping",
+    "stopped": true
+  },
+  "started_events": 1,
+  "state_after_restart": "unknown",
+  "state_after_wait": "unknown"
+}

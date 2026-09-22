@@ -40,3 +40,14 @@
   계속 실행한다”까지만 주장한다.
 - broker가 실제로 수행하는 도메인 실행 단면은 `broker.selftest`(비 MD)까지다. MD 편집 작업의 broker 이관은
   R2/R5의 몫이며, 그 전까지 MD 편집은 기존 경로 그대로다.
+
+## 추가 실측 — broker crash 후 재조정 (2026-09-22, 격리 root)
+
+`scripts/verify_broker_crash_recovery.py`가 격리 root(`artifacts/broker-qualification/<utc>/crash`)에서
+실제 broker 프로세스 2개로 무결성을 확인했습니다(원본: `docs/verification/broker-crash-recovery-20260922T124523Z.json`).
+
+- epoch 1 broker(pid 33772)가 `broker.selftest`(sleep 8s) job을 `running`으로 만든 뒤 **강제 종료**되었습니다.
+- epoch 2 broker(pid 43996)가 기동하면서 그 job을 `unknown` + `LEADER_LOST`로 정산했습니다
+  (`reconciled_running` 로그, 이벤트 `submitted → started → leader_lost`).
+- `started` 이벤트는 1회뿐이고 3초 대기 후에도 상태가 `unknown` 그대로여서 **재실행되지 않음**을 확인했습니다.
+- MD는 사용하지 않았고, 정지 유지 상태의 라이브 배포/문서에는 아무 변화가 없습니다.
