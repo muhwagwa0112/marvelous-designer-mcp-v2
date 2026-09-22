@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping
 from typing import Any
 
 from .store import JobStore
@@ -137,3 +138,39 @@ class BootstrapAuthority:
         with self.store.connect() as db:
             rows = db.execute("SELECT state, COUNT(*) AS n FROM bootstrap_attempts GROUP BY state")
             return {row["state"]: row["n"] for row in rows}
+
+
+def ensure_candidate_ready(authority: "BootstrapAuthority", *, instance_key: str,
+                           fingerprint: str,
+                           outcome: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The single bootstrap gate: at most one bootstrap-only trigger, then one exact wakeup.
+
+    The caller must not publish an ordinary command before this returns wakeup_allowed, and a
+    bootstrap-only delivery must never consume an ordinary command (the plugin returns before the
+    queue for a ticket). A modal or authentication state ends this scope as NOT_RUN_AUTH instead of
+    asking a person, and an exhausted budget stops without another trigger (CD-046/050/051).
+    """
+    plan = authority.record(instance_key, fingerprint, dict(outcome)) if outcome is not None \
+        else authority.plan(instance_key, fingerprint)
+    state = str(plan["state"])
+    base = {**plan, "bootstrap_required": False, "wakeup_allowed": False, "native_calls": 0,
+            "scoped_outcome": None}
+    if state == "ready":
+        return {**base, "action": "wakeup_allowed", "wakeup_allowed": True}
+    if state == "user_input":
+        return {**base, "action": "wait_user", "scoped_outcome": "NOT_RUN_AUTH",
+                "required": "user_interaction_out_of_scope"}
+    if state == "signature_invalid":
+        return {**base, "action": "stop", "scoped_outcome": "NOT_RUN_PROTECTED_STATE"}
+    if state == "retry_exhausted":
+        return {**base, "action": "stop", "scoped_outcome": "INCONCLUSIVE"}
+    return {**base, "action": "trigger_bootstrap", "bootstrap_required": True}
+
+
+def bootstrap_only_consumed_commands(before: Mapping[str, Any],
+                                     after: Mapping[str, Any]) -> bool:
+    """True when a bootstrap-only invocation consumed queued work (must stay false)."""
+    for key in ("queued", "processed", "claimed"):
+        if int(after.get(key) or 0) > int(before.get(key) or 0):
+            return True
+    return False

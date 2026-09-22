@@ -239,3 +239,32 @@ broker 업무 수명·상태·입력 policy를 일원화했습니다.
   subset 46 passed(신규 CD-040/043/044 포함). native 호출 0, 사용자 MD 미접촉.
 - **다음(N06)**: bootstrap과 ticket-free dispatch를 실제 broker 경로에 연결합니다.
 
+## N06 완료 (CDWO-20260922-r1, 2026-09-23)
+
+bootstrap 권한·ticket-free dispatch·shadow entry를 연결했습니다.
+
+- **단일 bootstrap gate(CD-046/050/051)**: `ensure_candidate_ready`가 `BootstrapAuthority` 위에서
+  `trigger_bootstrap → ready(wakeup_allowed) / wait_user(NOT_RUN_AUTH) / stop(SIGNATURE_INVALID→
+  NOT_RUN_PROTECTED_STATE, retry_exhausted→INCONCLUSIVE)`를 명시적으로 돌려줍니다. 동일 fingerprint 2회·
+  instance 4회 상한은 그대로이고, 소진 후에는 추가 trigger가 없습니다. bootstrap-only 반환은 ordinary
+  command를 소비하지 않으며(`bootstrap_only_consumed_commands`), modal/auth는 자격증명 요구 없이 그 scope만
+  종결합니다.
+- **ticket-free wakeup(CD-046)**: `wakeup_command_once`가 정확한 registered entry를 1회만 호출하고
+  `bootstrap_payload=None`, `repeat_allowed=False`를 반환합니다. timeout은 재전송 사유가 아니라 관측
+  대상입니다.
+- **registry 정확성(CD-048/049)**: `shadow_entry_identity`가 UTF-8 BOM 허용·128개 상한, m_SourcePath 우선·
+  절대 m_PlugInFileName 대체·두 값 불일치 거부, title 일치, source suffix(single `dispatch_v3.py`/
+  `dispatch_v4.py`), digest 검증을 수행합니다. 동일 candidate title 2개는 `HOST_REGISTRY_AMBIGUOUS`로
+  종결하고 invocation은 0회입니다(질문 없음). `registered_entries`도 m_SourcePath를 우선 사용합니다.
+- **watcher drain 폐기(CD-047)**: `--drain-pending`은 deprecated이며 `watcher_drain_allowed`가 항상
+  drain 금지를 돌려줍니다(`DRAIN_DEPRECATED_BROKER_OWNS_WAKEUPS`). watcher는 native 큐를 독자적으로
+  비우지 않고, legacy 큐 원문은 그대로 둡니다.
+- **기준 flake 2건 수정**: `test_v3_state`의 AC-039/040·AC-043/044 시험은 20/50ms 안에 SQLite 등록까지
+  끝나야 통과하는 scheduling race였습니다(같은 커밋에서 3회 연속 실패 재현). timeout을 0.5s/1.0s로 올리고
+  단조시간 상한을 유지해 "blocked trigger가 budget을 늘리지 않는다"는 원래 성질만 검증하도록 고쳤습니다.
+  `test_broker_service`의 submit 직후 상태 단언도 broker가 이미 claim한 경우(running)를 허용하도록
+  현실화했습니다.
+- **실측**: 전체 `pytest -q` **814 passed in 266.54s**(통합 1회), `tests/test_plugin_entry.py`+`test_watcher_drain.py`
+  12 passed, `tests/test_v3_state.py` 25 passed. native 호출 0, 사용자 MD 미접촉.
+- **다음(N07)**: artifact root와 live 문서 세션 분리(06 §5)를 실제 경로에 연결합니다.
+

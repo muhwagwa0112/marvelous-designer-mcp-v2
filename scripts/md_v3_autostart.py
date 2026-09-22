@@ -109,6 +109,18 @@ def should_drain(*, pending: int, now: float, last: float | None,
     return last is None or (now - last) >= window
 
 
+def watcher_drain_allowed(*, drain_pending_flag: bool) -> tuple[bool, str | None]:
+    """The watcher never drains a native queue itself (06.4 / CD-047).
+
+    The --drain-pending flag is deprecated: the broker owns bootstrap and the single ticket-free
+    wakeup, so a watcher invocation would be a second, unauthorized delivery path. Legacy queue
+    originals stay exactly as they are.
+    """
+    if drain_pending_flag:
+        return False, "DRAIN_DEPRECATED_BROKER_OWNS_WAKEUPS"
+    return False, None
+
+
 def mismatch_code(error: BaseException) -> str:
     """Keep BootstrapMismatch reasons separate instead of collapsing them to one string."""
     text = str(error).split(":")[0].strip()
@@ -230,22 +242,11 @@ def main():
                     note(f"pid={pid} receipt={verified['reason_code']}")
                     last_state[pid] = verified["reason_code"]
                 if verified["receipt_verified"] and args.drain_pending:
-                    # A bootstrap delivery returns before draining the queue, so a verified instance
-                    # with waiting work gets one reviewed, ticket-free invocation - never a loop.
-                    waiting = pending_requests_for_pid(deployment_state_root, pid)
-                    now = time.monotonic()
-                    if should_drain(pending=len(waiting), now=now, last=last_drain.get(pid)):
-                        last_drain[pid] = now
-                        try:
-                            drained = invoke_plugin_entry(UIWorkerClient(pid, timeout=8.0),
-                                                          request_id=str(uuid.uuid4()),
-                                                          settings_path=PUBLIC_PLUGIN_SETTINGS,
-                                                          timeout=8.0)
-                            note(f"pid={pid} drain={drained['invocation'].get('status')}"
-                                 f" pending={len(waiting)}")
-                        except Exception as error:  # noqa: BLE001 - logged once per window
-                            note(f"pid={pid} drain=failed error={type(error).__name__}"
-                                 f" pending={len(waiting)}")
+                    # The broker owns bootstrap and the single ticket-free wakeup: the watcher never
+                    # drains a native queue itself, and an old flag does not create one (CD-047).
+                    allowed, deprecation = watcher_drain_allowed(drain_pending_flag=True)
+                    if not allowed:
+                        note(f"pid={pid} drain=skipped reason={deprecation}")
                 continue
             history = authority.state(instance_key)
             last_reason = history[0]["reason_code"] if history else None

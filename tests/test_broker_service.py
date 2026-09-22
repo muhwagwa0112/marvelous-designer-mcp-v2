@@ -157,7 +157,9 @@ def test_mcp_submit_reaches_the_resident_broker(service, monkeypatch):
         return payload
 
     submitted = asyncio.run(scenario())
-    assert submitted["state"] == "queued", submitted
+    # The resident broker may already have claimed the job before the submit answer is serialised;
+    # the property under test is that the client session owns nothing of the job's lifetime.
+    assert submitted["state"] in {"queued", "running", "completed"}, submitted
     # The client session is closed here; the job is still owned by the broker store.
     assert service.store.status(submitted["job_id"])["state"] in {"queued", "running",
                                                                   "completed"}

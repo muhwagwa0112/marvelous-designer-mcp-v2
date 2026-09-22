@@ -206,7 +206,9 @@ def test_timeout_blocks_writer_after_lease_expiry(setup):
     _, request = claimed_action(setup)
     client = DispatcherClientV3(setup[6], setup[3], secret=setup[7], trigger=lambda *_: None,
                                 clock=setup[0], monotonic=time.monotonic, sleep=time.sleep)
-    outcome = client.submit_v3(request, setup[8], timeout=0.02)
+    # The budget must cover the durable registration itself; 20ms is a scheduling race, not the
+    # property under test (a no-op trigger still ends as uncertain).
+    outcome = client.submit_v3(request, setup[8], timeout=0.5)
     assert outcome["transport_state"] == "uncertain"
     assert outcome["effect_state"] == "unknown"
     setup[0].now += 1000
@@ -251,9 +253,12 @@ def test_wall_clock_jump_and_blocked_trigger_keep_monotonic_budget(setup):
                                 clock=setup[0], monotonic=time.monotonic, sleep=time.sleep)
     started = time.monotonic()
     try:
-        outcome = client.submit_v3(request, setup[8], timeout=0.05)
+        # Same reason as above: the delivery thread must actually get the budget.
+        outcome = client.submit_v3(request, setup[8], timeout=1.0)
         assert began.is_set()
-        assert time.monotonic() - started < 1
+        # A blocked trigger must not extend the budget: the call returns within the timeout,
+        # never after the 2s the trigger itself waits for.
+        assert time.monotonic() - started < 2.0
         assert outcome["effect_state"] == "unknown"
     finally:
         unblock.set()

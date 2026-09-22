@@ -1,5 +1,7 @@
 """Ticket-free plugin entry selection and invocation (R5/R7 code path)."""
+import hashlib
 import json
+import uuid
 from uuid import uuid4
 
 import pytest
@@ -83,3 +85,143 @@ def test_menu_path_requires_an_exact_title():
         menu_path_for({"title": "  ", "base_menu": BASE, "file": "x/dispatch_v3.py"})
     with pytest.raises(ValueError, match="Invalid reviewed menu exact title"):
         menu_path_for({"title": "bad\x01title", "base_menu": BASE, "file": "x/dispatch_v3.py"})
+
+
+def test_cd048_shadow_entry_identity_verifies_bom_source_and_digest(tmp_path):
+    """A BOM registry resolves through m_SourcePath and a conflicting file field is refused."""
+    from marvd_mcp.plugin_entry import shadow_entry_identity
+
+    wrapper = tmp_path / "bundles" / "v3-abc" / "dispatch_v3.py"
+    wrapper.parent.mkdir(parents=True)
+    wrapper.write_bytes(b"# wrapper\n")
+    digest = hashlib.sha256(wrapper.read_bytes()).hexdigest()
+    registry = tmp_path / "pluginSettings.json"
+    registry.write_bytes("\ufeff".encode("utf-8") + json.dumps({"plugins": [
+        {"m_PlugInTitle": "MarvD MCP Dispatcher v3", "m_SourceType": "script",
+         "m_SourcePath": str(wrapper),
+         "m_PlugInFileName": "dispatch_v3.py", "m_BaseMenuTreeByObjectName": "MarvD"},
+    ]}).encode("utf-8"))
+    entry = shadow_entry_identity(registry, title="MarvD MCP Dispatcher v3",
+                                  expected_source=wrapper, expected_sha256=digest)
+    assert entry["bom"] is True and entry["source_field"] == "m_SourcePath"
+    assert entry["digest_verified"] is True and entry["duplicates"] == 1
+    conflicting = tmp_path / "conflicting.json"
+    conflicting.write_text(json.dumps({"plugins": [
+        {"m_PlugInTitle": "MarvD MCP Dispatcher v3", "m_SourceType": "script",
+         "m_SourcePath": str(wrapper), "m_PlugInFileName": "other.py"}]}), encoding="utf-8")
+    with pytest.raises(ValueError) as conflict:
+        shadow_entry_identity(conflicting, title="MarvD MCP Dispatcher v3")
+    assert str(conflict.value) == "HOST_REGISTRY_SOURCE_CONFLICT"
+    fallback = tmp_path / "fallback.json"
+    fallback.write_text(json.dumps({"plugins": [
+        {"m_PlugInTitle": "MarvD MCP Candidate CDWO", "m_SourceType": "script",
+         "m_PlugInFileName": str(wrapper), "m_BaseMenuTreeByObjectName": "MarvD"}]}),
+        encoding="utf-8")
+    entry = shadow_entry_identity(fallback, title="MarvD MCP Candidate CDWO",
+                                  expected_sha256=digest)
+    assert entry["source_field"] == "m_PlugInFileName" and entry["bom"] is False
+    relative = tmp_path / "relative.json"
+    relative.write_text(json.dumps({"plugins": [
+        {"m_PlugInTitle": "MarvD MCP Candidate CDWO", "m_SourceType": "script",
+         "m_PlugInFileName": "dispatch_v3.py"}]}), encoding="utf-8")
+    with pytest.raises(ValueError) as not_absolute:
+        shadow_entry_identity(relative, title="MarvD MCP Candidate CDWO")
+    assert str(not_absolute.value) == "HOST_REGISTRY_SOURCE_NOT_ABSOLUTE"
+    with pytest.raises(ValueError) as digest_mismatch:
+        shadow_entry_identity(fallback, title="MarvD MCP Candidate CDWO",
+                              expected_sha256="0" * 64)
+    assert str(digest_mismatch.value) == "PLUGIN_ENTRY_DIGEST_MISMATCH"
+
+
+def test_cd049_two_candidate_titles_are_ambiguous_without_any_invocation(tmp_path):
+    """A duplicate candidate title is HOST_REGISTRY_AMBIGUOUS and never a question or a call."""
+    from marvd_mcp.plugin_entry import shadow_entry_identity
+
+    first = tmp_path / "one" / "dispatch_v4.py"
+    second = tmp_path / "two" / "dispatch_v4.py"
+    for path in (first, second):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"# wrapper\n")
+    registry = tmp_path / "pluginSettings.json"
+    registry.write_text(json.dumps({"plugins": [
+        {"m_PlugInTitle": "MarvD MCP Candidate CDWO", "m_SourceType": "script",
+         "m_SourcePath": str(first)},
+        {"m_PlugInTitle": "MarvD MCP Candidate CDWO", "m_SourceType": "script",
+         "m_SourcePath": str(second)}]}), encoding="utf-8")
+    calls = []
+
+    class Client:
+        def invoke_reviewed_menu(self, *args, **kwargs):
+            calls.append(args)
+            raise AssertionError("an ambiguous registry must not be invoked")
+
+    from marvd_mcp.plugin_entry import wakeup_command_once
+
+    with pytest.raises(ValueError) as ambiguous:
+        wakeup_command_once(Client(), request_id=str(uuid.uuid4()), settings_path=registry,
+                            entry_title="MarvD MCP Candidate CDWO")
+    assert str(ambiguous.value) == "HOST_REGISTRY_AMBIGUOUS"
+    assert calls == []
+
+
+def test_cd046_a_ready_instance_allows_exactly_one_ticket_free_wakeup(tmp_path):
+    """Verified READY -> one wakeup, no bootstrap payload and no repeat (CD-046)."""
+    from marvd_mcp.broker.bootstrap_state import BootstrapAuthority, ensure_candidate_ready
+    from marvd_mcp.broker.store import JobStore
+    from marvd_mcp.plugin_entry import wakeup_command_once
+
+    store = JobStore(tmp_path / "broker")
+    authority = BootstrapAuthority(store)
+    fp = "f" * 64
+    pending = ensure_candidate_ready(authority, instance_key="md:1", fingerprint=fp)
+    assert pending["action"] == "trigger_bootstrap" and pending["bootstrap_required"] is True
+    ready = ensure_candidate_ready(authority, instance_key="md:1", fingerprint=fp,
+                                   outcome={"receipt_verified": True})
+    assert ready["state"] == "ready" and ready["wakeup_allowed"] is True
+    assert ready["native_calls"] == 0
+    wrapper = tmp_path / "bundle" / "dispatch_v3.py"
+    wrapper.parent.mkdir(parents=True)
+    wrapper.write_bytes(b"# wrapper\n")
+    registry = tmp_path / "pluginSettings.json"
+    registry.write_text(json.dumps({"plugins": [
+        {"m_PlugInTitle": "MarvD MCP Dispatcher v3", "m_SourceType": "script",
+         "m_SourcePath": str(wrapper), "m_BaseMenuTreeByObjectName": "MarvD"}]}),
+        encoding="utf-8")
+    seen = []
+
+    class Client:
+        def invoke_reviewed_menu(self, request_id, *, menu_path, timeout=None):
+            seen.append((request_id, menu_path))
+            return {"status": "delivered", "transport_state": "responded"}
+
+    request_id = str(uuid.uuid4())
+    outcome = wakeup_command_once(Client(), request_id=request_id, settings_path=registry,
+                                  timeout=5.0)
+    assert outcome["wakeups"] == 1 and outcome["repeat_allowed"] is False
+    assert outcome["bootstrap_payload"] is None
+    assert seen == [(request_id, [["MarvD"], ["MarvD MCP Dispatcher v3"]])]
+
+
+def test_cd050_and_cd051_budget_and_auth_states_stop_without_another_trigger(tmp_path):
+    from marvd_mcp.broker.bootstrap_state import BootstrapAuthority, ensure_candidate_ready
+    from marvd_mcp.broker.store import JobStore
+
+    store = JobStore(tmp_path / "broker")
+    authority = BootstrapAuthority(store, max_attempts=2, max_attempts_per_instance=4)
+    fp = "a" * 64
+    first = ensure_candidate_ready(authority, instance_key="md:2", fingerprint=fp,
+                                   outcome={"delivered": True})
+    assert first["action"] == "trigger_bootstrap"
+    second = ensure_candidate_ready(authority, instance_key="md:2", fingerprint=fp,
+                                    outcome={"delivered": True})
+    assert second["state"] == "retry_exhausted" and second["action"] == "stop"
+    assert second["scoped_outcome"] == "INCONCLUSIVE"
+    third = ensure_candidate_ready(authority, instance_key="md:2", fingerprint=fp)
+    assert third["action"] == "stop" and third["bootstrap_required"] is False
+    modal = ensure_candidate_ready(authority, instance_key="md:3", fingerprint="b" * 64,
+                                   outcome={"reason_code": "AUTHENTICATION_REQUIRED"})
+    assert modal["state"] == "user_input" and modal["action"] == "wait_user"
+    assert modal["scoped_outcome"] == "NOT_RUN_AUTH" and modal["native_calls"] == 0
+    again = ensure_candidate_ready(authority, instance_key="md:3", fingerprint="b" * 64)
+    assert again["action"] == "wait_user" and again["bootstrap_required"] is False
+
