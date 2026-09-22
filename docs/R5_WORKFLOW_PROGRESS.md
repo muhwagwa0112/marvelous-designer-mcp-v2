@@ -67,5 +67,15 @@
    cutover/kernel 재등록은 **out-of-scope(사용자 미요청)** 이며, 이 경로는 코드/리뷰 범위에서 준비합니다.
 3. **복구 결정 재검토**: 이번 라이브 복구의 operator decision id는 에이전트가 생성한 값입니다.
    근거와 잠정 표시는 `docs/RESOLUTION_REVIEW_20260922.md`에 기록했습니다.
+
+## 준비됨(정지 해제 후 1회 실행)
+
+- **ticket 없는 plugin 진입 경로**: `src/marvd_mcp/plugin_entry.py`가 설치 등록
+  (`pluginSettings.json`)에서 v3 항목만 골라 정확한 reviewed menu path(기본 메뉴 트리 + plugin title)를
+  만들고, `UIWorkerClient.invoke_reviewed_menu`로 **bootstrap payload 없이** 1회 실행합니다.
+  운영 도구는 `scripts/invoke_plugin_entry.py --pid <md-pid>`이며, 루프·재시도·다이얼로그 확인은 하지
+  않습니다. 테스트: `tests/test_plugin_entry.py`(5) — v3 선택, 정확한 경로, ticket-free 호출,
+  등록 누락/모호성 거부.
+- live 실행은 사용자 재개 요청 후 1회만 수행합니다(현재 정지 유지).
 3. **취소 전파**: worker의 취소는 아직 claim 이전 단계에만 적용됩니다. 실행 중 취소는 배치 경계
    (`BatchRunner`)에서만 유효하며, 단일 native 호출 중단은 R2의 `effect_unresolved` 경로로 다룹니다.
