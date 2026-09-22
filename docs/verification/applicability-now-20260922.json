@@ -1,0 +1,767 @@
+{
+  "changed_paths": [
+    "scripts/report_applicability.py",
+    "src/marvd_mcp/qualification/",
+    "tests/test_qualification_applicability.py"
+  ],
+  "counts": {
+    "blocked": 0,
+    "required_retest": 0,
+    "retest_group": 3,
+    "reuse": 70
+  },
+  "decisions": [
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-048",
+      "closure_digest": "f7725c5627398c3b25ed2ff75eec64d65c05275e615ec598497ab6805dfa6f10",
+      "decision": "reuse",
+      "evidence_id": "018885ae-6e7b-48bd-b2fa-ec39b563468b",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-031",
+      "closure_digest": "c96cb9e36f519e9e01195eeb601657929f920dea4704a6a9c355a3cd3e15e91c",
+      "decision": "reuse",
+      "evidence_id": "045c5d02-2f54-42dc-a5f4-f4ee6a6c6e2e",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-014",
+      "closure_digest": "0bd2e8ce45e267b98cc7ee79b1e4f713719cb43ced49e85e5608f669518d7e12",
+      "decision": "reuse",
+      "evidence_id": "06396762-2be1-490f-9bb2-de9e1aa3b051",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-037",
+      "closure_digest": "a98fdbdf6543c511fda34bd8d934f2f17987f65df00feeb332d17855c2e2ff64",
+      "decision": "reuse",
+      "evidence_id": "09b83b85-d6ad-4110-88ce-f472f4dfcea9",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-043",
+      "closure_digest": "7ab0334f143a6315c3f1c371cfd9143083fbb75785b2be5a619ae9b11748f146",
+      "decision": "reuse",
+      "evidence_id": "0d0c1623-52c5-4fb4-96e8-95e0832b1844",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-056",
+      "closure_digest": "cd147c8b20275fead6411ae52376cb6d5d51056f74b996bfb39ddbdd8e3981af",
+      "decision": "reuse",
+      "evidence_id": "0fc42894-a9f6-46be-8927-2bc0a963667d",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-007",
+      "closure_digest": "eb631f347c303b6a95447a85d181f319f9f62f1c11baca90651d37dcaca8e69f",
+      "decision": "reuse",
+      "evidence_id": "107caee0-4db8-479e-95a0-1a2624b91a0e",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-020",
+      "closure_digest": "f24c7cd16a56f2abc06b1dba84c745865dc1479bd18c9c9351e5e5aeacb1360c",
+      "decision": "reuse",
+      "evidence_id": "1cac4cb3-5738-4e0f-abd7-1fb74fa4d832",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-028",
+      "closure_digest": "0080aad88e1ff74388f0f0a9cf47e35043689ec2e6c3f9685867d1ff555f4a13",
+      "decision": "reuse",
+      "evidence_id": "1dc595a5-a632-4ba6-bd00-d5e0208afd1d",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-072",
+      "closure_digest": "858c245ce485e3cc58f44cf20aacde3ca69ecd01e11e7ca93373e5c0231ffec9",
+      "decision": "reuse",
+      "evidence_id": "208e7aca-2eaf-4bd1-a032-8c6ed5e60332",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-021",
+      "closure_digest": "88602c764e8033471dc55ac59e384d3b9cac0336ed9f222a94994899ff6376a5",
+      "decision": "reuse",
+      "evidence_id": "2776ce1a-5d21-48cc-af96-0520cd3ae710",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-076",
+      "closure_digest": "67dc97398f661351556c25b718e78e4e5fe49004eea4f99f42b12344601167f6",
+      "decision": "reuse",
+      "evidence_id": "2aa537dd-52db-468d-b897-75254671f56b",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-041",
+      "closure_digest": "0980ca2d5e4aa688d213f0a0c0a4b9089839641bf5ba8dc7d8e594f87cffad65",
+      "decision": "reuse",
+      "evidence_id": "2ce8ea1c-3b7d-4760-a8a9-b98043b63d4e",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-040",
+      "closure_digest": "40467d4f12c81d7820b73a6693bcae2e2d2711b73a23a711f1444befa0b4ed62",
+      "decision": "reuse",
+      "evidence_id": "2fa9e25e-551d-4a91-aead-6e53a7e0b07a",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-054",
+      "closure_digest": "b5f7471633fb7327edfde80488429faa7d55759eb1ebe4477ac42cab5a57a0b5",
+      "decision": "reuse",
+      "evidence_id": "31213c31-936a-49f2-a8ca-c8cfe5745383",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-049",
+      "closure_digest": "becbd85e0a9c34c5242df89b4a07c6314c68f4a7a70f3e71ac022bfd419825e2",
+      "decision": "reuse",
+      "evidence_id": "316ae0b7-f028-4257-8bf2-2f25e8260128",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-019",
+      "closure_digest": "dd3e15292eef78ad89959582fd095f27ea1039dcdb14ad1220a7da8e96a8d164",
+      "decision": "reuse",
+      "evidence_id": "32b74296-b33e-4789-94fa-7be2ef6328d2",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-025",
+      "closure_digest": "d4dc6c738a81b394bd91c23ddd8fcd1dc14e215b04e6f7f7090ae6dd2e8e3c46",
+      "decision": "reuse",
+      "evidence_id": "3a5965f5-1934-45fc-8311-5b7fea582c60",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-087",
+      "closure_digest": "c52bc795df05c013edc8e58de1c7cce0e7ea7562cc31be6f5ad85bfa560fcc23",
+      "decision": "reuse",
+      "evidence_id": "3ced6565-4823-4a38-9a2d-88c0fd069cff",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-036",
+      "closure_digest": "ddd2da7eb1e761b96ee8aeb4c66b7bad7c873deabb0220689a428feb396ed8bf",
+      "decision": "reuse",
+      "evidence_id": "40955c6b-91c8-4bae-a678-f1c899bfb989",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-059",
+      "closure_digest": "000e512a1fc199520c51c43728a2f23f3ad1484a1df1714ed2c2d8f6851ddd2c",
+      "decision": "reuse",
+      "evidence_id": "40fca6be-3f5f-4156-a33b-7042b59dd2ff",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "package",
+      "case_id": "AC-002",
+      "closure_digest": "9076c38a9fba852584cabc7755d094b580fbd0bdb378f5635e67441d20782598",
+      "decision": "reuse",
+      "evidence_id": "490ee593-1969-4c61-ab3f-a4762e7e3065",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-032",
+      "closure_digest": "cce69b4df73f4e215834b3b1fab6da8f833822259eb7756da0fbf6b0d3bf3096",
+      "decision": "reuse",
+      "evidence_id": "4cf77944-dfc8-4295-9506-3e6b3066ede1",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-075",
+      "closure_digest": "1efab2149ac4337fbb547443d5e0c486fc83f6f5a9af8d2b1a2905b13ff4c97d",
+      "decision": "reuse",
+      "evidence_id": "4e933604-d848-4b8b-99a9-8e41d0a4f0c8",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "package",
+      "case_id": "AC-001",
+      "closure_digest": "133e7cce1991d69267b7d99885cb26b21ad179ceb705445105ec578c0a4e92ae",
+      "decision": "reuse",
+      "evidence_id": "56e36b9d-6c7e-4613-8368-211614862b9c",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-077",
+      "closure_digest": "cad39df3267ae7dc32a105ac2d3704ca967f0ffa077a7c07b9a7668b67a107e6",
+      "decision": "reuse",
+      "evidence_id": "577fbf85-b5e1-433c-817c-01150c926710",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-060",
+      "closure_digest": "3a801a867f49633f3acf6ce8cbf1db99e54f55d61437345c7a08b878e657f9a9",
+      "decision": "reuse",
+      "evidence_id": "581f6248-fc63-4b0c-bd41-a50c7fbc5238",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-066",
+      "closure_digest": "a217dc4054370bd92a2474ed062beffe6b361c874ec22a684dc3b65a42a3408c",
+      "decision": "reuse",
+      "evidence_id": "5a4454cd-a5c2-4bbf-8f2c-2fca19a2c1a8",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-012",
+      "closure_digest": "f8ddd08e58a1ed987a94db574a161e24730754458b01fcd83e4f82d994c2674e",
+      "decision": "reuse",
+      "evidence_id": "5ae0cf59-e03a-464f-815e-70745977c621",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-053",
+      "closure_digest": "92c3f6c2388b74e848fd2fa24f8485a130511f4c389b2aebddfd324a8dac997a",
+      "decision": "reuse",
+      "evidence_id": "5c894ff3-69b4-40ea-a5da-37728c39dbce",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-044",
+      "closure_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "decision": "retest_group",
+      "evidence_id": "6227fccf-e133-403f-9114-515c983f1355",
+      "metadata": {},
+      "reason_code": "DEPENDENCY_CLOSURE_UNKNOWN"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-009",
+      "closure_digest": "6459b9728b73649ef1c5101f9cc278a9d8081dc4c8d07c62a419c03b01305965",
+      "decision": "reuse",
+      "evidence_id": "64c6413f-efbf-4160-83b1-4a9870ba2976",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-015",
+      "closure_digest": "3e9dd2e445b95d1683b636cd3e56aec4edd01e984265169479a9f7515ef6eb9c",
+      "decision": "reuse",
+      "evidence_id": "696961e7-74a6-47fc-86d1-a1af919ded33",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-011",
+      "closure_digest": "2f57abb6f72b3818e5e4d282bc763a7b609377da6f3ebeecd6d058c6c1f9fe41",
+      "decision": "reuse",
+      "evidence_id": "697cff90-b6f7-4859-aa72-bf109a3e6eb2",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-023",
+      "closure_digest": "e7c9fda2b99ecd89baa6d4c4cd0a73fa6692e65118104435ae7afe00b5763a2d",
+      "decision": "reuse",
+      "evidence_id": "6bd451af-2a5c-4156-a410-f6aa65f66003",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-033",
+      "closure_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "decision": "retest_group",
+      "evidence_id": "6cebcbfd-b486-4897-9919-6492d2f49fd6",
+      "metadata": {},
+      "reason_code": "DEPENDENCY_CLOSURE_UNKNOWN"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-008",
+      "closure_digest": "ee367ddfa87e233b1fe667f4903465e15ce8133776a34c8ba6750c150f6c5f9b",
+      "decision": "reuse",
+      "evidence_id": "6de0d640-00cf-444c-be65-ca2f141eabde",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-006",
+      "closure_digest": "b24972f5655ae6968f5827362c274e0b43c4d6ef1a65ef9d0eaf25d2554a3e0f",
+      "decision": "reuse",
+      "evidence_id": "6ff00517-8a13-49c9-b4e6-088a605e25d2",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-052",
+      "closure_digest": "74eb652138a726fa7294b243aa04146f7e9375a8831b5a0f49cdb36a542734b9",
+      "decision": "reuse",
+      "evidence_id": "6ff42430-40db-4a86-a6f0-005fb80a451d",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-071",
+      "closure_digest": "052abe9cbb30a90ca16253744a5d41e47a95fcd73c54f44a2df3fc34a7456036",
+      "decision": "reuse",
+      "evidence_id": "729f2426-0734-4c97-974e-740ee807a37a",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-005",
+      "closure_digest": "daa766afdf8be2f45d63862efd42eec30a0c6accf1ec7413680c96d5580d370d",
+      "decision": "reuse",
+      "evidence_id": "75009d49-8684-4729-921a-647babfcef7d",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-058",
+      "closure_digest": "b46dd10f2a84254e92c95b62c7d2ee037388d06006a37d19ff027eaa5e51f6d8",
+      "decision": "reuse",
+      "evidence_id": "77224518-f81a-44fe-938b-96179fb359b0",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-046",
+      "closure_digest": "34b4a307fde5291402fb1ef975c5a10abf4ac508e472c075b278959e91d99183",
+      "decision": "reuse",
+      "evidence_id": "825f76fd-b6e6-4a54-b8f0-e41163a81446",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-018",
+      "closure_digest": "2d76fcb9d118edd3f0176498d62b0c983cc6ed26e9aac47054697ebe9cbd26c7",
+      "decision": "reuse",
+      "evidence_id": "82a796ab-d3d5-448d-aacc-22fd728f0260",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-085",
+      "closure_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "decision": "retest_group",
+      "evidence_id": "8bd86cd3-36ed-4927-a30f-19df6687ab31",
+      "metadata": {},
+      "reason_code": "DEPENDENCY_CLOSURE_UNKNOWN"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-029",
+      "closure_digest": "7d46aac66a4afd08214d270dd421bf6a4abda57c832f93f227167a616927bd71",
+      "decision": "reuse",
+      "evidence_id": "8e68d481-8416-4085-a83b-6984b0c42408",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-026",
+      "closure_digest": "953fecf0ae4db6d93fcfd9e22713850654558201d742d276f4ecf2d6ae263b57",
+      "decision": "reuse",
+      "evidence_id": "9db9d0fc-8f18-47f0-bc01-85933129f045",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-067",
+      "closure_digest": "c99c0e79d4094beaa90de6dd8a1a5d4ab2a46da7d49bac2a6539b0faa8b00285",
+      "decision": "reuse",
+      "evidence_id": "a0612773-aac7-4a7e-9834-d4f77b3c0db3",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-013",
+      "closure_digest": "d13f356eae0b29313817c4d33ad801110d42427281a88afad463787a24c0065a",
+      "decision": "reuse",
+      "evidence_id": "a14ccd2d-0592-4d91-bf35-a0254439dafa",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-065",
+      "closure_digest": "0329bd9a0025d92db44c4445bf4a3f23070de8e98d11cf7bb48af7b73198d0fc",
+      "decision": "reuse",
+      "evidence_id": "a2f77cf6-ad90-4ae8-af4b-e5136b8f1953",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-004",
+      "closure_digest": "f8bb49078aab1a72bc7e67cb68a5cf48d5cc5f73019052c40abe04406ed0268f",
+      "decision": "reuse",
+      "evidence_id": "a5314a9f-6d80-4024-aa37-ef84763a3a95",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-042",
+      "closure_digest": "90b00d8bdbc17645f1e7af01733be02057661dfecb21ab12d7f51192dc99dd1d",
+      "decision": "reuse",
+      "evidence_id": "aac44d71-6778-4bd1-bbf0-79fc567129ed",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-035",
+      "closure_digest": "bb2d2413384c0f5e2f17b08df5f7e11ee68a07e0bf9a26411b892e75ebfc233c",
+      "decision": "reuse",
+      "evidence_id": "abc90ba3-66dc-4231-b1a7-76d5c2dae8a1",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-047",
+      "closure_digest": "b7f5dc27f253964d49e89a02bb00a4e87c03740cae2c86d391ae2b1d8f84ce93",
+      "decision": "reuse",
+      "evidence_id": "be046aaa-446c-4a65-8067-1dddf1d37418",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-034",
+      "closure_digest": "a0135762a652e1b5fe36e3ec9ae08546dfdbc824d174c03f44b0d1a434feff09",
+      "decision": "reuse",
+      "evidence_id": "be5bb111-12b4-44d1-9be4-2c86a6aec73b",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-055",
+      "closure_digest": "93ff985004faeaca4a3c3b18910e2f1e238ac00a7a072067d1217452e7a7ef9e",
+      "decision": "reuse",
+      "evidence_id": "c968cfbb-27c2-4c1a-bb68-9f4e98df45db",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-030",
+      "closure_digest": "93b69e5ee20d1ab5c0ae29f9340b1c42bce3cab85f55a47072cbd77f92fb134b",
+      "decision": "reuse",
+      "evidence_id": "caba3a8d-8e30-4e02-a580-a3342b39c88c",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-016",
+      "closure_digest": "a36e6f9c2b30b246f0b93ef6df2e48ba3da5afcdd9eacbb43da01e692aa1d213",
+      "decision": "reuse",
+      "evidence_id": "cbb8ec08-362a-4879-b019-14f361f485fd",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "package",
+      "case_id": "AC-003",
+      "closure_digest": "c776b9fe43b9f3949860ea14b57f546370b195b6dbbdc8ed7b3f4929adffda9e",
+      "decision": "reuse",
+      "evidence_id": "cc23797b-c7b4-4122-81fd-55715213dc19",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-017",
+      "closure_digest": "c54c22940f3eb726785df98985d0746e7358057b75b1b2434cb5512fe5fdc5e3",
+      "decision": "reuse",
+      "evidence_id": "d2f28301-d059-4186-b6e9-9339fb0b7ae2",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-074",
+      "closure_digest": "379a8c9d44fdce3885dfea5907e27c57ba44146896754ae0c4b5250c6225957e",
+      "decision": "reuse",
+      "evidence_id": "d3708bc0-2804-442b-9c86-e844369589c1",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-010",
+      "closure_digest": "f6cd9bcbef5f2cd557a0516ee3705a492d54f2f64072ce78d07ac5ab6dde5fbc",
+      "decision": "reuse",
+      "evidence_id": "db39105b-fafb-4b79-a729-b8208507e904",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-039",
+      "closure_digest": "3ebff850630f74b5f62efeeeaf104b42e8ebd899fcd6cbe23428b45109815f5e",
+      "decision": "reuse",
+      "evidence_id": "dd190058-7725-4471-9815-1e3ec94fb816",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-024",
+      "closure_digest": "ddcad3ade8fa38ec5a0b3446a69ff7b565a1c500bb11f4a8ba06cc8fb70c3109",
+      "decision": "reuse",
+      "evidence_id": "ddf60a27-629b-4e31-9108-6dbc7be955e5",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-022",
+      "closure_digest": "7cef1365471ac6f9c2906518be6347ea20c5d2a9ff1bd71146ad4b9e1b62ad9a",
+      "decision": "reuse",
+      "evidence_id": "de9c2c51-8ad0-4856-88d8-3a8c6577abd0",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-050",
+      "closure_digest": "0b74746e209f27d8f8757a3156accd44dc491df67880c764c1eb2b027d2dfede",
+      "decision": "reuse",
+      "evidence_id": "eba7e42e-f008-48b8-992d-32406fdd5d2b",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-038",
+      "closure_digest": "48c5ba7199473cdd45ab3e2e0ede1a91a45c3920fee9108da11a49d6f91a4f28",
+      "decision": "reuse",
+      "evidence_id": "ec6a7ed1-f758-4df4-bf7a-e6fd0d9a60d6",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-070",
+      "closure_digest": "0f0fe15fc4f9d99a1a15470b104428363bfb3492200273e6e7586f0c752d36b5",
+      "decision": "reuse",
+      "evidence_id": "ed0b2ac4-704e-4a53-98e7-0f357e96b786",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-062",
+      "closure_digest": "f6ea371632ba0416b81a424150e25f66d6736b31b6a19801eac411d7242f71ae",
+      "decision": "reuse",
+      "evidence_id": "efcb7332-515c-45c3-89a5-3ccf5e328b61",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-069",
+      "closure_digest": "9bcf471e6f0ce5fb3c8d685573501a73ed9c2a74243e6fe6b8cd517b3e512195",
+      "decision": "reuse",
+      "evidence_id": "f353d42d-08fd-4351-b91a-cc880b9046b0",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-080",
+      "closure_digest": "c01e9b59db9ff77b48e2fc20a40e5ed59307dfb729a4cbb4f23653f158267a6f",
+      "decision": "reuse",
+      "evidence_id": "fab95356-5f7e-48c2-a98f-3f336ae81ccc",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-084",
+      "closure_digest": "b32c8c9cba1cbfee7dd51b58617f97fb7738739ffbc691f82f7c42e01536decc",
+      "decision": "reuse",
+      "evidence_id": "fb6d0f12-44c0-4ff2-b092-a053aae4651f",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    },
+    {
+      "blocker": null,
+      "capability": "core_readonly",
+      "case_id": "AC-045",
+      "closure_digest": "6d5745878d72a6e701996cbafa26a21a2a97614da114757c801b9f8a37bcc133",
+      "decision": "reuse",
+      "evidence_id": "fcc9364d-4c8e-484b-9f47-b6cd2a0ee2dd",
+      "metadata": {},
+      "reason_code": "DEPENDENCIES_UNCHANGED"
+    }
+  ],
+  "deployment_integrity_checked": true,
+  "evidence_dir": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-sewing-live-resume-2\\states\\64580abe-6013-486a-88c6-adf27a2e8739\\v3\\evidence",
+  "gate": {
+    "core_readonly": {
+      "blocked": 0,
+      "ready": 67,
+      "required_retest": 0,
+      "retest_group": 3,
+      "reuse": 67
+    },
+    "package": {
+      "blocked": 0,
+      "ready": 3,
+      "required_retest": 0,
+      "retest_group": 0,
+      "reuse": 3
+    }
+  },
+  "generated_at": "20260922T121331Z",
+  "new_observations": 0,
+  "records": 73,
+  "schema_version": 1
+}
