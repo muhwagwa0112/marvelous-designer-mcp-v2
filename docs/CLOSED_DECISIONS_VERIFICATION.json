@@ -1,0 +1,57 @@
+{
+  "gates": {
+    "code": {
+      "case_ids": [
+        "CD-001",
+        "CD-002",
+        "CD-003",
+        "CD-004"
+      ],
+      "evidence": {
+        "command": "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe -m pytest tests/ -q --no-header -p no:cacheprovider",
+        "summary": "841 passed in 91.14s (0:01:31)"
+      },
+      "reason_code": null,
+      "status": "passed",
+      "updated_at": "2026-09-22T16:35:48.328521+00:00"
+    },
+    "consumer": {
+      "case_ids": [
+        "CD-067",
+        "CD-068"
+      ],
+      "evidence": {
+        "reason_code": "CONSUMER_MISSING",
+        "status": "NOT_RUN_ENVIRONMENT"
+      },
+      "reason_code": "CONSUMER_MISSING",
+      "status": "NOT_RUN_ENVIRONMENT",
+      "updated_at": "2026-09-22T16:35:48.342442+00:00"
+    },
+    "host": {
+      "case_ids": [
+        "CD-070",
+        "CD-074"
+      ],
+      "evidence": {
+        "reason": "UNOWNED_RUNNING_MD",
+        "user_instances_touched": 0
+      },
+      "reason_code": "UNOWNED_RUNNING_MD",
+      "status": "NOT_RUN_PROTECTED_STATE",
+      "updated_at": "2026-09-22T16:35:48.334111+00:00"
+    },
+    "offline": {
+      "case_ids": [],
+      "evidence": {
+        "returncode": 0,
+        "summary": "841 passed in 91.14s (0:01:31)"
+      },
+      "reason_code": null,
+      "status": "passed",
+      "updated_at": "2026-09-22T16:35:48.334111+00:00"
+    }
+  },
+  "package_id": "MD-MCP-CDWO-20260922-r1",
+  "schema_version": 1
+}

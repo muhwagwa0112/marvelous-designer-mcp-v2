@@ -353,3 +353,32 @@ bootstrap 권한·ticket-free dispatch·shadow entry를 연결했습니다.
   native 호출 0, MD 미접촉.
 - **다음(N10)**: 환경 분기에 따른 host 경계 정확 종결, 그 다음 N11 전달 패키지.
 
+## N10 완료 (CDWO-20260922-r1, 2026-09-23)
+
+지원 환경·격리 native·장애 인수 결과를 정확히 종결했습니다.
+
+- **own host 보호(CD-070)**: `select_owned_host`는 candidate가 소유한 인스턴스만 고릅니다. 이 호스트에서
+  관측된 MD는 사용자 인스턴스(pid 16860) 하나뿐이라 `NOT_RUN_PROTECTED_STATE`/`UNOWNED_RUNNING_MD`로
+  종결했고, kill/reopen/mutation은 0입니다. `native_calls=0`, `user_instances_touched=0`.
+- **add-only shadow(CD-071/072)**: `shadow_install(register=True)`가 기존 pluginSettings 항목을 그대로 둔 채
+  새 항목 1개만 추가하고 두 target을 pre_sha256과 함께 backup한 뒤에만 `mcp add`를 호출합니다(remove/replace
+  없음). 등록 후 제3자 config 변경이 있으면 `rollback_shadow`가 `CONFIG_CHANGED_SINCE_INSTALL`로
+  거부하고 원본 바이트를 덮지 않습니다.
+- **환경 부재(CD-073)**: `qualify_cdwo_candidate.py`의 ladder가 code/offline gate를 실제로 수행하고
+  host(없음/미소유)·consumer(미설치) gate만 scope outcome으로 기록합니다. 질문 문구·승인 대기 문구가
+  산출물에 없음을 시험으로 확인했습니다.
+- **failure budget(CD-075)**: 같은 fingerprint 2회 후 3번째 접근은 `retry_exhausted`/`stop`으로 종결되고
+  추가 trigger(native)가 0입니다.
+- **own-process 장애 인수(step 4)**: `verify_broker_crash_recovery.py`가 own broker를 띄워 client를 죽인 뒤
+  새 leader(epoch 2)에서 job이 unknown으로 남고 native가 재실행되지 않음(started 이벤트 1회)을 확인했고,
+  `verify_control_plane_readonly.py`가 status/events/cancel을 반복 조회해 새 프로세스 0·store 불변·응답
+  지연 4ms대임을 확인했습니다.
+- **검증 원장**: `docs/CLOSED_DECISIONS_VERIFICATION.json`에 code/offline/host/consumer gate 상태를
+  기록했습니다(offline `841 passed in 91.14s`, host는 NOT_RUN_PROTECTED_STATE).
+- **CD-074(native rename/fabric/save/restore)**: own native instance가 없어 수행하지 않았고, 그 사실을
+  host gate에 그대로 남겼습니다(통과 주장 없음). CD-076은 기준 실패 3건(N01) 수정 + 이번 세션의 timing
+  flake 3건 수정으로 처리했고, 남은 residual은 N11 영수증에 기록합니다.
+- **실측**: offline suite **841 passed in 91.14s**(N10 통합 1회), 신규 `tests/test_candidate_install.py`(7),
+  control-plane `failures: []`, broker crash `replayed: false`.
+- **다음(N11)**: 통합 문서·patch·ZIP·실행 영수증 종결.
+
