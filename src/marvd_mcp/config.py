@@ -29,6 +29,7 @@ STATE_ROOT = Path(os.environ.get("MARVD_MCP_STATE", LOCAL_APP_DATA / "MarvD" / "
 REQUESTS_DIR = STATE_ROOT / "requests"
 RESPONSES_DIR = STATE_ROOT / "responses"
 JOBS_DIR = STATE_ROOT / "jobs"
+DRAFTS_DIR = STATE_ROOT / "pattern-drafts"
 CALLBACKS_DIR = STATE_ROOT / "callbacks"
 EVIDENCE_DIR = STATE_ROOT / "evidence"
 CHECKPOINTS_DIR = STATE_ROOT / "checkpoints"
@@ -79,6 +80,7 @@ def ensure_state_dirs() -> None:
         REQUESTS_DIR,
         RESPONSES_DIR,
         JOBS_DIR,
+        DRAFTS_DIR,
         CALLBACKS_DIR,
         EVIDENCE_DIR,
         CHECKPOINTS_DIR,

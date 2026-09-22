@@ -14,6 +14,7 @@ import json
 import os
 import traceback
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -263,6 +264,73 @@ def _save_project(path: str, thumbnail: bool = False) -> str:
     raise AttributeError("No project export function is available")
 
 
+def _commit_pattern_draft(draft: dict[str, Any]) -> dict[str, Any]:
+    pattern_api = importlib.import_module("pattern_api")
+    panels = draft.get("panels", [])
+    if not isinstance(panels, list) or not panels:
+        raise ValueError("Pattern draft must contain panels")
+    count_function = getattr(pattern_api, "GetPatternCount", None)
+    if count_function is None:
+        count_function = pattern_api.GetPatternSize
+    before_count = int(count_function())
+    created: list[int] = []
+    panel_indices: dict[str, int] = {}
+    try:
+        for panel in panels:
+            panel_id = str(panel["id"])
+            if panel_id in panel_indices:
+                raise ValueError(f"Duplicate panel id: {panel_id}")
+            points = [tuple(point) for point in panel["points"]]
+            pattern_index = int(pattern_api.CreatePatternWithPoints(points))
+            created.append(pattern_index)
+            panel_indices[panel_id] = pattern_index
+            set_name = getattr(pattern_api, "SetPatternPieceName", None)
+            if callable(set_name):
+                set_name(pattern_index, str(panel["name"]))
+            create_internal = getattr(pattern_api, "CreateInternalShapeWithPoints", None)
+            if callable(create_internal):
+                for line in panel.get("internal_lines", []):
+                    internal_points = [tuple(point) for point in line["points"]]
+                    create_internal(pattern_index, internal_points, bool(line.get("closed", False)))
+        add_seam = getattr(pattern_api, "AddSeamlinePairGroup", None)
+        if draft.get("seams") and not callable(add_seam):
+            raise AttributeError("AddSeamlinePairGroup is unavailable")
+        for seam in draft.get("seams", []):
+            first = seam["first"]
+            second = seam["second"]
+            add_seam(
+                panel_indices[str(first["panel_id"])],
+                int(first["segment_index"]),
+                panel_indices[str(second["panel_id"])],
+                int(second["segment_index"]),
+                bool(first.get("reversed", False)),
+                bool(second.get("reversed", False)),
+            )
+        after_count = int(count_function())
+        if after_count != before_count + len(created):
+            raise RuntimeError(
+                f"Pattern count mismatch: expected {before_count + len(created)}, got {after_count}"
+            )
+        names: list[str] = []
+        get_name = getattr(pattern_api, "GetPatternPieceName", None)
+        for pattern_index in created:
+            names.append(str(get_name(pattern_index)) if callable(get_name) else str(pattern_index))
+        return {
+            "before_count": before_count,
+            "after_count": after_count,
+            "created_indices": created,
+            "created_names": names,
+            "panel_indices": panel_indices,
+        }
+    except Exception:
+        delete_pattern = getattr(pattern_api, "DeletePatternPiece", None)
+        if callable(delete_pattern):
+            for pattern_index in reversed(created):
+                with suppress(Exception):
+                    delete_pattern(pattern_index)
+        raise
+
+
 def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
     if name == "ping":
         return {"pong": True, "protocol_version": PROTOCOL_VERSION}
@@ -283,10 +351,29 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
         return _safe_call("utility_api", ("NewProject",))
     if name == "open_project":
         path = str(kwargs["path"])
+        if Path(path).suffix.lower() == ".zprj":
+            import_api = importlib.import_module("import_api")
+            api_types = importlib.import_module(OPTION_MODULE)
+            option = api_types.ImportZPRJOption()
+            for key, value in {
+                "bAppend": False,
+                "bLoadGarment": True,
+                "bLoadAvatar": True,
+                "bLoadSceneAndProps": True,
+                "bLoadRenderProperties": True,
+                "bLoadCustomView": True,
+            }.items():
+                if hasattr(option, key):
+                    setattr(option, key, value)
+            function = getattr(import_api, "ImportZprjW", None)
+            if function is None:
+                function = import_api.ImportZprj
+            return function(path, option)
         return _safe_call("import_api", ("ImportFileW", "ImportFile"), path)
     if name == "list_patterns":
         pattern_api = importlib.import_module("pattern_api")
         count = int(pattern_api.GetPatternCount())
+        detailed = bool(kwargs.get("details", False))
         rows = []
         bindings = {
             "name": (("pattern_api", "GetPatternPieceName"),),
@@ -311,27 +398,64 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
                         errors.append(f"{module_name}.{candidate}: {type(error).__name__}")
                 else:
                     row["field_errors"][key] = errors
+            if detailed:
+                for key, function_name in {
+                    "area": "GetPatternPieceArea",
+                    "position_2d": "GetPatternPiecePos",
+                    "category": "GetPatternPieceCategory",
+                    "classification": "GetPatternPieceClassification",
+                    "arrangement": "GetArrangementOfPattern",
+                    "particle_distance": "GetParticleDistanceOfPattern",
+                }.items():
+                    function = getattr(pattern_api, function_name, None)
+                    row[key] = None
+                    if callable(function):
+                        try:
+                            row[key] = function(index)
+                        except Exception as error:
+                            row["field_errors"][key] = [type(error).__name__]
+                    else:
+                        row["field_errors"][key] = ["unavailable"]
+                information_function = getattr(pattern_api, "GetPatternInformation", None)
+                if callable(information_function):
+                    try:
+                        information = information_function(index)
+                        row["information"] = (
+                            json.loads(information) if isinstance(information, str) else information
+                        )
+                    except Exception as error:
+                        row["field_errors"]["information"] = [type(error).__name__]
             rows.append(row)
         return rows
     if name == "list_fabrics":
         fabric_api = importlib.import_module("fabric_api")
-        try:
-            count = int(fabric_api.GetFabricCount(True))
-        except TypeError:
-            count = int(fabric_api.GetFabricCount())
+        # Available object-browser fabrics are not the current-colorway subset.
+        # MD 2026 can report zero current-colorway fabrics with global entries.
+        count = fabric_api.GetFabricCount(False)
+        if type(count) is not int or count < 0:
+            raise ValueError("Fabric catalog count is invalid")
         rows = []
         for index in range(count):
-            row: dict[str, Any] = {"index": index}
+            row: dict[str, Any] = {"index": index, "name": None,
+                                   "catalog_scope": "global_object_browser", "field_errors": {}}
+            errors = []
             for candidate in ("GetFabricNameW", "GetFabricName"):
                 function = getattr(fabric_api, candidate, None)
                 if callable(function):
                     try:
                         row["name"] = function(index)
                         break
-                    except Exception:
-                        continue
+                    except Exception as error:
+                        errors.append(f"{candidate}: {type(error).__name__}")
+            if row["name"] is None:
+                row["field_errors"]["name"] = errors or ["unavailable"]
             rows.append(row)
         return rows
+    if name == "commit_pattern_draft":
+        draft = kwargs.get("draft")
+        if not isinstance(draft, dict):
+            raise ValueError("commit_pattern_draft requires an object draft")
+        return _commit_pattern_draft(draft)
     if name in {"rest_callback_request", "rest_callback_multi_request"}:
         callback_id = str(kwargs.get("callback_id", ""))
         if not callback_id or any(char not in "0123456789abcdef-" for char in callback_id.lower()):

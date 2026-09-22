@@ -1,0 +1,1160 @@
+"""Isolated MD main-thread v3 host. Loaded only by the verified generated wrapper.
+
+No v2 queue dispatch occurs here. Legacy function definitions are reused in a
+private namespace with explicit configuration; their top-level main is never run.
+"""
+from __future__ import annotations
+
+import ast
+import importlib
+import math
+import os
+import sys
+import sysconfig
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+from .shared.bootstrap import (
+    bootstrap_trigger_path, file_digest, observe_process_identity, read_bootstrap_trigger,
+    verify_bundle, write_bootstrap_receipt,
+)
+from .shared.codec import NativeCodec, NativeField, NativeType, canonical_bytes, digest, loads
+from .shared.config_codec import compute_config_digest, load_bridge_config, read_secret
+from .shared.protocol import InstanceIdentity, strict_uuid, validate_request
+from .ipc_v3 import DispatcherPortV3, QueuePaths
+from .state.coordinator import InstanceCoordinator
+from .state.db import StateDatabase
+from .results import evaluate_result
+from .docs_api import parse_signature
+from .contracts.binding import validate_type
+from .contracts.model import ArgumentValidator
+
+MAX_REQUEST_BYTES = 4 * 1024 * 1024
+MAX_QUEUE_SCAN = 128
+NATIVE_MODULES = frozenset({"export_api", "import_api", "pattern_api", "fabric_api", "utility_api", "rest_api"})
+SAFE_LEGACY_WORKFLOWS = frozenset({"scene_info", "list_patterns", "list_fabrics", "save_project", "checkpoint"})
+_SESSIONS: dict[str, dict[str, Any]] = {}
+
+
+def _main_thread() -> None:
+    if threading.current_thread() is not threading.main_thread():
+        raise RuntimeError("MD_NATIVE_MAIN_THREAD_REQUIRED")
+
+
+def _legacy_helpers(path: Path, config: dict[str, Any]) -> dict[str, Any]:
+    """Reuse trusted immutable definitions, never execute the v2 module entry point."""
+    source = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+    definitions = [node for node in source.body
+                   if isinstance(node, (ast.Import, ast.ImportFrom, ast.FunctionDef))]
+    # Exclude both queue functions even from the private helper namespace.
+    definitions = [node for node in definitions
+                   if not isinstance(node, ast.FunctionDef) or node.name not in {"main", "_claim_request"}]
+    namespace: dict[str, Any] = {"__name__": "_marvd_v3_native_helpers", "__file__": str(path)}
+    exec(compile(ast.Module(body=definitions, type_ignores=[]), str(path), "exec"), namespace)
+    root = Path(config["state_root"])
+    namespace.update({
+        "PROTOCOL_VERSION": 3, "API_MODULES": set(NATIVE_MODULES), "OPTION_MODULE": "ApiTypes",
+        "STATE_ROOT": root, "REQUESTS_DIR": root / "queue" / "requests",
+        "PROCESSING_DIR": root / "queue" / "processing", "RESPONSES_DIR": root / "queue" / "responses",
+        "CALLBACKS_DIR": root / "callbacks-v3", "FAILED_DIR": root / "queue" / "quarantine",
+        "SECRET_PATH": Path(config["secret_ref"][5:]), "MAX_REQUEST_BYTES": MAX_REQUEST_BYTES,
+        "_canonical": canonical_bytes,
+    })
+    return namespace
+
+
+def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
+    # Legacy _probe_runtime constructs every ApiTypes class; v3 never does that.
+    modules = {}
+    for name in sorted(NATIVE_MODULES):
+        try:
+            modules[name] = {"available": True, "functions": helpers["_public_functions"](name)}
+        except (ImportError, AttributeError):
+            modules[name] = {"available": False, "functions": []}
+    observed_build = helpers["V3_MD_BUILD"]
+    build_text = observed_build["value"]
+    if observed_build["observed"]:
+        build_text = build_text if isinstance(build_text, str) else canonical_bytes(build_text).decode("utf-8")
+    else:
+        build_text = ""  # Insufficient identity intentionally keeps contracts unresolved.
+    from .adapters.project import ZPRJ_FIELDS
+    from .presets.export_profiles import EXPORT_FIELD_TYPES
+    option_types = []
+    try:
+        api_types = importlib.import_module("ApiTypes")
+    except ImportError:
+        api_types = None
+    # Only two reviewed, needed option constructors and their documented fields.
+    # No discovery by dir/getattr-all, arbitrary constructor, or native mutation.
+    for type_name, field_types in (("ImportZPRJOption", ZPRJ_FIELDS), ("ImportExportOption", EXPORT_FIELD_TYPES)):
+        fields, error = [], None
+        try:
+            constructor = getattr(api_types, type_name)
+            option = constructor()
+            for field_name, documented_type in field_types.items():
+                observation = {"name": field_name, "documented_type": documented_type,
+                               "default_observed": False}
+                try:
+                    value = getattr(option, field_name)
+                    observation["runtime_type"] = type(value).__name__
+                    if type(value) in (str, int, float, bool) or value is None:
+                        canonical_bytes(value)
+                        observation.update(value=value, default_observed=True)
+                except Exception as exception:
+                    observation["error"] = type(exception).__name__
+                fields.append(observation)
+        except Exception as exception:
+            error = type(exception).__name__
+        option_types.append({"name": type_name, "fields": fields, "error": error})
+    # Documentation-only probe for the USD option types. The reviewed pair above is
+    # constructed because its fields are documented; an undocumented option type is never
+    # constructed or guessed - only its availability and its own docstring are recorded.
+    usd_option_probe = []
+    for type_name in ("ImportUSDOption", "ExportUSDOption"):
+        probe = {"name": type_name, "present": False, "constructor_called": False,
+                 "runtime_kind": None, "doc": None, "members": [], "instance_fields_read": False,
+                 "error": None}
+        try:
+            candidate = getattr(api_types, type_name)
+            probe["present"] = True
+            probe["runtime_kind"] = type(candidate).__name__
+            doc = getattr(candidate, "__doc__", None)
+            if isinstance(doc, str):
+                probe["doc"] = doc[:4096]
+            # Class dictionary only, exactly like the reviewed internal-shape metadata
+            # reader: never construct the type and never read instance fields.
+            members = type.__getattribute__(candidate, "__dict__")
+            fields = []
+            for key, member in members.items():
+                if key.startswith("_"):
+                    continue
+                if len(fields) >= 128:
+                    raise ValueError("USD_OPTION_MEMBER_LIMIT")
+                member_doc = (object.__getattribute__(member, "__doc__")
+                              if type(member) is property else None)
+                fields.append({"name": key, "descriptor_kind": type(member).__name__,
+                               "doc": member_doc[:2048] if type(member_doc) is str else None})
+            probe["members"] = sorted(fields, key=lambda row: row["name"])
+            # Value-object read of exactly the observed member names, the same shape the
+            # two reviewed option types use. No further discovery, no native call.
+            if probe["members"]:
+                option = candidate()
+                probe["constructor_called"] = True
+                probe["instance_fields_read"] = True
+                observed = []
+                for member in probe["members"]:
+                    entry = {"name": member["name"], "descriptor_kind": member["descriptor_kind"],
+                             "runtime_type": None, "default_observed": False, "value": None,
+                             "error": None}
+                    try:
+                        value = getattr(option, member["name"])
+                        entry["runtime_type"] = type(value).__name__
+                        if type(value) in (str, int, float, bool) or value is None:
+                            canonical_bytes(value)
+                            entry.update(value=value if type(value) is str else value,
+                                         default_observed=True)
+                    except Exception as exception:
+                        entry["error"] = type(exception).__name__
+                    observed.append(entry)
+                probe["observed_fields"] = observed
+        except AttributeError:
+            probe["error"] = "AttributeError"
+        except Exception as exception:
+            probe["error"] = type(exception).__name__
+        usd_option_probe.append(probe)
+    return {"protocol_version": 3, "state_root": str(helpers["STATE_ROOT"]),
+            "md_build": build_text,
+            "md_build_source": observed_build["source"],
+            "python_abi": str(sysconfig.get_config_var("SOABI") or sys.implementation.cache_tag or ""),
+            "plugin_hash": helpers["V3_PLUGIN_CODE_HASH"],
+            "scene": helpers["_scene_snapshot"](), "modules": modules,
+            "option_types": option_types, "option_probe_scope": "two_reviewed_types_documented_fields_only",
+            "usd_option_probe": usd_option_probe,
+            "usd_option_probe_scope": "availability_and_runtime_doc_only_no_constructor"}
+
+
+def _field_validator(kind: str):
+    expected = {"bool": bool, "int": int, "float": float, "str": str}
+    if kind not in expected:
+        raise ValueError("OPTION_FIELD_CONTRACT_UNRESOLVED")
+    def validate(value: Any) -> None:
+        if type(value) is not expected[kind]:
+            raise ValueError("OPTION_FIELD_TYPE_MISMATCH")
+        canonical_bytes(value)
+    return validate
+
+
+def _native_codec(binding: dict[str, Any]) -> NativeCodec:
+    registrations = []
+    for type_name, fields in binding.get("option_fields", {}).items():
+        if not isinstance(type_name, str) or not type_name.isidentifier() or type_name.startswith("_"):
+            raise ValueError("OPTION_TYPE_NOT_ALLOWED")
+        if not isinstance(fields, dict):
+            raise ValueError("OPTION_FIELDS_INVALID")
+        module = importlib.import_module("ApiTypes")
+        native_type = getattr(module, type_name, None)
+        if not isinstance(native_type, type):
+            raise ValueError("OPTION_TYPE_UNAVAILABLE")
+        approved_fields = []
+        for name, kind in fields.items():
+            if not isinstance(name, str) or not name.isidentifier() or name.startswith("_"):
+                raise ValueError("OPTION_FIELD_NOT_ALLOWED")
+            approved_fields.append(NativeField(
+                name, lambda value, field=name: getattr(value, field), _field_validator(kind),
+                lambda value, item, field=name: setattr(value, field, item),
+            ))
+        registrations.append(NativeType(type_name, native_type, tuple(approved_fields), native_type))
+    return NativeCodec(tuple(registrations))
+
+
+def _argument_wire(value: Any) -> Any:
+    """Map plain JSON containers to NativeCodec's unambiguous envelope format."""
+    if isinstance(value, list):
+        return [_argument_wire(child) for child in value]
+    if not isinstance(value, dict):
+        return value
+    if "$type" in value or "$repr" in value:
+        raise ValueError("LEGACY_OPTION_ENCODING_REJECTED")
+    if "$codec" in value:
+        return value  # NativeCodec validates the entire tree before constructing.
+    return {"$codec": "map", "items": [[key, _argument_wire(child)] for key, child in value.items()]}
+
+
+def _binding(request: dict[str, Any], bindings: dict[str, Any], profile: str) -> dict[str, Any]:
+    operation = request["operation"]
+    binding = bindings.get(operation["capability_id"])
+    if not isinstance(binding, dict) or binding.get("profile_id") != profile:
+        raise ValueError("CAPABILITY_NOT_APPROVED")
+    if binding.get("contract_sha256") != request["contract_sha256"]:
+        raise ValueError("CONTRACT_HASH_MISMATCH")
+    if any(binding.get(key) != operation[key] for key in ("kind", "module", "function", "workflow")):
+        raise ValueError("CAPABILITY_ROUTE_MISMATCH")
+    effects = binding.get("effects")
+    if not isinstance(effects, list) or not effects or not set(effects) <= {
+        "scene_read", "scene_write", "file_write", "destructive", "external",
+    }:
+        raise ValueError("EFFECT_CONTRACT_UNRESOLVED")
+    if binding.get("return_rule") not in {"GetterValue", "BooleanSuccess", "NonNegativeIndex",
+                                          "NonEmptyPath", "ArtifactSet", "VoidReadback"}:
+        raise ValueError("RETURN_CONTRACT_UNRESOLVED")
+    if operation["kind"] == "api" and operation["module"] not in NATIVE_MODULES:
+        raise ValueError("NATIVE_MODULE_NOT_ALLOWED")
+    if operation["kind"] == "workflow":
+        external_callback = operation["workflow"] in {"rest_callback_request", "rest_callback_multi_request"}
+        if external_callback:
+            from .external_plugin import callback_contract
+            callback_contract(binding)
+            if "external" not in effects:
+                raise ValueError("WORKFLOW_EFFECT_CONTRACT_MISMATCH")
+        elif operation["workflow"] not in SAFE_LEGACY_WORKFLOWS | {"runtime_manifest", "internal_shape_records"}:
+            raise ValueError("WORKFLOW_ADAPTER_NOT_REVIEWED")
+        if operation["args"]:
+            raise ValueError("WORKFLOW_POSITIONAL_ARGUMENTS_NOT_SUPPORTED")
+        if operation["workflow"] in {"runtime_manifest", "scene_info", "list_patterns", "list_fabrics", "internal_shape_records"}:
+            if set(effects) != {"scene_read"}:
+                raise ValueError("WORKFLOW_EFFECT_CONTRACT_MISMATCH")
+        elif not external_callback and "file_write" not in effects:
+            raise ValueError("WORKFLOW_EFFECT_CONTRACT_MISMATCH")
+    return binding
+
+
+def _validate_bound_arguments(operation: dict[str, Any], binding: dict[str, Any]) -> None:
+    if operation["kind"] != "api":
+        allowed = {"runtime_manifest": set(), "scene_info": set(), "list_fabrics": set(),
+                   "list_patterns": {"details"}, "save_project": {"path", "thumbnail"},
+                   "checkpoint": {"path", "thumbnail"}, "internal_shape_records": {"query_index"}}[operation["workflow"]]
+        kwargs = operation["kwargs"]
+        if operation["args"] or set(kwargs) - allowed:
+            raise ValueError("WORKFLOW_ARGUMENT_INVALID")
+        for flag in ("details", "thumbnail"):
+            if flag in kwargs and type(kwargs[flag]) is not bool:
+                raise ValueError("WORKFLOW_ARGUMENT_INVALID")
+        if operation["workflow"] in {"save_project", "checkpoint"}:
+            if type(kwargs.get("path")) is not str or not kwargs["path"]:
+                raise ValueError("WORKFLOW_ARGUMENT_INVALID")
+        if operation['workflow'] == 'internal_shape_records' and (
+                type(kwargs.get('query_index')) is not int or not 0 <= kwargs['query_index'] < 16384):
+            raise ValueError('INTERNAL_SHAPE_QUERY_CONTEXT_UNQUALIFIED')
+        return
+    signature = parse_signature(binding.get("signature", ""))
+    if signature.status != "parsed" or signature.name != operation["function"]:
+        raise ValueError("SIGNATURE_CONTRACT_UNRESOLVED")
+    positional = [parameter for parameter in signature.parameters if parameter.kind != "keyword_only"]
+    args, kwargs = operation["args"], operation["kwargs"]
+    if len(args) > len(positional):
+        raise ValueError("ARGUMENT_ARITY_MISMATCH")
+    values = {parameter.name: value for parameter, value in zip(positional, args)}
+    by_name = {parameter.name: parameter for parameter in signature.parameters}
+    for name, value in kwargs.items():
+        if name not in by_name or name in values or by_name[name].kind == "positional_only":
+            raise ValueError("ARGUMENT_NAME_MISMATCH")
+        values[name] = value
+    for parameter in signature.parameters:
+        if parameter.name not in values:
+            if parameter.default_raw is None:
+                raise ValueError("ARGUMENT_REQUIRED")
+            continue
+        validate_type(values[parameter.name], parameter.type, tuple(binding.get("option_fields", {})))
+    for raw in binding.get("validators", []):
+        validator = ArgumentValidator(**raw)
+        if validator.argument in values:
+            validator.validate(values[validator.argument])
+
+
+def _prepare_call(request: dict[str, Any], binding: dict[str, Any], helpers: dict[str, Any]):
+    operation = request["operation"]
+    _validate_bound_arguments(operation, binding)
+    codec = _native_codec(binding)
+    # Validate both trees together, before any approved constructor runs.
+    decoded = codec.decode(_argument_wire({"args": operation["args"], "kwargs": operation["kwargs"]}))
+    args, kwargs = decoded["args"], decoded["kwargs"]
+    if operation["kind"] == "api":
+        module = importlib.import_module(operation["module"])
+        function = getattr(module, operation["function"], None)
+        if not callable(function):
+            raise ValueError("NATIVE_BINDING_UNAVAILABLE")
+        # Call exactly the approved function once, without legacy TypeError retry.
+        return lambda: function(*args, **kwargs), codec
+    workflow = operation["workflow"]
+    if workflow == "runtime_manifest":
+        if kwargs:
+            raise ValueError("PROBE_ARGUMENTS_NOT_ALLOWED")
+        return lambda: _runtime_manifest(helpers), codec
+    if workflow == 'internal_shape_records':
+        from .shared.internal_shape import approved_internal_records
+        getter = importlib.import_module('utility_api').GetInternalShapeInformation
+        def read_records():
+            index = kwargs['query_index']
+            count = importlib.import_module('pattern_api').GetPatternCount()
+            if type(count) is not int or not index < count:
+                raise ValueError('INTERNAL_RECORD_PATTERN_TARGET_STALE')
+            result = approved_internal_records(getter(index))
+            return {**result, 'query_index': index, 'query_index_role': 'pattern_index',
+                    'query_index_role_verified': False,
+                    'query_role_evidence': 'internal-shape-b0797f35-3597-442e-abe2-ee4b0aab6370'}
+        return read_records, codec
+    return lambda: helpers["_workflow"](workflow, kwargs), codec
+
+
+def _argument(operation: dict[str, Any], position: int, name: str) -> Any:
+    args, kwargs = operation["args"], operation["kwargs"]
+    if position < len(args):
+        if name in kwargs:
+            raise ValueError("DUPLICATE_ARGUMENT")
+        return args[position]
+    if name not in kwargs:
+        raise ValueError("READBACK_ARGUMENT_MISSING")
+    return kwargs[name]
+
+
+def _prepare_postcondition(operation: dict[str, Any], binding: dict[str, Any], config: dict[str, Any],
+                           execution_guard: dict | None = None):
+    """Resolve a small reviewed readback before mutation; never dynamic import paths.
+
+    Returned callable runs immediately after the same native call, before the final
+    receipt releases the coordinator. Unsupported scopes are rejected beforehand.
+    """
+    required = binding.get("required_postconditions", [])
+    adapter = binding.get("postcondition_adapter")
+    if adapter is None and len(required) == 1:
+        adapter = required[0]
+    if adapter is None:
+        return None
+    if adapter == 'arrangement_selection_observed':
+        if (operation['kind'], operation['module'], operation['function']) != ('api', 'pattern_api', 'SetArrangement'):
+            raise ValueError('READBACK_CONTRACT_MISMATCH')
+        from .shared.arrangement import select_arrangement, FIELDS
+        module = importlib.import_module('pattern_api')
+        pattern_index, point_index = _argument(operation, 0, 'arg0'), _argument(operation, 1, 'arg1')
+        selected = (execution_guard or {}).get('arrangement', {})
+        catalog = module.GetArrangementList()
+        point = select_arrangement(catalog, index=point_index, name=selected.get('name'))
+        before = module.GetArrangementOfPattern(pattern_index)
+        if type(before) is not dict or set(before) != FIELDS - {'ArrangementIndex'}:
+            raise ValueError('PATTERN_ARRANGEMENT_SCHEMA_CHANGED')
+        count = module.GetPatternCount()
+        def readback(value):
+            after = module.GetArrangementOfPattern(pattern_index)
+            valid = (type(after) is dict and set(after) == FIELDS - {'ArrangementIndex'}
+                     and after.get('ArrangementName') == point['ArrangementName'])
+            return {'matched': value is None and valid and module.GetPatternCount() == count
+                               and digest(module.GetArrangementList()) == digest(catalog),
+                    'changed': after != before,
+                    'observation': {'adapter': adapter, 'pattern_index': pattern_index,
+                        'selected_point': point, 'before': before, 'after': after,
+                        'verification_scope': 'native arrangement association only',
+                        'world_position_verified': False, 'collision_verified': False}, 'artifacts': []}
+        return readback
+    if adapter == 'avatar_import_observed':
+        if (operation['kind'], operation['module'], operation['function']) != ('api', 'import_api', 'ImportAvatar'):
+            raise ValueError('READBACK_CONTRACT_MISMATCH')
+        exports = importlib.import_module('export_api')
+        patterns = importlib.import_module('pattern_api')
+        if exports.GetAvatarCount() != 0:
+            raise ValueError('AVATAR_IMPORT_REQUIRES_EMPTY_AVATAR_SCENE')
+        pattern_count = patterns.GetPatternCount()
+        def readback(value):
+            avatars = exports.GetAvatarCount()
+            after_patterns = patterns.GetPatternCount()
+            return {'matched': value is True and type(avatars) is int and avatars == 1 and after_patterns == pattern_count,
+                    'changed': avatars != 0 or after_patterns != pattern_count,
+                    'observation': {'adapter': adapter, 'avatar_count': avatars,
+                        'patterns_before': pattern_count, 'patterns_after': after_patterns,
+                        'verification_scope': 'one avatar present and pattern count preserved',
+                        'placement_verified': False, 'fit_verified': False, 'geometry_verified': False}, 'artifacts': []}
+        return readback
+    if adapter == 'garment_import_observed':
+        if (operation['kind'], operation['module'], operation['function']) != ('api', 'import_api', 'ImportZpac'):
+            raise ValueError('READBACK_CONTRACT_MISMATCH')
+        patterns = importlib.import_module('pattern_api')
+        exports = importlib.import_module('export_api')
+        if patterns.GetPatternCount() != 0 or exports.GetAvatarCount() != 0:
+            raise ValueError('GARMENT_IMPORT_REQUIRES_EMPTY_SCENE')
+        def readback(value):
+            count = patterns.GetPatternCount()
+            avatars = exports.GetAvatarCount()
+            groups = patterns.GetSeamlinePairGroupCount()
+            raw = patterns.GetAllStitchProperty()
+            return {'matched': value is True and type(count) is int and count > 0,
+                    'changed': count != 0 or avatars != 0,
+                    'observation': {'adapter': adapter, 'pattern_count': count, 'avatar_count': avatars,
+                        'seam_group_count': groups, 'raw_stitch_properties': raw,
+                        'sewing_relations_verified': False, 'geometry_verified': False}, 'artifacts': []}
+        return readback
+    if adapter == 'internal_shape_geometry_delta':
+        if (operation['kind'], operation['module'], operation['function']) != (
+                'api', 'pattern_api', 'CreateInternalShapeWithPoints'):
+            raise ValueError('READBACK_CONTRACT_MISMATCH')
+        from .shared.internal_shape import indexed_pattern, children, creation_delta, returned_type_metadata, approved_line_schema
+        pattern_index = _argument(operation, 0, 'arg0')
+        points = NativeCodec().decode(_argument_wire(_argument(operation, 1, 'arg1')))
+        closed = _argument(operation, 2, 'arg2')
+        if (type(pattern_index) is not int or pattern_index < 0 or type(closed) is not bool
+                or type(points) is not list or not (3 if closed else 2) <= len(points) <= 64):
+            raise ValueError('INTERNAL_SHAPE_ARGUMENT_INVALID')
+        import math
+        for point in points:
+            if (type(point) not in (tuple, list) or len(point) != 3 or type(point[2]) is not int or point[2] != 0
+                    or any(type(v) not in (int, float) or not math.isfinite(v) or abs(v) > 1e9 for v in point[:2])):
+                raise ValueError('INTERNAL_SHAPE_STRAIGHT_POINTS_REQUIRED')
+        getter = importlib.import_module('pattern_api').GetPatternInputInformation
+        before = getter(pattern_index)
+        children(indexed_pattern(before))
+        def readback(value):
+            observed = creation_delta(before, getter(pattern_index), points, closed, value)
+            # Optional, separately labelled SDK metadata observation. Never read
+            # arbitrary returned object properties or turn metadata into geometry.
+            try:
+                types = importlib.import_module('utility_api').GetInternalShapeInformation(pattern_index)
+                observed['observation']['return_type_metadata'] = returned_type_metadata(types)
+                try:
+                    observed['observation']['internal_line_schema'] = approved_line_schema(types)
+                except Exception as error:
+                    observed['observation']['internal_line_schema'] = {
+                        'available': False, 'error_type': type(error).__name__, 'line_geometry_verified': False}
+            except Exception as error:
+                observed['observation']['return_type_metadata'] = {
+                    'available': False, 'error_type': type(error).__name__,
+                    'instance_fields_read': False, 'geometry_values_verified': False}
+            return observed
+        return readback
+    if adapter == "pattern_json_exported":
+        # Read-only route that writes MD's own pattern JSON into an artifact root; it
+        # proves presence only. Whether that JSON carries seam relations is a separate
+        # question answered by parsing the file, never assumed here.
+        if (operation["kind"], operation["module"], operation["function"]) != (
+                "api", "pattern_api", "ExportPatternJSON"):
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        if set(required) - {"pattern_json_exported"}:
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        from .shared.config_codec import absolute_path
+        expected = absolute_path(_argument(operation, 0, "arg0"))
+        if expected.suffix.lower() != ".json" or expected.exists():
+            raise ValueError("FRESH_PATTERN_JSON_PATH_REQUIRED")
+        if not any(Path(root) in expected.parents for root in config["artifact_roots"]):
+            raise ValueError("PATTERN_JSON_OUTSIDE_ARTIFACT_ROOT")
+        def readback(value):
+            present = value is True and expected.is_file() and expected.stat().st_size > 0
+            return {"matched": present, "changed": expected.exists(),
+                    "observation": {"adapter": adapter, "path": str(expected),
+                        "size": expected.stat().st_size if expected.is_file() else None,
+                        "seam_relations_verified": False, "content_parsed_here": False},
+                    "artifacts": [{"path": str(expected), "verification_level": "presence",
+                                    "sha256": file_digest(expected)}] if present else []}
+        return readback
+    if adapter == "seam_pair_group_observed":
+        # WP10: the documented bool/group-name conflict is still open, so this same-call
+        # readback records the raw return type and proves the group count/name only.
+        # Endpoint and direction semantics stay with a separate seam inventory read.
+        if (operation["kind"], operation["module"], operation["function"]) != (
+                "api", "pattern_api", "AddSeamlinePairGroup"):
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        if set(required) - {"seam_pair_group_observed"}:
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        module = importlib.import_module("pattern_api")
+        count = module.GetSeamlinePairGroupCount
+        name = getattr(module, "GetSeamlinePairGroupName", None)
+        first_pattern = _argument(operation, 0, "arg0")
+        before = count()
+        if type(before) is not int or before < 0:
+            raise ValueError("SEAM_COUNT_UNOBSERVED")
+        def readback(value):
+            after = count()
+            accepted = value is True or (type(value) is str and bool(value.strip()))
+            observed_name = None
+            if callable(name) and type(after) is int and after > 0:
+                try:
+                    observed_name = name(after - 1)
+                except Exception:
+                    observed_name = None
+            return {"matched": type(after) is int and after >= before and after >= 1 and accepted,
+                    "changed": type(after) is int and after != before,
+                    "observation": {"adapter": adapter, "group_count_before": before,
+                        "group_count_after": after, "newest_group_name": observed_name,
+                        "returned_type": type(value).__name__, "returned_is_true": value is True,
+                        "first_pattern_index": first_pattern,
+                        "verification_scope": "seam group count/name readback in the same call",
+                        "endpoint_verified": False, "direction_verified": False},
+                    "artifacts": []}
+        return readback
+    if adapter in {"created_pattern_index_observed", "added_fabric_index_observed"}:
+        pattern = adapter == "created_pattern_index_observed"
+        expected_route = ("pattern_api", "CreatePatternWithPoints") if pattern else ("fabric_api", "AddFabric")
+        if (operation["module"], operation["function"]) != expected_route:
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        module = importlib.import_module(expected_route[0])
+        count = (lambda: module.GetPatternCount()) if pattern else (lambda: module.GetFabricCount(False))
+        name = module.GetPatternPieceName if pattern else module.GetFabricName
+        before = count()
+        if type(before) is not int or before < 0:
+            raise ValueError("INDEX_INVENTORY_UNOBSERVED")
+        def readback(value):
+            after = count()
+            valid_index = type(value) is int and type(after) is int and 0 <= value < after
+            observed_name = name(value) if valid_index else None
+            return {"matched": valid_index and value >= before and after > before and type(observed_name) is str,
+                    "changed": type(after) is int and after != before,
+                    "observation": {"adapter": adapter, "index": value, "name": observed_name,
+                                    "count_before": before, "count_after": after,
+                                    "catalog_scope": "patterns" if pattern else "global_object_browser",
+                                    "catalog_growth": after - before if type(after) is int else None,
+                                    "verification_scope": "index_existence_only",
+                                    "native_topology_verified": False}, "artifacts": []}
+        return readback
+    if adapter == "animation_frame_matches":
+        getters = {"SetStartAnimationFrame": "GetStartAnimationFrame",
+                   "SetEndAnimationFrame": "GetEndAnimationFrame",
+                   "SetCurrentAnimationFrame": "GetCurrentAnimationFrame",
+                   "MoveAnimationFrame": "GetCurrentAnimationFrame"}
+        if operation["module"] != "utility_api" or operation["function"] not in getters:
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        expected = _argument(operation, 0, "_frame")
+        if type(expected) not in (int, float):
+            raise ValueError("ANIMATION_FRAME_INVALID")
+        getter = getattr(importlib.import_module("utility_api"), getters[operation["function"]])
+        before = getter()
+        def readback(value):
+            after = getter()
+            return {"matched": type(after) in (int, float) and after == expected,
+                    "changed": after != before,
+                    "observation": {"adapter": adapter, "frame": after, "expected": expected}, "artifacts": []}
+        return readback
+    if adapter == "cloth_positions_sampled":
+        # MD documents GetClothPositions as an output-list getter. The reviewed call still
+        # observes the raw return; the sampler re-reads through the same module so the
+        # positions themselves become evidence instead of an empty list argument.
+        if ((operation["kind"], operation["module"], operation["function"])
+                != ("api", "utility_api", "GetClothPositions")):
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        module = importlib.import_module("utility_api")
+        def sample():
+            buffer: list = []
+            module.GetClothPositions(buffer)
+            return [float(value) for value in buffer]
+        before = sample()
+        def readback(value):
+            after = sample()
+            complete = bool(after) and len(after) % 3 == 0
+            return {"matched": complete and value is None,
+                    "changed": after != before,
+                    "observation": {"adapter": adapter,
+                                    "vertex_count": len(after) // 3 if complete else None,
+                                    "coordinate_count": len(after),
+                                    "positions_sha256": digest(after) if complete else None,
+                                    "sample_head": after[:9] if complete else after[:9],
+                                    "scope": ("raw cloth vertex positions read in the same call; no claim "
+                                              "about cache frames, time samples, topology or simulation state")},
+                    "artifacts": []}
+        return readback
+    if adapter == "animation_layer_recorded":
+        # RunAnimationRecording documents that it records an animation over the given frame
+        # range. The recorded result is observable: the animation layer range must cover the
+        # requested span afterwards. No frame rate, sample continuity or cache content is
+        # claimed here.
+        if ((operation["kind"], operation["module"], operation["function"])
+                != ("api", "utility_api", "RunAnimationRecording")):
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        start = _argument(operation, 0, "_startFrame")
+        end = _argument(operation, 1, "_endFrame")
+        if type(start) not in (int, float) or type(end) not in (int, float):
+            raise ValueError("ANIMATION_RANGE_INVALID")
+        module = importlib.import_module("utility_api")
+        def ranges():
+            observed = []
+            for index in range(16):
+                try:
+                    pair = module.GetAnimationLayerFrameRange(index)
+                except Exception:
+                    break
+                if type(pair) in (tuple, list) and len(pair) == 2:
+                    observed.append([float(pair[0]), float(pair[1])])
+                else:
+                    break
+            return observed
+        before = ranges()
+        def readback(value):
+            after = ranges()
+            covering = [row for row in after
+                        if row[0] > -1e30 and row[1] > -1e30
+                        and row[0] <= start + 0.5 and row[1] >= end - 0.5]
+            changed = after != before
+            return {"matched": bool(covering) and changed and value is None,
+                    "changed": changed,
+                    "observation": {"adapter": adapter, "requested_range": [start, end],
+                                    "layer_ranges_before": before, "layer_ranges_after": after,
+                                    "covering_layers": covering,
+                                    "scope": ("animation layer range readback in the same call; recorded sample "
+                                              "count, continuity and cache content are not claimed")},
+                    "artifacts": []}
+        return readback
+    if adapter == "fixed_steps_completed":
+        if (operation["kind"], operation["module"], operation["function"]) != (
+            "api", "utility_api", "Simulate"
+        ):
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        steps = _argument(operation, 0, "_steps")
+        maximum = binding.get("max_call_steps")
+        if type(steps) is not int or steps < 1 or type(maximum) is not int or steps > maximum:
+            raise ValueError("SIMULATION_STEP_BUDGET_INVALID")
+        def readback(value):
+            return {"matched": value is True, "changed": False,
+                    "observation": {"adapter": adapter, "completed_steps": steps if value is True else 0,
+                                    "observation_level": "native_completion_contract",
+                                    "convergence": None, "quality_observed": False}, "artifacts": []}
+        return readback
+    if adapter == "project_path_matches":
+        if (operation["kind"], operation["module"], operation["function"]) != (
+            "api", "import_api", "ImportZprjW"
+        ):
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        expected = Path(_argument(operation, 0, "filePath")).resolve()
+        if expected.suffix.lower() != ".zprj" or not expected.is_file():
+            raise ValueError("PROJECT_INPUT_MISSING")
+        utility = importlib.import_module("utility_api")
+        getter = getattr(utility, "GetProjectFilePathW", None) or getattr(utility, "GetProjectFilePath", None)
+        if not callable(getter):
+            raise ValueError("PROJECT_PATH_READBACK_UNAVAILABLE")
+        before = getter()
+        def readback(value):
+            after = getter()
+            return {"matched": value is True and isinstance(after, str) and Path(after).resolve() == expected,
+                    "changed": after != before,
+                    "observation": {"adapter": adapter, "active_path": after,
+                                    "target_objects_verified": False}, "artifacts": []}
+        return readback
+    if adapter == 'fabric_name_matches':
+        if (operation['kind'], operation['module'], operation['function']) != (
+                'api', 'fabric_api', 'SetFabricNameW'):
+            raise ValueError('READBACK_CONTRACT_MISMATCH')
+        index = _argument(operation, 0, 'arg0')
+        expected = _argument(operation, 1, 'arg1')
+        getter = getattr(importlib.import_module('fabric_api'), 'GetFabricNameW')
+        def readback(value):
+            actual = getter(index)
+            return {'matched': type(actual) is str and actual == expected, 'changed': False,
+                    'observation': {'adapter': adapter, 'fabric_index': index,
+                                    'after': actual, 'expected': expected}, 'artifacts': []}
+        return readback
+    if adapter == "pattern_name_matches":
+        if (operation["kind"], operation["module"], operation["function"]) != (
+            "api", "pattern_api", "SetPatternPieceName"
+        ) or set(required) - {"pattern_name_matches"}:
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        index = _argument(operation, 0, "_patternIndex")
+        expected = _argument(operation, 1, "_patternName")
+        if type(index) is not int or index < 0 or type(expected) is not str:
+            raise ValueError("READBACK_ARGUMENT_INVALID")
+        getter = getattr(importlib.import_module("pattern_api"), "GetPatternPieceName")
+        def readback(value):
+            after = getter(index)
+            return {"matched": type(after) is str and after == expected,
+                    "changed": False,
+                    "observation": {"adapter": adapter, "pattern_index": index,
+                                    "after": after, "expected": expected},
+                    "artifacts": []}
+        return readback
+    if adapter == "fabric_assignment_matches_scope":
+        if (operation["kind"], operation["module"], operation["function"]) != (
+            "api", "fabric_api", "AssignFabricToPattern"
+        ) or set(required) - {"fabric_assignment_matches_scope"}:
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        fabric = _argument(operation, 0, "_fabricIndex")
+        index = _argument(operation, 1, "_patternIndex")
+        scope = _argument(operation, 2, "_assignOption")
+        if type(scope) is not int or scope != 1:
+            raise ValueError("COLORWAY_SCOPE_ADAPTER_REQUIRED")
+        if type(index) is not int or index < 0 or type(fabric) is not int or fabric < 0:
+            raise ValueError("READBACK_ARGUMENT_INVALID")
+        getter = getattr(importlib.import_module("fabric_api"), "GetFabricIndexForPattern")
+        def readback(value):
+            after = getter(index)
+            return {"matched": type(after) is int and after == fabric,
+                    "changed": False,
+                    "observation": {"adapter": adapter, "pattern_index": index,
+                                    "scope": "current_colorway",
+                                    "after": after, "expected": fabric}, "artifacts": []}
+        return readback
+    if adapter in {"artifact_presence", "fresh_project_artifact"}:
+        if operation["kind"] == "api" and adapter == "artifact_presence":
+            if not ((operation["module"] == "export_api" and operation["function"] in {
+                    "ExportOBJW", "ExportFBXW", "ExportUSDW", "ExportAlembicW", "ExportZPrjW"})
+                    or (operation['module'] == 'fabric_api' and operation['function'] == 'ExportZFabW')):
+                raise ValueError("READBACK_CONTRACT_MISMATCH")
+            from .shared.config_codec import absolute_path
+            expected = absolute_path(_argument(operation, 0, "_filePath"))
+            if expected.exists() or not any(Path(root) in expected.parents for root in config["artifact_roots"]):
+                raise ValueError("FRESH_EXPORT_PATH_REQUIRED")
+            staging = expected.parent
+            def readback(value):
+                pending = list(value) if isinstance(value, (list, tuple)) else [value]
+                files = []
+                while pending:
+                    if len(pending) + len(files) > 10000:
+                        raise ValueError("EXPORT_ARTIFACT_LIMIT")
+                    item = pending.pop()
+                    if isinstance(item, (list, tuple)):
+                        pending.extend(item)
+                    elif isinstance(item, str):
+                        path = absolute_path(item)
+                        if (staging not in path.parents or not path.is_file()
+                                or path.stat().st_size <= 0):
+                            raise ValueError("EXPORT_ARTIFACT_MISSING_OR_OUTSIDE_STAGING")
+                        files.append(path)
+                    else:
+                        raise ValueError("EXPORT_RETURN_PATH_INVALID")
+                matched = bool(files) and expected in files
+                return {"matched": matched, "changed": bool(files),
+                    "observation": {"adapter": adapter, "verification_level": "presence",
+                                    "fresh_target": True, "dependency_closure_verified": False},
+                    "artifacts": [{"path": str(path), "verification_level": "presence", "sha256": None}
+                                  for path in files]}
+            return readback
+        if (operation["kind"] != "workflow" or operation["workflow"] not in {"save_project", "checkpoint"}
+                or set(required) - {"artifact_presence", "fresh_project_artifact"}):
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        from .shared.config_codec import absolute_path
+        path = absolute_path(operation["kwargs"].get("path"))
+        if path.suffix.lower() != ".zprj" or path.exists():
+            raise ValueError("FRESH_PROJECT_PATH_REQUIRED")
+        roots = [Path(root) for root in config["artifact_roots"]]
+        if operation["workflow"] == "checkpoint":
+            roots.append(Path(config["state_root"]) / "checkpoints")
+        if not any(root in path.parents for root in roots):
+            raise ValueError("PROJECT_OUTPUT_ROOT_REJECTED")
+        utility = importlib.import_module("utility_api")
+        project_path_getter = (getattr(utility, "GetProjectFilePathW", None)
+                               or getattr(utility, "GetProjectFilePath", None))
+        if not callable(project_path_getter):
+            raise ValueError("PROJECT_PATH_READBACK_UNAVAILABLE")
+        authorized_path = (execution_guard or {}).get("project_path")
+        def readback(value):
+            returned = value.get("path") if isinstance(value, dict) else value
+            active_path = project_path_getter()
+            matches = (isinstance(returned, str) and Path(returned).resolve() == path
+                       and path.is_file() and path.stat().st_size > 0
+                       and type(active_path) is str and bool(active_path))
+            if authorized_path is not None:
+                matches = matches and Path(active_path).resolve() in {Path(authorized_path).resolve(), path}
+            return {"matched": matches, "changed": path.exists(),
+                    "observation": {"adapter": adapter, "verification_level": "presence",
+                                    "fresh_path": True, "reopen_verified": False,
+                                    "active_path": active_path, "active_path_observed_in_native_call": True},
+                    "artifacts": [{"path": str(path), "sha256": file_digest(path),
+                                   "verification_level": "presence"}] if matches else []}
+        return readback
+    raise ValueError("POSTCONDITION_ADAPTER_UNAVAILABLE")
+
+
+_FRAME_VALUE_ADAPTER = "animation_frame_getter_value"
+_SENTINEL_MAGNITUDE = 1e30
+_FRAME_GETTERS = {
+    "GetStartAnimationFrame", "GetEndAnimationFrame", "GetTotalEndAnimationFrame",
+    "GetCurrentAnimationFrame", "GetAnimationLayerFrameRange",
+}
+
+
+def _tag_animation_frame_value(value: Any) -> Any:
+    """Keep a documented invalid frame sentinel JSON-safe instead of losing the whole read.
+
+    MD documents -FLT_MAX for an invalid frame value. Encoding either fails on a non-finite
+    float or writes a sentinel that any reader would mistake for a frame number, and a failed
+    encode turns a completed read into an unknown request plus a quarantined writer. Only
+    magnitudes no real frame range can carry are tagged; ordinary numbers pass through.
+    """
+    if type(value) is float:
+        if not math.isfinite(value):
+            return {"$codec": "animation_frame_value", "state": "non_finite", "raw": str(value)}
+        if abs(value) >= _SENTINEL_MAGNITUDE:
+            return {"$codec": "animation_frame_value", "state": "invalid_sentinel", "raw": value,
+                    "documentation": "official list: -FLT_MAX marks an invalid frame value"}
+        return value
+    if type(value) is int:
+        return value
+    if type(value) in (tuple, list):
+        return [_tag_animation_frame_value(item) for item in value]
+    return {"$codec": "animation_frame_value", "state": "unexpected_type",
+            "type_name": type(value).__name__}
+
+
+def _normalize_native_value(operation: dict[str, Any], binding: dict[str, Any], value: Any) -> Any:
+    """Apply a binding-declared value adapter; an unknown adapter is refused, never guessed."""
+    adapter = binding.get("value_normalizer")
+    if adapter is None:
+        return value
+    if adapter != _FRAME_VALUE_ADAPTER:
+        raise ValueError("VALUE_NORMALIZER_UNAVAILABLE")
+    if ((operation["kind"], operation["module"]) != ("api", "utility_api")
+            or operation["function"] not in _FRAME_GETTERS):
+        raise ValueError("VALUE_NORMALIZER_CONTRACT_MISMATCH")
+    return _tag_animation_frame_value(value)
+
+
+def _evaluate_call(request: dict[str, Any], binding: dict[str, Any], call, readback,
+                   codec: NativeCodec) -> dict[str, Any]:
+    """Adapt actual same-request observations to the shared semantic evaluator."""
+    value, error, observed = None, None, None
+    try:
+        value = call()
+    except Exception as exc:
+        error = exc
+    if error is None:
+        value = _normalize_native_value(request["operation"], binding, value)
+    required = tuple(binding.get("required_postconditions", ()))
+    if not required and binding.get("postcondition_adapter"):
+        required = (binding["postcondition_adapter"],)
+    if not required and binding["return_rule"] in {"VoidReadback", "ArtifactSet"}:
+        required = ("readback" if binding["return_rule"] == "VoidReadback" else "artifact_bundle_complete",)
+    observations = {name: "unavailable" for name in required}
+    if readback is not None:
+        try:
+            observed = readback(value)
+            observations = {name: observed["matched"] for name in required}
+        except Exception:
+            pass  # Preserve native outcome, but unavailable readback cannot complete.
+    # The reviewed save workflow returns {path,validation,reopen_verified}; its
+    # NonEmptyPath return contract is evaluated against that observed path only.
+    evaluated = value
+    operation = request["operation"]
+    if operation["kind"] == "workflow" and operation["workflow"] in {"checkpoint", "save_project"}:
+        evaluated = value.get("path") if isinstance(value, dict) else value
+    result = evaluate_result(
+        request_id=request["request_id"], rule=binding["return_rule"], value=evaluated,
+        effects=frozenset(binding["effects"]), required_postconditions=required,
+        observations=observations, exception=error, evidence_origin="md_native", codec=codec,
+        artifacts=tuple(observed["artifacts"]) if observed else (),
+        effect_observation="partial" if observed and not observed["matched"] and observed["changed"] else None,
+    ).to_dict()
+    if observed is not None:
+        # Keep the shared evaluator's already encoded native value intact.
+        result["result"] = {"$codec": "map", "items": [
+            ["native_return", result["result"]], ["postcondition", codec.encode(observed["observation"])],
+        ]}
+    return result
+
+
+def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], helpers) -> None:
+    """Recheck server-observed targets on MD's main thread immediately before native."""
+    if not set(binding["effects"]) - {"scene_read"}:
+        return
+    guard = request["operation"]["kwargs"].get("__marvd_guard_v3")
+    if not isinstance(guard, dict) or set(guard) - {"project_path", "pattern", "fabric", "fabric_catalog_sha256", "pattern_input_sha256", "arrangement", "patterns", "seam_lines"}:
+        raise ValueError("EXECUTION_PRECONDITION_REQUIRED")
+    expected_path = guard.get("project_path")
+    scene = helpers["_scene_snapshot"]()
+    actual_path = scene.get("project_path")
+    if (type(expected_path) is not str or not expected_path or type(actual_path) is not str
+            or Path(actual_path).resolve() != Path(expected_path).resolve()):
+        raise ValueError("DOCUMENT_TARGET_STALE")
+    operation = request["operation"]
+    if operation["capability_id"] in {"api.pattern_api.SetPatternPieceName", "api.fabric_api.AssignFabricToPattern", "api.pattern_api.CreateInternalShapeWithPoints", "api.pattern_api.SetArrangement"}:
+        if not isinstance(guard.get("pattern"), dict):
+            raise ValueError("TARGET_PRECONDITION_REQUIRED")
+        position = 1 if operation["function"] == "AssignFabricToPattern" else 0
+        if _argument(operation, position, "_patternIndex") != guard["pattern"].get("index"):
+            raise ValueError("TARGET_STALE")
+    if "pattern" in guard:
+        expected = guard["pattern"]
+        if type(expected.get("index")) is not int or expected["index"] < 0:
+            raise ValueError("TARGET_PRECONDITION_REQUIRED")
+        rows = helpers["_workflow"]("list_patterns", {"details": "information_sha256" in expected})
+        matches = [row for row in rows if row["index"] == expected["index"]]
+        if len(matches) != 1:
+            raise ValueError("TARGET_STALE")
+        actual = matches[0]
+        for field in ("name", "fabric_index"):
+            if field in expected and (actual.get("field_errors", {}).get(field)
+                                      or type(actual.get(field)) is not type(expected[field])
+                                      or actual.get(field) != expected[field]):
+                raise ValueError("TARGET_STALE")
+        if "information_sha256" in expected and (
+                actual.get("information") is None or digest(actual["information"]) != expected["information_sha256"]):
+            raise ValueError("TARGET_STALE")
+    if operation['capability_id'] == 'api.pattern_api.CreateInternalShapeWithPoints':
+        expected_hash = guard.get('pattern_input_sha256')
+        if type(expected_hash) is not str or len(expected_hash) != 64:
+            raise ValueError('INTERNAL_SHAPE_GEOMETRY_GUARD_REQUIRED')
+        current = importlib.import_module('pattern_api').GetPatternInputInformation(guard['pattern']['index'])
+        if digest(current) != expected_hash:
+            raise ValueError('INTERNAL_SHAPE_GEOMETRY_STALE')
+    if operation['capability_id'] == 'api.pattern_api.SetArrangement':
+        from .shared.arrangement import select_arrangement
+        selected = guard.get('arrangement')
+        if type(selected) is not dict or set(selected) != {'index', 'name', 'catalog_sha256', 'pattern_before_sha256'}:
+            raise ValueError('ARRANGEMENT_GUARD_REQUIRED')
+        if selected['index'] != _argument(operation, 1, 'arg1'):
+            raise ValueError('ARRANGEMENT_TARGET_STALE')
+        module = importlib.import_module('pattern_api')
+        catalog = module.GetArrangementList()
+        select_arrangement(catalog, index=selected['index'], name=selected['name'])
+        if (digest(catalog) != selected['catalog_sha256']
+                or digest(module.GetArrangementOfPattern(guard['pattern']['index'])) != selected['pattern_before_sha256']):
+            raise ValueError('ARRANGEMENT_TARGET_STALE')
+    if operation["module"] == "pattern_api" and operation["function"] == "AddSeamlinePairGroup":
+        if "patterns" not in guard:
+            raise ValueError("SEAM_GUARD_REQUIRED")
+        guarded = guard["patterns"]
+        seam_lines = guard.get("seam_lines")
+        arguments = operation["args"]
+        layout = {6: ((0, 2), (1, 3), (None, None)),
+                  7: ((0, 2), (1, 4), (None, 3)),
+                  8: ((0, 3), (2, 5), (1, 4))}.get(len(arguments))
+        if (not isinstance(guarded, list) or len(guarded) != 2 or not isinstance(seam_lines, list)
+                or len(seam_lines) != 2 or layout is None):
+            raise ValueError("SEAM_GUARD_REQUIRED")
+        positions, lines, children = layout
+        if [item.get("index") for item in guarded] != [arguments[position] for position in positions]:
+            raise ValueError("SEAM_TARGET_STALE")
+        module = importlib.import_module("pattern_api")
+        for entry, line in zip(guarded, seam_lines):
+            index = entry.get("index")
+            if type(index) is not int or index < 0 or line.get("pattern_index") != index:
+                raise ValueError("SEAM_TARGET_STALE")
+            name = module.GetPatternPieceName(index)
+            if type(name) is not str or name != entry.get("name"):
+                raise ValueError("SEAM_TARGET_STALE")
+            # Geometry guard: the same call and JSON digest the server recorded, so a
+            # manual edit between observation and dispatch cannot silently resew a line.
+            current = module.GetPatternInputInformation(index)
+            if not isinstance(current, str) or digest(current) != entry.get("information_sha256"):
+                raise ValueError("SEAM_TARGET_STALE")
+            child_index = line.get("child_index")
+            if child_index is not None:
+                observed = module.GetLineLength(entry["index"], child_index, line.get("line_index"))
+                if type(observed) not in (int, float) or float(observed) <= 0:
+                    raise ValueError("SEAM_LINE_STALE")
+    fabric_positions = {'api.fabric_api.AssignFabricToPattern': 0,
+                        'api.fabric_api.ExportZFabW': 1, 'api.fabric_api.SetFabricNameW': 0}
+    if operation['capability_id'] in fabric_positions and 'fabric' not in guard:
+        raise ValueError("FABRIC_PRECONDITION_REQUIRED")
+    if "fabric" in guard:
+        rows = helpers["_workflow"]("list_fabrics", {})
+        catalog = [{"index": row["index"], "name": row.get("name")} for row in rows]
+        expected = guard["fabric"]
+        if (operation['capability_id'] in fabric_positions
+                and _argument(operation, fabric_positions[operation['capability_id']], '_fabricIndex') != expected.get('index')):
+            raise ValueError("FABRIC_TARGET_STALE")
+        if (digest(catalog) != guard.get("fabric_catalog_sha256")
+                or expected not in catalog or type(expected.get("index")) is not int
+                or type(expected.get("name")) is not str):
+            raise ValueError("FABRIC_TARGET_STALE")
+
+
+def dispatch_one(*, config: dict[str, Any], instance: InstanceIdentity, secret: bytes,
+                 bindings: dict[str, Any], helpers: dict[str, Any],
+                 coordinator: InstanceCoordinator, plugin_session: dict | None = None) -> dict[str, Any] | None:
+    """Validate, durably claim/mark, call once on main thread, publish signed receipt.
+
+    Processing files and markers are retained for reconciliation. This never
+    retries or discards a claimed request after a crash or an unknown native call.
+    """
+    _main_thread()
+    paths = QueuePaths(Path(config["state_root"]) / "queue", instance)
+    paths.ensure()
+    # Bounded enumeration; other instances' requests remain unclaimed.
+    candidates = []
+    with os.scandir(paths.inbox) as entries:
+        for entry in entries:
+            if len(candidates) >= MAX_QUEUE_SCAN:
+                break
+            if entry.is_file(follow_symlinks=False) and entry.name.endswith(".json"):
+                candidates.append(Path(entry.path))
+    for source in sorted(candidates):
+        try:
+            request_id = strict_uuid(source.stem)
+            with source.open("rb") as stream:
+                raw = stream.read(MAX_REQUEST_BYTES + 1)
+            if len(raw) > MAX_REQUEST_BYTES:
+                continue
+            request = loads(raw)
+            validate_request(request, secret, instance=instance, now=time.time())
+            if request["request_id"] != request_id:
+                continue
+        except (ValueError, OSError):
+            continue
+        # The immutable profile determines the expected contract hash; never use
+        # the incoming hash to bootstrap a permissive dispatcher port.
+        candidate_binding = bindings.get(request["operation"]["capability_id"])
+        if not isinstance(candidate_binding, dict):
+            continue
+        port = DispatcherPortV3(paths, coordinator, secret=secret, clock=time.time,
+                                config_sha256=compute_config_digest(config),
+                                contract_sha256=candidate_binding["contract_sha256"])
+        claimed_request = port.claim_request(request_id)
+        if claimed_request is None:
+            continue
+        request = claimed_request
+        started = False
+        binding = None
+        try:
+            if request["config_sha256"] != compute_config_digest(config):
+                raise ValueError("CONFIG_HASH_MISMATCH")
+            binding = _binding(request, bindings, config["profile_id"])
+            if "callback_contract" in binding:
+                if plugin_session is None:
+                    raise ValueError("CALLBACK_SESSION_LIFETIME_REQUIRED")
+                _assert_execution_guard(request, binding, helpers)
+                guard = request["operation"]["kwargs"]["__marvd_guard_v3"]
+                # Establish a managed document association only after native-path
+                # guard validation. Later callback checks observe the actual path.
+                document_binding = {"id": request["document_id"], "path": guard["project_path"]}
+                plugin_session["document_binding"] = document_binding
+                def actual_context():
+                    actual_path = helpers["_scene_snapshot"]().get("project_path")
+                    current = plugin_session.get("document_binding")
+                    matches = (current == document_binding and type(actual_path) is str
+                               and Path(actual_path).resolve() == Path(document_binding["path"]).resolve())
+                    return instance, document_binding["id"] if matches else "DOCUMENT_CHANGED"
+                from .external_plugin import dispatch_external_callback
+                return dispatch_external_callback(request, port, plugin_session=plugin_session,
+                                                  bindings=bindings, live_context=actual_context)
+            native_request = {**request, "operation": {**request["operation"], "kwargs": {
+                key: value for key, value in request["operation"]["kwargs"].items()
+                if key != "__marvd_guard_v3"}}}
+            from .shared.call_binding import normalize_call
+            native_request["operation"] = normalize_call(native_request["operation"], binding)
+            call, codec = _prepare_call(native_request, binding, helpers)
+            readback = _prepare_postcondition(native_request["operation"], binding, config,
+                execution_guard=request["operation"]["kwargs"].get("__marvd_guard_v3"))
+            validate_request(request, secret, instance=instance, now=time.time())
+            guard_request = {**native_request, "operation": {**native_request["operation"], "kwargs": {
+                **native_request["operation"]["kwargs"],
+                "__marvd_guard_v3": request["operation"]["kwargs"].get("__marvd_guard_v3")}}}
+            _assert_execution_guard(guard_request, binding, helpers)
+            port.mark_native_started(request_id)
+            started = True
+            result = _evaluate_call(native_request, binding, call, readback, codec)
+        except Exception as error:
+            # Exception strings can contain paths/credentials; expose a fixed code.
+            reason = "NATIVE_CALL_OR_SERIALIZATION_UNCERTAIN" if started else "DISPATCH_PRECONDITION_FAILED"
+            if not started and isinstance(error, ValueError) and str(error) in {
+                "CONFIG_HASH_MISMATCH", "CAPABILITY_NOT_APPROVED", "CONTRACT_HASH_MISMATCH",
+                "CAPABILITY_ROUTE_MISMATCH", "WORKFLOW_ADAPTER_NOT_REVIEWED",
+                "EXECUTION_PRECONDITION_REQUIRED", "DOCUMENT_TARGET_STALE", "TARGET_PRECONDITION_REQUIRED",
+                "TARGET_STALE", "FABRIC_PRECONDITION_REQUIRED", "FABRIC_TARGET_STALE",
+                "SEAM_GUARD_REQUIRED", "SEAM_TARGET_STALE", "SEAM_LINE_STALE",
+            }:
+                reason = str(error)
+            result = evaluate_result(
+                request_id=request_id, rule=binding["return_rule"] if binding else "Unresolved",
+                effects=frozenset(binding["effects"]) if binding else frozenset(),
+                native_started=started, exception=error, evidence_origin="md_native" if started else "host_observation",
+            ).to_dict()
+            result["reason_code"] = reason
+        return port.write_result(request_id, result)
+    return None
+
+
+def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any] | None:
+    _main_thread()
+    root = Path(__file__).resolve().parent
+    manifest = verify_bundle(root, bundle_id)
+    config = load_bridge_config(sidecar_path)
+    if (config["plugin_bundle_sha256"] != bundle_id
+            or config["server_bundle_sha256"] != manifest["server_bundle_sha256"]
+            or config["shared_codec_sha256"] != manifest["files"]["shared/codec.py"]):
+        raise ValueError("CONFIG_BUNDLE_MISMATCH")
+    secret = read_secret(config)
+    actual = observe_process_identity(os.getpid())
+    bootstrap_ticket = read_bootstrap_trigger(sidecar_path, config=config, process=actual,
+                                              wrapper_path=wrapper_path, bundle_id=bundle_id,
+                                              secret=secret)
+    key = str(Path(sidecar_path).resolve())
+    configuration_digest = compute_config_digest(config)
+    session = _SESSIONS.get(key)
+    if session is None:
+        identity = {name: actual[name] for name in ("pid", "process_created_at", "executable_identity")}
+        identity["plugin_session_nonce"] = str(uuid.uuid4())
+        session = {"config_sha256": configuration_digest, "instance": identity,
+                   "helpers": _legacy_helpers(root / "marvd_mcp_dispatcher.py", config)}
+        _SESSIONS[key] = session
+    if session["config_sha256"] != configuration_digest:
+        raise ValueError("CONFIG_CHANGED_NEW_SESSION_REQUIRED")
+    if any(session["instance"][name] != actual[name] for name in ("pid", "process_created_at", "executable_identity")):
+        raise ValueError("PLUGIN_PROCESS_IDENTITY_CHANGED")
+    # Version is observed from the real MD API, never inferred from a fixture.
+    md_build = {"value": None, "source": None, "observed": False}
+    utility = importlib.import_module("utility_api")
+    for name in ("GetCLOVersion", "GetVersion"):
+        function = getattr(utility, name, None)
+        if callable(function):
+            try:
+                value = function()
+                canonical_bytes(value)
+                if type(value) not in (str, int) or not str(value):
+                    continue
+                md_build = {"value": value, "source": "utility_api." + name, "observed": True}
+                break
+            except Exception:
+                continue
+    if not md_build["observed"] and actual.get("executable_version"):
+        md_build = {"value": actual["executable_version"], "source": "executable_version_resource", "observed": True}
+    session["helpers"]["V3_MD_BUILD"] = md_build
+    session["helpers"]["V3_BUNDLE_ID"] = bundle_id
+    # Runtime contracts identify executable plugin code independently of the
+    # binding/config data built FROM that runtime observation (no hash cycle).
+    session["helpers"]["V3_PLUGIN_CODE_HASH"] = digest({
+        path: checksum for path, checksum in manifest["files"].items() if path.endswith(".py")})
+    write_bootstrap_receipt(sidecar_path, config=config, instance=session["instance"],
+                            wrapper_path=wrapper_path, bundle_id=bundle_id,
+                            md_build=md_build, secret=secret,
+                            challenge=bootstrap_ticket["challenge"] if bootstrap_ticket else None)
+    if bootstrap_ticket is not None:
+        # This explicit action MUST NOT process an inbox, including a concurrently
+        # published request for an already known plugin session.
+        bootstrap_trigger_path(sidecar_path, actual["pid"]).unlink()
+        return None
+    bindings = loads((root / "native_bindings.json").read_bytes())
+    if not isinstance(bindings, dict):
+        raise ValueError("INVALID_NATIVE_BINDINGS")
+    # Both server and plugin use precisely this DB and the same journal CAS. The
+    # plugin refuses a missing DB; installation/probe cannot create ready actions.
+    database_path = Path(config["state_root"]) / "state-v3.sqlite3"
+    if not database_path.is_file():
+        return None  # Bootstrap-only invocation, with no queue/native mutation.
+    coordinator = InstanceCoordinator(StateDatabase(database_path, clock=time.time, busy_timeout=0))
+    return dispatch_one(config=config, instance=InstanceIdentity.from_mapping(session["instance"]),
+                        secret=secret, bindings=bindings, helpers=session["helpers"],
+                        coordinator=coordinator, plugin_session=session)

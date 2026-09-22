@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 
 from marvd_mcp.server import mcp, md_workflow_execute
+from marvd_mcp.ui import UIAutomation
 
 
 def test_expected_public_tools_are_registered():
@@ -17,6 +18,7 @@ def test_expected_public_tools_are_registered():
         "md_coverage_report",
         "md_api_invoke",
         "md_ui_invoke",
+        "md_pattern_from_image",
         "md_ui_catalog",
         "md_workflow_execute",
         "md_transaction_begin",
@@ -42,6 +44,12 @@ def test_expected_public_tools_are_registered():
     }
     assert required <= names
     assert "execute_python" not in names
+
+
+def test_ui_adapter_supports_locale_independent_combo_index():
+    constants = UIAutomation.invoke.__code__.co_consts
+    assert "option_index" in constants
+    assert "semantic_invoke" in constants
 
 
 def test_tool_annotations_are_present():

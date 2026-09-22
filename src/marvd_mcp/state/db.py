@@ -1,0 +1,92 @@
+"""Short FULL-synchronous SQLite transactions; never enclose native or trigger calls."""
+from __future__ import annotations
+
+import math
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Callable
+
+
+class StateConflict(RuntimeError):
+    pass
+
+
+class InstanceBusy(StateConflict):
+    pass
+
+
+class StateDatabase:
+    def __init__(self, path: Path, *, clock: Callable[[], float], busy_timeout: float = 0.0):
+        self.path = Path(path).resolve()
+        self.clock = clock
+        if (isinstance(busy_timeout, bool) or not isinstance(busy_timeout, (int, float))
+                or not math.isfinite(busy_timeout) or busy_timeout < 0):
+            raise ValueError("Database timeout must be finite and nonnegative")
+        self.busy_timeout = busy_timeout
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.transaction() as db:
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version not in (0, 3):
+                raise StateConflict("Not a v3 state database; inventory legacy state separately")
+            existing = {row[0] for row in db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )}
+            if version == 0 and existing:
+                raise StateConflict("Refusing to initialize v3 in an existing database")
+            for statement in (
+                """CREATE TABLE IF NOT EXISTS writers (
+                    instance_key TEXT PRIMARY KEY, identity BLOB NOT NULL,
+                    owner_token TEXT UNIQUE NOT NULL, session_id TEXT NOT NULL,
+                    claimed_at REAL NOT NULL, lease_until REAL NOT NULL,
+                    recovery_required INTEGER NOT NULL DEFAULT 0)""",
+                """CREATE TABLE IF NOT EXISTS actions (
+                    id TEXT PRIMARY KEY, action_hash TEXT NOT NULL, payload BLOB NOT NULL,
+                    request_id TEXT UNIQUE NOT NULL, callback_id TEXT UNIQUE NOT NULL,
+                    job_id TEXT UNIQUE NOT NULL, monitor_id TEXT UNIQUE NOT NULL,
+                    expires_at REAL NOT NULL, state TEXT NOT NULL,
+                    approval_id TEXT UNIQUE, approval_basis TEXT, result BLOB,
+                    observation_cancelled INTEGER NOT NULL DEFAULT 0)""",
+                """CREATE TABLE IF NOT EXISTS requests (
+                    id TEXT PRIMARY KEY, instance_key TEXT NOT NULL, owner_token TEXT NOT NULL,
+                    prepared_action_id TEXT UNIQUE NOT NULL, payload BLOB NOT NULL,
+                    state TEXT NOT NULL, native_started INTEGER NOT NULL DEFAULT 0,
+                    receipt BLOB, reason_code TEXT, updated_at REAL NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS journal (
+                    sequence INTEGER PRIMARY KEY AUTOINCREMENT, request_id TEXT NOT NULL,
+                    state TEXT NOT NULL, recorded_at REAL NOT NULL, reason_code TEXT)""",
+                "CREATE INDEX IF NOT EXISTS request_instance ON requests(instance_key)",
+                """CREATE TABLE IF NOT EXISTS recovery_decisions (
+                    request_id TEXT PRIMARY KEY, decision_id TEXT UNIQUE NOT NULL,
+                    payload BLOB NOT NULL, recorded_at REAL NOT NULL)""",
+                """CREATE TABLE IF NOT EXISTS retired_instances (
+                    instance_key TEXT PRIMARY KEY, payload BLOB NOT NULL,
+                    recorded_at REAL NOT NULL)""",
+            ):
+                db.execute(statement)
+            db.execute("PRAGMA user_version=3")
+
+    @contextmanager
+    def connection(self):
+        db = sqlite3.connect(self.path, timeout=self.busy_timeout, isolation_level=None)
+        db.row_factory = sqlite3.Row
+        try:
+            db.execute("PRAGMA synchronous=FULL")
+            yield db
+        finally:
+            db.close()
+
+    @contextmanager
+    def transaction(self):
+        with self.connection() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                yield db
+                db.commit()
+            except BaseException:
+                db.rollback()
+                raise
+
+    def event(self, db, request_id: str, state: str, reason: str | None = None) -> None:
+        db.execute("INSERT INTO journal(request_id,state,recorded_at,reason_code) VALUES(?,?,?,?)",
+                   (request_id, state, self.clock(), reason))

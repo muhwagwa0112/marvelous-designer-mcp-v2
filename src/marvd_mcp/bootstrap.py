@@ -1,0 +1,56 @@
+"""Runtime factories. No platform API is imported by the pure core."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from .runtime_context import RuntimeContext
+
+
+def create_offline_runtime(state_root: Path | None = None) -> RuntimeContext:
+    from .config import STATE_ROOT
+    return RuntimeContext(state_root=state_root or STATE_ROOT / "offline")
+
+
+def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
+    if os.name != "nt":
+        raise RuntimeError("Windows runtime requires Windows; use offline planning explicitly")
+    from .config import STATE_ROOT
+    from .ipc import DispatcherClient
+    from .process import dependency_status, find_md_instances, launch_md
+    from .security import load_or_create_secret
+
+    root = Path(state_root or STATE_ROOT)
+
+    def ui_factory(pid):
+        from .ui import UIAutomation
+        return UIAutomation(pid)
+
+    def dispatcher_factory(pid):
+        ui = ui_factory(pid)
+        return DispatcherClient(trigger=ui.invoke_dispatcher,
+                                requests_dir=root / "requests",
+                                responses_dir=root / "responses",
+                                secret=load_or_create_secret(root / "secret.bin"))
+
+    return RuntimeContext(state_root=root, output_roots=(root / "artifacts",),
+                          mode="windows_legacy", dispatcher_factory=dispatcher_factory,
+                          ui_factory=ui_factory, instances=find_md_instances,
+                          dependencies=dependency_status, launch=launch_md)
+
+
+def create_v3_runtime(deployment_path: Path, *, allow_local_edits: bool = False,
+                      allow_local_restore: bool = False) -> RuntimeContext:
+    if os.name != "nt":
+        raise RuntimeError("The installed MD bridge requires Windows")
+    from .native_runtime import NativeBridge, V3Facade
+    from .process import dependency_status, find_md_instances, launch_md
+    bridge = NativeBridge(deployment_path, allow_local_edits=allow_local_edits,
+                          allow_local_restore=allow_local_restore)
+    from .domain_runtime import build_domain_factories
+    return RuntimeContext(state_root=bridge.root, output_roots=bridge.output_roots,
+                          mode="windows_v3", bridge=bridge,
+                          domain_factories=build_domain_factories(bridge),
+                          dispatcher_factory=lambda pid: V3Facade(bridge.session(pid)),
+                          ui_factory=lambda pid: bridge.session(pid).ui,
+                          instances=find_md_instances, dependencies=dependency_status, launch=launch_md)

@@ -67,6 +67,10 @@ class Capability(BaseModel):
     selector: dict[str, Any] | None = None
     adapter: str | None = None
     preconditions: list[str] = Field(default_factory=list)
+    documented: bool = False
+    runtime_presence: Literal["unprobed", "present", "absent"] = "unprobed"
+    adapter_state: str = "unresolved"
+    verification_level: str = "none"
 
 
 class DispatchOperation(BaseModel):
@@ -136,3 +140,75 @@ class TransactionRecord(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
     checkpoint_path: str | None = None
     scene_fingerprint: str | None = None
+
+
+class DraftPoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    x: float
+    y: float
+    point_type: int = 0
+
+
+class DraftInternalLine(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = "internal"
+    points: list[DraftPoint] = Field(min_length=2)
+    closed: bool = False
+    kind: Literal["internal", "dart", "fold", "placement"] = "internal"
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    source: Literal["observed", "inferred", "template"] = "observed"
+
+
+class DraftPanel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(pattern=r"^[A-Za-z0-9_.-]+$")
+    name: str
+    outline: list[DraftPoint] = Field(min_length=3)
+    body_anchor: Literal["bust", "waist", "hip", "shoulder", "free"] = "free"
+    circumference_fraction: float = Field(default=0.5, gt=0.0, le=1.0)
+    ease_class: Literal["close", "regular", "loose"] = "regular"
+    target_width_mm: float | None = Field(default=None, gt=0.0)
+    target_height_mm: float | None = Field(default=None, gt=0.0)
+    symmetry: Literal["none", "half", "mirror_pair"] = "none"
+    internal_lines: list[DraftInternalLine] = Field(default_factory=list)
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    source: Literal["observed", "inferred", "template"] = "observed"
+
+
+class DraftSeamEndpoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    panel_id: str
+    segment_index: int = Field(ge=0)
+    reversed: bool = False
+
+
+class DraftSeam(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    first: DraftSeamEndpoint
+    second: DraftSeamEndpoint
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    source: Literal["observed", "inferred", "template"] = "observed"
+
+
+class PatternDraftV1(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = 1
+    garment_type: str
+    source_image: str
+    source_sha256: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
+    units: Literal["normalized", "mm"] = "normalized"
+    views: list[Literal["front", "back", "side", "detail"]] = Field(
+        default_factory=lambda: ["front"]
+    )
+    panels: list[DraftPanel] = Field(min_length=1)
+    seams: list[DraftSeam] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    provider: str = "client_schema"
+    confidence: float = Field(default=1.0, ge=0.0, le=1.0)

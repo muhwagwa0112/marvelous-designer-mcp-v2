@@ -339,14 +339,34 @@ class UIAutomation:
             )
             if action == "set_value":
                 value = str(arguments.get("value", ""))
-                try:
-                    control.set_edit_text(value)
-                except Exception:
-                    control.click_input()
-                    keyboard.send_keys("^a")
-                    keyboard.send_keys(value, with_spaces=True)
+                if self._safe_type(control) == "ComboBox":
+                    option = arguments.get("option_index", value)
+                    try:
+                        control.select(int(option) if isinstance(option, int) else str(option))
+                    except Exception:
+                        control.click_input()
+                        if isinstance(option, int):
+                            keyboard.send_keys("{HOME}")
+                            if option > 0:
+                                keyboard.send_keys("{DOWN}" * option)
+                        else:
+                            keyboard.send_keys(str(option), with_spaces=True)
+                        keyboard.send_keys("{ENTER}")
+                else:
+                    try:
+                        control.set_edit_text(value)
+                    except Exception:
+                        control.click_input()
+                        keyboard.send_keys("^a")
+                        keyboard.send_keys(value, with_spaces=True)
             else:
-                control.click_input()
+                if bool(arguments.get("semantic_invoke", False)):
+                    try:
+                        control.invoke()
+                    except (AttributeError, NotImplementedError):
+                        control.click_input()
+                else:
+                    control.click_input()
             dialog_selector = selector.get("dialog_confirm")
             if dialog_selector:
                 confirm = self._wait_for_selector(

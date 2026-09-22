@@ -1,4 +1,25 @@
-# MarvD MCP v2
+# MarvD MCP — v2 compatibility / v3 alpha
+
+The 2026-09-21 v3 work order is **in progress**. The registered shadow is an
+intermediate candidate, not a qualified replacement for the default server.
+See [current implementation and host limits](docs/WORK_ORDER_STATUS_20260921.md)
+and [execution notes](execution-notes.md). Historical v2 coverage reports below
+do not qualify v3.
+
+V3 uses an explicit deployment sidecar and immutable plugin bundle. Mutations
+require the matching live runtime fingerprint and a configured local policy.
+An unknown operation remains quarantined; changing a timeout or restarting a
+client does not authorize another mutation.
+
+Stored recovery evidence can be inspected without triggering MD or changing
+ownership:
+
+```powershell
+uv run python -m marvd_mcp.recovery_report --deployment <deployment.json> --request-id <request-uuid>
+```
+
+This command reports the original result. It does not retry, restore a project,
+clear quarantine, or mark an operation successful.
 
 `marvd-mcp` is a Windows-only, local stdio MCP server for Marvelous Designer.
 It uses two execution routes:
@@ -68,6 +89,27 @@ The strict coverage gate requires route-appropriate evidence for every current
 capability and an explicit dependency record for unavailable hardware.
 `marvd-mcp-doctor --strict` is the final local gate; discovery alone cannot pass
 it.
+
+## Image to pattern drafts
+
+`md_pattern_from_image` separates visual analysis from scene mutation:
+
+1. `analyze` normalizes a local image and returns the provider-neutral
+   `PatternDraftV1` JSON schema.
+2. `accept_analysis` validates panel outlines, inferred geometry, internal
+   lines, darts, and seam references.
+3. `preview` requires `bust_mm`, `waist_mm`, `hip_mm`, and `height_mm`, scales
+   the draft against the target avatar profile, and writes non-mutating PNG,
+   SVG, and JSON artifacts.
+4. `commit` returns a one-time confirmation token. The confirmed call creates a
+   `.zprj` checkpoint, adds the reviewed patterns without deleting existing
+   ones, and verifies the actual pattern count and names.
+
+The default `client_schema` provider lets the connected multimodal client fill
+the schema. `rest_vision` and `md_ai` use the same handoff contract, so external
+submission or the official Pattern Drafter UI never becomes the authority for
+scene success. A UI preview is not considered committed until the official API
+reports the expected persistent pattern objects.
 
 Runtime state, requests, evidence, and local backups live under
 `%LOCALAPPDATA%\MarvD\MCP\v2`; they are never committed to this repository.

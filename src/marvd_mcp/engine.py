@@ -4,7 +4,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from .config import CHECKPOINTS_DIR, PLUGIN_TITLE, PUBLIC_PLUGIN_SETTINGS, ensure_state_dirs
+from .config import PLUGIN_TITLE, PUBLIC_PLUGIN_SETTINGS
 from .ipc import DispatcherClient
 from .jobs import JobStore
 from .manifest import CapabilityRegistry
@@ -17,10 +17,10 @@ from .models import (
     Route,
 )
 from .path_policy import analyze_output_path
-from .process import dependency_status, find_md_instances, launch_md
-from .security import ConfirmationStore
+from .pattern_drafts import PatternDraftStore, analysis_schema, scale_draft
+from .runtime_context import RuntimeContext
+from .security import ConfirmationStore, load_or_create_secret
 from .transactions import TransactionStore
-from .ui import UIAutomation
 
 DOMAIN_ALIASES: dict[str, dict[str, str]] = {
     "project": {
@@ -41,12 +41,36 @@ API_ALIASES = {
 
 
 class Engine:
-    def __init__(self) -> None:
-        ensure_state_dirs()
-        self.registry = CapabilityRegistry()
-        self.confirmations = ConfirmationStore()
-        self.transactions = TransactionStore()
-        self.jobs = JobStore()
+    def __init__(self, context: RuntimeContext | None = None) -> None:
+        if context is None:
+            from .bootstrap import create_offline_runtime
+            context = create_offline_runtime()
+        self.context = context
+        root = context.state_root
+        self.registry = context.registry or CapabilityRegistry(
+            runtime_path=root / "manifests" / "runtime_api_manifest.json",
+            runtime_ui_path=root / "manifests" / "runtime_ui_catalog.json",
+            dependency_provider=context.dependencies, verification_root=root,
+        )
+        self._confirmations = context.confirmations
+        self.transactions = context.transactions or TransactionStore(root / "transactions.json")
+        self.jobs = context.jobs or JobStore(root / "jobs")
+        self.pattern_drafts = PatternDraftStore(root / "pattern-drafts")
+
+    @property
+    def confirmations(self):
+        if self._confirmations is None:
+            root = self.context.state_root
+            self._confirmations = ConfirmationStore(
+                root / "confirmations.json", load_or_create_secret(root / "secret.bin"))
+        return self._confirmations
+
+    @confirmations.setter
+    def confirmations(self, value):
+        self._confirmations = value
+
+    def close(self) -> None:
+        self.context.close()
 
     @staticmethod
     def _result(
@@ -97,8 +121,8 @@ class Engine:
             status=ResultStatus.OK,
             capability_id="local.status",
             result={
-                "instances": find_md_instances(),
-                "dependencies": dependency_status(),
+                "instances": self.context.instances(),
+                "dependencies": self.context.dependencies(),
                 "dispatcher": self._plugin_registration(),
                 "coverage": self.registry.coverage(),
                 "transaction": (
@@ -118,7 +142,7 @@ class Engine:
                     status=ResultStatus.OK,
                     capability_id="local.app.launch",
                     changed=True,
-                    result=launch_md(),
+                    result=self.context.launch(),
                 )
             except Exception as error:
                 return self._result(
@@ -130,8 +154,7 @@ class Engine:
         raise ValueError(f"Unknown app action: {action}")
 
     def _dispatcher(self, pid: int | None) -> DispatcherClient:
-        ui = UIAutomation(pid)
-        return DispatcherClient(trigger=ui.invoke_dispatcher)
+        return self.context.dispatcher_factory(pid)
 
     def _guard(
         self,
@@ -224,6 +247,15 @@ class Engine:
         risk: Risk | None = None,
     ) -> dict[str, Any]:
         arguments = arguments or {}
+        if self.context.bridge is not None:
+            result = self._invoke_v3(DispatchOperation(
+                kind="workflow", capability_id=f"workflow.{workflow}", workflow=workflow,
+                kwargs=arguments), pid=pid, timeout=timeout)
+            if workflow == "runtime_manifest" and result.get("status") == "ok":
+                runtime = result.get("result")
+                if isinstance(runtime, dict) and "modules" in runtime:
+                    self.registry.save_runtime(runtime)
+            return result
         default_risk = (
             Risk.READ_ONLY
             if workflow
@@ -269,8 +301,9 @@ class Engine:
         return result
 
     def _automatic_checkpoint(self, pid: int | None, timeout: float) -> dict[str, Any]:
-        CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
-        path = CHECKPOINTS_DIR / f"auto-{uuid.uuid4()}.zprj"
+        directory = self.context.state_root / "checkpoints"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"auto-{self.context.new_id()}.zprj"
         return self.workflow("checkpoint", {"path": str(path)}, pid=pid, timeout=timeout)
 
     def api_invoke(
@@ -286,6 +319,10 @@ class Engine:
         checkpoint: bool = True,
     ) -> dict[str, Any]:
         cap_id = f"api.{module}.{function}"
+        if self.context.bridge is not None:
+            return self._invoke_v3(DispatchOperation(
+                kind="api", capability_id=cap_id, module=module, function=function,
+                args=args or [], kwargs=kwargs or {}), pid=pid, timeout=timeout)
         try:
             capability = self.registry.get(cap_id)
         except LookupError as error:
@@ -347,6 +384,18 @@ class Engine:
             skip_guard=True,
         )
 
+    def _invoke_v3(self, operation: DispatchOperation, *, pid: int | None, timeout: float):
+        try:
+            return self._dispatcher(pid).submit(operation, Risk.MUTATING, timeout=timeout)
+        except (ValueError, LookupError, OSError, RuntimeError) as error:
+            # Without a correlated transport result an exception cannot prove that
+            # no preceding checkpoint/native effect happened.
+            return {"status": "unknown_outcome", "capability_id": operation.capability_id,
+                    "request_id": self.context.new_id(), "changed": None,
+                    "transport_state": "uncertain", "api_outcome": "unknown",
+                    "effect_state": "unknown", "reason_code": getattr(error, "reason_code", type(error).__name__),
+                    "error": str(error), "automatic_retry_allowed": False}
+
     def ui_invoke(
         self,
         capability_id: str,
@@ -368,9 +417,15 @@ class Engine:
                 route=Route.UI_AUTOMATION,
                 error=str(error),
             )
+        from .policy import validate_ui_binding
+        decision = validate_ui_binding(capability, action, selector, arguments)
+        if not decision.permitted:
+            return self._result(status=ResultStatus.PRECONDITION_FAILED,
+                                capability_id=capability.id, route=Route.UI_AUTOMATION,
+                                error=decision.reason_code)
         payload = {"action": action, "selector": selector, "arguments": arguments}
         if capability.dependency:
-            dependency = dependency_status().get(capability.dependency, {})
+            dependency = self.context.dependencies().get(capability.dependency, {})
             if dependency.get("available") is False:
                 return self._result(
                     status=ResultStatus.UNAVAILABLE_DEPENDENCY,
@@ -379,9 +434,7 @@ class Engine:
                     result={"dependency": dependency},
                     error=str(dependency.get("reason") or "Required dependency is unavailable"),
                 )
-            if dependency.get("status") == ResultStatus.INPUT_REQUIRED.value and not arguments.get(
-                "dependency_ready"
-            ):
+            if dependency.get("status") == ResultStatus.INPUT_REQUIRED.value:
                 return self._result(
                     status=ResultStatus.INPUT_REQUIRED,
                     capability_id=capability.id,
@@ -396,7 +449,7 @@ class Engine:
         if guarded:
             return guarded
         try:
-            ui = UIAutomation(pid)
+            ui = self.context.ui_factory(pid)
             result = ui.invoke(action, selector or capability.selector or {}, arguments)
             return self._result(
                 status=ResultStatus.OK,
@@ -495,7 +548,148 @@ class Engine:
             timeout=float(payload.get("timeout", 120.0)),
         )
 
+    def pattern_from_image(
+        self,
+        action: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        pid: int | None = None,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        payload = payload or {}
+        capability_id = f"pattern.image.{action}"
+        try:
+            if action == "analyze":
+                provider = str(payload.get("provider", "client_schema"))
+                if provider not in {"client_schema", "rest_vision", "md_ai"}:
+                    raise ValueError("provider must be client_schema, rest_vision, or md_ai")
+                record = self.pattern_drafts.create_request(
+                    str(payload.get("image_path", "")), provider
+                )
+                handoff = {
+                    **record,
+                    "analysis_schema": analysis_schema(),
+                    "next_action": "accept_analysis",
+                    "provider_instructions": (
+                        "Return PatternDraftV1 JSON. Mark observed and inferred geometry "
+                        "separately and include confidence for hidden panels."
+                    ),
+                }
+                return self._result(
+                    status=ResultStatus.INPUT_REQUIRED,
+                    capability_id=capability_id,
+                    result=handoff,
+                    artifacts=[
+                        {
+                            "type": "image",
+                            "path": record["normalized_image"],
+                            "sha256": record["normalized_sha256"],
+                        }
+                    ],
+                    confirmation_summary=(
+                        "Analyze the normalized image, then submit provider-neutral "
+                        "PatternDraftV1 using action=accept_analysis."
+                    ),
+                )
+            if action == "accept_analysis":
+                draft_id = str(payload.get("draft_id", ""))
+                draft = self.pattern_drafts.accept(draft_id, dict(payload.get("draft", {})))
+                return self._result(
+                    status=ResultStatus.OK,
+                    capability_id=capability_id,
+                    result={"draft_id": draft_id, "draft": draft.model_dump(mode="json")},
+                )
+            if action == "preview":
+                draft_id = str(payload.get("draft_id", ""))
+                draft = self.pattern_drafts.load(draft_id)
+                measurements = {
+                    str(key): float(value)
+                    for key, value in dict(payload.get("avatar_measurements", {})).items()
+                }
+                scaled = scale_draft(draft, measurements)
+                scaled_path = self.pattern_drafts.save_scaled(draft_id, scaled)
+                artifacts = self.pattern_drafts.preview(draft_id, scaled)
+                artifacts.append(
+                    {
+                        "type": "json",
+                        "path": str(scaled_path),
+                        "sha256": self.pattern_drafts.record(draft_id)["scaled_sha256"],
+                    }
+                )
+                low_confidence = [
+                    panel["name"] for panel in scaled["panels"] if panel["confidence"] < 0.6
+                ]
+                warnings = list(scaled.get("warnings", []))
+                if low_confidence:
+                    warnings.append(
+                        "Low-confidence panels require review: " + ", ".join(low_confidence)
+                    )
+                return self._result(
+                    status=ResultStatus.OK,
+                    capability_id=capability_id,
+                    result={"draft_id": draft_id, "scaled": scaled},
+                    artifacts=artifacts,
+                    warnings=warnings,
+                )
+            if action == "commit":
+                draft_id = str(payload.get("draft_id", ""))
+                scaled = self.pattern_drafts.load_scaled(draft_id)
+                record = self.pattern_drafts.record(draft_id)
+                capability = Capability(
+                    id=capability_id,
+                    title="Commit Image Pattern Draft",
+                    domain="pattern",
+                    route=Route.WORKFLOW,
+                    risk=Risk.DESTRUCTIVE,
+                )
+                guard_arguments = {
+                    "draft_id": draft_id,
+                    "scaled_sha256": record.get("scaled_sha256"),
+                    "pid": pid,
+                }
+                guarded = self._guard(capability, guard_arguments, confirmation_token)
+                if guarded:
+                    guarded["confirmation_summary"] = (
+                        "Create the reviewed pattern panels, internal lines, and seams in the "
+                        "selected Marvelous Designer instance. Existing patterns are preserved."
+                    )
+                    return guarded
+                checkpoint = self._automatic_checkpoint(pid, 120.0)
+                if checkpoint.get("status") != "ok":
+                    return checkpoint
+                result = self.workflow(
+                    "commit_pattern_draft",
+                    {"draft": scaled},
+                    pid=pid,
+                    timeout=float(payload.get("timeout", 120.0)),
+                    risk=Risk.MUTATING,
+                )
+                if result.get("status") == "ok":
+                    committed = (
+                        result.get("result") if isinstance(result.get("result"), dict) else {}
+                    )
+                    committed["checkpoint"] = checkpoint.get("result")
+                    result["result"] = committed
+                    self.pattern_drafts.mark_committed(draft_id, committed)
+                return result
+            if action == "status":
+                draft_id = str(payload.get("draft_id", ""))
+                return self._result(
+                    status=ResultStatus.OK,
+                    capability_id=capability_id,
+                    result=self.pattern_drafts.record(draft_id),
+                )
+            raise ValueError("action must be analyze, accept_analysis, preview, commit, or status")
+        except (LookupError, OSError, ValueError) as error:
+            return self._result(
+                status=ResultStatus.PRECONDITION_FAILED,
+                capability_id=capability_id,
+                error=str(error),
+            )
+
     def transaction_begin(self, pid: int | None = None) -> dict[str, Any]:
+        if self.context.bridge is not None:
+            return self.context.bridge.transactions.begin(pid)
         if self.transactions.active():
             return self._result(
                 status=ResultStatus.PRECONDITION_FAILED,
@@ -518,6 +712,8 @@ class Engine:
         )
 
     def transaction_commit(self, transaction_id: str) -> dict[str, Any]:
+        if self.context.bridge is not None:
+            return self.context.bridge.transactions.commit(transaction_id)
         try:
             transaction = self.transactions.set_status(transaction_id, "committed")
             return self._result(
@@ -540,6 +736,8 @@ class Engine:
         pid: int | None = None,
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
+        if self.context.bridge is not None:
+            return self.context.bridge.transactions.rollback(transaction_id, pid)
         try:
             transaction = self.transactions.get(transaction_id)
         except Exception as error:

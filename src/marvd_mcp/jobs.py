@@ -15,7 +15,6 @@ TERMINAL = {"completed", "failed", "cancelled", "unknown_outcome", "input_requir
 class JobStore:
     def __init__(self, directory: Path = JOBS_DIR) -> None:
         self.directory = Path(directory)
-        self.directory.mkdir(parents=True, exist_ok=True)
 
     def _path(self, job_id: str) -> Path:
         if not job_id or any(char not in "0123456789abcdef-" for char in job_id.lower()):

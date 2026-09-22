@@ -39,7 +39,8 @@ def _command(command: list[str], cwd: Path | None = None) -> dict[str, Any]:
 
 
 def report() -> dict[str, Any]:
-    engine = Engine()
+    from .bootstrap import create_windows_runtime
+    engine = Engine(create_windows_runtime())
     status = engine.status()
     verification = read_json(VERIFICATION_PATH, {}) or {}
     coverage = engine.registry.coverage()

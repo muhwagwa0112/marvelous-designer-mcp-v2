@@ -388,7 +388,9 @@ def test_missing_target_and_duplicate_edits_rejected():
 
 def server_function(name, namespace):
     tree = ast.parse((ROOT / "src/marvd_mcp/server.py").read_text(encoding="utf-8"))
-    node = next(x for x in tree.body if isinstance(x, ast.FunctionDef) and x.name == name)
+    # The server defines its tools inside a factory, so search the whole tree instead of only
+    # the module body; executing the bare function node keeps this a wiring test.
+    node = next(x for x in ast.walk(tree) if isinstance(x, ast.FunctionDef) and x.name == name)
     node.decorator_list = []
     ns = {"Any": Any, "Literal": Literal, **namespace}
     exec(compile(ast.Module(body=[node], type_ignores=[]), "server-function-under-test", "exec"), ns)
@@ -400,7 +402,10 @@ def test_mcp_workflow_function_wires_prepared_action(tmp_path):
     function = server_function("md_workflow_execute", {
         "STATE_ROOT": tmp_path, "CallbackSubmissionStore": lambda p: "store",
         "submit_callback": lambda **kw: calls.append(kw) or {"status": "working"},
-        "engine": object(), "executor": object(), "_monitor_callback": object(), "Risk": Risk})
+        "engine": object(), "executor": object(), "_monitor_callback": object(), "Risk": Risk,
+        # The function now branches on the v3 context; a bridge-less stub selects the legacy
+        # submit_callback path this test asserts.
+        "context": types.SimpleNamespace(bridge=None)})
     result = function("rest_callback_request", as_job=True, prepared_action_id="id", pid=1)
     assert result["status"] == "working" and calls[0]["prepared_action_id"] == "id"
 
@@ -422,7 +427,8 @@ def test_callback_monitor_prefers_actual_receipt_over_cancel(tmp_path):
     atomic_write_json(tmp_path / f"{callback_id}.json", response)
     from marvd_mcp.security import verify_mapping
     function = server_function("_monitor_callback", {
-        "CALLBACKS_DIR": tmp_path, "load_or_create_secret": lambda: secret, "time": time,
+        "CALLBACKS_DIR": tmp_path, "STATE_ROOT": tmp_path,
+        "load_or_create_secret": lambda path=None: secret, "time": time,
         "engine": engine, "read_json": read_json, "verify_mapping": verify_mapping})
     function(job.id, callback_id, 0.1)
     assert engine.jobs.get(job.id).status == "completed"

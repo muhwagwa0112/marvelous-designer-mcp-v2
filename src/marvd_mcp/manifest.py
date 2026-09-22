@@ -105,11 +105,16 @@ class CapabilityRegistry:
         runtime_path: Path = RUNTIME_MANIFEST_PATH,
         ui_path: Path = UI_CATALOG_PATH,
         runtime_ui_path: Path = RUNTIME_UI_CATALOG_PATH,
+        dependency_provider=None,
+        verification_root: Path | None = None,
     ) -> None:
         self.official_path = official_path
         self.runtime_path = runtime_path
         self.ui_path = ui_path
         self.runtime_ui_path = runtime_ui_path
+        self.dependency_provider = dependency_provider or dependency_status
+        self.verification_path = verification_root / "verification.json" if verification_root else VERIFICATION_PATH
+        self.capability_verification_path = verification_root / "capability-verification.json" if verification_root else CAPABILITY_VERIFICATION_PATH
         self._capabilities: dict[str, Capability] = {}
         self.reload()
 
@@ -128,8 +133,8 @@ class CapabilityRegistry:
                 function = str(item["name"])
                 state = (
                     CapabilityState.PRESENT
-                    if not runtime_names or (module, function) in runtime_names
-                    else CapabilityState.UNAVAILABLE
+                    if (module, function) in runtime_names else
+                    CapabilityState.UNAVAILABLE if module in runtime_modules else CapabilityState.CONDITIONAL
                 )
                 cap = Capability(
                     id=capability_id(module, function),
@@ -147,6 +152,9 @@ class CapabilityRegistry:
                     function=function,
                     signatures=list(item.get("signatures", [])),
                     description=str(item.get("doc", ""))[:4000],
+                    documented=True,
+                    runtime_presence=("present" if (module, function) in runtime_names else
+                                      "absent" if module in runtime_modules else "unprobed"),
                 )
                 capabilities[cap.id] = cap
 
@@ -168,6 +176,7 @@ class CapabilityRegistry:
                     route=Route.PYTHON_API,
                     risk=infer_risk(function, module),
                     state=CapabilityState.VERSION_CHANGED,
+                    runtime_presence="present",
                     support=SupportState.IMPLEMENTED,
                     module=module,
                     function=function,
@@ -244,7 +253,7 @@ class CapabilityRegistry:
         for capability in workflows:
             capabilities[capability.id] = capability
 
-        deps = dependency_status()
+        deps = self.dependency_provider()
         for cap in capabilities.values():
             if cap.state == CapabilityState.CONDITIONAL:
                 cap.support = SupportState.CONDITIONAL
@@ -253,7 +262,7 @@ class CapabilityRegistry:
             if cap.dependency and deps.get(cap.dependency, {}).get("available") is False:
                 cap.state = CapabilityState.UNAVAILABLE
                 cap.support = SupportState.UNAVAILABLE
-        verification_records = read_json(CAPABILITY_VERIFICATION_PATH, {}) or {}
+        verification_records = read_json(self.capability_verification_path, {}) or {}
         for cap_id, special in SPECIAL_SUPPORT.items():
             if cap_id not in capabilities:
                 continue
@@ -328,9 +337,9 @@ class CapabilityRegistry:
                 SupportState.UNAVAILABLE,
             }
         ]
-        verification = read_json(VERIFICATION_PATH, {}) or {}
-        capability_verification = read_json(CAPABILITY_VERIFICATION_PATH, {}) or {}
-        current_dependencies = dependency_status()
+        verification = read_json(self.verification_path, {}) or {}
+        capability_verification = read_json(self.capability_verification_path, {}) or {}
+        current_dependencies = self.dependency_provider()
         unavailable_dependencies = [
             item for item in capabilities if item.support == SupportState.UNAVAILABLE
         ]

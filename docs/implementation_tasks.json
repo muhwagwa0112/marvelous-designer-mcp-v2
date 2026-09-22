@@ -239,5 +239,13 @@
         "no production cutover in this push"
       ]
     }
-  ]
+  ],
+  "work_order_20260921": {
+    "package_id": "MD-MCP-WO-20260921-r1",
+    "baseline_commit": "5cf02d43223b329ac96f801c33a4a1551efcbb93",
+    "zip_sha256": "759e10ba66639d2d15db11629730f8c9c22c59aef20188eed9b404cdd089df77",
+    "state": "in_progress",
+    "prior_55_tests": "reported_prior_only",
+    "scope": "WP00-WP15; implementation and native assurance tracked separately"
+  }
 }

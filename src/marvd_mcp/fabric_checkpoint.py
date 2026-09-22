@@ -1,0 +1,179 @@
+"""Supplement ZPRJ with every global fabric entry, including unused fabrics.
+
+All native work goes through the session's signed, prepared, guarded call path.
+Files are immutable checkpoint inputs. Names must be unique in this first adapter;
+ambiguous catalogs fail before the project import, never silently lose entries.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+from pathlib import Path
+
+from .atomic import sha256_file
+from .shared.codec import NativeCodec, digest, loads
+
+
+REQUIRED_BINDINGS = {'api.fabric_api.ExportZFabW', 'api.fabric_api.GetFabricInfo',
+                     'api.fabric_api.AddFabric', 'api.fabric_api.SetFabricNameW'}
+
+
+def operation(function, args):
+    return {'kind': 'api', 'capability_id': 'api.fabric_api.' + function,
+            'module': 'fabric_api', 'function': function, 'workflow': None, 'args': args, 'kwargs': {}}
+
+
+def returned(result):
+    if (result.get('transport_state') != 'responded' or result.get('api_outcome') != 'success'
+            or result.get('postcondition_state') not in {'passed', 'not_applicable'}
+            or result.get('effect_state') not in {'none', 'applied'}):
+        raise ValueError('FABRIC_CHECKPOINT_NATIVE_OUTCOME_UNSETTLED')
+    value = NativeCodec().decode(result['result'])
+    return value['native_return'] if isinstance(value, dict) and 'native_return' in value else value
+
+
+def material_properties(raw):
+    """Keep all observed properties; exclude only native IDs and generated previews.
+
+    Schema paths are taken from actual MD2026 GetFabricInfo observations. Raw data
+    is retained alongside this projection; it does not claim hidden physical or
+    texture properties are observable through this getter.
+    """
+    value = loads(raw) if isinstance(raw, str) else deepcopy(raw)
+    if not isinstance(value, dict) or type(value.get('styleChipList')) is not list:
+        raise ValueError('FABRIC_INFORMATION_SCHEMA_UNSUPPORTED')
+    for chip in value['styleChipList']:
+        if not isinstance(chip, dict):
+            raise ValueError('FABRIC_INFORMATION_SCHEMA_UNSUPPORTED')
+        chip.pop('id', None)
+        chip.pop('thumbnail', None)
+        for face in ('materialFront', 'materialBack', 'materialSide'):
+            if face in chip:
+                if not isinstance(chip[face], dict):
+                    raise ValueError('FABRIC_INFORMATION_SCHEMA_UNSUPPORTED')
+                chip[face].pop('id', None)
+    return value
+
+
+def checked_catalog(rows):
+    names = [row.get('name') for row in rows]
+    indices = [row.get('index') for row in rows]
+    if (any(type(name) is not str or not name.strip() for name in names)
+            or len(set(names)) != len(names) or len(set(indices)) != len(indices)
+            or any(type(index) is not int or index < 0 for index in indices)
+            or any(row.get('field_errors') for row in rows)):
+        raise ValueError('FABRIC_CHECKPOINT_CATALOG_AMBIGUOUS')
+    return rows
+
+
+def fabric_guard(row, rows):
+    return {'fabric': {'index': row['index'], 'name': row['name']},
+            'fabric_catalog_sha256': digest([{'index': item['index'], 'name': item['name']} for item in rows])}
+
+
+class FabricCatalogCheckpoint:
+    def __init__(self, session):
+        self.session = session
+
+    def require_bindings(self):
+        missing = REQUIRED_BINDINGS - self.session.bridge.bindings.keys()
+        if missing:
+            raise ValueError('FABRIC_CHECKPOINT_BINDINGS_MISSING:' + ','.join(sorted(missing)))
+
+    def capture(self, snapshot, checkpoint_id):
+        self.require_bindings()
+        rows = checked_catalog(snapshot['fabrics'])
+        directory = self.session.bridge.output_roots[0] / 'checkpoint-fabrics' / checkpoint_id
+        directory.mkdir(parents=True, exist_ok=False)
+        record = {'schema_version': 1, 'entries': [], 'complete': False,
+                  'observation_scope': 'global_catalog_names_and_GetFabricInfo_properties',
+                  'asset_scope': 'native_ZFab_export_all_entries', 'directory': str(directory)}
+        from .atomic import atomic_write_json
+        def persist():
+            atomic_write_json(directory / 'capture.json', record)
+        persist()
+        for row in rows:
+            info_receipt = self.session.call(operation('GetFabricInfo', [row['index']]))
+            info = returned(info_receipt)
+            properties = material_properties(info)
+            path = directory / (str(row['index']) + '.zfab')
+            export = self.session.call(operation('ExportZFabW', [str(path), row['index']]),
+                target_preconditions=fabric_guard(row, rows))
+            # Persist the native return before filesystem validation can fail.
+            entry = {'index': row['index'], 'name': row['name'], 'path': str(path),
+                     'information': info, 'properties': properties, 'information_receipt': info_receipt,
+                     'export_receipt': export}
+            record['entries'].append(entry)
+            persist()
+            if Path(returned(export)).resolve() != path.resolve() or not path.is_file() or path.stat().st_size <= 0:
+                raise ValueError('FABRIC_CHECKPOINT_EXPORT_INVALID')
+            entry['sha256'] = sha256_file(path)
+            if self.session.read('list_fabrics') != [{k: v for k, v in item.items() if k not in {
+                    'ref', 'observed_index', 'topology_epoch', 'identity_epoch', 'resolution'}} for item in rows]:
+                raise ValueError('FABRIC_CATALOG_CHANGED_DURING_CAPTURE')
+            persist()
+        record['complete'] = True
+        persist()
+        return record
+
+    def validate(self, record):
+        self.require_bindings()
+        if record.get('complete') is not True or record.get('schema_version') != 1:
+            raise ValueError('FABRIC_CHECKPOINT_INCOMPLETE')
+        checked_catalog(record['entries'])
+        directory = Path(record['directory']).resolve(strict=True)
+        if not any(directory.is_relative_to(root.resolve()) for root in self.session.bridge.output_roots):
+            raise ValueError('FABRIC_CHECKPOINT_ROOT_MISMATCH')
+        for entry in record['entries']:
+            path = Path(entry['path']).resolve(strict=True)
+            if path.parent != directory or sha256_file(path) != entry['sha256']:
+                raise ValueError('FABRIC_CHECKPOINT_ASSET_CHANGED')
+
+    def restore_missing(self, record):
+        self.validate(record)
+        rows = checked_catalog(self.session.read('list_fabrics'))
+        expected_names = {item['name'] for item in record['entries']}
+        if any(row['name'] not in expected_names for row in rows):
+            raise ValueError('FABRIC_RESTORE_UNEXPECTED_ENTRY')
+        mapping, receipts = {}, []
+        from .atomic import atomic_write_json
+        progress = {'kind': 'fabric_catalog_restore', 'status': 'running', 'receipts': receipts}
+        progress_path = Path(record['directory']) / ('restore-' + self.session.new_id() + '.json')
+        def persist():
+            atomic_write_json(progress_path, progress)
+        persist()
+        for entry in record['entries']:
+            matches = [row for row in rows if row['name'] == entry['name']]
+            if not matches:
+                added = self.session.call(operation('AddFabric', [entry['path']]),
+                    observed_preconditions=('owned_fixture_checkpoint',))
+                receipts.append(added)
+                persist()
+                index = returned(added)
+                rows = checked_catalog(self.session.read('list_fabrics'))
+                selected = [row for row in rows if row['index'] == index]
+                if len(selected) != 1:
+                    raise ValueError('FABRIC_RESTORE_INDEX_UNOBSERVED')
+                row = selected[0]
+                if row['name'] != entry['name']:
+                    renamed = self.session.call(operation('SetFabricNameW', [index, entry['name']]),
+                        target_preconditions=fabric_guard(row, rows))
+                    receipts.append(renamed)
+                    persist()
+                    returned(renamed)
+                    rows = checked_catalog(self.session.read('list_fabrics'))
+                matches = [row for row in rows if row['index'] == index and row['name'] == entry['name']]
+            if len(matches) != 1:
+                raise ValueError('FABRIC_RESTORE_MAPPING_AMBIGUOUS')
+            index = matches[0]['index']
+            readback = self.session.call(operation('GetFabricInfo', [index]))
+            receipts.append(readback)
+            persist()
+            if material_properties(returned(readback)) != entry['properties']:
+                raise ValueError('FABRIC_RESTORE_PROPERTIES_MISMATCH')
+            mapping[entry['index']] = index
+        if len(rows) != len(record['entries']) or len(set(mapping.values())) != len(mapping):
+            raise ValueError('FABRIC_RESTORE_CATALOG_MISMATCH')
+        progress.update(status='completed', index_map={str(key): value for key, value in mapping.items()},
+                        catalog_observed=True, hidden_properties_verified=False)
+        persist()
+        return progress

@@ -39,3 +39,25 @@ def test_dispatcher_only_allows_official_modules():
         "rest_api",
     ):
         assert f'"{module}"' in source
+
+
+def test_pattern_inventory_uses_runtime_owned_modules():
+    source = PLUGIN.read_text(encoding="utf-8")
+    assert 'fabric_api = importlib.import_module("fabric_api")' in source
+    assert '"GetPatternPieceName"' in source
+    assert 'detailed = bool(kwargs.get("details", False))' in source
+
+
+def test_zprj_workflow_uses_typed_non_modal_import():
+    source = PLUGIN.read_text(encoding="utf-8")
+    assert "api_types.ImportZPRJOption()" in source
+    assert 'getattr(import_api, "ImportZprjW", None)' in source
+
+
+def test_pattern_draft_commit_is_allowlisted_and_verifies_real_count():
+    source = PLUGIN.read_text(encoding="utf-8")
+    assert 'name == "commit_pattern_draft"' in source
+    assert "CreatePatternWithPoints" in source
+    assert "CreateInternalShapeWithPoints" in source
+    assert "AddSeamlinePairGroup" in source
+    assert "Pattern count mismatch" in source

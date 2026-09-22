@@ -10,7 +10,7 @@ build/
 dist/
 *.egg-info/
 .local-state/
-artifacts/
+/artifacts/
 coverage.xml
 .coverage
 *.pem

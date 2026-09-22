@@ -1,6 +1,6 @@
 [project]
 name = "marvd-mcp"
-version = "2.0.0"
+version = "3.0.0a1"
 description = "Guarded, non-blocking MCP bridge for Marvelous Designer"
 readme = "README.md"
 requires-python = ">=3.11,<3.13"
@@ -11,11 +11,12 @@ dependencies = [
     "psutil>=7.1,<8",
     "pydantic>=2.12,<2.13",
     "pydantic-settings>=2.14,<2.15",
-    "pywin32>=311",
-    "pywinauto>=0.6.9,<0.7",
+    "pywin32>=311; sys_platform == 'win32'",
+    "pywinauto>=0.6.9,<0.7; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
+usd = ["usd-core==25.11"]
 dev = [
     "pytest>=9,<10",
     "pytest-cov>=7,<8",
@@ -25,6 +26,7 @@ dev = [
 [project.scripts]
 marvd-mcp = "marvd_mcp.__main__:main"
 marvd-mcp-install = "marvd_mcp.install:main"
+marvd-mcp-install-v3 = "marvd_mcp.install_v3:main"
 marvd-mcp-doctor = "marvd_mcp.doctor:main"
 
 [build-system]
@@ -36,6 +38,7 @@ packages = ["src/marvd_mcp"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "plugin/marvd_mcp_dispatcher.py" = "marvd_mcp/plugin/marvd_mcp_dispatcher.py"
+"plugin/marvd_mcp_v3.py" = "marvd_mcp/plugin/marvd_mcp_v3.py"
 
 [tool.pytest.ini_options]
 addopts = "-ra"

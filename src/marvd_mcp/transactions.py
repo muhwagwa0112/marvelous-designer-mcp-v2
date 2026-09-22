@@ -22,7 +22,7 @@ class TransactionStore:
     def begin(
         self, checkpoint_path: str | None, scene_fingerprint: str | None
     ) -> TransactionRecord:
-        with InterProcessLock("transactions"):
+        with InterProcessLock("transactions", directory=self.path.parent / "locks"):
             transactions = self._load()
             if any(item.get("status") == "active" for item in transactions.values()):
                 raise RuntimeError("An active Marvelous Designer transaction already exists")
@@ -48,7 +48,7 @@ class TransactionStore:
         return None
 
     def set_status(self, transaction_id: str, status: str) -> TransactionRecord:
-        with InterProcessLock("transactions"):
+        with InterProcessLock("transactions", directory=self.path.parent / "locks"):
             transactions = self._load()
             value = transactions.get(transaction_id)
             if not value:

@@ -1,8 +1,10 @@
+"""Explicit official-doc update; importing this module never fetches or probes MD."""
+
 from __future__ import annotations
 
-import html
+import argparse
+import hashlib
 import json
-import re
 import sys
 import urllib.request
 from datetime import UTC, datetime
@@ -11,102 +13,90 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from marvd_mcp.atomic import atomic_write_json  # noqa: E402
+from marvd_mcp.atomic import atomic_write_bytes  # noqa: E402
+from marvd_mcp.docs_api import document_blocks, parse_module_blocks, parse_option_fields  # noqa: E402
+from marvd_mcp.shared.codec import canonical_bytes  # noqa: E402
 
 API_URL = "https://developer.marvelousdesigner.com/list.html"
 OPTIONS_URL = "https://developer.marvelousdesigner.com/optiontype.html"
-MODULES = ("EXPORT_API", "IMPORT_API", "PATTERN_API", "FABRIC_API", "UTILITY_API", "REST_API")
-MODULE_NAMES = {name: name.lower() for name in MODULES}
+SCENARIO_URL = "https://developer.marvelousdesigner.com/scenario.html"
+CHANGELOG_URL = "https://developer.marvelousdesigner.com/changelog.html"
 
 
 def fetch(url: str) -> str:
-    request = urllib.request.Request(
-        url,
-        headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) MarvD-MCP/2"},
-    )
+    request = urllib.request.Request(url, headers={"User-Agent": "MarvD-MCP-doc-update/3"})
     with urllib.request.urlopen(request, timeout=30) as response:
-        return response.read().decode("utf-8")
-
-
-def visible_text(raw_html: str) -> str:
-    without_tags = re.sub(r"(?s)<[^>]+>", " ", raw_html)
-    return re.sub(r"\s+", " ", html.unescape(without_tags)).strip()
+        data = response.read(16 * 1024 * 1024 + 1)
+    if len(data) > 16 * 1024 * 1024:
+        raise ValueError("Documentation size limit exceeded")
+    return data.decode("utf-8")
 
 
 def parse_functions(raw_html: str) -> dict[str, dict]:
-    text = visible_text(raw_html)
-    starts = {
-        module: list(re.finditer(rf"\b{re.escape(module)}\b", text))[-1].start()
-        for module in MODULES
-    }
-    parsed: dict[str, dict] = {}
-    for index, module in enumerate(MODULES):
-        start = starts[module]
-        end = starts[MODULES[index + 1]] if index + 1 < len(MODULES) else len(text)
-        if start < 0 or end <= start:
-            raise RuntimeError(f"Could not locate {module} section")
-        chunk = text[start:end]
-        matches = list(re.finditer(r"\bdef\s+([A-Za-z_]\w*)", chunk))
-        functions: dict[str, dict] = {}
-        for match_index, match in enumerate(matches):
-            name = match.group(1)
-            signature_end = chunk.find('"""', match.start())
-            if signature_end < 0:
-                signature_end = (
-                    matches[match_index + 1].start()
-                    if match_index + 1 < len(matches)
-                    else len(chunk)
-                )
-            block = chunk[match.start() : signature_end]
-            signature = re.sub(r"\s+", " ", block.removeprefix("def ")).strip()
-            doc_end = (
-                matches[match_index + 1].start() if match_index + 1 < len(matches) else len(chunk)
-            )
-            block = chunk[match.start() : doc_end]
-            brief_match = re.search(r"@brief\s+(.*?)(?:@param|@return|\"\"\"|$)", block)
-            brief = brief_match.group(1).strip() if brief_match else ""
-            entry = functions.setdefault(name, {"name": name, "signatures": [], "doc": brief})
-            entry["signatures"].append(signature)
-            if not entry["doc"] and brief:
-                entry["doc"] = brief
-        parsed[MODULE_NAMES[module]] = {
-            "unique_functions": len(functions),
-            "overload_signatures": sum(len(item["signatures"]) for item in functions.values()),
-            "functions": sorted(functions.values(), key=lambda item: item["name"]),
-        }
-    return parsed
+    """Legacy entry point delegates to the single structure-aware parser."""
+    return parse_module_blocks(raw_html, source=API_URL)
 
 
 def parse_option_types(raw_html: str) -> list[str]:
-    names = []
-    for match in re.finditer(r"(?s)<h4[^>]*>(.*?)</h4>", raw_html):
-        name = visible_text(match.group(1)).replace("", "").strip()
-        if name and name not in names:
-            names.append(name)
-    return names
+    return list(dict.fromkeys(item["name"] for item in parse_option_fields(raw_html)))
 
 
-def main() -> int:
-    output = ROOT / "src" / "marvd_mcp" / "data" / "official_api_manifest.json"
-    modules = parse_functions(fetch(API_URL))
-    option_types = parse_option_types(fetch(OPTIONS_URL))
-    manifest = {
-        "source": API_URL,
-        "options_source": OPTIONS_URL,
-        "fetched_at": datetime.now(UTC).isoformat(),
-        "unique_functions": sum(item["unique_functions"] for item in modules.values()),
-        "overload_signatures": sum(item["overload_signatures"] for item in modules.values()),
-        "option_type_count": len(option_types),
-        "option_types": option_types,
-        "modules": modules,
-    }
-    atomic_write_json(output, manifest)
-    print(json.dumps({key: value for key, value in manifest.items() if key != "modules"}, indent=2))
-    for name, details in modules.items():
-        print(
-            f"{name}: {details['unique_functions']} functions, "
-            f"{details['overload_signatures']} signatures"
-        )
+def build_manifest(documents: dict[str, str], *, collected_at: str) -> dict:
+    sources = {"api_list": API_URL, "option_types": OPTIONS_URL,
+               "scenario": SCENARIO_URL, "changelog": CHANGELOG_URL}
+    source_records = [{"kind": kind, "source": url, "collected_at": collected_at,
+                       "sha256": hashlib.sha256(documents[kind].encode("utf-8")).hexdigest()}
+                      for kind, url in sources.items()]
+    modules = parse_module_blocks(documents["api_list"], source=API_URL, collected_at=collected_at)
+    scenario = parse_module_blocks(documents["scenario"], source=SCENARIO_URL,
+                                   source_kind="scenario", collected_at=collected_at)
+    for name, details in scenario.items():
+        target = modules.setdefault(name, {"functions": []})
+        by_name = {f["name"]: f for f in target["functions"]}
+        for entry in details["functions"]:
+            if entry["name"] not in by_name:
+                target["functions"].append(entry)
+            else:
+                existing = by_name[entry["name"]]
+                for key in ("signatures", "overloads", "provenance", "scenario_calls", "source_blocks"):
+                    existing.setdefault(key, []).extend(entry.get(key, []))
+    for details in modules.values():
+        details["functions"].sort(key=lambda f: f["name"])
+        details["unique_functions"] = len(details["functions"])
+        details["overload_signatures"] = sum(len(f["signatures"]) for f in details["functions"])
+    options = parse_option_fields(documents["option_types"], source=OPTIONS_URL,
+                                  collected_at=collected_at)
+    option_names = list(dict.fromkeys(item["name"] for item in options))
+    return {"schema_version": 2, "source": API_URL, "options_source": OPTIONS_URL,
+            "fetched_at": collected_at, "source_sha256": source_records[0]["sha256"],
+            "source_documents": source_records, "modules": modules,
+            "option_types": option_names, "option_type_contracts": options,
+            "option_type_count": len(option_names),
+            "changelog_blocks": document_blocks(documents["changelog"]),
+            "unique_functions": sum(m["unique_functions"] for m in modules.values()),
+            "overload_signatures": sum(m["overload_signatures"] for m in modules.values())}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--update", action="store_true", help="explicitly fetch official documentation")
+    parser.add_argument("--output", type=Path,
+                        default=ROOT / "src/marvd_mcp/data/official_api_manifest.json")
+    args = parser.parse_args(argv)
+    if not args.update:
+        parser.error("Documentation fetching requires --update")
+    collected_at = datetime.now(UTC).isoformat()
+    documents = {"api_list": fetch(API_URL), "option_types": fetch(OPTIONS_URL),
+                 "scenario": fetch(SCENARIO_URL), "changelog": fetch(CHANGELOG_URL)}
+    manifest = build_manifest(documents, collected_at=collected_at)
+    source_root = args.output.parent / "official_sources"
+    for source in manifest["source_documents"]:
+        path = source_root / (source["sha256"] + ".html")
+        atomic_write_bytes(path, documents[source["kind"]].encode("utf-8"))
+        source["raw_file"] = "official_sources/" + path.name
+    atomic_write_bytes(args.output, canonical_bytes(manifest))
+    print(json.dumps({"output": str(args.output), "sources": manifest["source_documents"],
+                      "runtime_probed": False}, ensure_ascii=False, indent=2))
     return 0
 
 
