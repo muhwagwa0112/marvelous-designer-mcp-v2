@@ -41,11 +41,16 @@ def seed_u07(registry: ConditionRegistry, *, build: str, contract: str,
     if not registry.should_probe(source_id="U07", build=build, contract=contract,
                                  fixture="U07")["run"]:
         return "skipped"
+    # The motion fixture is generated deterministically (N09); the condition stays recorded so the
+    # remaining native-only part is visible as a scope outcome instead of a request to a person.
     registry.record(source_id="U07", question=entry["question"], owner=entry["owner"],
-                    resolve_with=entry["resolve_with"], block_scope=entry["block_scope"],
+                    resolve_with="deterministic_own_motion_fixture",
+                    block_scope=entry["block_scope"],
                     build=build, contract=contract, fixture="U07", case_ids=U07_CASES,
-                    prerequisites=["short approved motion fixture"],
-                    evidence={"source": UNCERTAINTIES.name, "work_order": entry})
+                    prerequisites=["generate_cdwo_fixtures.py --root <owned root>"],
+                    evidence={"source": UNCERTAINTIES.name, "work_order": entry,
+                              "scope_outcome": "NOT_RUN_ENVIRONMENT for native BVH mapping",
+                              "generated_by": "marvd_mcp.qualification.fixtures"})
     return "added"
 
 
@@ -98,6 +103,20 @@ def seed_capability_conditions(registry: ConditionRegistry, *, build: str,
                                   "design_rule": "인증/라이선스 입력은 사용자가 처리하며 자동 정상화하지 않는다"})
         events.append("RECOVERY-USER-INPUT-added")
     return events or ["capability-conditions-skipped"]
+
+
+def scope_outcomes(registry: ConditionRegistry) -> list[dict]:
+    """Every open condition ends as a scope outcome, never as a wait for a person (N09 step 7)."""
+    from marvd_mcp.observation.conditions import scoped_outcome
+
+    outcomes: list[dict] = []
+    for condition in registry.records():
+        if condition.condition_state != "open":
+            continue
+        outcome = scoped_outcome(condition)
+        outcomes.append({"source_id": condition.source_id, "block_scope": condition.block_scope,
+                         "status": outcome["status"], "scope": outcome["scope"]})
+    return outcomes
 
 
 def main(argv: list[str] | None = None) -> int:

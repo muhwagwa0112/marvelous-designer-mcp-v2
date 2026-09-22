@@ -98,6 +98,43 @@ class Condition:
                    evidence=dict(value.get("evidence") or {}), supersedes=value.get("supersedes"))
 
 
+SCOPE_OUTCOMES = ("NOT_RUN_AUTH", "NOT_RUN_PROTECTED_STATE", "NOT_RUN_ENVIRONMENT",
+                 "INCONCLUSIVE")
+
+
+def scoped_outcome(condition: Condition) -> dict[str, Any]:
+    """Resolve one condition to a terminal scope outcome instead of waiting for a person (N09).
+
+    A user-input boundary (credentials, license/login modal, rights-unsettled assets) ends the
+    *scope* as NOT_RUN_AUTH; a missing host/tool ends it as NOT_RUN_ENVIRONMENT. The case itself is
+    never upgraded or downgraded here, and no condition asks the user to come back later.
+    """
+    if condition.requires_user_input or condition.owner in USER_INPUT_OWNERS:
+        return {"status": "NOT_RUN_AUTH", "scope": condition.block_scope,
+                "source_id": condition.source_id, "question": condition.question,
+                "owner": condition.owner, "resolve_with": condition.resolve_with,
+                "fingerprint": condition.fingerprint, "native_calls": 0,
+                "note": "credentials and licence/login states are out of scope for automation"}
+    if condition.resolve_with in {"native_host", "md_native", "host_fixture"}:
+        return {"status": "NOT_RUN_ENVIRONMENT", "scope": condition.block_scope,
+                "source_id": condition.source_id, "fingerprint": condition.fingerprint,
+                "prerequisites": list(condition.prerequisites), "native_calls": 0}
+    return {"status": "INCONCLUSIVE", "scope": condition.block_scope,
+            "source_id": condition.source_id, "fingerprint": condition.fingerprint,
+            "resolve_with": condition.resolve_with, "native_calls": 0}
+
+
+def proof_scope_outcome(condition: Condition, proof: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Turn a recorded proof into a resolved condition, or keep the scope outcome explicit."""
+    if not proof:
+        return scoped_outcome(condition)
+    verified = bool(proof.get("verified"))
+    return {"status": "resolved" if verified else "INCONCLUSIVE",
+            "scope": condition.block_scope, "source_id": condition.source_id,
+            "fingerprint": condition.fingerprint, "evidence": dict(proof),
+            "native_calls": int(proof.get("native_calls") or 0)}
+
+
 class ConditionRegistry:
     """Append-only registry of work-order observation conditions."""
 

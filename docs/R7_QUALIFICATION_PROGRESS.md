@@ -324,3 +324,32 @@ bootstrap 권한·ticket-free dispatch·shadow entry를 연결했습니다.
   `tests/test_broker_plan_job.py`(19) 통과. native 호출 0, MD 미접촉.
 - **다음(N09)**: 자체 fixture·모션·geometry 관측 대체 구현.
 
+## N09 완료 (CDWO-20260922-r1, 2026-09-23)
+
+자체 fixture·모션·geometry 관측 대체를 구현했습니다.
+
+- **deterministic 생성(CD-063/064)**: `qualification/fixtures.py`가 work-order seed(20260922)로 두 개의
+  100×150mm 패턴(원단 배정·properties 보존 명세 포함), 4 joint·30fps·61 frame(2.0s) BVH, 61 time sample
+  synthetic USD ascii cache를 생성합니다. 같은 seed는 바이트 단위로 같은 결과를 냅니다(3개 파일 digest 일치
+  확인). `scripts/generate_cdwo_fixtures.py`가 owned root에만 쓰고 manifest를 출력합니다.
+- **질문 없는 fixture 해석(step 1)**: `resolve_fixture_automatically`가 manifest를 상한(depth 4/files 200)
+  안에서 찾고, 없으면 "generate"로 종결합니다(사용자 질문 없음). 상한 초과는 `FIXTURE_SEARCH_LIMIT_REACHED`/
+  `NOT_RUN`으로 남깁니다.
+- **native 분리(CD-065)**: manifest의 `native_scope`에 solver_quality=not_claimed,
+  avatar_mapping=NOT_RUN_ENVIRONMENT, bvh_mapping=synthetic_only를 기록해 native BVH mapping과 자체 생성을
+  분리했습니다. native 호출 0.
+- **consumer/proxy(CD-066~068)**: `observe_export_proxy`가 OBJ/USD ascii proxy의 구조 수치(정점/면/시간
+  샘플)와 digest만 보고하고 `quality_claim=none`, `native_fit=not_claimed`,
+  `collision_accuracy=not_claimed`를 유지합니다. consumer가 없으면 `structure_only=true`이고, 알려진
+  proxy 수치로 solver 품질을 주장하지 않습니다.
+- **condition scope 종결(step 7)**: `scoped_outcome`/`proof_scope_outcome`이 owner=user·AUTH 경계를
+  `NOT_RUN_AUTH`, native host 의존을 `NOT_RUN_ENVIRONMENT`, 증명 미비를 `INCONCLUSIVE`로 종결하며
+  "사용자 대기"로 남기지 않습니다. `scripts/seed_conditions.py`는 U07을 결정적 자체 모션 생성으로
+  재기술하고(owner는 work-order 값 유지), `scope_outcomes()`가 open condition의 종결 상태를 노출합니다.
+- **원본 보존(CD-069)**: 재생성은 기존 파일을 덮어쓰지 않고 `preserved`로 보고하며, overwrite를 켜도
+  내용은 바이트 동일합니다. 원본 hash 불변을 실측했습니다.
+- **실측**: 전체 `pytest -q` **834 passed in 109.77s**(통합 2회: 리팩터 전/후 각 1회, 후자는 바이트 동일
+  확인), 신규 `tests/test_fixture_generation.py`(4)+`tests/test_consumer_observation.py`(6) 통과.
+  native 호출 0, MD 미접촉.
+- **다음(N10)**: 환경 분기에 따른 host 경계 정확 종결, 그 다음 N11 전달 패키지.
+
