@@ -46,7 +46,7 @@ def default_runner(job: dict) -> dict:
     try:
         return run_domain(runtime, request["domain"], request["profile_id"],
                           request.get("payload") or {}, request.get("pid"),
-                          cancel=request.get("cancel") or (lambda: False))
+                          cancel=job.get("cancel") or (lambda: False))
     finally:
         close = getattr(runtime, "close", None)
         if callable(close):
@@ -89,7 +89,8 @@ def plan_runner(job: dict) -> dict:
             return {"status": "blocked", "reason_code": "PLAN_BLOCKED", "job_id": job["job_id"],
                     "blockers": sorted(set(sealed.get("blockers") or [])),
                     "intent": sealed.get("intent")}
-        applied = runner.apply_plan(sealed["plan_id"], approval_sha256=sealed["approval_sha256"])
+        applied = runner.apply_plan(sealed["plan_id"], approval_sha256=sealed["approval_sha256"],
+                                    cancel=job.get("cancel"))
         plan_status = applied.get("status")
         return {"status": "ok" if plan_status == "completed"
                 else ("unknown" if plan_status == "unknown_outcome" else "failed"),
@@ -176,7 +177,8 @@ class JobWorker:
         if claimed is None:
             return None
         job_id = claimed["job_id"]
-        job = {"job_id": job_id, "kind": claimed["kind"], "request": claimed["request"]}
+        job = {"job_id": job_id, "kind": claimed["kind"], "request": claimed["request"],
+               "cancel": lambda: bool(self.store.status(job_id)["cancel_requested"])}
         if claimed["cancel_requested"]:
             return self.store.transition(job_id, "cancelled",
                                          detail={"reason": "cancel_before_start"})

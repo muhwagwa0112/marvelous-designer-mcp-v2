@@ -77,5 +77,12 @@
   않습니다. 테스트: `tests/test_plugin_entry.py`(5) — v3 선택, 정확한 경로, ticket-free 호출,
   등록 누락/모호성 거부.
 - live 실행은 사용자 재개 요청 후 1회만 수행합니다(현재 정지 유지).
-3. **취소 전파**: worker의 취소는 아직 claim 이전 단계에만 적용됩니다. 실행 중 취소는 배치 경계
-   (`BatchRunner`)에서만 유효하며, 단일 native 호출 중단은 R2의 `effect_unresolved` 경로로 다룹니다.
+3. **취소 전파(2차 반영)**: broker의 `cancel_requested`가 실제 실행 경로에 연결되었습니다.
+   `JobWorker`가 job마다 cancel 프로브를 넘기고, `WorkflowRunner.apply_plan(cancel=...)`이
+   **native 진입 전**(claim 직후, 문서 변경 0)과 **각 step 경계**에서만 취소를 확인합니다. 이미 land한
+   step 효과는 `effect_state=partial`로 보존되고, 단일 native 호출 중단은 R2의 `effect_unresolved`
+   경로로 다룹니다. 테스트: `tests/test_broker_plan_job.py`의 `CANCEL_BEFORE_NATIVE`와
+   step-boundary 취소 2건.
+4. **edit intent 해석(2차 반영)**: 클라이언트가 snapshot ref를 들고 다니지 않도록 `domain.plan`이
+   `pattern_index`/`pattern_name`(필요 시 `fabric_index`/`fabric_name`)을 **자기 세션의 관측**에서
+   해석합니다. 0개/복수 일치는 추측하지 않고 `EDIT_TARGET_UNRESOLVED`/`EDIT_FABRIC_UNRESOLVED`로 거부합니다.

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ..atomic import atomic_write_json, read_json
 from ..lock import InterProcessLock
@@ -62,13 +62,21 @@ class WorkflowRunner:
             self._save(record)
             return record
 
-    def apply_plan(self, plan_id: str, *, approval_sha256: str) -> dict[str, Any]:
+    def apply_plan(self, plan_id: str, *, approval_sha256: str,
+                   cancel: Callable[[], bool] | None = None) -> dict[str, Any]:
+        """Run a sealed plan. ``cancel`` is sampled only at step boundaries, never mid-call."""
         planned = self.get(plan_id)
         if planned["approval_sha256"] != approval_sha256:
             raise ValueError("APPROVAL_STALE")
         # The digest echo does not grant authority. Backend checks trusted local/client policy.
         self.backend.authorize(planned["approval_scope"])
         record = self._claim(plan_id)
+        if cancel is not None and cancel():
+            # Nothing native has happened yet: the claim only wrote this plan record.
+            record["status"] = "cancelled"
+            record["reason_code"] = "CANCEL_BEFORE_NATIVE"
+            self._save(record)
+            return record
         try:
             with self.backend.writer(record):
                 live = self.backend.inspect()
@@ -91,7 +99,8 @@ class WorkflowRunner:
                                           else checkpoint.get("effect_state", "unknown"))
                 expected = deepcopy(record["snapshot"])
                 for step in record["intent"]["steps"]:
-                    if self._path(plan_id).with_suffix(".cancel").exists():
+                    if (self._path(plan_id).with_suffix(".cancel").exists()
+                            or (cancel is not None and cancel())):
                         record["status"] = "cancelled"
                         break
                     ref = step["action"]["pattern_ref"]

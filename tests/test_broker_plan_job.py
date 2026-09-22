@@ -155,6 +155,42 @@ def test_unresolvable_edit_intent_is_refused_not_guessed(wired):
         plan_runner(plan_job(edits=[{"kind": "rename", "pattern_index": 7,
                                      "name": "Nowhere"}]))
     assert backend.calls == []
+
+
+def test_cancel_before_native_work_leaves_the_document_untouched(wired):
+    """The broker's cancel flag is honoured at the boundary, not in the middle of a step."""
+    backend, _, _ = wired
+    job = plan_job()
+    job["cancel"] = lambda: True
+    result = plan_runner(job)
+    assert result["status"] == "failed" and result["plan_status"] == "cancelled"
+    assert result["reason_code"] == "CANCEL_BEFORE_NATIVE"
+    assert backend.calls == [] and backend.checkpoints == 0
+
+
+def test_cancel_during_the_plan_stops_at_the_next_step_boundary(wired):
+    backend, _, _ = wired
+    state = {"cancel": False}
+    original = backend.execute_step
+
+    def execute(step, snapshot):
+        outcome = original(step, snapshot)
+        state["cancel"] = True          # the operator cancels while the first step runs
+        return outcome
+
+    backend.execute_step = execute
+    job = plan_job()
+    job["cancel"] = lambda: state["cancel"]
+    result = plan_runner(job)
+    assert result["plan_status"] == "cancelled"
+    assert len(backend.calls) == 1                # the running step completed; the next never started
+    assert result["effect_state"] == "partial"    # what did land is retained, not rolled back silently
+    assert backend.state["patterns"][0]["name"] == "Bodice"
+    assert backend.state["patterns"][0]["fabric_index"] == 0
+
+
+def test_unresolvable_fabric_intent_is_refused_not_guessed(wired):
+    backend, _, _ = wired
     with pytest.raises(ValueError, match="EDIT_FABRIC_UNRESOLVED"):
         plan_runner(plan_job(edits=[{"kind": "assign_fabric", "pattern_index": 0,
                                      "fabric_name": "Missing"}]))
