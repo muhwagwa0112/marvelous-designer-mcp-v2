@@ -58,7 +58,7 @@ def test_job_submitted_through_mcp_is_settled_by_the_worker(tmp_path, monkeypatc
     """The client session closes before the work runs; the broker store still holds the job."""
     root = tmp_path / "broker"
     monkeypatch.setenv("MARVD_BROKER_ROOT", str(root))
-    job_id = control.submit("domain.recipe", {"domain": "recipe"}, root=root)["job_id"]
+    job_id = control.submit("domain.read", {"workflows": ["scene_info"]}, root=root)["job_id"]
     assert JobStore(root).status(job_id)["state"] == "queued"
     seen = []
     worker = JobWorker(JobStore(root), runner=lambda job: seen.append(job["job_id"])

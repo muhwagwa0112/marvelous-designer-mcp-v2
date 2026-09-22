@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "package_id": "MD-MCP-CDWO-20260922-r1",
+  "baseline_sha": "228a3a26272d46e2729875b3202eb9f8222e0587",
+  "candidate_branch": "codex/md-mcp-closed-decisions-20260922",
+  "production": "not_touched",
+  "note": "CDWO-20260922-r1의 미해결·미실행·제외 항목. 각 항목은 task id와 종결 사유를 갖는다.",
+  "residuals": [
+    {
+      "id": "R-LEGACY-PROVISIONAL-RESOLUTION",
+      "task": "N00",
+      "record_code": "LEGACY_QUARANTINED",
+      "detail": "2026-09-22 라이브 복구(요청 6b35cabe…, resolution 0b7d4cd4…)는 에이전트 생성 operator UUID로 수행됨. proof_status=insufficient_legacy_evidence로 표시하고 새 native 자격·trusted 판정 근거에서 제외.",
+      "artifacts": ["docs/RESOLUTION_REVIEW_20260922.md", "artifacts/incidents/20260922T122209Z-dcce2f25"]
+    },
+    {
+      "id": "R-LEGACY-UNKNOWN-WRITERS",
+      "task": "N00",
+      "record_code": "LEGACY_QUARANTINED",
+      "detail": "라이브 상태 DB의 unknown 요청 8건과 recovery_required writer 8행. 행 삭제·TTL 해제 없이 원문 보존, candidate 자격 근거에서 제외.",
+      "artifacts": ["artifacts/incidents/20260922T114447Z-e2592177", "artifacts/incidents/20260922T122209Z-dcce2f25"]
+    },
+    {
+      "id": "R-BASELINE-TEST-FAILURES",
+      "task": "N01",
+      "record_code": "BASELINE_FAILURE_RECORDED",
+      "detail": "기준 커밋에서 재현된 실패 3건(test_engine_guard 2, test_pattern_drafts 1). 이번 실행 경로와의 관계를 N01에서 판정해 관련 결함은 수정하고 무관한 실패는 residual로 분리.",
+      "artifacts": []
+    },
+    {
+      "id": "R-ADVANCED-RUNTIME-COLLECTION",
+      "task": "N01",
+      "record_code": "UNCLASSIFIED_FAILURE_RECORDED",
+      "detail": "tests/test_advanced_runtime.py 수집 오류(ReviewedMenuExecutor 이름 불일치). 상시 --ignore를 제거하고 collection 진단으로 드러낸 뒤 수정 여부를 N01에서 결정.",
+      "artifacts": []
+    },
+    {
+      "id": "R-HOST-NATIVE-NOT-RUN",
+      "task": "N10",
+      "record_code": "NOT_RUN_PROTECTED_STATE",
+      "detail": "실행 중인 사용자 MD 인스턴스가 있고 분리된 candidate가 확인되지 않으면 native/UI 시험은 종결 코드로 기록하고 코드·offline·패키징은 계속한다.",
+      "artifacts": []
+    }
+  ]
+}

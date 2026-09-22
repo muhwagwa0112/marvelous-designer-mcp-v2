@@ -1,5 +1,11 @@
 # MarvD MCP — v2 compatibility / v3 alpha
 
+> **현재 권위 (2026-09-22)**: `MD-MCP-CDWO-20260922-r1` 후속 작업이 진행 중이며, 그 실행 범위·종결 규칙은
+> [docs/AUTONOMOUS_EXECUTION_AUTHORITY.md](docs/AUTONOMOUS_EXECUTION_AUTHORITY.md)와 패키지의
+> `data/DECISIONS.json` · `data/DEFAULTS.json` · `data/RESOLUTION_MATRIX.json`이 정합니다. 이 README와
+> 과거 문서의 '사용자 결정 / 재개 요청 / 준비되면' 규칙은 그 범위에서 대체되었고, 역사 기록은 보존됩니다.
+> 후보 브랜치 `codex/md-mcp-closed-decisions-20260922`, 기준 커밋 `228a3a2`.
+
 The 2026-09-21 v3 work order is **in progress**. The registered shadow is an
 intermediate candidate, not a qualified replacement for the default server.
 See [current implementation and host limits](docs/WORK_ORDER_STATUS_20260921.md)

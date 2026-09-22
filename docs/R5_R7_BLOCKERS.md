@@ -1,5 +1,9 @@
 # R5–R7 남은 항목과 다음 단일 작업 (2026-09-22)
 
+> **대체 범위 안내 (CDWO-20260922-r1)**: 아래 '사용자 결정 불필요/재개 시' 표현은 후속 패키지 실행
+> 범위에서 대체되었습니다. 현재 권위는 [AUTONOMOUS_EXECUTION_AUTHORITY.md](AUTONOMOUS_EXECUTION_AUTHORITY.md)와
+> `data/RESOLUTION_MATRIX.json`의 종결 코드입니다. 본문은 역사 기록으로 보존됩니다.
+
 범위 규칙(사용자 확정): cutover/kernel 전환/legacy producer 중단/기본 MCP cutover는 out-of-scope로 영구
 보류합니다. fixture는 워크오더가 허용한 **자체 생성/허가된 복제 fixture**를 쓰고, 사용자 원본 문서는 절대
 mutation하지 않습니다. 아래는 사용자에게 결정을 요구하지 않으며, 준비되면 수행할 단일 작업만 적습니다.

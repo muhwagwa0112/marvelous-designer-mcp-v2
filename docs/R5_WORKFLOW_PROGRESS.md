@@ -61,9 +61,11 @@
 
 1. **live 편집 단면**: `domain.plan`은 코드·오프라인 통합까지 검증했지만 실제 격리 fixture 문서에서의
    rename→fabric→save는 아직 실행하지 않았습니다(사용자 원본 mutation 금지, 현재 정지 유지).
-2. **MD 쪽 dispatch loop**: 이번 읽기가 `REQUEST_UNCERTAIN`이 된 직접 원인은 요청이 inbox에 남은 채
-   MD가 queue를 소비하지 않은 것입니다. 트리거 경로(`invoke_dispatcher`)는 bootstrap ticket을 전달하므로
-   plugin이 bootstrap-only로 종료하고, ticket 없는 재호출이 있어야 큐가 소비됩니다.
+2. **MD 쪽 dispatch loop**: 이번 읽기에 대해 **관측된 것**은 요청이 inbox에 남았고 DB에서
+   `REQUEST_UNCERTAIN`(native_started=0)으로 정산됐다는 사실입니다. 트리거가 bootstrap ticket을 전달해
+   plugin이 bootstrap-only로 끝났다는 설명은 **가설**이며(F09 정정), 확정에는 트리거 상세 로그와 커널
+   관측이 필요합니다. ticket 없는 재호출 경로를 만든 이유는 그 가설을 검증하기 위한 것이지, 원인이
+   확정됐다는 주장이 아닙니다.
    cutover/kernel 재등록은 **out-of-scope(사용자 미요청)** 이며, 이 경로는 코드/리뷰 범위에서 준비합니다.
 3. **복구 결정 재검토**: 이번 라이브 복구의 operator decision id는 에이전트가 생성한 값입니다.
    근거와 잠정 표시는 `docs/RESOLUTION_REVIEW_20260922.md`에 기록했습니다.

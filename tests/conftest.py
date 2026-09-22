@@ -11,3 +11,31 @@ import pytest
 def _no_broker_autostart(monkeypatch):
     monkeypatch.setenv("MARVD_BROKER_AUTOSTART", "0")
     return None
+
+
+@pytest.fixture
+def grant_mutation(tmp_path):
+    """Broker-owned execution grant for a mutation job (work order D038).
+
+    The fixture records an owned fixture manifest in the broker root and returns the request fields
+    the work order requires; a request value alone never grants authority.
+    """
+    import hashlib
+
+    from marvd_mcp.workorder.policy import load_installation_policy, record_owned_fixture
+
+    def _grant(store, request, *, ref="cdwo-fixture"):
+        staging = store.root / "fixtures" / ref
+        staging.mkdir(parents=True, exist_ok=True)
+        fixture = staging / "fixture.zprj"
+        fixture.write_bytes(b"fixture-payload")
+        manifest = {"work_order_id": "MD-MCP-CDWO-20260922-r1", "owner": "cdwo",
+                    "canonical_path": str(fixture.resolve()),
+                    "sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
+                    "staging_root": str(staging.resolve()), "generation": 1}
+        record_owned_fixture(store.root, ref, manifest)
+        policy = load_installation_policy(store.root)
+        return {**request, "execution_policy_id": policy["policy_id"],
+                "owned_fixture_ref": ref, "output_path": str(staging / "edit_result.zprj")}
+
+    return _grant

@@ -1,0 +1,20 @@
+{
+  "files": {
+    "DECISIONS.json": {
+      "sha256": "e6c44247b033bd2d24a18db7ff91ecfc5ba3c0bb7b23b5087dbc0268b00890bf",
+      "source_sha256": "e6c44247b033bd2d24a18db7ff91ecfc5ba3c0bb7b23b5087dbc0268b00890bf"
+    },
+    "DEFAULTS.json": {
+      "sha256": "ed30c2850892da6e47309e0986b50bef075e6c5cd1df8ee8b3b366ceb0648463",
+      "source_sha256": "ed30c2850892da6e47309e0986b50bef075e6c5cd1df8ee8b3b366ceb0648463"
+    },
+    "RESOLUTION_MATRIX.json": {
+      "sha256": "b5530ce1dada5c36700d24b664bb1c8ed74d5e01bd136031655b05dbdb87a28c",
+      "source_sha256": "b5530ce1dada5c36700d24b664bb1c8ed74d5e01bd136031655b05dbdb87a28c"
+    }
+  },
+  "note": "verbatim copies of the frozen decision table, defaults and exception routes",
+  "package_id": "MD-MCP-CDWO-20260922-r1",
+  "schema_version": 1,
+  "source": "artifacts/closed-decisions-20260922/MD_MCP_Closed_Decisions_Work_Order_20260922/data"
+}

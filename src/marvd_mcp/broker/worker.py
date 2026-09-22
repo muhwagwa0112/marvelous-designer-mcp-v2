@@ -206,6 +206,21 @@ class JobWorker:
         self.store = store
         self.runner = runner if runner is not None else default_runner
 
+    def _resolve_policy(self, job_id: str, kind: str, request: dict):
+        """Broker-owned grant for this job; a refusal is a recorded failure, never a question."""
+        from ..workorder.policy import (PolicyDenied, load_fixture_manifest,
+                                        load_installation_policy, resolve_execution_policy)
+
+        try:
+            installation = load_installation_policy(self.store.root)
+            ref = request.get("owned_fixture_ref")
+            manifest = load_fixture_manifest(self.store.root, ref) if isinstance(ref, str) else None
+            return resolve_execution_policy(job_kind=kind, request=request,
+                                            installation_policy=installation,
+                                            fixture_manifest=manifest)
+        except PolicyDenied as denied:
+            return denied
+
     def run_once(self) -> dict | None:
         """Claim and settle at most one job; returns the settled status or None."""
         claimed = self.store.claim_next()
@@ -214,6 +229,13 @@ class JobWorker:
         job_id = claimed["job_id"]
         job = {"job_id": job_id, "kind": claimed["kind"], "request": claimed["request"],
                "cancel": lambda: bool(self.store.status(job_id)["cancel_requested"])}
+        policy = self._resolve_policy(job_id, claimed["kind"], claimed["request"])
+        if isinstance(policy, Exception):
+            return self.store.transition(job_id, "failed",
+                                         result={"status": "failed", "reason_code": policy.reason_code,
+                                                 "phase": "policy"},
+                                         detail={"reason": "policy_denied"})
+        job["policy"] = policy.as_dict()
         if claimed["cancel_requested"]:
             return self.store.transition(job_id, "cancelled",
                                          detail={"reason": "cancel_before_start"})

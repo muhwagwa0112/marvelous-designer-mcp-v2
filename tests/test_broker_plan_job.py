@@ -291,9 +291,9 @@ def test_worker_marks_a_failed_result_as_a_failed_job(tmp_path, wired):
     assert settled["result"]["reason_code"] == "READ_BATCH_FAILED"
 
 
-def test_worker_settles_a_plan_job_with_the_real_status(tmp_path, wired):
+def test_worker_settles_a_plan_job_with_the_real_status(tmp_path, wired, grant_mutation):
     store = JobStore(tmp_path / "broker")
-    submitted = store.submit("domain.plan", plan_job()["request"])
+    submitted = store.submit("domain.plan", grant_mutation(store, plan_job()["request"]))
     settled = JobWorker(store).run_once()
     assert settled["job_id"] == submitted["job_id"]
     assert settled["state"] == "completed"
@@ -302,11 +302,11 @@ def test_worker_settles_a_plan_job_with_the_real_status(tmp_path, wired):
     assert kinds == ["submitted", "started", "state"]
 
 
-def test_unknown_plan_outcome_is_not_reported_as_completed(tmp_path, wired):
+def test_unknown_plan_outcome_is_not_reported_as_completed(tmp_path, wired, grant_mutation):
     backend, _, _ = wired
     backend.unknown_step = True
     store = JobStore(tmp_path / "broker")
-    submitted = store.submit("domain.plan", plan_job()["request"])
+    submitted = store.submit("domain.plan", grant_mutation(store, plan_job()["request"]))
     settled = JobWorker(store).run_once()
     assert settled["state"] == "unknown"
     assert settled["result"]["reason_code"] == "NATIVE_UNCERTAIN"

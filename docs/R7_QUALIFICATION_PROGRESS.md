@@ -1,5 +1,9 @@
 # R7 지원 환경 인수·단계 승격 기록 (2026-09-22)
 
+> **대체 범위 안내 (CDWO-20260922-r1)**: 'cutover는 사용자 승인 대기' 표현은 후속 패키지에서
+> out-of-scope로 확정되었고, host 시험 종결도 `NOT_RUN_PROTECTED_STATE`/`NOT_RUN_AUTH` 같은 종결 코드로
+> 처리합니다. 현재 권위는 [AUTONOMOUS_EXECUTION_AUTHORITY.md](AUTONOMOUS_EXECUTION_AUTHORITY.md)입니다.
+
 `05_IMPLEMENTATION_TASKS.json` R7의 진행 상황입니다. cutover/kernel 전환/legacy producer 중단/기본 MCP
 cutover는 **out-of-scope (사용자 미요청)** 로 기록하며, 이 항목에 대한 승인 요청은 하지 않습니다.
 승격 판단에 필요한 **자격 스크립트와 사다리 상태**를 만들었습니다.

@@ -33,3 +33,15 @@
 - MD 인스턴스는 같은 프로세스에서 새 identity로 claim/release 가능(`CLAIM_OK`/`RELEASE_OK`)하며,
   이후 새 mutation·프로브는 시작하지 않았습니다(사용자 재개 요청 시까지 정지).
 - broker 프로세스는 정지되어 있고, 다음 job 제출 시 단일 인스턴스로 기동됩니다.
+
+## CDWO-20260922-r1 검토 기록 (append, 2026-09-22)
+
+- `proof_status`: **insufficient_legacy_evidence**.
+- 근거: 사용된 operator decision UUID(`aa969da0-3450-4b47-b76b-f42f356a3365`)는 에이전트가 생성한 값이며,
+  사용자 발급 승인물이나 서명된 `VerifiedResolutionProof`가 아닙니다. 요청 `6b35cabe…`의
+  `native_started=0`/marker 부재만으로 미실행이 증명된 것도 아닙니다(unfenced 요청).
+- 결정(이미 확정, 재질문 없음): 이 사건과 resolution `0b7d4cd4…`는 **새 native 자격·trusted 승격 근거에서
+  제외**합니다. 원본 기록·사건 사본은 삭제하지 않고 그대로 보존합니다.
+- 후속: legacy unknown은 `LEGACY_QUARANTINED` 종결 코드로 봉인하며, 새 자동 복구는 guard 안에서
+  증명 가능한 경로(`RESOLVED_EMPTY_ORPHAN` / `RESOLVED_NOT_EXECUTED` / `RESOLVED_FROM_RECEIPT`)만 허용합니다.
+- 참조: `docs/CLOSED_DECISIONS_RESIDUALS.json`의 `R-LEGACY-PROVISIONAL-RESOLUTION`.

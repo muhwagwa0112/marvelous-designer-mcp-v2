@@ -1,0 +1,713 @@
+{
+  "schema_version": 1,
+  "package_id": "MD-MCP-CDWO-20260922-r1",
+  "decisions": [
+    {
+      "id": "D001",
+      "topic": "실행 권위",
+      "status": "locked",
+      "choice": "이 패키지의 범위와 결정표를 현재 구현의 기준으로 사용",
+      "on_unavailable": "과거 자료는 보존하고 충돌 지시에 superseded 링크",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": [
+        "S02",
+        "S08"
+      ]
+    },
+    {
+      "id": "D002",
+      "topic": "설계 변경",
+      "status": "locked",
+      "choice": "기존 broker/adapters 보존, v4를 실제 wire로 연결",
+      "on_unavailable": "전면 재작성/추가 v5/새 분산 DB 금지",
+      "owner": "N02",
+      "user_question_allowed": false,
+      "sources": [
+        "S03",
+        "S04"
+      ]
+    },
+    {
+      "id": "D003",
+      "topic": "운영 설정",
+      "status": "locked",
+      "choice": "기본 MCP/기존 plugin/시작프로그램/레지스트리 변경하지 않음",
+      "on_unavailable": "해당 운영 조치는 OUT_OF_SCOPE_FIXED",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D004",
+      "topic": "사용자 질의",
+      "status": "locked",
+      "choice": "기술 선택과 환경 부족을 추가 질문으로 반환하지 않음",
+      "on_unavailable": "규정된 자동 분기 또는 해당 단계 종결",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D005",
+      "topic": "제품 미확인",
+      "status": "locked",
+      "choice": "offline/native/consumer의 증거 수준 분리",
+      "on_unavailable": "미확인은 not_run/inconclusive; pass로 변환 금지",
+      "owner": "N11",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D006",
+      "topic": "기준 브랜치",
+      "status": "locked",
+      "choice": "codex/md-mcp-work-order-20260921",
+      "on_unavailable": "main 대신 고정 SHA 별도 worktree",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": [
+        "S01"
+      ]
+    },
+    {
+      "id": "D007",
+      "topic": "기준 커밋",
+      "status": "locked",
+      "choice": "228a3a26272d46e2729875b3202eb9f8222e0587",
+      "on_unavailable": "HEAD descendant면 변경 보존 후 actual implementation_start_sha 기록",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": [
+        "S01"
+      ]
+    },
+    {
+      "id": "D008",
+      "topic": "새 로컬 브랜치",
+      "status": "locked",
+      "choice": "codex/md-mcp-closed-decisions-20260922",
+      "on_unavailable": "같은 package 작업이면 재사용, 타 작업이면 -02부터 최소 빈 suffix",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D009",
+      "topic": "dirty checkout",
+      "status": "locked",
+      "choice": "stash/reset/clean 없이 현재 변경 보존",
+      "on_unavailable": "겹치는 수정은 별도 worktree와 conflict-preserving patch",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D010",
+      "topic": "원격 쓰기",
+      "status": "locked",
+      "choice": "이번 실행은 원격 push/PR/main merge 미수행",
+      "on_unavailable": "local commit+binary patch+ZIP 반환",
+      "owner": "N11",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D011",
+      "topic": "Python",
+      "status": "locked",
+      "choice": "기존 지원 3.12.x 우선, 3.11.x 다음",
+      "on_unavailable": "uv managed 3.12.10 격리 설치1회; 실패 시 stdlib만 보조 검증",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D012",
+      "topic": "의존성",
+      "status": "locked",
+      "choice": "기존 uv.lock frozen, global upgrade 금지",
+      "on_unavailable": "필수 direct dependency 변경만 lock 갱신 및 diff",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D013",
+      "topic": "Linux/macOS",
+      "status": "locked",
+      "choice": "공통 코드·스키마·broker store·순수 테스트 전부 구현",
+      "on_unavailable": "native 시험만 NOT_RUN_ENV",
+      "owner": "N10",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D014",
+      "topic": "source 분석 범위",
+      "status": "locked",
+      "choice": "repo/현재 작업 산출물/명시 설치 경로만 탐색",
+      "on_unavailable": "홈·다른 project·개인 메시지 탐색 금지",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D015",
+      "topic": "job transport",
+      "status": "locked",
+      "choice": "기존 SID/session 한정 named pipe",
+      "on_unavailable": "unsupported host는 test backend를 명시 사용; runtime fallback 금지",
+      "owner": "N05",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D016",
+      "topic": "작업 수명",
+      "status": "locked",
+      "choice": "상주 broker가 MD 작업 소유; client는 submit/status/events/cancel",
+      "on_unavailable": "broker 생성 실패는 native 단계 종료, 코드 전달 지속",
+      "owner": "N05",
+      "user_question_allowed": false,
+      "sources": [
+        "S03",
+        "W01"
+      ]
+    },
+    {
+      "id": "D017",
+      "topic": "실행 동시성",
+      "status": "locked",
+      "choice": "MD 물리 instance당1, desktop 입력 사용자세션당1",
+      "on_unavailable": "병렬 native 실행하지 않음",
+      "owner": "N03",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D018",
+      "topic": "서버 종료",
+      "status": "locked",
+      "choice": "client close에서 broker shutdown/join 금지",
+      "on_unavailable": "own candidate clean 종료만 N10 teardown",
+      "owner": "N05",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D019",
+      "topic": "v4 parsing",
+      "status": "locked",
+      "choice": "raw envelope와 unsigned execution view를 ParsedCommand로 분리",
+      "on_unavailable": "v4 signature를 pseudo-v3 object에 붙여 재검증 금지",
+      "owner": "N02",
+      "user_question_allowed": false,
+      "sources": [
+        "S13"
+      ]
+    },
+    {
+      "id": "D020",
+      "topic": "v4 accepted versions",
+      "status": "locked",
+      "choice": "candidate native command는 [4]만 허용",
+      "on_unavailable": "v3 자료는 archive/recovery용; 실행 fallback 없음",
+      "owner": "N02",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D021",
+      "topic": "broker root",
+      "status": "locked",
+      "choice": "설치 sidecar에 pin한 canonical authority_root",
+      "on_unavailable": "caller 값과 불일치면 REQUEST_AUTHORITY_MISMATCH",
+      "owner": "N02",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D022",
+      "topic": "kernel 의존성",
+      "status": "locked",
+      "choice": "stdlib ctypes Win32 mutex",
+      "on_unavailable": "MD 내장 Python에 pywin32/pydantic/mcp 주입하지 않음",
+      "owner": "N03",
+      "user_question_allowed": false,
+      "sources": [
+        "S15"
+      ]
+    },
+    {
+      "id": "D023",
+      "topic": "guard identity",
+      "status": "locked",
+      "choice": "SID/session/PID/creation/exe digest의 물리 process key",
+      "on_unavailable": "plugin nonce만 바꿔 guard 분리 금지",
+      "owner": "N03",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D024",
+      "topic": "잠금 순서",
+      "status": "locked",
+      "choice": "singleton→execution guard→짧은 SQL transaction",
+      "on_unavailable": "guard 중 RPC/UI/native response 기다리지 않음",
+      "owner": "N03",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D025",
+      "topic": "DB writers",
+      "status": "locked",
+      "choice": "broker business writer + kernel execution표 제한 writer",
+      "on_unavailable": "all-table single-writer 강제해서 RPC deadlock 만들지 않음",
+      "owner": "N03",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D026",
+      "topic": "permit 소비",
+      "status": "locked",
+      "choice": "kernel native 직전 같은 guard/DB CAS에서 entered",
+      "on_unavailable": "submit/queue 게시를 actual native 시작으로 기록하지 않음",
+      "owner": "N03",
+      "user_question_allowed": false,
+      "sources": [
+        "S18"
+      ]
+    },
+    {
+      "id": "D027",
+      "topic": "permit binding",
+      "status": "locked",
+      "choice": "request/command hash/job/step/instance/epoch/grant/generation exact match",
+      "on_unavailable": "없거나 None이면 native 이전 거부",
+      "owner": "N03",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D028",
+      "topic": "abandoned mutex",
+      "status": "locked",
+      "choice": "획득되더라도 consistency_unproven",
+      "on_unavailable": "새 trusted 승격 금지; 검증 가능한 복구만",
+      "owner": "N04",
+      "user_question_allowed": false,
+      "sources": [
+        "W02"
+      ]
+    },
+    {
+      "id": "D029",
+      "topic": "복구 계획",
+      "status": "locked",
+      "choice": "guard 획득 후 live evidence 재분류",
+      "on_unavailable": "stale plan을 그대로 apply하지 않음",
+      "owner": "N04",
+      "user_question_allowed": false,
+      "sources": [
+        "S14"
+      ]
+    },
+    {
+      "id": "D030",
+      "topic": "legacy unknown",
+      "status": "locked",
+      "choice": "원본/기존 provisional decision 봉인, 자격 근거 제외",
+      "on_unavailable": "허위 operator UUID 생성/행삭제/자동 no-effect 정산 금지",
+      "owner": "N04",
+      "user_question_allowed": false,
+      "sources": [
+        "S11"
+      ]
+    },
+    {
+      "id": "D031",
+      "topic": "empty orphan",
+      "status": "locked",
+      "choice": "executor 종료와 pending없음/guard free 증명 후 회수",
+      "on_unavailable": "증명 부족이면 affected job만 EXECUTION_UNSETTLED",
+      "owner": "N04",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D032",
+      "topic": "trusted 승격",
+      "status": "locked",
+      "choice": "VerifiedResolutionProof의 범위·receipt·hash 검증",
+      "on_unavailable": "nonempty dict/approval token 존재만으로 승격 금지",
+      "owner": "N04",
+      "user_question_allowed": false,
+      "sources": [
+        "S18"
+      ]
+    },
+    {
+      "id": "D033",
+      "topic": "자동 복원",
+      "status": "locked",
+      "choice": "own fixture + valid checkpoint + 실행 종료 + 수동변경없음만1회",
+      "on_unavailable": "실패하면 quarantine, 원본 보존, 이후 offline 진행",
+      "owner": "N04",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D034",
+      "topic": "외부 효과",
+      "status": "locked",
+      "choice": "외부 request 상태를 로컬 문서와 별도 보존",
+      "on_unavailable": "checkpoint로 외부 업로드 취소를 주장하지 않음",
+      "owner": "N04",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D035",
+      "topic": "취소",
+      "status": "locked",
+      "choice": "queued cancel은 exact permit revoke, running은 step boundary",
+      "on_unavailable": "native 중 강제 kill 금지; partial effects 보존",
+      "owner": "N05",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D036",
+      "topic": "작업 결과",
+      "status": "locked",
+      "choice": "status whitelist와 result axes로 total classifier",
+      "on_unavailable": "모르는 status/예외는 no-effect proof가 없으면 unknown",
+      "owner": "N05",
+      "user_question_allowed": false,
+      "sources": [
+        "S12"
+      ]
+    },
+    {
+      "id": "D037",
+      "topic": "읽기 batch",
+      "status": "locked",
+      "choice": "zero-effect value 오류만 계속",
+      "on_unavailable": "transport uncertain/signature/identity failure는 즉시 stop batch",
+      "owner": "N05",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D038",
+      "topic": "권한",
+      "status": "locked",
+      "choice": "broker-owned ExecutionPolicy와 fixture manifest",
+      "on_unavailable": "request allow_local_edits 같은 bool로 권한 발급 금지",
+      "owner": "N05",
+      "user_question_allowed": false,
+      "sources": [
+        "S12"
+      ]
+    },
+    {
+      "id": "D039",
+      "topic": "문서 ID",
+      "status": "locked",
+      "choice": "broker-owned document session UUID+generation",
+      "on_unavailable": "기존 path UUID는 artifact_id로 보존",
+      "owner": "N07",
+      "user_question_allowed": false,
+      "sources": [
+        "S16"
+      ]
+    },
+    {
+      "id": "D040",
+      "topic": "같은 경로 reopen",
+      "status": "locked",
+      "choice": "확정 import/reopen이면 generation 증가",
+      "on_unavailable": "관측 불가 manual reopen은 fresh scope guard와 unknown 표기",
+      "owner": "N07",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D041",
+      "topic": "대상 선택",
+      "status": "locked",
+      "choice": "fresh snapshot ref; own fixture manifest의 semantic targets 우선",
+      "on_unavailable": "모호한 사용자 문서 대상은 safe reject, 질문/임의첫번째선택 없음",
+      "owner": "N08",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D042",
+      "topic": "checkpoint",
+      "status": "locked",
+      "choice": "workflow당 확인된 snapshot+원단보충1개",
+      "on_unavailable": "현재 상태 달라졌으면 범위 확인 후 새 checkpoint; 중첩 무한저장 금지",
+      "owner": "N08",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D043",
+      "topic": "bootstrap 소유",
+      "status": "locked",
+      "choice": "broker 단일 authority",
+      "on_unavailable": "watcher는 통지/기동만; 독자 drain 금지",
+      "owner": "N06",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D044",
+      "topic": "drain flag",
+      "status": "locked",
+      "choice": "--drain-pending=false 및 deprecate",
+      "on_unavailable": "legacy queue를 깨우지 않음; 새 exact request만 broker wakeup",
+      "owner": "N06",
+      "user_question_allowed": false,
+      "sources": [
+        "S05"
+      ]
+    },
+    {
+      "id": "D045",
+      "topic": "plugin 호출",
+      "status": "locked",
+      "choice": "READY 이후 bootstrap ticket없는 정확한 entry 1회",
+      "on_unavailable": "불명확한 delivery면 재호출 대신 reconcile",
+      "owner": "N06",
+      "user_question_allowed": false,
+      "sources": [
+        "S19"
+      ]
+    },
+    {
+      "id": "D046",
+      "topic": "등록 필드",
+      "status": "locked",
+      "choice": "m_SourcePath 우선·없으면 absolute m_PlugInFileName, 둘이 다르면 거부",
+      "on_unavailable": "title/suffix만으로 신뢰하지 않음",
+      "owner": "N06",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D047",
+      "topic": "bootstrap budget",
+      "status": "locked",
+      "choice": "same fingerprint2, physical instance4",
+      "on_unavailable": "초과면 BOOTSTRAP_EXHAUSTED로 native 단계 종결",
+      "owner": "N06",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D048",
+      "topic": "수명 독립",
+      "status": "locked",
+      "choice": "breakaway 후 SID/session/job 여부 관측",
+      "on_unavailable": "허가된 user-session 대체기동1회 실패면 NOT_RUN_LIFETIME_ISOLATION",
+      "owner": "N05",
+      "user_question_allowed": false,
+      "sources": [
+        "W01"
+      ]
+    },
+    {
+      "id": "D049",
+      "topic": "기존 MD",
+      "status": "locked",
+      "choice": "unowned MD를 mutation·kill·reopen하지 않음",
+      "on_unavailable": "NOT_RUN_PROTECTED_STATE; code/offline 완료",
+      "owner": "N10",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D050",
+      "topic": "shadow 등록",
+      "status": "locked",
+      "choice": "own unique entry add-only+backup+compare restore",
+      "on_unavailable": "등록 권한/형식 문제면 NOT_RUN_HOST_REGISTRY",
+      "owner": "N10",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D051",
+      "topic": "로그인·라이선스",
+      "status": "locked",
+      "choice": "자동 credential/activation 입력 금지",
+      "on_unavailable": "NOT_RUN_AUTH로 해당 시험 종료; 사용자 질문없음",
+      "owner": "N10",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D052",
+      "topic": "static export",
+      "status": "locked",
+      "choice": "OBJ+MTL+textures+ZPRJ 기본",
+      "on_unavailable": "USD/FBX는 existing consumer/runtime adapter가 있을 때만",
+      "owner": "N09",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D053",
+      "topic": "primitive fixture",
+      "status": "locked",
+      "choice": "seed20260922, mm, 100x150 front/back 직선 패턴",
+      "on_unavailable": "native creation불가면 generator contract만 검증, host labels미승격",
+      "owner": "N09",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D054",
+      "topic": "모션 fixture",
+      "status": "locked",
+      "choice": "owned 기존→4joint30fps61frame BVH 자체생성→Blender FBX1회",
+      "on_unavailable": "native mapping불가면 NOT_RUN_NATIVE_MAPPING",
+      "owner": "N09",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D055",
+      "topic": "collision 관측",
+      "status": "locked",
+      "choice": "export geometry proxy와 native solver 품질 구분",
+      "on_unavailable": "world getter없음→OBJ/USD proxy, solver fit claim은 NOT_QUALIFIED",
+      "owner": "N09",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D056",
+      "topic": "host gate",
+      "status": "locked",
+      "choice": "유효한 host 증거는 fulfilled; missing만 host_required",
+      "on_unavailable": "계층 자체로 ready차단 금지",
+      "owner": "N01",
+      "user_question_allowed": false,
+      "sources": [
+        "S17"
+      ]
+    },
+    {
+      "id": "D057",
+      "topic": "선택 테스트 상한",
+      "status": "locked",
+      "choice": "의미상 절단없음, 20개 실행 batch",
+      "on_unavailable": "60개 초과도 전체 선택을 모두 실행/보고",
+      "owner": "N01",
+      "user_question_allowed": false,
+      "sources": [
+        "S17"
+      ]
+    },
+    {
+      "id": "D058",
+      "topic": "closure",
+      "status": "locked",
+      "choice": "depth8/files2000, truncated/dynamic불명 metadata 보존",
+      "on_unavailable": "불완전하면 group retest; 독립증명 금지",
+      "owner": "N01",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D059",
+      "topic": "candidate changed set",
+      "status": "locked",
+      "choice": "startSHA..HEAD + staged+unstaged+untracked union",
+      "on_unavailable": "clean tree라도 feature commit diff 포함",
+      "owner": "N01",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D060",
+      "topic": "legacy evidence",
+      "status": "locked",
+      "choice": "원래 source revision의 확인된 closure만 신뢰",
+      "on_unavailable": "현재 source hash로 과거 증거를 보충해 reuse하지 않음",
+      "owner": "N01",
+      "user_question_allowed": false,
+      "sources": [
+        "S06"
+      ]
+    },
+    {
+      "id": "D061",
+      "topic": "기존 failing tests",
+      "status": "locked",
+      "choice": "collection부터 확인; 관련 결함 수정",
+      "on_unavailable": "무관한 baseline fail은 residual, 영구 ignore/green 주장 금지",
+      "owner": "N01",
+      "user_question_allowed": false,
+      "sources": [
+        "S17"
+      ]
+    },
+    {
+      "id": "D062",
+      "topic": "test budget",
+      "status": "locked",
+      "choice": "단위180s/통합300s/bounded run900s; 수정 후 subset2회",
+      "on_unavailable": "같은 fingerprint의 새UUID로 retry초기화 금지",
+      "owner": "N10",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D063",
+      "topic": "미기재 예외",
+      "status": "locked",
+      "choice": "UNCLASSIFIED_FAILURE의 수집→최소재현→수정2회",
+      "on_unavailable": "해당 task incomplete 기록후 independent task/package 끝냄",
+      "owner": "N00",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D064",
+      "topic": "표시명 변경",
+      "status": "locked",
+      "choice": "capability/profile 의미키에 display_name 제외",
+      "on_unavailable": "기능은 explicit manifest로만 선택",
+      "owner": "N08",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D065",
+      "topic": "운영 승격",
+      "status": "locked",
+      "choice": "qualification는 코드상 계산하되 이번 production pointer는 그대로",
+      "on_unavailable": "ready false를 사용자 선택으로 넘기지 않음",
+      "owner": "N11",
+      "user_question_allowed": false,
+      "sources": []
+    },
+    {
+      "id": "D066",
+      "topic": "종결 보고",
+      "status": "locked",
+      "choice": "implementation/verification/delivery/production 네 축",
+      "on_unavailable": "마지막 문장에 질문·승인대기·추가제안 없음",
+      "owner": "N11",
+      "user_question_allowed": false,
+      "sources": []
+    }
+  ]
+}
