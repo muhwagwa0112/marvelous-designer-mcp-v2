@@ -79,9 +79,12 @@ def main() -> int:
     report["failures"] = failures
     path = out_dir / "report.json"
     path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-    mirror = REPO / "docs" / "verification" / f"recovery-qualification-{stamp}.json"
-    mirror.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-    print(json.dumps({"report": str(path), "mirror": str(mirror),
+    # Only a clean run is mirrored into the repository; a failing run stays in artifacts/.
+    mirror = None
+    if not failures:
+        mirror = REPO / "docs" / "verification" / f"recovery-qualification-{stamp}.json"
+        mirror.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
+    print(json.dumps({"report": str(path), "mirror": str(mirror) if mirror else None,
                       "cases": {case: report["cases"][case]["summary"]
                                 for case in sorted(report["cases"])},
                       "failures": failures}, indent=2, sort_keys=True))
