@@ -59,10 +59,13 @@
 
 ## 남은 것(host-required)
 
-1. **live 편집 단면**: `domain.plan`은 코드·오프라인 통합까지 검증했지만 실제 fixture 문서에서의
-   rename→fabric→save는 MD fixture 문서가 필요합니다(원본 문서 mutation 금지).
+1. **live 편집 단면**: `domain.plan`은 코드·오프라인 통합까지 검증했지만 실제 격리 fixture 문서에서의
+   rename→fabric→save는 아직 실행하지 않았습니다(사용자 원본 mutation 금지, 현재 정지 유지).
 2. **MD 쪽 dispatch loop**: 이번 읽기가 `REQUEST_UNCERTAIN`이 된 직접 원인은 요청이 inbox에 남은 채
-   MD가 queue를 소비하지 않은 것입니다(트리거는 전달됐지만 사용자 상호작용이 필요). fenced kernel 설치와
-   타이머/dispatch loop 정상화가 R7의 전제입니다.
+   MD가 queue를 소비하지 않은 것입니다. 트리거 경로(`invoke_dispatcher`)는 bootstrap ticket을 전달하므로
+   plugin이 bootstrap-only로 종료하고, ticket 없는 재호출이 있어야 큐가 소비됩니다.
+   cutover/kernel 재등록은 **out-of-scope(사용자 미요청)** 이며, 이 경로는 코드/리뷰 범위에서 준비합니다.
+3. **복구 결정 재검토**: 이번 라이브 복구의 operator decision id는 에이전트가 생성한 값입니다.
+   근거와 잠정 표시는 `docs/RESOLUTION_REVIEW_20260922.md`에 기록했습니다.
 3. **취소 전파**: worker의 취소는 아직 claim 이전 단계에만 적용됩니다. 실행 중 취소는 배치 경계
    (`BatchRunner`)에서만 유효하며, 단일 native 호출 중단은 R2의 `effect_unresolved` 경로로 다룹니다.

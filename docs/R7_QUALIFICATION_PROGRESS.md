@@ -1,6 +1,7 @@
 # R7 지원 환경 인수·단계 승격 기록 (2026-09-22)
 
-`05_IMPLEMENTATION_TASKS.json` R7의 진행 상황입니다. cutover는 사용자 승인 사항이라 수행하지 않았고,
+`05_IMPLEMENTATION_TASKS.json` R7의 진행 상황입니다. cutover/kernel 전환/legacy producer 중단/기본 MCP
+cutover는 **out-of-scope (사용자 미요청)** 로 기록하며, 이 항목에 대한 승인 요청은 하지 않습니다.
 승격 판단에 필요한 **자격 스크립트와 사다리 상태**를 만들었습니다.
 
 ## 완료
@@ -37,10 +38,11 @@
 5. **rollback 규율**: 구 package로 되돌려도 unknown 문서 상태를 성공으로 바꾸지 않는다는 규칙은
    R0 권위 문서와 R2 분류(`effect_unresolved` 유지, 성공 전환 코드 없음)로 고정되어 있습니다.
 
-## 아직 하지 않은 것(승인·host 필요)
+## 아직 하지 않은 것(out-of-scope / host 필요)
 
-1. **cutover/재등록**: 새 fenced kernel을 MD에 설치하고 legacy producer를 멈추는 것은 사용자 승인 단계이며,
-   objective에서도 금지되어 있습니다. 현재 MD에는 이전 bundle(`cbc02478…`)이 등록되어 있습니다.
+1. **cutover·kernel 재등록**: `out-of-scope (사용자 미요청)` — **영구 보류**. 현재 MD에는 이전 bundle
+   (`cbc02478…`)이 그대로 등록되어 있고, `plan_kernel_switch` dry-run도 수행하지 않았습니다(blocked로 기록).
+   이 항목은 승인 대기가 아니라 범위 밖입니다.
 2. **고급 capability 승격**: R6의 조건부 blocker가 해소되기 전에는 animation/advanced_external 승격이
    불가합니다(모션 fixture·consumer 세션 필요).
 3. **live 편집 단면**: `domain.plan`(rename→fabric→save)은 코드·오프라인 통합까지 검증했지만, 라이브에서는
