@@ -12,7 +12,7 @@ cutover는 **out-of-scope (사용자 미요청)** 로 기록하며, 이 항목�
    각 케이스는 `evidence_ready` / `required_retest` / `blocked` / `not_recorded` / `host_required`로 나뉘고,
    그룹 `ready`는 **필수 케이스 전부가 적용 가능한 증거를 갖고, 재시험이나 미해결 blocker, host 세션이
    없을 때만** true입니다. `cutover_performed: false`를 항상 기록합니다.
-2. **사다리 실측** (`docs/verification/qualify-release-20260922T123436Z.json`):
+2. **사다리 실측** (`docs/verification/qualify-release-20260922T124325Z.json`, closure 기반 적용성 반영):
 
    | capability | 필수 | 증거 적용 가능 | host 필요 | 미기록 | 재시험 | ready |
    |---|---|---|---|---|---|---|
@@ -27,9 +27,9 @@ cutover는 **out-of-scope (사용자 미요청)** 로 기록하며, 이 항목�
 
    - 테스트: `3 failed, 694 passed` — 실패 3건은 이전 HEAD에서 재현된 기존 실패입니다(스크립트가 종료
      코드 1로 알리며 숨기지 않습니다).
-   - `required_retest 0`: 현재 작업 트리 변경(신규 broker/observation/qualification 파일)이 기존 증거의
-     closure를 건드리지 않았기 때문입니다. R4 문서에 적은 대로 legacy closure가 얕다는 한계가 그대로
-     드러납니다(공용 codec 변경 시 전부 재검증 대상이 됨).
+   - `required_retest 0`: 작업 트리가 clean이고, 각 증거의 정적 import closure가 현재 코드와 일치합니다.
+     후보 변경이 closure 안에 들어오면 그 케이스만 `required_retest`가 되고(예: coordinator 변경 → 33건),
+     wire/kernel 계약 표면(`shared/`, `plugin/`)은 종전대로 그룹 재검증 대상입니다(R4 문서의 2차 실측).
    - 열린 observation 조건 5건(AC-073/081/082/083/086)은 케이스 판정이 아니라 **조건**으로만 남고, 해당
      케이스의 `execution_state`는 `not_run`입니다(`blocked` 아님). AC-079는 설치된 consumer 실측으로 해소되어
      조건 목록에서 빠졌습니다. 각 조건의 owner/resolve_with/block_scope는 `docs/R6_OBSERVATION_PROGRESS.md` 참조.

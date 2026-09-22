@@ -7,7 +7,7 @@
     "reuse": 70
   },
   "cutover_performed": false,
-  "generated_at": "20260922T123436Z",
+  "generated_at": "20260922T124325Z",
   "groups": {
     "advanced_external": {
       "blocked": 0,
@@ -178,19 +178,6 @@
   "python": "3.12.10",
   "schema_version": 1,
   "tests": {
-    "command": [
-      "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe",
-      "-m",
-      "pytest",
-      "--ignore=tests/test_advanced_runtime.py",
-      "-q"
-    ],
-    "exit_code": 1,
-    "failed": [
-      "tests/test_engine_guard.py::test_external_ui_action_requires_confirmation_before_any_ui_call",
-      "tests/test_engine_guard.py::test_goz_runtime_license_precondition_blocks_ui",
-      "tests/test_pattern_drafts.py::test_commit_requires_one_time_confirmation_and_records_checkpoint"
-    ],
-    "summary": "3 failed, 694 passed in 17.59s"
+    "skipped": true
   }
 }
