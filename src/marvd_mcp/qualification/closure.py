@@ -10,9 +10,9 @@ refuses to reuse evidence whose executed code just changed.
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Iterable
 
 MAX_FILES = 400
 MAX_DEPTH = 24
@@ -73,7 +73,8 @@ def _imports(path: Path, module: str) -> set[str]:
             base = node.module or ""
             if node.level:
                 parts = package.split(".")
-                base = ".".join(parts[:max(0, len(parts) - node.level + 1)] + ([base] if base else []))
+                prefix = parts[:max(0, len(parts) - node.level + 1)]
+                base = ".".join(prefix + ([base] if base else []))
             if base:
                 found.add(base)
                 found.update(f"{base}.{alias.name}" for alias in node.names if alias.name != "*")

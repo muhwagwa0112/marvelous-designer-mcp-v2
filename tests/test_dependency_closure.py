@@ -2,13 +2,17 @@
 import sys
 from pathlib import Path
 
-import pytest
-
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from marvd_mcp.qualification.closure import (ImportClosure, closure_for_tests, merge_closures,
-                                             module_file, module_name, static_closure)
+from marvd_mcp.qualification.closure import (  # noqa: E402
+    ImportClosure,
+    closure_for_tests,
+    merge_closures,
+    module_file,
+    module_name,
+    static_closure,
+)
 
 
 def test_closure_follows_repository_imports():
@@ -69,7 +73,8 @@ def test_closure_of_a_real_test_makes_a_source_change_decidable():
 
     closure = static_closure(REPO / "tests/test_broker_control_plane.py", root=REPO).files
     record = ApplicabilityRecord(case_id="AC-014", capability="core_readonly", evidence_id="ev",
-                                 evidence_sha256="e" * 64, test_id="tests/test_broker_control_plane.py",
+                                 evidence_sha256="e" * 64,
+                                 test_id="tests/test_broker_control_plane.py",
                                  test_revision=closure["tests/test_broker_control_plane.py"],
                                  assertions=("a",), closure=closure)
     inside = evaluate_applicability([record], changes={

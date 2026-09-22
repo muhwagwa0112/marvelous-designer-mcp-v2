@@ -8,11 +8,20 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-from marvd_mcp.shared.command_v4 import (COMMAND_VERSION, envelope_v4, is_v4,  # noqa: E402
-                                         parse_command)
+from marvd_mcp.shared.command_v4 import (  # noqa: E402
+    COMMAND_VERSION,
+    envelope_v4,
+    is_v4,
+    parse_command,
+)
 from marvd_mcp.shared.fence import Fence  # noqa: E402
-from marvd_mcp.shared.protocol import (InstanceIdentity, ProtocolError,  # noqa: E402
-                                       iso_time, signed, validate_request)
+from marvd_mcp.shared.protocol import (  # noqa: E402
+    InstanceIdentity,
+    ProtocolError,
+    iso_time,
+    signed,
+    validate_request,
+)
 
 SECRET = b"command-v4-test-secret"
 INSTANCE = InstanceIdentity(4242, "2030-01-01T00:00:00+00:00", "a" * 64, str(uuid4()))
@@ -43,8 +52,8 @@ def test_v3_commands_still_parse_and_carry_no_fence():
 
 def test_v4_envelope_round_trips_the_fence():
     original = fence()
-    command = envelope_v4(v3_request(), fence=original, broker_root="C:/Users/x/AppData/MarvD/broker",
-                          secret=SECRET)
+    command = envelope_v4(v3_request(), fence=original, secret=SECRET,
+                          broker_root="C:/Users/x/AppData/MarvD/broker")
     assert is_v4(command) and command["protocol_version"] == COMMAND_VERSION
     parsed, carried = parse_command(command, SECRET, instance=INSTANCE)
     assert carried == original

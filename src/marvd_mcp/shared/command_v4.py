@@ -9,7 +9,8 @@ kernel cannot disagree about the boundary.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from .codec import verify
 from .fence import Fence
@@ -60,7 +61,8 @@ def parse_command(value: Any, secret: bytes, *, instance: InstanceIdentity | Non
     request = {key: value[key] for key in V3_FIELDS}
     request["protocol_version"] = 3
     request["signature"] = value["signature"]
-    # Structure only: the v3 signature covers the v3 fields, and the v4 signature was already checked.
+    # Structure only: the v4 signature was already checked above, and the v3 signature covers the
+    # v3 fields.
     validate_request(request, None, instance=instance, now=now)
     try:
         fence = Fence.from_mapping(value["fence"])

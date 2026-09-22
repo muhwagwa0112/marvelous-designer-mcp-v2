@@ -39,7 +39,8 @@ def test_work_is_only_handed_to_a_user_at_a_design_stated_boundary(tmp_path):
     with pytest.raises(ValueError, match="CONDITION_USER_INPUT_OWNER_INVALID"):
         Condition(source_id="X", question="q", owner="WP13", resolve_with="r", block_scope="s",
                   build="b", contract="c", fixture="f", requires_user_input=True)
-    allowed = Condition(source_id="RECOVERY-USER-INPUT", question="license/login modal", owner="user",
+    allowed = Condition(source_id="RECOVERY-USER-INPUT", question="license/login modal",
+                        owner="user",
                         resolve_with="user credentials", block_scope="license/login modal",
                         build="b", contract="c", fixture="f", requires_user_input=True)
     assert allowed.requires_user_input is True and allowed.case_state == "not_run"
@@ -68,7 +69,7 @@ def test_conditions_never_set_a_case_verdict(tmp_path):
     assert sorted(view) == ["AC-081", "AC-082", "AC-083"]
     for entry in view.values():
         assert entry["execution_state"] == "not_run"
-        assert entry["blocks_execution"] is False          # the scope is record resume, not the case
+        assert entry["blocks_execution"] is False   # the scope is record resume, not the case
         assert entry["owner"] == "WP13"
         assert entry["sources"][0]["block_scope"] == "record resume"
     reg.record(source_id="PATH-UNCERTAIN", question="execution path unknown", owner="runtime",
@@ -98,7 +99,8 @@ def test_applicability_keeps_an_open_condition_not_run(tmp_path):
     u07(reg)
     conditions = reg.case_conditions()
     record = ApplicabilityRecord(case_id="AC-081", capability="animation", evidence_id="ev-1",
-                                 evidence_sha256="e" * 64, test_id="tests/x.py", test_revision="rev",
+                                 evidence_sha256="e" * 64, test_id="tests/x.py",
+                                 test_revision="rev",
                                  assertions=("a",), closure={"tests/x.py": "d" * 64})
     report = evaluate_applicability([record], changes={"docs/x.md": "c" * 64},
                                     conditions=conditions)
@@ -114,7 +116,12 @@ def test_applicability_keeps_an_open_condition_not_run(tmp_path):
 
 
 def test_seed_script_takes_owner_and_scope_from_the_work_order(tmp_path):
-    from scripts.seed_conditions import seed_capability_conditions, seed_u07, seed_u10, uncertainties
+    from scripts.seed_conditions import (
+        seed_capability_conditions,
+        seed_u07,
+        seed_u10,
+        uncertainties,
+    )
 
     source = uncertainties()
     assert source["U07"]["owner"] == "WP13" and source["U07"]["block_scope"] == "record resume"

@@ -26,6 +26,8 @@ cutover/kernel 재등록은 out-of-scope이므로 이 runbook에 포함하지 �
 3. **queue 소비 경로 1회 호출**: `scripts/invoke_plugin_entry.py --pid <md-pid> --out
    artifacts/fixture-isolated-2026-09-22/entry-invocation.json`. bootstrap ticket을 쓰지 않으므로 plugin이
    bootstrap-only로 끝나지 않습니다(이전 `REQUEST_UNCERTAIN` 원인).
+   - 자동화로 처리하려면 watcher를 `--drain-pending`으로 시작합니다(대기 요청이 있을 때만 인스턴스당 60초
+     창에 1회 호출). 명시적 1회 호출이 기본이고, 자동 경로는 opt-in입니다.
 4. **편집 job 1건 제출**: `plan-request.json`의 `pid`를 채워 broker에 제출합니다. 결과에서
    `plan_status == completed`, `completed_steps`에 rename(+fabric) 포함, `save_result.valid == true`를 확인합니다.
 5. **증거 기록**: plan record 경로, fixture/산출물 sha256, 원본 source hash 동일 여부를

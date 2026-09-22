@@ -17,6 +17,7 @@ import ctypes
 import subprocess
 import sys
 import time
+import uuid
 from ctypes import wintypes
 from pathlib import Path
 
@@ -26,8 +27,12 @@ sys.path.insert(0, str(REPO / "src"))
 from marvd_mcp.broker.bootstrap_state import BootstrapAuthority, fingerprint  # noqa: E402
 from marvd_mcp.broker.store import JobStore  # noqa: E402
 from marvd_mcp.config import MD_EXE, PUBLIC_PLUGIN_SETTINGS  # noqa: E402
+from marvd_mcp.plugin_entry import invoke_plugin_entry  # noqa: E402
 from marvd_mcp.shared.bootstrap import (  # noqa: E402
-    BootstrapMismatch, bootstrap_probe, bootstrap_receipt_path, executable_version_resource,
+    BootstrapMismatch,
+    bootstrap_probe,
+    bootstrap_receipt_path,
+    executable_version_resource,
     retire_expired_bootstrap_intent,
 )
 from marvd_mcp.shared.codec import loads  # noqa: E402
@@ -74,6 +79,34 @@ def focus_main_window(pid) -> int | None:
 
 RETRYABLE = {"UI_FOCUS_MISMATCH", "UI_WORKER_TIMEOUT"}
 USER_INPUT = {"USER_INPUT_REQUIRED", "AUTHENTICATION_REQUIRED", "LICENSE_REQUIRED"}
+DRAIN_WINDOW_SECONDS = 60.0
+DRAIN_INBOX_SCAN = 40
+
+
+def pending_requests_for_pid(state_root: Path, pid: int, *,
+                             limit: int = DRAIN_INBOX_SCAN) -> list[Path]:
+    """Queued requests whose instance belongs to this MD process (read-only scan)."""
+    queue = Path(state_root) / "queue"
+    if not queue.is_dir():
+        return []
+    found: list[Path] = []
+    for inbox in sorted(queue.glob("*/inbox/*.json"))[:limit]:
+        try:
+            payload = loads(inbox.read_bytes())
+        except (OSError, ValueError):
+            continue
+        instance = payload.get("instance") if isinstance(payload, dict) else None
+        if isinstance(instance, dict) and instance.get("pid") == pid:
+            found.append(inbox)
+    return found
+
+
+def should_drain(*, pending: int, now: float, last: float | None,
+                 window: float = DRAIN_WINDOW_SECONDS) -> bool:
+    """At most one automatic drain per instance per window, and only when work is waiting."""
+    if pending <= 0:
+        return False
+    return last is None or (now - last) >= window
 
 
 def mismatch_code(error: BaseException) -> str:
@@ -137,8 +170,8 @@ def verify_receipt(deployment, pid) -> dict:
 
 
 def suppress_notices(note) -> None:
-    completed = subprocess.run([sys.executable, str(REPO / "scripts" / "md_suppress_startup_notices.py"),
-                                "--apply"], capture_output=True, text=True)
+    script = str(REPO / "scripts" / "md_suppress_startup_notices.py")
+    completed = subprocess.run([sys.executable, script, "--apply"], capture_output=True, text=True)
     note(f"startup-notices suppress exit={completed.returncode}")
 
 
@@ -146,16 +179,22 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--deployment", type=Path, required=True)
     parser.add_argument("--interval", type=float, default=10.0)
-    parser.add_argument("--log", type=Path, default=REPO / "artifacts/host-fixtures/md-v3-autostart.log")
+    parser.add_argument("--log", type=Path,
+                        default=REPO / "artifacts/host-fixtures/md-v3-autostart.log")
     parser.add_argument("--state-root", type=Path, default=None,
                         help="broker state root holding the bootstrap authority database")
     parser.add_argument("--max-attempts", type=int, default=2,
                         help="attempts allowed per failure fingerprint")
     parser.add_argument("--max-attempts-per-instance", type=int, default=4)
     parser.add_argument("--no-notice-suppression", action="store_true")
+    parser.add_argument("--drain-pending", action="store_true",
+                        help="invoke the registered entry once per window when queued work waits "
+                             "(opt-in: it performs one reviewed UI invocation per 60s window)")
     parser.add_argument("--once", action="store_true")
     args = parser.parse_args()
     deployment = loads(args.deployment.read_bytes())
+    bridge_config = load_bridge_config(deployment["sidecar_path"])
+    deployment_state_root = Path(bridge_config["state_root"])
     authority = BootstrapAuthority(JobStore(args.state_root), max_attempts=args.max_attempts,
                                    max_attempts_per_instance=args.max_attempts_per_instance)
     md_build = None
@@ -173,6 +212,7 @@ def main():
     if not args.no_notice_suppression:
         suppress_notices(note)
     last_state: dict[int, str] = {}
+    last_drain: dict[int, float] = {}
     while True:
         for pid in md_pids():
             instance_key = f"md:{pid}"
@@ -189,6 +229,23 @@ def main():
                          "reason_code": verified["reason_code"]})
                     note(f"pid={pid} receipt={verified['reason_code']}")
                     last_state[pid] = verified["reason_code"]
+                if verified["receipt_verified"] and args.drain_pending:
+                    # A bootstrap delivery returns before draining the queue, so a verified instance
+                    # with waiting work gets one reviewed, ticket-free invocation - never a loop.
+                    waiting = pending_requests_for_pid(deployment_state_root, pid)
+                    now = time.monotonic()
+                    if should_drain(pending=len(waiting), now=now, last=last_drain.get(pid)):
+                        last_drain[pid] = now
+                        try:
+                            drained = invoke_plugin_entry(UIWorkerClient(pid, timeout=8.0),
+                                                          request_id=str(uuid.uuid4()),
+                                                          settings_path=PUBLIC_PLUGIN_SETTINGS,
+                                                          timeout=8.0)
+                            note(f"pid={pid} drain={drained['invocation'].get('status')}"
+                                 f" pending={len(waiting)}")
+                        except Exception as error:  # noqa: BLE001 - logged once per window
+                            note(f"pid={pid} drain=failed error={type(error).__name__}"
+                                 f" pending={len(waiting)}")
                 continue
             history = authority.state(instance_key)
             last_reason = history[0]["reason_code"] if history else None

@@ -59,3 +59,16 @@
    필요합니다(R7 범위).
 2. **LR12 실제 바인딩 전환**: 프로필 표시명만 바꾼 배포에서 동일 동작인지 라이브 확인은 아직 하지 않았습니다.
 3. **legacy bootstrap 경로**: fence 없는 명령은 계속 허용됩니다(R2 기록과 동일).
+
+## 추가 — 큐 소비 자동화(opt-in, 2026-09-22 2차)
+
+bootstrap 전달은 plugin을 bootstrap-only로 종료시키므로, 서명 receipt가 이미 검증된 인스턴스에 큐 대기
+요청이 남아 있으면 큐가 소비되지 않습니다(라이브에서 관측한 `REQUEST_UNCERTAIN` 원인).
+
+- `scripts/md_v3_autostart.py`에 **`--drain-pending`**(기본 꺼짐)을 추가했습니다: receipt가 검증된
+  인스턴스에 대해 `queue/*/inbox/*.json`을 읽기 전용으로 훑어 이 pid의 대기 요청이 있을 때만, 그리고
+  인스턴스당 60초 창에 1회만 ticket-free `invoke_plugin_entry`를 호출합니다(루프·재시도·다이얼로그 확인 없음).
+- 판정 로직은 순수 함수로 분리해 테스트했습니다: `pending_requests_for_pid`(pid 일치·손상 파일 무시·스캔 상한),
+  `should_drain`(대기 0이면 호출 안 함, 창 내 중복 호출 금지) — `tests/test_watcher_drain.py`(3).
+- **현재 실행 중인 watcher에는 이 플래그가 꺼져 있습니다**(정지 유지). 활성화는 재개 시
+  시작프로그램 명령에 `--drain-pending`을 추가하는 한 줄 변경입니다.

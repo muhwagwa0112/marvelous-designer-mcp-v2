@@ -7,18 +7,19 @@ fields per condition, plus the condition fingerprint (build + contract + fixture
 is not repeated while the condition is unchanged.
 
 It deliberately does **not** set a case's ``execution_state``. That state belongs to the acceptance
-catalog and is one of ``not_run / blocked / failed / verified``; ``blocked`` means *the execution path
-itself is uncertain*, which is a judgement this registry is not entitled to make. Nor does it hand
-work to the user: ``owner: user`` appears only where the design requires a person (credentials,
+catalog and is one of ``not_run / blocked / failed / verified``; ``blocked`` means *the execution
+path itself is uncertain*, which is a judgement this registry is not entitled to make. Nor does it
+hand work to the user: ``owner: user`` appears only where the design requires a person (credentials,
 license/login modals, rights-unsettled user assets).
 """
 from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 SCHEMA_VERSION = 2
 OPEN = "open"
