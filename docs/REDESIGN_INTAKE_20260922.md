@@ -46,10 +46,14 @@
 | R1 | 완료(로컬 실측) | `docs/R1_BROKER_PROGRESS.md`, `docs/verification/R1_BROKER_LIFETIME_20260922.md` |
 | R2 | 코드+오프라인 실측 완료, MD fixture 판정 남음 | `docs/R2_RECOVERY_PROGRESS.md`, `docs/verification/recovery-qualification-20260922T120514Z.json` |
 | R3 | 완료(라이브 bootstrap/알림/시작프로그램 확인) | `docs/R3_BOOTSTRAP_PROGRESS.md` |
-| R4 | 미착수 | 증거 provenance·의존성 적용성 |
-| R5 | 미착수(편집 workflow의 broker 이관) | R2/R3에 의존 |
-| R6 | 미착수 | 조건부 blocker registry |
-| R7 | 미착수(승인된 cutover 필요) | fenced kernel 설치·단계 승격 |
+| R4 | 완료(오프라인) | `docs/R4_APPLICABILITY_PROGRESS.md`, `docs/verification/applicability-now-20260922.json` |
+| R5 | 코드+오프라인 완료, live 편집 단면은 정지 유지 | `docs/R5_WORKFLOW_PROGRESS.md`, `docs/R5_LIVE_EDIT_RUNBOOK.md` |
+| R6 | 완료(조건 registry·consumer 실측), U07/U08 전제만 남음 | `docs/R6_OBSERVATION_PROGRESS.md` |
+| R7 | 자격 스크립트·사다리 완료, cutover류는 out-of-scope | `docs/R7_QUALIFICATION_PROGRESS.md`, `docs/verification/qualify-release-20260922T123436Z.json` |
+
+주의: R6의 조건 기록은 케이스 판정이 아닙니다. `execution_state`는 `not_run/blocked/failed/verified`
+그대로이고, registry는 조건과 범위(`block_scope`)만 기록합니다. 소유자가 `user`인 항목은 설계가 지정한
+라이선스/로그인 경계 하나뿐입니다.
 
 ## 6. 즉시 다음 단계
 

@@ -53,6 +53,17 @@
   consumer precondition이 해소되었는지, mesh snapshot.
 - `tests/test_consumer_observation.py`: OpenUSD 측정(단위 환산), 포맷/입력 거부, export 탐색 상한.
 
+## 능력 분리 확인 (기존 구현, R6 step 3)
+
+시뮬레이션 관측은 이미 서로 다른 능력으로 분리되어 있어 새로 만들지 않고 그대로 기록합니다.
+
+- `src/marvd_mcp/adapters/simulation.py`의 `postcondition_adapter="fixed_steps_completed"`는 *스텝 수*만
+  회계하며 수렴을 주장하지 않습니다(`workflows/simulation.py`의 "accounts for steps, not convergence").
+- `observe_settling`은 `quality_scope: displacement_per_chunk_and_observed_collisions`와
+  `state: observed | collision_unobserved`를 돌려주므로, settling 추정과 충돌 품질 주장이 분리됩니다.
+- 따라서 R6의 "fixed_steps 완료 / settling estimate / fit·collision quality claim을 별도 능력으로 표시"는
+  코드 수준에서 유지되고 있고, 충돌 품질은 여전히 **관측되지 않음**으로 남습니다(대체 주장 없음).
+
 ## 남은 것(정확한 blocker)
 
 1. **U07(AC-081/082/083)**: `short approved motion fixture` 필요. 준비되면 `scripts/resolve_condition.py`로
