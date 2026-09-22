@@ -1,6 +1,7 @@
 """Per-instance durable writer exclusion and append-only transition journal."""
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 from uuid import uuid4
 
@@ -217,6 +218,69 @@ class InstanceCoordinator:
                            (row["instance_key"],))
             self.database.event(db, row["id"], state, result["reason_code"])
             return result
+
+    def settle_without_effect(self, request_id: str, *, resolution_id: str,
+                              reason_code: str) -> bool:
+        """Settle a request that provably never entered native under the fenced protocol.
+
+        Management recovery, not a success claim: the request row keeps its payload and receipt,
+        the journal gains one `cancelled` event carrying the resolution id, and a request whose
+        journal recorded a native start is refused outright. Marker absence alone is never
+        enough - the caller must hold fenced evidence (an unconsumed permit) or an operator
+        decision, and that is recorded in `reason_code`/`resolution_id`.
+        """
+        strict_uuid(request_id)
+        strict_uuid(resolution_id)
+        if not isinstance(reason_code, str) or not reason_code or not all(
+            char in "ABCDEFGHIJKLMNOPQRSTUVWXYZ_0123456789" for char in reason_code
+        ):
+            raise ValueError("Use a machine reason code, never exception text")
+        with self.database.transaction() as db:
+            row = db.execute("SELECT * FROM requests WHERE id=?", (request_id,)).fetchone()
+            if row is None:
+                raise LookupError("Request not journaled")
+            if row["native_started"]:
+                raise StateConflict("NATIVE_STARTED: settle_without_effect is forbidden")
+            if row["state"] == "responded":
+                raise StateConflict("Request already responded")
+            if row["state"] == "cancelled":
+                return False
+            db.execute("UPDATE requests SET state='cancelled',reason_code=?,updated_at=? WHERE id=?",
+                       (reason_code, self.database.clock(), request_id))
+            self.database.event(db, request_id, "cancelled", f"{reason_code}:{resolution_id}")
+            return True
+
+    def retire_orphan(self, instance_key: str, *, resolution_id: str, reason_code: str) -> dict:
+        """Retire an orphaned writer identity without the original owner token.
+
+        Evidence-based management recovery (R2): the caller has already classified the orphan and
+        recorded a Resolution. This refuses while any request for the instance is unsettled, then
+        appends a retirement record (carrying the resolution id) and releases the writer row so a
+        new plugin session can claim the same MD process. Request, journal and receipt rows are
+        never deleted; the retired identity itself cannot re-claim.
+        """
+        strict_uuid(resolution_id)
+        if not isinstance(reason_code, str) or not reason_code:
+            raise ValueError("reason code required")
+        with self.database.transaction() as db:
+            owner = db.execute("SELECT * FROM writers WHERE instance_key=?", (instance_key,)).fetchone()
+            if owner is None:
+                raise LookupError("No writer for that instance")
+            pending = db.execute("""SELECT id,state FROM requests WHERE instance_key=?
+                AND state NOT IN ('responded','cancelled') LIMIT 1""", (instance_key,)).fetchone()
+            if pending is not None:
+                raise InstanceBusy("RECOVERY_REQUIRED: unreconciled journal")
+            payload = {"resolution_id": resolution_id, "reason_code": reason_code,
+                       "owner_token_sha256": hashlib.sha256(
+                           owner["owner_token"].encode("utf-8")).hexdigest(),
+                       "session_id": owner["session_id"]}
+            db.execute("""INSERT INTO retired_instances(instance_key,payload,recorded_at)
+                VALUES(?,?,?) ON CONFLICT(instance_key) DO UPDATE SET payload=excluded.payload,
+                recorded_at=excluded.recorded_at""",
+                       (instance_key, canonical_bytes(payload), self.database.clock()))
+            db.execute("DELETE FROM writers WHERE instance_key=?", (instance_key,))
+            return {"instance_key": instance_key, "resolution_id": resolution_id,
+                    "reason_code": reason_code, "requests_preserved": True}
 
     def inventory(self) -> dict[str, Any]:
         """Observation only: expired owners stay owned; no timestamp-based cleanup."""

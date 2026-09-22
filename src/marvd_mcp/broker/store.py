@@ -41,6 +41,45 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ownership (
+    instance_key TEXT PRIMARY KEY,
+    leadership_epoch INTEGER NOT NULL,
+    broker_instance_id TEXT NOT NULL,
+    native_state TEXT NOT NULL,
+    native_job_id TEXT,
+    native_step_id TEXT,
+    document_trust TEXT NOT NULL,
+    document_reason TEXT,
+    workflow_job_id TEXT,
+    updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS permits (
+    permit_id TEXT PRIMARY KEY,
+    instance_key TEXT NOT NULL,
+    leadership_epoch INTEGER NOT NULL,
+    broker_instance_id TEXT NOT NULL,
+    job_id TEXT,
+    step_id TEXT,
+    issued_at REAL NOT NULL,
+    consumed_at REAL,
+    refused_at REAL,
+    refuse_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS ownership_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    instance_key TEXT NOT NULL,
+    at REAL NOT NULL,
+    kind TEXT NOT NULL,
+    detail_json TEXT
+);
+CREATE TABLE IF NOT EXISTS resolutions (
+    resolution_id TEXT PRIMARY KEY,
+    instance_key TEXT NOT NULL,
+    request_id TEXT,
+    kind TEXT NOT NULL,
+    detail_json TEXT NOT NULL,
+    recorded_at REAL NOT NULL
+);
 """
 
 
@@ -58,10 +97,10 @@ class JobStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / "jobs.sqlite3"
         self.clock = clock
-        with self._connect() as connection:
+        with self.connect() as connection:
             connection.executescript(SCHEMA)
 
-    def _connect(self) -> sqlite3.Connection:
+    def connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(str(self.path), timeout=10.0, isolation_level=None)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA journal_mode=WAL")
@@ -87,7 +126,7 @@ class JobStore:
         identifier = job_id or str(uuid.uuid4())
         self._validate(identifier)
         now = self.clock()
-        with self._connect() as connection:
+        with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 connection.execute(
@@ -112,7 +151,7 @@ class JobStore:
 
     def status(self, job_id: str) -> dict:
         self._validate(job_id)
-        with self._connect() as connection:
+        with self.connect() as connection:
             row = self._row(connection, job_id)
             pending = connection.execute("SELECT COUNT(*) FROM events WHERE job_id=?",
                                          (job_id,)).fetchone()[0]
@@ -124,7 +163,7 @@ class JobStore:
 
     def events(self, job_id: str, *, after: int = 0) -> list[dict]:
         self._validate(job_id)
-        with self._connect() as connection:
+        with self.connect() as connection:
             self._row(connection, job_id)
             rows = connection.execute(
                 "SELECT seq, at, kind, detail_json FROM events WHERE job_id=? AND seq>? ORDER BY seq",
@@ -135,7 +174,7 @@ class JobStore:
 
     def cancel(self, job_id: str) -> dict:
         self._validate(job_id)
-        with self._connect() as connection:
+        with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = self._row(connection, job_id)
@@ -156,7 +195,7 @@ class JobStore:
 
     def claim_epoch(self) -> int:
         """Increment and return the broker leadership epoch (the R2 fence is built on this)."""
-        with self._connect() as connection:
+        with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = connection.execute("SELECT value FROM meta WHERE key='leader_epoch'").fetchone()
@@ -171,13 +210,13 @@ class JobStore:
         return epoch
 
     def leader_epoch(self) -> int:
-        with self._connect() as connection:
+        with self.connect() as connection:
             row = connection.execute("SELECT value FROM meta WHERE key='leader_epoch'").fetchone()
         return int(row["value"]) if row is not None else 0
 
     def claim_next(self) -> dict | None:
         """Atomically move the oldest queued job to running; None when nothing is queued."""
-        with self._connect() as connection:
+        with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = connection.execute(
@@ -202,7 +241,7 @@ class JobStore:
     def transition(self, job_id: str, state: str, *, result: dict | None = None,
                    detail: dict | None = None) -> dict:
         self._validate(job_id)
-        with self._connect() as connection:
+        with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 self._row(connection, job_id)

@@ -1,0 +1,149 @@
+{
+  "cases": {
+    "LR02": {
+      "command": [
+        "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "tests/test_broker_recovery.py::test_empty_orphan_is_adopted_and_every_row_survives",
+        "tests/test_broker_recovery.py::test_fenced_permit_absence_adopts_without_an_operator",
+        "-q"
+      ],
+      "exit_code": 0,
+      "level": "offline_integration",
+      "log": "artifacts\\recovery-qualification\\20260922T120514Z\\LR02.log",
+      "note": "orphan adoption keeps writer/request/journal bytes and retires the identity",
+      "summary": "2 passed in 0.28s",
+      "tests": [
+        {
+          "path": "tests\\test_broker_recovery.py",
+          "sha256": "c0d12eb489ab8d0fbc2d2afe9a932bd9d9a1c3944f3355bde7fe0228859ce28c"
+        },
+        {
+          "path": "tests\\test_broker_recovery.py",
+          "sha256": "c0d12eb489ab8d0fbc2d2afe9a932bd9d9a1c3944f3355bde7fe0228859ce28c"
+        }
+      ]
+    },
+    "LR03": {
+      "command": [
+        "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "tests/test_fence.py::test_fence_authority_reads_the_broker_store",
+        "tests/test_broker_ownership.py::test_stale_epoch_and_foreign_broker_permits_are_refused",
+        "-q"
+      ],
+      "exit_code": 0,
+      "level": "offline_integration",
+      "log": "artifacts\\recovery-qualification\\20260922T120514Z\\LR03.log",
+      "note": "stale epoch/foreign broker refused at the pre-native fence",
+      "summary": "2 passed in 0.12s",
+      "tests": [
+        {
+          "path": "tests\\test_fence.py",
+          "sha256": "ec09ba16d85856cd01ef353c8b02cd743ab562cace637f849a27feac5a65078a"
+        },
+        {
+          "path": "tests\\test_broker_ownership.py",
+          "sha256": "66dc759c50796ffe49ebff29b33112f89ff1bff5fc5225966089cb4de924bf71"
+        }
+      ]
+    },
+    "LR05": {
+      "command": [
+        "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "tests/test_broker_recovery.py::test_late_receipt_reconciles_without_native_replay",
+        "-q"
+      ],
+      "exit_code": 0,
+      "level": "offline_integration",
+      "log": "artifacts\\recovery-qualification\\20260922T120514Z\\LR05.log",
+      "note": "final receipt reconciled with a trigger that fails the test on replay",
+      "summary": "1 passed in 0.16s",
+      "tests": [
+        {
+          "path": "tests\\test_broker_recovery.py",
+          "sha256": "c0d12eb489ab8d0fbc2d2afe9a932bd9d9a1c3944f3355bde7fe0228859ce28c"
+        }
+      ]
+    },
+    "LR06": {
+      "command": [
+        "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "tests/test_broker_recovery.py::test_effect_unresolved_keeps_the_original_and_blocks_mutation",
+        "tests/test_broker_recovery.py::test_unfenced_unsettled_work_needs_an_operator_decision",
+        "-q"
+      ],
+      "exit_code": 0,
+      "level": "offline_integration",
+      "log": "artifacts\\recovery-qualification\\20260922T120514Z\\LR06.log",
+      "note": "native-start evidence keeps the original; marker absence alone never settles work",
+      "summary": "2 passed in 0.20s",
+      "tests": [
+        {
+          "path": "tests\\test_broker_recovery.py",
+          "sha256": "c0d12eb489ab8d0fbc2d2afe9a932bd9d9a1c3944f3355bde7fe0228859ce28c"
+        },
+        {
+          "path": "tests\\test_broker_recovery.py",
+          "sha256": "c0d12eb489ab8d0fbc2d2afe9a932bd9d9a1c3944f3355bde7fe0228859ce28c"
+        }
+      ]
+    },
+    "LR07": {
+      "command": [
+        "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "tests/test_broker_recovery.py::test_outcome_classification_separates_value_and_document_failures",
+        "-q"
+      ],
+      "exit_code": 0,
+      "level": "offline_unit",
+      "log": "artifacts\\recovery-qualification\\20260922T120514Z\\LR07.log",
+      "note": "reviewed zero-effect getter decode failure stays a value failure",
+      "summary": "1 passed in 0.04s",
+      "tests": [
+        {
+          "path": "tests\\test_broker_recovery.py",
+          "sha256": "c0d12eb489ab8d0fbc2d2afe9a932bd9d9a1c3944f3355bde7fe0228859ce28c"
+        }
+      ]
+    },
+    "LR18": {
+      "command": [
+        "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe",
+        "-m",
+        "pytest",
+        "tests/test_fence.py::test_guard_reports_abandoned_mutex_after_holder_dies",
+        "tests/test_broker_ownership.py::test_trusted_needs_evidence_but_recovery_required_does_not",
+        "-q"
+      ],
+      "exit_code": 0,
+      "level": "windows_host_local_scope",
+      "log": "artifacts\\recovery-qualification\\20260922T120514Z\\LR18.log",
+      "note": "real abandoned named mutex; abandonment is reported and never treated as trust",
+      "summary": "2 passed in 0.19s",
+      "tests": [
+        {
+          "path": "tests\\test_fence.py",
+          "sha256": "ec09ba16d85856cd01ef353c8b02cd743ab562cace637f849a27feac5a65078a"
+        },
+        {
+          "path": "tests\\test_broker_ownership.py",
+          "sha256": "66dc759c50796ffe49ebff29b33112f89ff1bff5fc5225966089cb4de924bf71"
+        }
+      ]
+    }
+  },
+  "ceiling": "offline shapes plus one real named-mutex observation; the live md_fixture versions of LR02/LR03/LR05/LR06/LR07 stay host_required",
+  "failures": [],
+  "generated_at": "20260922T120514Z",
+  "interpreter": "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe",
+  "schema_version": 1
+}

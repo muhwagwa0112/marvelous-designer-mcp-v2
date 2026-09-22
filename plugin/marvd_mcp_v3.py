@@ -982,6 +982,61 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
             raise ValueError("FABRIC_TARGET_STALE")
 
 
+class _HeldFenceGuard:
+    """Guard wrapper for the native call: release on exit, never re-acquire."""
+
+    def __init__(self, guard, on_exit) -> None:
+        self.guard = guard
+        self.on_exit = on_exit
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.on_exit(self.guard)
+
+
+class _NoFence:
+    """Legacy producer command: no fence, no guard, no upgrade."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        return None
+
+
+def _command_fence_scope(request: dict[str, Any], *, instance: InstanceIdentity,
+                         config: dict[str, Any]):
+    """Validate the broker fence under the OS guard and hold it for the native call.
+
+    The guard is taken before native entry and released when the call returns, so a recovery epoch
+    transition cannot interleave with a running native call. A command without a fence is a legacy
+    producer command: it is neither rejected nor silently upgraded here (the migration window is
+    explicit), and it never holds the guard.
+    """
+    from .shared.fence import Fence, FenceAuthority, InstanceGuard
+
+    fence = Fence.from_mapping(request.get("fence"))       # ValueError("FENCE_MALFORMED: ...")
+    if fence is None:
+        return _NoFence()
+    root = request.get("broker_root") or config.get("broker_root")
+    if not isinstance(root, str) or not root:
+        raise ValueError("FENCE_AUTHORITY_REQUIRED")
+    guard = InstanceGuard(instance.key, timeout_ms=0)
+    if not guard.acquire().acquired:
+        raise ValueError("FENCE_GUARD_BUSY")
+    try:
+        reason = FenceAuthority(root).check(instance.key, fence)
+    except BaseException:
+        guard.release()
+        raise
+    if reason is not None:
+        guard.release()
+        raise ValueError(reason.upper())
+    return _HeldFenceGuard(guard, lambda held: held.release())
+
+
 def dispatch_one(*, config: dict[str, Any], instance: InstanceIdentity, secret: bytes,
                  bindings: dict[str, Any], helpers: dict[str, Any],
                  coordinator: InstanceCoordinator, plugin_session: dict | None = None) -> dict[str, Any] | None:
@@ -1063,9 +1118,10 @@ def dispatch_one(*, config: dict[str, Any], instance: InstanceIdentity, secret: 
                 **native_request["operation"]["kwargs"],
                 "__marvd_guard_v3": request["operation"]["kwargs"].get("__marvd_guard_v3")}}}
             _assert_execution_guard(guard_request, binding, helpers)
-            port.mark_native_started(request_id)
-            started = True
-            result = _evaluate_call(native_request, binding, call, readback, codec)
+            with _command_fence_scope(request, instance=instance, config=config):
+                port.mark_native_started(request_id)
+                started = True
+                result = _evaluate_call(native_request, binding, call, readback, codec)
         except Exception as error:
             # Exception strings can contain paths/credentials; expose a fixed code.
             reason = "NATIVE_CALL_OR_SERIALIZATION_UNCERTAIN" if started else "DISPATCH_PRECONDITION_FAILED"
@@ -1075,6 +1131,12 @@ def dispatch_one(*, config: dict[str, Any], instance: InstanceIdentity, secret: 
                 "EXECUTION_PRECONDITION_REQUIRED", "DOCUMENT_TARGET_STALE", "TARGET_PRECONDITION_REQUIRED",
                 "TARGET_STALE", "FABRIC_PRECONDITION_REQUIRED", "FABRIC_TARGET_STALE",
                 "SEAM_GUARD_REQUIRED", "SEAM_TARGET_STALE", "SEAM_LINE_STALE",
+                "FENCE_AUTHORITY_REQUIRED", "FENCE_GUARD_BUSY", "FENCE_MALFORMED",
+                "FENCE_EPOCH_STALE", "FENCE_BROKER_MISMATCH", "FENCE_MISSING",
+                "FENCE_NATIVE_NOT_RESERVED", "FENCE_PERMIT_UNCONSUMED", "FENCE_PERMIT_UNKNOWN",
+                "FENCE_PERMIT_REFUSED", "FENCE_OWNERSHIP_UNRECORDED",
+                "FENCE_AUTHORITY_UNAVAILABLE", "FENCE_AUTHORITY_UNREADABLE",
+                "FENCE_JOB_MISMATCH", "FENCE_STEP_MISMATCH",
             }:
                 reason = str(error)
             result = evaluate_result(
