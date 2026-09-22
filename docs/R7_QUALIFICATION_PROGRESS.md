@@ -57,3 +57,26 @@ cutover는 **out-of-scope (사용자 미요청)** 로 기록하며, 이 항목�
 3. **live 편집 단면**: `domain.plan`(rename→fabric→save)은 코드·오프라인 통합까지 검증했지만, 라이브에서는
    MD 쪽 dispatch loop가 요청을 소비하지 않아(요청이 inbox에 남고 `REQUEST_UNCERTAIN`) 아직 실행되지
    않았습니다. 이 해소가 R5/R7의 남은 핵심 전제입니다.
+
+## 관련 테스트만 우선 실행 (R7 step 1, 2차)
+
+`scripts/qualify_release.py --scope-changed`가 작업 트리 변경(또는 `--changed-path`로 지정한 후보)에 대해
+**관련 테스트만** 골라 실행합니다.
+
+- 선택 규칙: 각 테스트의 깊이 제한(2) import closure와 변경 경로의 교집합. wire/kernel 계약 표면
+  (`src/marvd_mcp/shared/`, `plugin/`, `ipc_v3.py`, `bundle.py`, `results.py`) 변경은 독립을 증명할 수
+  없으므로 **전체 테스트**를 선택합니다(적용성 엔진의 보수 규칙과 동일).
+- 실측: `--changed-path src/marvd_mcp/broker/store.py` → 17개 테스트 선택, **108 passed in 9.98s**
+  (`docs/verification/qualify-release-scoped-20260922.json`). 전체 실행(727 passed, ~20s)보다 좁고,
+  어떤 테스트가 선택됐는지 보고서에 그대로 남습니다.
+- 기본값은 여전히 전체 실행이며, `--scope-changed`는 명시적으로 요청할 때만 쓰입니다.
+- 테스트: `tests/test_qualify_release_selection.py`(4) — 소스 변경 선택, 무관/빈 변경 0건, 계약 표면 전체 선택,
+  선택 상한.
+
+## tasks 제안 파일 ↔ 실제 구현 파일 매핑 (R7 산출물)
+
+| `05_IMPLEMENTATION_TASKS.json` 제안 | 실제 |
+|---|---|
+| `scripts/qualify_release.py` | 동일 |
+| `tests/test_broker_recovery.py` | 동일(R2에서 작성) |
+| `tests/test_evidence_applicability.py` | `tests/test_qualification_applicability.py` + `tests/test_dependency_closure.py` |

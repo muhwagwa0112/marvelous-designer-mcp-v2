@@ -1,0 +1,235 @@
+{
+  "applicability_counts": {
+    "blocked": 0,
+    "not_run": 0,
+    "required_retest": 0,
+    "retest_group": 3,
+    "reuse": 70
+  },
+  "cutover_performed": false,
+  "generated_at": "20260922T125505Z",
+  "groups": {
+    "advanced_external": {
+      "blocked": 0,
+      "cases": 12,
+      "evidence_ready": 8,
+      "host_required": 4,
+      "not_recorded": 4,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    "animation": {
+      "blocked": 0,
+      "cases": 14,
+      "evidence_ready": 8,
+      "host_required": 6,
+      "not_recorded": 6,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    "core_readonly": {
+      "blocked": 0,
+      "cases": 24,
+      "evidence_ready": 23,
+      "host_required": 4,
+      "not_recorded": 1,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    "first_edit": {
+      "blocked": 0,
+      "cases": 66,
+      "evidence_ready": 58,
+      "host_required": 11,
+      "not_recorded": 8,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    "package": {
+      "blocked": 0,
+      "cases": 3,
+      "evidence_ready": 3,
+      "host_required": 0,
+      "not_recorded": 0,
+      "not_run": 0,
+      "ready": true,
+      "required_retest": 0
+    },
+    "pattern_sewing": {
+      "blocked": 0,
+      "cases": 8,
+      "evidence_ready": 6,
+      "host_required": 2,
+      "not_recorded": 2,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    "simulation": {
+      "blocked": 0,
+      "cases": 8,
+      "evidence_ready": 6,
+      "host_required": 2,
+      "not_recorded": 2,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    "static_export": {
+      "blocked": 0,
+      "cases": 11,
+      "evidence_ready": 8,
+      "host_required": 3,
+      "not_recorded": 3,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    }
+  },
+  "ignored_tests": [
+    "tests/test_advanced_runtime.py"
+  ],
+  "ladder": [
+    {
+      "blocked": 0,
+      "capability": "advanced_external",
+      "evidence_ready": 8,
+      "host_required": 4,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    {
+      "blocked": 0,
+      "capability": "animation",
+      "evidence_ready": 8,
+      "host_required": 6,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    {
+      "blocked": 0,
+      "capability": "core_readonly",
+      "evidence_ready": 23,
+      "host_required": 4,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    {
+      "blocked": 0,
+      "capability": "first_edit",
+      "evidence_ready": 58,
+      "host_required": 11,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    {
+      "blocked": 0,
+      "capability": "package",
+      "evidence_ready": 3,
+      "host_required": 0,
+      "not_run": 0,
+      "ready": true,
+      "required_retest": 0
+    },
+    {
+      "blocked": 0,
+      "capability": "pattern_sewing",
+      "evidence_ready": 6,
+      "host_required": 2,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    {
+      "blocked": 0,
+      "capability": "simulation",
+      "evidence_ready": 6,
+      "host_required": 2,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    },
+    {
+      "blocked": 0,
+      "capability": "static_export",
+      "evidence_ready": 8,
+      "host_required": 3,
+      "not_run": 0,
+      "ready": false,
+      "required_retest": 0
+    }
+  ],
+  "note": "promotion readiness only; md_fixture/consumer/UI cases stay host_required and no cutover is implied",
+  "open_conditions": [
+    "AC-073",
+    "AC-081",
+    "AC-082",
+    "AC-083",
+    "AC-086"
+  ],
+  "python": "3.12.10",
+  "schema_version": 1,
+  "selection": {
+    "changed_paths": [
+      "scripts/qualify_release.py",
+      "src/marvd_mcp/broker/store.py",
+      "tests/test_qualify_release_selection.py"
+    ],
+    "mode": "changed-scope",
+    "selected_tests": [
+      "tests/test_bootstrap_authority.py",
+      "tests/test_broker_control_plane.py",
+      "tests/test_broker_documents.py",
+      "tests/test_broker_named_pipe.py",
+      "tests/test_broker_ownership.py",
+      "tests/test_broker_plan_job.py",
+      "tests/test_broker_recovery.py",
+      "tests/test_broker_service.py",
+      "tests/test_broker_worker.py",
+      "tests/test_fence.py",
+      "tests/test_qualify_release_selection.py",
+      "tests/test_server_broker_tools.py",
+      "tests/test_server_surface.py",
+      "tests/test_v3_prepared_jobs.py",
+      "tests/test_v3_recovery_report.py",
+      "tests/test_v3_workflows.py",
+      "tests/test_watcher_drain.py"
+    ]
+  },
+  "tests": {
+    "command": [
+      "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe",
+      "-m",
+      "pytest",
+      "tests/test_bootstrap_authority.py",
+      "tests/test_broker_control_plane.py",
+      "tests/test_broker_documents.py",
+      "tests/test_broker_named_pipe.py",
+      "tests/test_broker_ownership.py",
+      "tests/test_broker_plan_job.py",
+      "tests/test_broker_recovery.py",
+      "tests/test_broker_service.py",
+      "tests/test_broker_worker.py",
+      "tests/test_fence.py",
+      "tests/test_qualify_release_selection.py",
+      "tests/test_server_broker_tools.py",
+      "tests/test_server_surface.py",
+      "tests/test_v3_prepared_jobs.py",
+      "tests/test_v3_recovery_report.py",
+      "tests/test_v3_workflows.py",
+      "tests/test_watcher_drain.py",
+      "-q"
+    ],
+    "exit_code": 0,
+    "failed": [],
+    "summary": "108 passed in 9.98s"
+  }
+}

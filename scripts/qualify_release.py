@@ -22,18 +22,67 @@ sys.path.insert(0, str(REPO / "src"))
 from marvd_mcp.observation import ConditionRegistry  # noqa: E402
 from marvd_mcp.qualification import (aggregate_gate, capability_group_for_level,  # noqa: E402
                                      evaluate_applicability, load_legacy_catalog)
+from marvd_mcp.qualification.closure import static_closure  # noqa: E402
 from marvd_mcp.evidence import PROFILE_CASES  # noqa: E402
 
 sys.path.insert(0, str(REPO))
 from scripts.report_applicability import DEFAULT_EVIDENCE, load_records, working_tree_changes  # noqa: E402
 
 IGNORED = ("tests/test_advanced_runtime.py",)   # pre-existing collection error, recorded separately
+TEST_GLOB = "test_*.py"
+MAX_SELECTED_TESTS = 60
+SELECTION_DEPTH = 2
+# The wire/kernel contract surface decides what code the kernel loads, so a change there selects
+# every test instead of trying to prove independence (mirrors the applicability rule).
+BLANKET_PREFIXES = ("src/marvd_mcp/shared/", "plugin/")
+BLANKET_FILES = ("src/marvd_mcp/ipc_v3.py", "src/marvd_mcp/bundle.py", "src/marvd_mcp/results.py")
+
+
+def _closure_keys(name: str, root: Path, depth: int) -> frozenset[str]:
+    """Cached, depth-limited import closure of one test (fast enough for a whole-suite scan)."""
+    return frozenset(static_closure(root / name, root=root, max_depth=depth).files)
+
+
+def _cached_closure(name: str, root: Path, depth: int = SELECTION_DEPTH) -> frozenset[str]:
+    key = (name, str(root), depth)
+    cached = _CLOSURE_CACHE.get(key)
+    if cached is None:
+        cached = _closure_keys(name, root, depth)
+        _CLOSURE_CACHE[key] = cached
+    return cached
+
+
+_CLOSURE_CACHE: dict[tuple[str, str, int], frozenset[str]] = {}
 OFFLINE_LAYERS = {"package", "offline_unit", "offline_integration"}
 HOST_CASE_PATTERN = re.compile(r"^(?P<count>\d+) (?P<kind>failed|passed|error)")
 
 
-def run_pytest() -> dict:
+def select_tests_for_changes(changes: dict[str, str], *, root: Path,
+                             max_selected: int = MAX_SELECTED_TESTS) -> list[str]:
+    """Related tests only: a test is selected when the change set touches its import closure.
+
+    The closure walk is depth-limited for speed, so a change to the wire/kernel contract surface
+    selects every test instead of risking an under-selection.
+    """
+    if not changes:
+        return []
+    blanket = any(path in BLANKET_FILES or path.startswith(BLANKET_PREFIXES) for path in changes)
+    selected: list[str] = []
+    for path in sorted((root / "tests").glob(TEST_GLOB)):
+        name = f"tests/{path.name}"
+        if name in IGNORED:
+            continue
+        if blanket or any(changed in _cached_closure(name, root) for changed in changes):
+            selected.append(name)
+        if len(selected) >= max_selected:
+            break
+    return selected
+
+
+def run_pytest(selected: list[str] | None = None) -> dict:
     command = [sys.executable, "-m", "pytest", *[f"--ignore={name}" for name in IGNORED], "-q"]
+    if selected is not None:
+        command = [sys.executable, "-m", "pytest", *selected, "-q"]
     completed = subprocess.run(command, cwd=REPO, capture_output=True, text=True)
     tail = [line.strip() for line in (completed.stdout + completed.stderr).splitlines() if line.strip()]
     summary = tail[-1] if tail else ""
@@ -50,6 +99,10 @@ def main() -> int:
                         default=REPO / "artifacts" / "host-fixtures"
                         / "condition-registry-20260922.json")
     parser.add_argument("--skip-tests", action="store_true")
+    parser.add_argument("--scope-changed", action="store_true",
+                        help="run only tests whose import closure intersects the change set")
+    parser.add_argument("--changed-path", action="append", default=[],
+                        help="treat this path as changed for --scope-changed")
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
 
@@ -61,7 +114,19 @@ def main() -> int:
     applicability = evaluate_applicability(records, changes=working_tree_changes(),
                                            conditions=conditions)
     gate = aggregate_gate(applicability["decisions"])
-    tests = {"skipped": True} if args.skip_tests else run_pytest()
+    if args.skip_tests:
+        tests, selection = {"skipped": True}, {"mode": "skipped", "selected_tests": []}
+    elif args.scope_changed:
+        changes = working_tree_changes()
+        for path in args.changed_path:
+            changes[path.replace("\\", "/")] = "changed"
+        selected = select_tests_for_changes(changes, root=REPO)
+        selection = {"mode": "changed-scope", "changed_paths": sorted(changes),
+                     "selected_tests": selected}
+        tests = run_pytest(selected) if selected else {"exit_code": 0, "summary": "0 selected",
+                                                      "failed": [], "command": []}
+    else:
+        tests, selection = run_pytest(), {"mode": "full", "selected_tests": []}
 
     level_of = {str(case["id"]): str(case.get("level", "")) for case in cases}
     decisions = {row["case_id"]: row["decision"] for row in applicability["decisions"]}
@@ -104,6 +169,7 @@ def main() -> int:
               .strftime("%Y%m%dT%H%M%SZ"), "tests": tests, "applicability_counts":
               applicability["counts"], "groups": groups, "ladder": ladder,
               "open_conditions": sorted(conditions), "ignored_tests": list(IGNORED),
+              "selection": selection,
               "cutover_performed": False,
               "note": ("promotion readiness only; md_fixture/consumer/UI cases stay host_required "
                        "and no cutover is implied")}
@@ -111,6 +177,8 @@ def main() -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
     print(json.dumps({"report": str(out), "pytest": tests.get("summary"),
+                      "selection": selection.get("mode"),
+                      "selected_tests": selection.get("selected_tests"),
                       "ready": [row["capability"] for row in ladder if row["ready"]],
                       "needs_retest": [row["capability"] for row in ladder
                                        if row["required_retest"]],
