@@ -61,3 +61,22 @@
 - broker가 MD 문서를 실제로 편집하는 경로는 아직 이 계약을 통과하지 않는다. 지금 확정된 것은 “증거 분류와
   관리 복구가 행 삭제 없이 동작한다”까지다.
 - `effect_unresolved`는 MD 측 관측 없이는 해소되지 않는다. 이 상태를 성공으로 바꾸는 코드는 없다.
+
+## protocol v4 경계 (2026-09-22 2차)
+
+v3 요청 검증기는 **정확한 필드 집합**만 허용하므로 fence를 v3 봉투에 끼워 넣을 수 없습니다
+(`validate_request` → `V4_COMMAND_FIELDS_INVALID`로 거부). 그래서 fence는 별도 프로토콜 버전으로
+정의했습니다: `src/marvd_mcp/shared/command_v4.py`.
+
+- `envelope_v4(request, fence=…, broker_root=…, secret=…)`: v3 필드 + `fence` + `broker_root`를 하나의
+  서명으로 묶습니다.
+- `parse_command(value, secret, instance=…, now=…)`: v3면 `(request, None)`, v4면 `(request, Fence)`를
+  돌려주는 **유일한 파싱 지점**입니다. v3-only 커널은 v4를 `UNSUPPORTED_PROTOCOL_VERSION`으로 거부하고
+  (fail-closed), v3 봉투에 fence를 끼워 넣으면 필드 검증에서 거부됩니다.
+- 테스트: `tests/test_command_v4.py`(6) — 왕복, 위조(서명 재검증), 필드 누락/과잉, 만료, malformed fence.
+
+**남은 blocker(IPC 마이그레이션, out-of-scope kernel 설치에 묶임)**: 큐 파일과 IPC 계층이 아직 v3 봉투를
+전제하므로, v4를 실제 흐름에 태우려면 `ipc_v3.py`(claim/result 경로), `plugin/marvd_mcp_v3.py`(dispatch_one
+검증 지점), `native_runtime.py`(permit 발급·`begin_native`·fence 부착), bundle 재빌드가 함께 바뀌어야 합니다.
+이 전환은 새 kernel 설치(=out-of-scope) 없이는 검증할 수 없어 수행하지 않았습니다. 서버가 fence를 붙이는
+경로도 같은 이유로 기본 비활성입니다.
