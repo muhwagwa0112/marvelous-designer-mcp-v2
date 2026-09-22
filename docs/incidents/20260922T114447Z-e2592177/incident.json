@@ -1,0 +1,348 @@
+{
+ "schema_version": 1,
+ "kind": "loop_recovery_incident",
+ "incident_id": "20260922T114447Z-e2592177",
+ "collected_at": "2026-09-22T11:44:47.725517+00:00",
+ "note": "R0 incident: writer lease leftovers, INTENT_STILL_LIVE loop, in-process MCP session stall",
+ "platform": {
+  "system": "Windows",
+  "release": "11",
+  "python": "3.12.10"
+ },
+ "deployment": {
+  "path": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-sewing-live-resume-2\\deployments\\64580abe-6013-486a-88c6-adf27a2e8739\\deployment.json",
+  "bundle_id": "cbc024786efb378ed29920736bf123ca4ecfe83976bc1e811cd1b3c05789594e",
+  "config_sha256": "b90d9a912e55ee828d6ab010bb934041fec2aed47ba640b89fad3fdf9dce85d8",
+  "server_bundle_sha256": "5d33c6c087e80975fa4e6d6755c1ab5ed8f748b9c1922a43a91b7b53b5436b3d",
+  "plugin_bundle_sha256": "cbc024786efb378ed29920736bf123ca4ecfe83976bc1e811cd1b3c05789594e",
+  "state_root": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-sewing-live-resume-2\\states\\64580abe-6013-486a-88c6-adf27a2e8739\\v3"
+ },
+ "baseline": {
+  "head": "1b5368647106daefa167736482e165a2f5eb7090",
+  "worktree_entries": 2,
+  "worktree_preserved": true,
+  "branch": "codex/md-mcp-work-order-20260921"
+ },
+ "processes": {
+  "md": [],
+  "python": []
+ },
+ "evidence_store": {
+  "root": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-sewing-live-resume-2\\states\\64580abe-6013-486a-88c6-adf27a2e8739\\v3\\evidence",
+  "records": 73
+ },
+ "bootstrap": {
+  "directory": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-sewing-live-resume-2\\deployments\\64580abe-6013-486a-88c6-adf27a2e8739\\bridge-v3.json.bootstrap",
+  "files": [
+   "10564.bootstrap-request.expired-954e0af9-ada7-40d3-b578-9da49ba2de19.json",
+   "10564.json",
+   "14436.bootstrap-request.expired-12528f8e-8b53-47ea-bca3-4112a56aa89c.json",
+   "14436.bootstrap-request.expired-5373b284-4511-4983-911c-608600a8d495.json",
+   "14436.bootstrap-request.expired-manual-4ae8dbb7-13fa-425e-a43e-66e57165a42b.json",
+   "14436.json",
+   "16860.bootstrap-request.expired-618f70bd-b82f-47de-a1b9-ead3e9470f67.json",
+   "16860.bootstrap-request.json",
+   "23188.bootstrap-request.expired-2817a9a0-c9e4-4768-a77e-2b132fc2d348.json",
+   "23188.json",
+   "33720.bootstrap-request.expired-43ea4321-1849-4e98-b34c-aa8373d0abdf.json",
+   "33720.bootstrap-request.expired-ff02c902-3b10-4812-a6c5-de1b4ba79add.json",
+   "33720.bootstrap-request.expired-manual-b20a296b-255c-404e-9098-ace71e476f9f.json",
+   "42388.bootstrap-request.expired-d65cc5a2-dcb4-4157-b0f8-ac3597e44328.json",
+   "42388.json",
+   "42408.json",
+   "44192.bootstrap-request.expired-25bda2f3-1ef1-497f-a464-cb11913e4299.json",
+   "44192.json",
+   "44840.bootstrap-request.expired-19ceaf0e-68a9-404d-a7ca-89d58e068b75.json",
+   "44840.bootstrap-request.json",
+   "6736.bootstrap-request.expired-0070f07a-7a2b-4861-b7f9-75af8fb3a756.json",
+   "6736.json",
+   "8616.json"
+  ]
+ },
+ "database": {
+  "source": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-sewing-live-resume-2\\states\\64580abe-6013-486a-88c6-adf27a2e8739\\v3\\state-v3.sqlite3",
+  "source_sha256": "0b5f372c98ca9e803588e644cb6f302ffbec3a9d4e79d90b9a312f70406f850c",
+  "backup": "D:\\MarvD-work-order-20260921\\artifacts\\incidents\\20260922T114447Z-e2592177\\db-backup.sqlite3",
+  "backup_sha256": "0a5ebae132ed45ecf9621c0e050eb3d60d77895bc227bd3b89bbee86821e7cba",
+  "request_states": [
+   {
+    "state": "responded",
+    "count": 152
+   },
+   {
+    "state": "unknown",
+    "count": 8
+   }
+  ],
+  "writers": [
+   {
+    "instance_key": "972f0d28e65106c61123b7d03482863745196205503372c05ba9e3b5058acdb9",
+    "identity": {
+     "bytes": 220,
+     "sha256": "972f0d28e65106c61123b7d03482863745196205503372c05ba9e3b5058acdb9"
+    },
+    "owner_token": "35a76d19-e43c-491d-9128-9aedc3746729",
+    "session_id": "a1968961-11af-415b-8227-a103f3be69aa",
+    "claimed_at": 1790073253.3989325,
+    "lease_until": 1790076853.3989325,
+    "recovery_required": 1
+   },
+   {
+    "instance_key": "06d9adef5376fc1b7285bcf1be258b87ff8a2b88180478c49eca9312705ac6c9",
+    "identity": {
+     "bytes": 220,
+     "sha256": "06d9adef5376fc1b7285bcf1be258b87ff8a2b88180478c49eca9312705ac6c9"
+    },
+    "owner_token": "b5c222a0-614e-4967-9966-a9dbe15d372b",
+    "session_id": "b7d9a228-7a54-48ba-9553-b60877f86e37",
+    "claimed_at": 1790073672.3172011,
+    "lease_until": 1790077272.3172011,
+    "recovery_required": 1
+   },
+   {
+    "instance_key": "273142e2f41b6f9c3c283399cbb004a6c8412eefecb6736bc2eb34e183ecc586",
+    "identity": {
+     "bytes": 219,
+     "sha256": "273142e2f41b6f9c3c283399cbb004a6c8412eefecb6736bc2eb34e183ecc586"
+    },
+    "owner_token": "a1e00033-b9cf-4dd1-983c-ee42811c2e02",
+    "session_id": "bb2eccd3-9c85-4458-bd07-11065cc6f8cc",
+    "claimed_at": 1790074390.1882324,
+    "lease_until": 1790077990.1882324,
+    "recovery_required": 1
+   },
+   {
+    "instance_key": "13290b9c39f5b74c9490e9613dbc977f8aa48732dcc37c9e432db3564030c6d8",
+    "identity": {
+     "bytes": 220,
+     "sha256": "13290b9c39f5b74c9490e9613dbc977f8aa48732dcc37c9e432db3564030c6d8"
+    },
+    "owner_token": "92d0faf1-be03-4202-8747-9eb9d391d10e",
+    "session_id": "1022fc11-61cb-40ef-a097-6e9dad44275e",
+    "claimed_at": 1790074699.533418,
+    "lease_until": 1790078299.533418,
+    "recovery_required": 1
+   },
+   {
+    "instance_key": "88ade76781429da8efb04167c5f38f07c1a491513a8541ba5d7ed34f081e6359",
+    "identity": {
+     "bytes": 220,
+     "sha256": "88ade76781429da8efb04167c5f38f07c1a491513a8541ba5d7ed34f081e6359"
+    },
+    "owner_token": "da6a8d13-5ad2-4db5-91c5-aa4f868d067d",
+    "session_id": "fc06c201-495d-4be5-acd8-c5a7fe7a4928",
+    "claimed_at": 1790074853.785577,
+    "lease_until": 1790078453.785577,
+    "recovery_required": 1
+   },
+   {
+    "instance_key": "0e6665e977727fc9427a690512d25a5634b9acbe55b304489058842be64df932",
+    "identity": {
+     "bytes": 219,
+     "sha256": "0e6665e977727fc9427a690512d25a5634b9acbe55b304489058842be64df932"
+    },
+    "owner_token": "0bae43fa-41a1-42b6-831a-df022807b823",
+    "session_id": "407d8211-8a3f-4e81-8f41-4be0fa90f0ac",
+    "claimed_at": 1790075094.1038063,
+    "lease_until": 1790078694.1038063,
+    "recovery_required": 1
+   },
+   {
+    "instance_key": "2938c8adccc50a353323c31716fc70fbbb771085cb0fd3119161ba322e3480bc",
+    "identity": {
+     "bytes": 220,
+     "sha256": "2938c8adccc50a353323c31716fc70fbbb771085cb0fd3119161ba322e3480bc"
+    },
+    "owner_token": "2de55186-91d4-44f3-a0fe-944571e86a1f",
+    "session_id": "c88381c7-d2af-4ac1-9bac-4f98873f77cc",
+    "claimed_at": 1790075265.5801728,
+    "lease_until": 1790078865.5801728,
+    "recovery_required": 1
+   },
+   {
+    "instance_key": "0a777df0d7b865db1f7e52bc69f106e1c897df91b1810b3f6f2233d38399f19e",
+    "identity": {
+     "bytes": 220,
+     "sha256": "0a777df0d7b865db1f7e52bc69f106e1c897df91b1810b3f6f2233d38399f19e"
+    },
+    "owner_token": "fba75927-ab66-4c0e-acf8-640d014f244e",
+    "session_id": "ce43dd19-6d13-4c95-9cf4-1334f454a2b8",
+    "claimed_at": 1790075395.9419017,
+    "lease_until": 1790078995.9419017,
+    "recovery_required": 1
+   }
+  ],
+  "unsettled_requests": [
+   {
+    "id": "6edcae82-3973-455c-829d-2a6db9063881",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790073375.9863784
+   },
+   {
+    "id": "ca94f588-c78e-431e-9462-d0c278659966",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790073823.3479223
+   },
+   {
+    "id": "15ef034d-ba1c-4522-a31c-508ef42b46df",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790074514.316022
+   },
+   {
+    "id": "5a2cece2-bbd7-4db1-928e-aebbc30d598f",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790074869.8958178
+   },
+   {
+    "id": "47261e32-1dda-4ff8-84ce-aa05c68165d4",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790074980.184664
+   },
+   {
+    "id": "e9f20392-b30f-4d77-8430-dddd92091a5e",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790075283.9672525
+   },
+   {
+    "id": "91e3e57f-d4fc-4e91-bbaa-7d1ff1bb735f",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790075385.595119
+   },
+   {
+    "id": "d3f79e59-07b5-43f2-ba3a-74c82b8801da",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790075547.6182516
+   }
+  ],
+  "recent_requests": [
+   {
+    "id": "d3f79e59-07b5-43f2-ba3a-74c82b8801da",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790075547.6182516
+   },
+   {
+    "id": "80f7b968-4af6-4d75-9368-fd869565ce6a",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075427.5232472
+   },
+   {
+    "id": "da1b9886-2c27-4fa2-a586-15deeab3db51",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075425.429695
+   },
+   {
+    "id": "5372fdc0-1dda-4995-857d-52f5a3ff2dfb",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075423.1050253
+   },
+   {
+    "id": "a6a5740e-e540-496f-80bd-7274f445927c",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075420.9593978
+   },
+   {
+    "id": "c52d49e1-6d88-4ab8-afce-f6f061c9c751",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075418.8750033
+   },
+   {
+    "id": "243ac921-c2c8-41c9-9f8b-a791bbfc31e3",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075416.902567
+   },
+   {
+    "id": "39cabfc3-3bee-4887-b820-bcc45de569db",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075414.9333742
+   },
+   {
+    "id": "1a7e312e-ebde-4162-aeb7-2ffa3294f884",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075412.943549
+   },
+   {
+    "id": "22c69b02-4fb9-4ac9-977b-269c7256b18a",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075410.904491
+   },
+   {
+    "id": "e84173dc-4af4-469c-8c08-bc7ad627bd5a",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075408.743187
+   },
+   {
+    "id": "3739bfff-4a3a-400a-8190-5cead307c8b7",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075406.6767883
+   },
+   {
+    "id": "1e4345c7-c66b-4705-8b04-11ee28dd7eb0",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075404.5988638
+   },
+   {
+    "id": "b03e4d96-f5ed-414f-8e44-9cefc504bcb7",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075402.5484583
+   },
+   {
+    "id": "a8d8fffa-4764-4522-b5ca-03865da0e9ef",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075400.5502255
+   },
+   {
+    "id": "12c353f5-3dc0-4bf5-949a-b22e508fd2b8",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075398.4245136
+   },
+   {
+    "id": "91e3e57f-d4fc-4e91-bbaa-7d1ff1bb735f",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790075385.595119
+   },
+   {
+    "id": "e9f20392-b30f-4d77-8430-dddd92091a5e",
+    "state": "unknown",
+    "native_started": 0,
+    "updated_at": 1790075283.9672525
+   },
+   {
+    "id": "07582f8b-a51b-4e32-ae18-27b7df4a15aa",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075163.8606176
+   },
+   {
+    "id": "ac73d5c1-a944-4254-ab07-508a8f068f2e",
+    "state": "responded",
+    "native_started": 1,
+    "updated_at": 1790075161.7615342
+   }
+  ]
+ }
+}
