@@ -25,30 +25,6 @@
         "run": false
       }
     },
-    "AC-079": {
-      "after_condition_change": {
-        "fingerprint": "e1db796b8da09467d4f75dd77809925bf0a07669639249242a656bbc994510d6",
-        "previous_fingerprint": "2390c22bad8a953263604b5f9c90b6b984f83c5db99d4d1d45d65d15e619c049",
-        "reason_code": "CONDITION_CHANGED",
-        "run": true,
-        "supersedes": "2390c22bad8a953263604b5f9c90b6b984f83c5db99d4d1d45d65d15e619c049"
-      },
-      "condition": "consumer tool session absent",
-      "owner": "user",
-      "prerequisites": [
-        "Blender 4.5.8 session"
-      ],
-      "recorded": {
-        "condition": "consumer tool session absent",
-        "fingerprint": "2390c22bad8a953263604b5f9c90b6b984f83c5db99d4d1d45d65d15e619c049",
-        "owner": "user",
-        "prerequisites": [
-          "Blender 4.5.8 session"
-        ],
-        "reason_code": "BLOCKED_CONDITION_UNCHANGED",
-        "run": false
-      }
-    },
     "AC-081": {
       "after_condition_change": {
         "fingerprint": "6ea95e06f8281874762bd26219bfcd90f74f65eb2f0ef9e7317101b997cc84d3",
@@ -152,7 +128,7 @@
       }
     }
   },
-  "generated_at": "20260922T122557Z",
+  "generated_at": "20260922T123052Z",
   "native_calls": 0,
   "recorded_build": "per-case recorded build",
   "registry": "D:\\MarvD-work-order-20260921\\artifacts\\host-fixtures\\blocker-registry-20260922.json",

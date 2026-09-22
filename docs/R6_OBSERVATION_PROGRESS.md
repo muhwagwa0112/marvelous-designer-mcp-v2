@@ -31,10 +31,27 @@
   registry→적용성 엔진 연결, OBJ/JSON snapshot, unsupported/oversize/empty 처리.
 - 전체 스위트는 이 커밋 기준 690 passed 수준(기존 실패 3건 유지).
 
+## 추가: consumer 실측과 blocker 해소 (2026-09-22, MD 미사용)
+
+- 로컬에 OpenUSD(`usd-core` 0.25.11)와 Blender 4.5.8이 있으므로 **추가 준비물 없이** 기존 export를
+  실제 소비툴로 측정했습니다(`scripts/verify_existing_exports.py`):
+  `docs/verification/consumer-observation-20260922T123008Z.json`.
+  - `unit_calibration.usd` → OpenUSD 0.25.11, `metersPerUnit=1`, mesh 2개 측정(state `passed`).
+  - `calibration.obj` / `cloth.obj` / `before.obj` / `cycle_invert.obj` → 설치된 Blender 4.5.8 백그라운드
+    import로 4건 측정(state `passed`), OBJ는 export 기반 mesh snapshot도 함께 기록.
+  - 모든 항목에 `quality_claim: none`을 유지하며, solver 품질·world-space transform 합성·재질 의미는
+    `unverified`로 남깁니다. MD 인스턴스·native 호출은 0입니다.
+- **AC-079 blocker 해소**: prerequisite(consumer 도구)가 실제로 충족되었으므로
+  `scripts/resolve_blocker.py`로 resolution 레코드를 append했습니다(원 레코드 수정 없음, evidence sha256 포함).
+  남은 blocker는 AC-073/081/082/083/086이며 `docs/verification/lr15-probe-plan-20260922.json`이
+  5건 전부 `run=false`(조건 변경 전)로 기록합니다.
+- 테스트 추가: `tests/test_consumer_observation.py`(3) — OpenUSD 측정(단위 환산 포함), 포맷/입력 거부,
+  export 탐색 상한.
+
 ## 남은 것(host-required)
 
 1. **모션 fixture 실제 제공**: U07이 준비되면 registry에 `resolution` 레코드를 추가하고 AC-081/082/083을
    다시 측정합니다(기록은 조건 변경 후에만 허용됩니다).
-2. **consumer 도구 세션**: AC-079/083은 실제 Blender/USD 뷰어 세션이 필요합니다.
+2. **consumer 도구 세션**: AC-079는 위 실측으로 해소했고, AC-083은 모션 fixture(U07)에 계속 묶여 있습니다.
 3. **collision/world-position 관찰**: getter 부재는 그대로이며, 필요하면 export 기반 mesh snapshot을
    좌표계 검증과 함께 확장합니다(물리 내부 품질 대체 주장 금지).

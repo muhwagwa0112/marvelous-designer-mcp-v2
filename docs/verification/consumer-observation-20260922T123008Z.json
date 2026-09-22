@@ -1,0 +1,457 @@
+{
+  "attempted": 4,
+  "blender": "C:\\Program Files\\Blender Foundation\\Blender 4.5\\blender.exe",
+  "blender_present": true,
+  "files": [
+    {
+      "consumer": {
+        "consumer_id": "installed-blender-4.5-obj",
+        "consumer_version": "4.5.8 LTS",
+        "evidence_id": "8750766f-57a5-4693-969a-e66a1b92eb0a",
+        "evidence_origin": "installed_blender_process",
+        "evidence_path": "D:\\MarvD-work-order-20260921\\artifacts\\consumer-evidence\\obj\\8750766f-57a5-4693-969a-e66a1b92eb0a\\response.json",
+        "expectation_comparison_pending": true,
+        "material_scope": "imported_slot_names_only",
+        "measurements": {
+          "format": "obj",
+          "import_axes": {
+            "forward": "NEGATIVE_Z",
+            "up": "Y"
+          },
+          "mesh_count": 1,
+          "meshes": [
+            {
+              "aabb_max": [
+                0.10000000149011612,
+                1.5099580252808664e-08,
+                0.20000000298023224
+              ],
+              "aabb_min": [
+                0.0,
+                -0.30000001192092896,
+                0.0
+              ],
+              "dimensions": [
+                0.10000000149011612,
+                0.3000000270205092,
+                0.20000000298023224
+              ],
+              "material_values": [],
+              "materials": [],
+              "name": "Calibration",
+              "polygons": 4,
+              "uv": {
+                "layers": 0
+              },
+              "uv_layers": 0,
+              "vertices": 4
+            }
+          ],
+          "scene_meters_per_unit": 1.0
+        },
+        "response_sha256": "89d02d36ddc1a73bd74ac65260537871f6e6f2e14b40ee64616069bd4dd0f9dd",
+        "state": "passed"
+      },
+      "format": "obj",
+      "mesh_snapshot": {
+        "extents": {
+          "x": {
+            "max": 0.1,
+            "min": 0.0,
+            "size": 0.1
+          },
+          "y": {
+            "max": 0.2,
+            "min": 0.0,
+            "size": 0.2
+          },
+          "z": {
+            "max": 0.3,
+            "min": 0.0,
+            "size": 0.3
+          }
+        },
+        "faces": 4,
+        "quality_claim": "none",
+        "sha256": "d7fa21228892829363f507950858db0a0b2940766d5bff7bb7c5589966186938",
+        "vertices": 4
+      },
+      "quality_claim": "none",
+      "sha256": "d7fa21228892829363f507950858db0a0b2940766d5bff7bb7c5589966186938",
+      "source": "D:\\MarvD-work-order-20260921\\artifacts\\host-fixtures\\blender-consumer-7a395722-646b-4485-a31f-fbb5d0ce6aac\\calibration.obj"
+    },
+    {
+      "consumer": {
+        "consumer_id": "installed-blender-4.5-obj",
+        "consumer_version": "4.5.8 LTS",
+        "evidence_id": "4ce8bdbb-3a40-4a2b-a05c-d74468bf7b0e",
+        "evidence_origin": "installed_blender_process",
+        "evidence_path": "D:\\MarvD-work-order-20260921\\artifacts\\consumer-evidence\\obj\\4ce8bdbb-3a40-4a2b-a05c-d74468bf7b0e\\response.json",
+        "expectation_comparison_pending": true,
+        "material_scope": "imported_slot_names_only",
+        "measurements": {
+          "format": "obj",
+          "import_axes": {
+            "forward": "NEGATIVE_Z",
+            "up": "Y"
+          },
+          "mesh_count": 1,
+          "meshes": [
+            {
+              "aabb_max": [
+                49.8392219543457,
+                167.55621337890625,
+                1483.9368896484375
+              ],
+              "aabb_min": [
+                -49.28845977783203,
+                -131.7205810546875,
+                1324.370849609375
+              ],
+              "dimensions": [
+                99.12768173217773,
+                299.27679443359375,
+                159.5660400390625
+              ],
+              "material_values": [
+                {
+                  "base_color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ],
+                  "metallic": 0.0,
+                  "name": "Fusible_(Common)_FRONT_201664",
+                  "roughness": 0.8304027318954468
+                },
+                {
+                  "base_color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ],
+                  "metallic": 0.0,
+                  "name": "Fusible_(Lapel)_FRONT_201669",
+                  "roughness": 0.8304027318954468
+                }
+              ],
+              "materials": [
+                "Fusible_(Common)_FRONT_201664",
+                "Fusible_(Lapel)_FRONT_201669"
+              ],
+              "name": "cloth",
+              "polygons": 254,
+              "uv": {
+                "layers": 1,
+                "loop_count": 762,
+                "uv_max": [
+                  50.0,
+                  75.0
+                ],
+                "uv_min": [
+                  -50.0,
+                  -75.0
+                ],
+                "uv_normalized_by_consumer": false,
+                "uv_raw_max": [
+                  50.0,
+                  75.0
+                ],
+                "uv_raw_min": [
+                  -50.0,
+                  -75.0
+                ]
+              },
+              "uv_layers": 1,
+              "vertices": 156
+            }
+          ],
+          "scene_meters_per_unit": 1.0
+        },
+        "response_sha256": "679b0c3c779c55054d64777a2842d2f584d06f764fa606c78cb901d2457be8b4",
+        "state": "passed"
+      },
+      "format": "obj",
+      "mesh_snapshot": {
+        "extents": {
+          "x": {
+            "max": 49.839222,
+            "min": -49.28846,
+            "size": 99.127682
+          },
+          "y": {
+            "max": 1483.93689,
+            "min": 1324.37085,
+            "size": 159.56603999999993
+          },
+          "z": {
+            "max": 131.720688,
+            "min": -167.556107,
+            "size": 299.276795
+          }
+        },
+        "faces": 254,
+        "quality_claim": "none",
+        "sha256": "a69819a8226ffb152f82dee7fa17a3c5d81b2b0d7f71f7d55b740f2e97dd7ebf",
+        "vertices": 156
+      },
+      "quality_claim": "none",
+      "sha256": "a69819a8226ffb152f82dee7fa17a3c5d81b2b0d7f71f7d55b740f2e97dd7ebf",
+      "source": "D:\\MarvD-work-order-20260921\\artifacts\\host-fixtures\\export-04e44d38-48e6-4e8e-853a-9952c719ec56\\cloth.obj"
+    },
+    {
+      "consumer": {
+        "consumer_id": "installed-blender-4.5-obj",
+        "consumer_version": "4.5.8 LTS",
+        "evidence_id": "fb35567a-b3ab-48d3-a455-a39c3a4ad5c9",
+        "evidence_origin": "installed_blender_process",
+        "evidence_path": "D:\\MarvD-work-order-20260921\\artifacts\\consumer-evidence\\obj\\fb35567a-b3ab-48d3-a455-a39c3a4ad5c9\\response.json",
+        "expectation_comparison_pending": true,
+        "material_scope": "imported_slot_names_only",
+        "measurements": {
+          "format": "obj",
+          "import_axes": {
+            "forward": "NEGATIVE_Z",
+            "up": "Y"
+          },
+          "mesh_count": 1,
+          "meshes": [
+            {
+              "aabb_max": [
+                300.0,
+                -199.99996948242188,
+                150.00001525878906
+              ],
+              "aabb_min": [
+                0.0,
+                -200.00001525878906,
+                1.5099579286470544e-05
+              ],
+              "dimensions": [
+                300.0,
+                4.57763671875e-05,
+                150.00000015920978
+              ],
+              "material_values": [
+                {
+                  "base_color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ],
+                  "metallic": 0.0,
+                  "name": "Fusible_(Common)_FRONT_184898",
+                  "roughness": 0.8304027318954468
+                },
+                {
+                  "base_color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ],
+                  "metallic": 0.0,
+                  "name": "Fusible_(Lapel)_FRONT_184903",
+                  "roughness": 0.8304027318954468
+                }
+              ],
+              "materials": [
+                "Fusible_(Common)_FRONT_184898",
+                "Fusible_(Lapel)_FRONT_184903"
+              ],
+              "name": "before",
+              "polygons": 254,
+              "uv": {
+                "layers": 1,
+                "loop_count": 762,
+                "uv_max": [
+                  50.0,
+                  75.0
+                ],
+                "uv_min": [
+                  -50.0,
+                  -75.0
+                ],
+                "uv_normalized_by_consumer": false,
+                "uv_raw_max": [
+                  50.0,
+                  75.0
+                ],
+                "uv_raw_min": [
+                  -50.0,
+                  -75.0
+                ]
+              },
+              "uv_layers": 1,
+              "vertices": 156
+            }
+          ],
+          "scene_meters_per_unit": 1.0
+        },
+        "response_sha256": "332d6b3b1c01415700fd8eb1747a147c5e15f238ca837e7af56e8bb6b6242d0f",
+        "state": "passed"
+      },
+      "format": "obj",
+      "mesh_snapshot": {
+        "extents": {
+          "x": {
+            "max": 300.0,
+            "min": 0.0,
+            "size": 300.0
+          },
+          "y": {
+            "max": 150.0,
+            "min": 0.0,
+            "size": 150.0
+          },
+          "z": {
+            "max": 200.000015,
+            "min": 199.999985,
+            "size": 2.99999999811007e-05
+          }
+        },
+        "faces": 254,
+        "quality_claim": "none",
+        "sha256": "91b9f75ea0de8ba0e44699534ab2bb5d1437efcc011f1a1ab4c6320c74ecd858",
+        "vertices": 156
+      },
+      "quality_claim": "none",
+      "sha256": "91b9f75ea0de8ba0e44699534ab2bb5d1437efcc011f1a1ab4c6320c74ecd858",
+      "source": "D:\\MarvD-work-order-20260921\\artifacts\\host-fixtures\\export-2087d2db-9ab1-41b4-9b36-0de2927bcf8a\\before.obj"
+    },
+    {
+      "consumer": {
+        "consumer_id": "installed-blender-4.5-obj",
+        "consumer_version": "4.5.8 LTS",
+        "evidence_id": "bdbcfc5f-2e93-46cc-bdc7-b26258d08d6e",
+        "evidence_origin": "installed_blender_process",
+        "evidence_path": "D:\\MarvD-work-order-20260921\\artifacts\\consumer-evidence\\obj\\bdbcfc5f-2e93-46cc-bdc7-b26258d08d6e\\response.json",
+        "expectation_comparison_pending": true,
+        "material_scope": "imported_slot_names_only",
+        "measurements": {
+          "format": "obj",
+          "import_axes": {
+            "forward": "NEGATIVE_Z",
+            "up": "Y"
+          },
+          "mesh_count": 1,
+          "meshes": [
+            {
+              "aabb_max": [
+                0.0,
+                1.5099581105459947e-05,
+                200.00003051757812
+              ],
+              "aabb_min": [
+                -150.0,
+                -300.0,
+                199.99998474121094
+              ],
+              "dimensions": [
+                150.0,
+                300.0000150995811,
+                4.57763671875e-05
+              ],
+              "material_values": [
+                {
+                  "base_color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ],
+                  "metallic": 0.0,
+                  "name": "Fusible_(Common)_FRONT_29199",
+                  "roughness": 0.8304027318954468
+                },
+                {
+                  "base_color": [
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0
+                  ],
+                  "metallic": 0.0,
+                  "name": "Fusible_(Lapel)_FRONT_29204",
+                  "roughness": 0.8304027318954468
+                }
+              ],
+              "materials": [
+                "Fusible_(Common)_FRONT_29199",
+                "Fusible_(Lapel)_FRONT_29204"
+              ],
+              "name": "cycle_invert",
+              "polygons": 254,
+              "uv": {
+                "layers": 1,
+                "loop_count": 762,
+                "uv_max": [
+                  50.0,
+                  75.0
+                ],
+                "uv_min": [
+                  -50.0,
+                  -75.0
+                ],
+                "uv_normalized_by_consumer": false,
+                "uv_raw_max": [
+                  50.0,
+                  75.0
+                ],
+                "uv_raw_min": [
+                  -50.0,
+                  -75.0
+                ]
+              },
+              "uv_layers": 1,
+              "vertices": 156
+            }
+          ],
+          "scene_meters_per_unit": 1.0
+        },
+        "response_sha256": "dcf4af2ea2e011b6d58bb9ea41288b0d0c78cd27a5d109e31a6ee2e13a6a6c5b",
+        "state": "passed"
+      },
+      "format": "obj",
+      "mesh_snapshot": {
+        "extents": {
+          "x": {
+            "max": -0.0,
+            "min": -150.0,
+            "size": 150.0
+          },
+          "y": {
+            "max": 200.000015,
+            "min": 199.999985,
+            "size": 2.99999999811007e-05
+          },
+          "z": {
+            "max": 300.0,
+            "min": 0.0,
+            "size": 300.0
+          }
+        },
+        "faces": 254,
+        "quality_claim": "none",
+        "sha256": "9fac211658966a81b93cc4a7a2e76eba09b5df42d31cefe5b9d3526cb21e502c",
+        "vertices": 156
+      },
+      "quality_claim": "none",
+      "sha256": "9fac211658966a81b93cc4a7a2e76eba09b5df42d31cefe5b9d3526cb21e502c",
+      "source": "D:\\MarvD-work-order-20260921\\artifacts\\host-fixtures\\export-227701d2-d189-47f4-aeaa-a63c538da5ee\\cycle_invert.obj"
+    }
+  ],
+  "generated_at": "20260922T123008Z",
+  "measured": 4,
+  "quality_claim": "none",
+  "schema_version": 1,
+  "scope": "existing export artifacts only; no MD instance and no native call",
+  "unverified": [
+    "solver quality",
+    "world-space transform composition beyond mesh AABB",
+    "material semantics beyond direct binding presence"
+  ]
+}
