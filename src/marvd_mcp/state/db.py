@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import math
 import sqlite3
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable
 
 
 class StateConflict(RuntimeError):
@@ -25,9 +25,10 @@ class StateDatabase:
             raise ValueError("Database timeout must be finite and nonnegative")
         self.busy_timeout = busy_timeout
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.migration_backup: Path | None = None
         with self.transaction() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 3):
+            if version not in (0, 3, 4):
                 raise StateConflict("Not a v3 state database; inventory legacy state separately")
             existing = {row[0] for row in db.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
@@ -64,7 +65,14 @@ class StateDatabase:
                     recorded_at REAL NOT NULL)""",
             ):
                 db.execute(statement)
-            db.execute("PRAGMA user_version=3")
+            if version in (0, 3):
+                # Sequential migration: v3 state is preserved, v4 tables are added, and the
+                # previous revision is backed up first so it stays inspectable (N02 / 04.B).
+                from .migrations import TARGET_VERSION, backup_database, migration_4
+
+                self.migration_backup = backup_database(self.path, from_version=version)
+                migration_4(db, now=self.clock())
+                db.execute(f"PRAGMA user_version={TARGET_VERSION}")
 
     @contextmanager
     def connection(self):

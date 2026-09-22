@@ -32,7 +32,8 @@ def inspect_recovery(state_root: Path, secret: bytes, *, request_id: str | None 
     try:
         connection.execute("PRAGMA query_only=ON")
         connection.execute("BEGIN")
-        if connection.execute("PRAGMA user_version").fetchone()[0] != 3:
+        # v4 adds execution tables; the v3 state tables this report reads are unchanged.
+        if connection.execute("PRAGMA user_version").fetchone()[0] not in (3, 4):
             raise ValueError("RECOVERY_SCHEMA_UNSUPPORTED")
         writers = connection.execute("SELECT instance_key,identity,session_id,lease_until,recovery_required FROM writers").fetchall()
         if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='retired_instances'").fetchone():

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,9 +25,131 @@ from typing import Any
 from .protocol import strict_uuid
 
 GUARD_PREFIX = "marvd-mcp-guard-"
+EXECUTION_GUARD_PREFIX = "Local\\MarvDExecV4."
 WAIT_OBJECT_0 = 0x00000000
 WAIT_ABANDONED = 0x00000080
 WAIT_TIMEOUT = 0x00000102
+
+
+def _kernel32():
+    """ctypes-only Win32 access so the bundled kernel needs no pywin32 (D022)."""
+    import ctypes
+    from ctypes import wintypes
+
+    global _KERNEL32
+    if _KERNEL32 is None:
+        library = ctypes.WinDLL("kernel32", use_last_error=True)
+        library.CreateMutexW.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+        library.CreateMutexW.restype = wintypes.HANDLE
+        library.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        library.WaitForSingleObject.restype = wintypes.DWORD
+        library.ReleaseMutex.argtypes = [wintypes.HANDLE]
+        library.ReleaseMutex.restype = wintypes.BOOL
+        library.CloseHandle.argtypes = [wintypes.HANDLE]
+        library.CloseHandle.restype = wintypes.BOOL
+        library.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
+        library.ProcessIdToSessionId.restype = wintypes.BOOL
+        library.GetCurrentProcess.argtypes = []
+        library.GetCurrentProcess.restype = wintypes.HANDLE
+        library.GetCurrentProcessId.argtypes = []
+        library.GetCurrentProcessId.restype = wintypes.DWORD
+        library.LocalFree.argtypes = [wintypes.HANDLE]
+        library.LocalFree.restype = wintypes.HANDLE
+        _KERNEL32 = library
+    return _KERNEL32
+
+
+def _advapi32():
+    import ctypes
+    from ctypes import wintypes
+
+    global _ADVAPI32
+    if _ADVAPI32 is None:
+        library = ctypes.WinDLL("advapi32", use_last_error=True)
+        library.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                                             ctypes.POINTER(wintypes.HANDLE)]
+        library.OpenProcessToken.restype = wintypes.BOOL
+        library.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                                wintypes.LPVOID, wintypes.DWORD,
+                                                ctypes.POINTER(wintypes.DWORD)]
+        library.GetTokenInformation.restype = wintypes.BOOL
+        library.ConvertSidToStringSidW.argtypes = [wintypes.LPVOID,
+                                                   ctypes.POINTER(wintypes.LPWSTR)]
+        library.ConvertSidToStringSidW.restype = wintypes.BOOL
+        _ADVAPI32 = library
+    return _ADVAPI32
+
+
+def _last_error() -> int:
+    import ctypes
+
+    return ctypes.get_last_error()
+
+
+_KERNEL32 = None
+_ADVAPI32 = None
+TOKEN_QUERY = 0x0008
+TokenUser = 1
+
+
+def current_sid_string() -> str | None:
+    """Current user's SID via advapi32 only; None when the host refuses to expose it."""
+    import ctypes
+    from ctypes import wintypes
+
+    advapi = _advapi32()
+    token = wintypes.HANDLE()
+    process = _kernel32().GetCurrentProcess()
+    if not advapi.OpenProcessToken(process, TOKEN_QUERY, ctypes.byref(token)):
+        return None
+    try:
+        size = wintypes.DWORD(0)
+        advapi.GetTokenInformation(token, TokenUser, None, 0, ctypes.byref(size))
+        buffer = ctypes.create_string_buffer(size.value)
+        if not advapi.GetTokenInformation(token, TokenUser, buffer, size.value,
+                                          ctypes.byref(size)):
+            return None
+        sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
+        text = wintypes.LPWSTR()
+        if not advapi.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+            return None
+        try:
+            return text.value
+        finally:
+            _kernel32().LocalFree(text)
+    finally:
+        _kernel32().CloseHandle(token)
+
+
+def current_session_id() -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    session = wintypes.DWORD(0)
+    if not _kernel32().ProcessIdToSessionId(_kernel32().GetCurrentProcessId(),
+                                            ctypes.byref(session)):
+        return None
+    return int(session.value)
+
+
+def execution_guard_name(*, sid: str | None = None, process_key: str) -> str:
+    """D023 identity: SID + session + PID + creation + executable digest, nonce-independent."""
+    sid_value = sid or current_sid_string() or "unknown-sid"
+    sid_digest = hashlib.sha256(sid_value.encode("utf-8")).hexdigest()[:12]
+    key_digest = hashlib.sha256(str(process_key).encode("utf-8")).hexdigest()[:32]
+    return f"{EXECUTION_GUARD_PREFIX}{sid_digest}.{key_digest}"
+
+
+def guard_state(instance_key: str) -> dict[str, object]:
+    """Probe one guard. Windows does not expose the holder pid for a named mutex."""
+    guard = InstanceGuard(instance_key, timeout_ms=0)
+    result = guard.acquire()
+    if result.acquired:
+        guard.release()
+        return {"free": True, "abandoned": bool(result.abandoned), "holder_pid": None}
+    return {"free": False, "abandoned": False, "holder_pid": None,
+            "reason_code": result.reason_code,
+            "note": "named mutex holder pid is not observable through the documented API"}
 
 
 class FenceUnavailable(RuntimeError):
@@ -68,14 +191,11 @@ class InstanceGuard:
     def acquire(self) -> GuardResult:
         if self._handle is not None:
             raise RuntimeError("guard is not reentrant")
-        import pywintypes
-        import win32event
-
-        try:
-            self._handle = win32event.CreateMutex(None, False, self.name)
-        except pywintypes.error as error:  # pragma: no cover - host specific
-            raise FenceUnavailable(f"mutex_create_failed:{error.winerror}") from None
-        wait = win32event.WaitForSingleObject(self._handle, max(0, self.timeout_ms))
+        handle = _kernel32().CreateMutexW(None, False, self.name)
+        if not handle:  # pragma: no cover - host specific
+            raise FenceUnavailable(f"mutex_create_failed:{_last_error()}")
+        self._handle = handle
+        wait = _kernel32().WaitForSingleObject(handle, max(0, self.timeout_ms))
         if wait == WAIT_OBJECT_0:
             self.result = GuardResult(acquired=True)
         elif wait == WAIT_ABANDONED:
@@ -89,18 +209,14 @@ class InstanceGuard:
     def release(self) -> None:
         if self._handle is None:
             return
-        import pywintypes
-        import win32event
-        import win32api
-
         handle, self._handle = self._handle, None
         try:
             if self.result is not None and self.result.acquired:
-                win32event.ReleaseMutex(handle)
-        except pywintypes.error:
+                _kernel32().ReleaseMutex(handle)
+        except OSError:
             pass
         finally:
-            win32api.CloseHandle(handle)
+            _kernel32().CloseHandle(handle)
 
     def __enter__(self) -> GuardResult:
         return self.acquire()
@@ -110,15 +226,13 @@ class InstanceGuard:
 
 
 def guard_holder_pid(instance_key: str) -> int | None:
-    """Best-effort holder PID for diagnostics; None when the guard is free."""
-    import win32event
+    """Deprecated diagnostic: Windows does not expose a named mutex holder pid.
 
-    guard = InstanceGuard(instance_key, timeout_ms=0)
-    result = guard.acquire()
-    if not result.acquired:
-        return None
-    guard.release()
-    return os.getpid()
+    Use :func:`guard_state` for free/abandoned. This function now returns None in both cases
+    instead of pretending the probing process is the holder (F12 correction).
+    """
+    guard_state(instance_key)
+    return None
 
 
 @dataclass(frozen=True)
@@ -172,6 +286,59 @@ def validate_fence(fence: Fence | None, *, epoch: int, broker_instance_id: str) 
     if fence.broker_instance_id != broker_instance_id:
         return "fence_broker_mismatch"
     return None
+
+
+FENCE_V4_FIELDS = ("epoch", "broker_instance_id", "permit_id", "job_id", "step_id",
+                   "request_id", "document_generation", "policy_grant_sha256")
+
+
+@dataclass(frozen=True)
+class FenceV4:
+    """The v4 fence: identity plus the exact request/job/step/grant/generation it authorises."""
+
+    epoch: int
+    broker_instance_id: str
+    permit_id: str
+    job_id: str
+    step_id: str
+    request_id: str
+    document_generation: int
+    policy_grant_sha256: str
+
+    def __post_init__(self) -> None:
+        if isinstance(self.epoch, bool) or not isinstance(self.epoch, int) or self.epoch < 1:
+            raise ValueError("FENCE_EPOCH_INVALID")
+        strict_uuid(self.broker_instance_id)
+        strict_uuid(self.permit_id)
+        strict_uuid(self.request_id)
+        for name, value in (("job_id", self.job_id), ("step_id", self.step_id)):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"FENCE_{name.upper()}_REQUIRED")
+        if isinstance(self.document_generation, bool) \
+                or not isinstance(self.document_generation, int) or self.document_generation < 0:
+            raise ValueError("FENCE_DOCUMENT_GENERATION_INVALID")
+        if not isinstance(self.policy_grant_sha256, str) \
+                or not re.fullmatch(r"[0-9a-f]{64}", self.policy_grant_sha256):
+            raise ValueError("FENCE_POLICY_GRANT_INVALID")
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"epoch": self.epoch, "broker_instance_id": self.broker_instance_id,
+                "permit_id": self.permit_id, "job_id": self.job_id, "step_id": self.step_id,
+                "request_id": self.request_id, "document_generation": self.document_generation,
+                "policy_grant_sha256": self.policy_grant_sha256}
+
+    @classmethod
+    def from_mapping(cls, value: Any) -> FenceV4:
+        if not isinstance(value, dict) or set(value) != set(FENCE_V4_FIELDS):
+            raise ValueError("FENCE_V4_FIELDS_INVALID")
+        try:
+            return cls(epoch=value["epoch"], broker_instance_id=value["broker_instance_id"],
+                       permit_id=value["permit_id"], job_id=value["job_id"],
+                       step_id=value["step_id"], request_id=value["request_id"],
+                       document_generation=value["document_generation"],
+                       policy_grant_sha256=value["policy_grant_sha256"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise ValueError(f"FENCE_V4_INVALID: {error}") from None
 
 
 class FenceAuthority:

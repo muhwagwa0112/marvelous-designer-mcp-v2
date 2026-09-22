@@ -92,13 +92,26 @@ def test_closure_cache_is_keyed_by_bytes_manifest_and_parser_version(tmp_path):
 
 
 def test_changed_set_is_the_documented_union():
-    from_head = compute_candidate_changes(implementation_start_sha="HEAD~1", root=REPO)
-    assert "docs/AUTONOMOUS_EXECUTION_AUTHORITY.md" in from_head       # committed diff is included
-    explicit = compute_candidate_changes(implementation_start_sha="HEAD", root=REPO,
+    # Recompute the four documented sources independently and require the union to contain them.
+    import subprocess
+
+    def git(*args: str) -> set[str]:
+        completed = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True)
+        return {line.strip() for line in completed.stdout.splitlines() if line.strip()}
+
+    start = "228a3a26272d46e2729875b3202eb9f8222e0587"   # frozen implementation start
+    from_start = compute_candidate_changes(implementation_start_sha=start, root=REPO)
+    committed = git("diff", "--name-only", f"{start}...HEAD", "--")
+    assert committed and committed <= set(from_start)
+    assert "docs/AUTONOMOUS_EXECUTION_AUTHORITY.md" in from_start     # N00 output is covered
+    unstaged = git("diff", "--name-only", "--")
+    staged = git("diff", "--cached", "--name-only", "--")
+    untracked = git("ls-files", "--others", "--exclude-standard")
+    assert (unstaged | staged | untracked) <= set(from_start)
+    explicit = compute_candidate_changes(implementation_start_sha=start, root=REPO,
                                          explicit_paths=["docs/architecture.md"])
     assert explicit["docs/architecture.md"] == hashlib.sha256(
         (REPO / "docs/architecture.md").read_bytes()).hexdigest()
-    assert "docs/AUTONOMOUS_EXECUTION_AUTHORITY.md" not in explicit   # no feature change since HEAD
 
 
 def test_explicit_changed_path_reaches_selection_and_applicability_identically():

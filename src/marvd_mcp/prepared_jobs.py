@@ -22,7 +22,8 @@ class PreparedJobObserver:
         connection = sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)
         connection.row_factory = sqlite3.Row
         try:
-            if connection.execute("PRAGMA user_version").fetchone()[0] != 3:
+            # v4 adds execution tables; the v3 state tables this observer reads are unchanged.
+            if connection.execute("PRAGMA user_version").fetchone()[0] not in (3, 4):
                 raise ValueError("PREPARED_JOB_DATABASE_VERSION_MISMATCH")
             row = connection.execute(
                 "SELECT id,callback_id,job_id,monitor_id,state,observation_cancelled,result "
