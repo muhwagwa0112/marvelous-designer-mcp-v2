@@ -39,6 +39,13 @@ cutover는 **out-of-scope (사용자 미요청)** 로 기록하며, 이 항목�
    같은 MD 프로세스에서 복구됩니다(2026-09-22 라이브 적용, resolution `0b7d4cd4-…`).
 5. **rollback 규율**: 구 package로 되돌려도 unknown 문서 상태를 성공으로 바꾸지 않는다는 규칙은
    R0 권위 문서와 R2 분류(`effect_unresolved` 유지, 성공 전환 코드 없음)로 고정되어 있습니다.
+   `tests/test_broker_recovery.py::test_an_unknown_effect_cannot_be_unlocked_by_release_or_rollback`가
+   그 규율을 실행 가능한 형태로 고정합니다: unknown 요청은 owner-token release(승인 id 포함)도,
+   토큰 없는 `retire_orphan`도 풀지 못하고, broker 소유권 게이트는 evidence 없는 `trusted` 승격을
+   거부하며, evidence를 붙인 뒤에도 요청 행 자체는 `unknown`으로 남습니다.
+6. **control plane 라이브 확인(LR10)**: `scripts/verify_control_plane_readonly.py`가 정지 유지 상태의
+   라이브 broker root에서 기존 job을 읽기 전용으로 응답(최대 4.76 ms)했고, broker 기동·신규 프로세스·
+   store 변경이 모두 0임을 확인했습니다(`docs/verification/lr10-control-plane-live-20260922T124640Z.json`).
 
 ## 아직 하지 않은 것(out-of-scope / host 필요)
 

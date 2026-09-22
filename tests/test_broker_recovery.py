@@ -14,7 +14,7 @@ from marvd_mcp.broker.recovery import (RecoveryBlocked, apply_recovery, classify
 from marvd_mcp.ipc_v3 import DispatcherClientV3, DispatcherPortV3, QueuePaths, _publish
 from marvd_mcp.shared.fence import InstanceGuard
 from marvd_mcp.shared.protocol import InstanceIdentity, iso_time, make_receipt
-from marvd_mcp.state import InstanceCoordinator, PreparedActionStore, StateDatabase
+from marvd_mcp.state import (InstanceBusy, InstanceCoordinator, PreparedActionStore, StateDatabase)
 
 BROKER = str(uuid4())
 
@@ -269,3 +269,44 @@ def test_outcome_classification_separates_value_and_document_failures():
         is None
     assert classify_outcome({"native_started": True, "effect_state": "unknown"},
                             zero_effect_reviewed=False)["native_slot"] == "unknown"
+
+
+def test_an_unknown_effect_cannot_be_unlocked_by_release_or_rollback(instance):
+    """Rollback discipline (R7): unknown work stays unknown until new evidence resolves it.
+
+    Neither the owner-token release path nor the token-less orphan retirement may clear it, and the
+    broker-side ownership gate keeps refusing a trust upgrade without evidence.
+    """
+    request = publish(instance)
+    port, coordinator = instance["port"], instance["coordinator"]
+    port.claim_request(request["request_id"])
+    port.mark_native_started(request["request_id"])
+    coordinator.mark_unknown(request["request_id"], reason_code="EFFECT_UNRESOLVED")
+    assert rows(instance)["requests"][0]["state"] == "unknown"
+    assert rows(instance)["writers"][0]["recovery_required"] == 1
+
+    # A token-holding client cannot release it, even with an acknowledgement id.
+    with pytest.raises(InstanceBusy):
+        coordinator.release_instance(instance["identity"], instance["owner"],
+                                     recovery_acknowledgement=str(uuid4()))
+    # A token-less retirement cannot either: the unsettled journal is the blocker.
+    with pytest.raises(InstanceBusy):
+        coordinator.retire_orphan(instance["identity"].key, resolution_id=str(uuid4()),
+                                  reason_code="ROLLBACK_ATTEMPT")
+
+    ownership = instance["ownership"]
+    ownership.claim_leadership(instance["identity"].key, broker_instance_id=BROKER, epoch=1,
+                               recovery={"classification": "effect_unresolved"})
+    ownership.mark_native_unknown(instance["identity"].key, reason_code="EFFECT_UNRESOLVED")
+    assert ownership.state(instance["identity"].key)["document_trust"] == "recovery_required"
+    with pytest.raises(Exception) as refusal:
+        ownership.issue_permit(instance["identity"].key, job_id="job-after-unknown")
+    assert "TRUST" in str(refusal.value)
+    # A rollback-style trust upgrade still needs evidence; only then may work continue.
+    with pytest.raises(Exception) as upgrade:
+        ownership.set_document_trust(instance["identity"].key, "trusted", reason="rollback")
+    assert "EVIDENCE" in str(upgrade.value)
+    state = ownership.set_document_trust(instance["identity"].key, "trusted", reason="document_observed",
+                                         evidence={"observation": "document_side_read"})
+    assert state["document_trust"] == "trusted"
+    assert rows(instance)["requests"][0]["state"] == "unknown"   # the request itself stays unknown

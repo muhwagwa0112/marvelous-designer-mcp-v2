@@ -51,3 +51,13 @@
   (`reconciled_running` 로그, 이벤트 `submitted → started → leader_lost`).
 - `started` 이벤트는 1회뿐이고 3초 대기 후에도 상태가 `unknown` 그대로여서 **재실행되지 않음**을 확인했습니다.
 - MD는 사용하지 않았고, 정지 유지 상태의 라이브 배포/문서에는 아무 변화가 없습니다.
+
+## 추가 실측 — 순수 control plane 라이브 읽기 전용 (2026-09-22, LR10)
+
+`scripts/verify_control_plane_readonly.py`가 **라이브 broker root**(`%LOCALAPPDATA%\MarvD\broker`)의
+기존 job 2건을 MCP 도구와 같은 경로(`BrokerClient.control`)와 control 모듈 직접 호출로 읽었습니다
+(`docs/verification/lr10-control-plane-live-20260922T124640Z.json`).
+
+- 응답 지연: 최대 4.76 ms / 3.97 ms (각 job, status·events 반복 측정).
+- `started_broker=false`, 신규 프로세스 0건, `jobs.sqlite3` digest 동일, broker descriptor 동일.
+- `cancel`은 쓰기 연산이라 호출하지 않았고, MD/native 호출은 0입니다.
