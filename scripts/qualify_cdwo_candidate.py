@@ -255,8 +255,11 @@ def source_tree_state(*, root: Path = REPO, ledger_prefix: str = "docs/remaining
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
                               check=False).stdout.strip()
-    changed = [line[3:].strip() for line in git("status", "--porcelain").splitlines()
-               if len(line) > 3 and not line[3:].strip().startswith(ledger_prefix)]
+    changed = []
+    for line in git("status", "--porcelain").splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and not parts[1].startswith(ledger_prefix):
+            changed.append(parts[1])
     return {"commit": git("rev-parse", "HEAD") or None,
             "dirty": bool(changed), "dirty_paths": changed,
             "branch": git("rev-parse", "--abbrev-ref", "HEAD") or None}
