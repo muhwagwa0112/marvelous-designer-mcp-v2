@@ -731,9 +731,13 @@ class JobWorker:
             result = self.runner(job)
         except Exception as error:  # noqa: BLE001 - the store records the classified outcome
             outcome = classify_job_result(None, exception=error, mutation=bool(policy.mutation))
+            # The class name alone cannot be investigated: keep the raiser own message (bounded)
+            # next to the classification. Everything else about the row is unchanged.
+            message = str(error) or type(error).__name__
             return self.store.transition(
                 job_id, outcome["state"],
                 result={"error": type(error).__name__,
+                        "error_message": message[:300],
                         "classification": outcome["classification"],
                         "reason_code": outcome["reason_code"],
                         "effect_state": outcome["effect_state"]},
