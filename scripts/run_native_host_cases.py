@@ -1485,19 +1485,25 @@ def _queue_paths():
     coordinator = InstanceCoordinator(StateDatabase(_state_database_path(), clock=time.time))
     writers = coordinator.inventory()["writers"]
     launch, install = _launch(), _install()
-    if writers:
-        launched = int(launch["pid"])
-        mine = [row for row in writers if (row.get("identity") or {}).get("pid") == launched]
-        identity = InstanceIdentity.from_mapping((mine or writers)[0]["identity"])
-        source = "writer_row" if mine else "writer_row_of_another_process"
-    else:
-        receipt = bootstrap_receipt_path(install["sidecar_path"], int(launch["pid"]))
-        if not receipt.is_file():
-            fail("rw-052-late-receipt", "INSTANCE_NOT_RECORDED",
-                 detail="no writer row and no bootstrap receipt for the owned pid",
-                 expected_receipt=str(receipt))
+    launched = int(launch["pid"])
+    receipt = bootstrap_receipt_path(install["sidecar_path"], launched)
+    if receipt.is_file():
+        # The durable record of this exact process, written by the kernel itself and refreshed on
+        # every invocation. It is preferred because the writer row is only the broker own claim of
+        # the instance and is released as soon as its job ends (measured 2026-09-24: with the row
+        # released, the first-row lookup answered with the row of an earlier, long-dead process).
         identity = InstanceIdentity.from_mapping(loads(receipt.read_bytes())["instance"])
         source = str(receipt)
+    else:
+        mine = [row for row in writers if (row.get("identity") or {}).get("pid") == launched]
+        if not mine:
+            fail("rw-052-late-receipt", "INSTANCE_NOT_RECORDED",
+                 detail="no bootstrap receipt and no writer row for the pid this run launched",
+                 expected_receipt=str(receipt),
+                 writer_rows=[{"instance_key": row["instance_key"],
+                               "pid": (row.get("identity") or {}).get("pid")} for row in writers])
+        identity = InstanceIdentity.from_mapping(mine[0]["identity"])
+        source = "writer_row"
     if identity.pid != int(launch["pid"]):
         fail("rw-052-late-receipt", "INSTANCE_IDENTITY_MISMATCH",
              detail="the recorded instance is not the process this run launched",
