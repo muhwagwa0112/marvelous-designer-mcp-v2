@@ -61,7 +61,8 @@ def test_cd073_an_absent_host_still_runs_the_code_and_offline_gates(tmp_path):
     verification = tmp_path / "verification.json"
     ladder = qualify_candidate(verification_path=verification, instances=[],
                                offline_command=[sys.executable, "-c", "print('offline ok')"],
-                               run=True)
+                               run=True,
+                               options={"native_run_path": str(tmp_path / "absent-native.json")})
     # The code/offline gates really ran. The host layer now measures its protections against two
     # real observations and keeps the native cases unclaimed with the exact reason; there is no
     # aggregate phrase that would let an unrun native case read as a pass.
