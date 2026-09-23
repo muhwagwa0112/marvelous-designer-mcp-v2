@@ -1114,6 +1114,12 @@ class NativeSession:
             raise ValueError("LOCAL_RESTORE_POLICY_REQUIRED")
         from .broker.restore_grant import verify_restore_grant
 
+        if not self.document_bound:
+            # The broker-issued document identity only exists after an observation. Verifying the
+            # grant against the placeholder an unobserved session starts with refused every
+            # rollback that began in a fresh session (measured 2026-09-24:
+            # RESTORE_GRANT_DOCUMENT_MISMATCH on the owned checkpoint of an applied plan).
+            self.inspect()
         checkpoint = record["checkpoint"]
         verified = verify_restore_grant(grant, secret=self.bridge.secret,
                                         instance_key=self.instance.key,
