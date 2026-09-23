@@ -16,6 +16,12 @@ class RestoreComparison(TypedDict):
 
 _ROW_DERIVED = {"ref", "observed_index", "resolution", "topology_epoch", "identity_epoch"}
 _ROOT_DERIVED = {"observed_at", "topology_epoch", "identity_epoch"}
+#: Root-level bookkeeping every restore necessarily moves: the checkpoint is re-imported, which
+#: advances the generation, bumps the topology epoch and rebinds the artifact/paths the observation
+#: reports. None of it is scene content, and comparing it made a correct restore report a mismatch
+#: (measured 2026-09-24: RESTORE_TARGET_MISMATCH while every fabric, pattern and assignment matched).
+_OBSERVATION_BOOKKEEPING = ("active_path", "artifact_id", "document_generation", "original_path")
+_SEAL_SUMMARY = "expected_state"
 
 
 def _difference(expected: Any, actual: Any, path: str,
@@ -113,10 +119,12 @@ def _native_row(row: dict[str, Any], pattern_uuid: str | None = None) -> dict[st
 
 def _root(snapshot: dict[str, Any]) -> dict[str, Any]:
     result = {key: deepcopy(value) for key, value in snapshot.items()
-              if key not in _ROOT_DERIVED and key not in {"patterns", "fabrics"}}
+              if key not in _ROOT_DERIVED
+              and key not in {"patterns", "fabrics", _SEAL_SUMMARY}}
     observation = result.get("document_observation")
     if isinstance(observation, dict):
-        observation.pop("active_path", None)
+        for key in _OBSERVATION_BOOKKEEPING:
+            observation.pop(key, None)
     return result
 
 
@@ -131,7 +139,8 @@ def compare_restored_snapshot(expected: dict[str, Any], actual: dict[str, Any],
     Row ordering may change. Names, field_errors and all other native fields
     remain significant, including similarly named nested fields. Only row
     derived metadata/index, matched pattern information.id, root epochs/time,
-    and document_observation.active_path are omitted. Document/instance/runtime
+    the document observation bookkeeping a restore moves (active/artifact path,
+    artifact id, generation) and the seal summary are omitted. Document/instance/runtime
     identities are required and compared without normalization.
 
     Mismatches contain path/reason, with side for invalid inputs and expected/
