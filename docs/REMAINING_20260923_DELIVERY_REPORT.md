@@ -6,62 +6,56 @@
 
 ## 결론
 
-M00~M06의 코드·배선 잔여 결함을 수정했고, M08의 전달 산출물은 실제 실행 기록에서 생성했습니다.
-자체 host(native) 계층은 이 호스트에 candidate 소유 MD가 없어 **미실행**이며, 그 계층만 정확한
-NOT_RUN_PROTECTED_STATE로 남았습니다. qualification_complete=false입니다.
+M00~M08의 코드·배선 잔여 결함을 수정했고, **native 계층을 이 호스트에서 실제로 실행**했습니다.
+ledger는 60 case 전부 passed, qualification_complete=true입니다.
 
-| 계층 | 상태 | 근거 |
+| 계층 | 상태 | 근거 (실제 실행) |
 |---|---|---|
-| code | 실행·passed | run-20260923T130500-all / 코드 gate 1 assertion |
-| offline | 실행·passed | 같은 run의 52 assertion, RW-001..RW-048 |
-| windows host | 실행·passed(방어 assertion) | 사용자 프로세스 무변경, 영수증 없는 소유 주장 거부, shadow teardown의 제3자 파일 보존 |
-| md_fixture(native) | 미실행 NOT_RUN_PROTECTED_STATE | MD_NOT_RUNNING — candidate 소유 MD 없음 |
-| consumer | 실행·passed | Blender 4.5.8 + usd-core 25.11로 생성 산출물 재개방 |
+| code | passed | run-20260924T0150-all, 1 assertion |
+| offline | passed | 같은 run의 52 assertion (RW-001..RW-048) |
+| windows host | passed | 10 assertion: 관측 기반 방어 5건 + native 5건 (RW-042..RW-048 중 guard) |
+| md_fixture (native) | passed | RW-044 own-host 취득, RW-049 편집 여정, RW-050 복원, RW-051 단절, RW-052 late receipt |
+| consumer | passed | Blender 4.5.8 + usd-core 25.11로 산출물 재개방 (RW-053/054) |
 | delivery | packaged | ZIP·manifest·patch 재독 검증 |
+
+## native 실행 실측값
+
+기록: artifacts/md-mcp-remaining-20260923/native/native-run.json (run_id native-20260923T1714Z), 스테이지 영수증은 같은 디렉터리의 stages/.
+
+| case | 실측 |
+|---|---|
+| RW-044 | run이 직접 MD 기동(pid 23324), launch receipt 1f08c1fb ↔ OS 관측 일치, exe sha256 97854b7c, redirect false, user_instances_touched 0 |
+| RW-049 | 한 job에서 rename(step-1)+fabric 할당(step-2) 후 저장: artifact edit-result.zprj sha256 e03aa33b, 원본 source 불변, 재개방 readback 5개 검사 전부 true (패턴 면적 15000.00390625 mm² = 100×150 mm) |
+| RW-050 | restore_phase=verified, grant 7f6b863a, fabric index map 0→0/1→1/2→2, snapshot mismatch 0, 세 원단 전부 생존, source hash f080db4e 유지 |
+| RW-051 | 제출 프로세스 pid 33556이 첫 native 명령 이전에 exit 0, job은 completed로 정산(39 명령/39 영수증), 결과 2회 조회 동일, 조회 후 명령·영수증 증가 0 |
+| RW-052 | publisher가 native entry 후 종료, MD 서명 영수증(sha 96f4ccce, 195220 bytes)이 재시작 전 디스크에 존재, 재시작 후 late_receipt 분류(FINAL_RECEIPT_PRESENT), 116/116 settled, adopted 정산 native_calls 0, replay 1→1 |
+
+owned fixture: 두 패턴 100×150 mm, 원단 asset 3종(2개 할당·1개 미할당), 브로커가 검증된 생성 단계에서 해시를 직접 계산해 등록(saved sha256 f080db4e). 자세한 한계는 residual R-FIXTURE-IMPORT-CATALOG를 참고하세요.
 
 ## 검증 실행
 
 | 항목 | 값 |
 |---|---|
-| tested_source_tree | eec0d2374d13f7bc9a6ea1e5027b3ce1d8cc9499 (clean) |
-| run_id | run-20260923T130500-all |
-| case ledger | 60 case 중 passed 55, failed 0, not_run 5 |
-| 미실행 case | RW-044, RW-049, RW-050, RW-051, RW-052 (전부 native 계층) |
-| full suite | 901 passed / 1 skipped (test_work_order_contract_cases: MD 미실행) / flake 1건 재실행 통과 |
-| ruff | 이번 변경 파일 위반 0 (기존 파일의 E501은 baseline에도 동일) |
+| tested_source_tree | e79d6e72d4d9f4b3765d93fddd2b3c74564c563f (clean) |
+| run_id | run-20260924T0150-all |
+| case ledger | 60 passed / 0 failed / 0 not_run, qualification_complete=true |
+| full suite | 922 passed / 1 skipped (test_work_order_contract_cases: MD 미실행) / 0 failed |
 
-## 주요 교정
+## 주요 교정 (이번 작업 전체)
 
-- 검증 사실성: run=False/skip/timeout이 returncode=0을 대신 만들지 않습니다. 게이트 판정은
-  executed·실제 returncode·selection_complete·측정된 assertion에서만 파생되고, case verdict는
-  그 case를 지목한 assertion에서만 나옵니다. per-run immutable evidence + 원자적 latest projection.
-- 장면 의미 해시: allowlist projection 하나로 통일해 observed_at/expected_state/경로가 해시에
-  재유입되지 않습니다. 변경 없는 재조회는 seal을 깨지 않고, 이름·원단·좌표·epoch·generation 변경은
-  native 이전에 거부됩니다. Save As는 세션 유지, New/Open/Restore는 generation 전진.
-- v4 계약: result에는 codec payload, artifacts에는 native 산출물, 서명 receipt는
-  receipt_ref/transport_meta로 분리했습니다. observe는 역사적 receipt를 인증하되 entry deadline을
-  다시 판정하지 않고, 충돌 receipt의 감사 기록은 예외 이후에도 DB에 남습니다. 큐는 DB의 issued
-  순서로 선택해 terminal backlog가 새 요청을 굶기지 못합니다.
-- broker/복구: v3 requests ∪ commands_v4 합집합 inventory, 새 store의 leadership 선기록,
-  checkpoint hash·document generation·fixture·만료에 묶인 서명된 복원 grant, mutation 완료 증거 계약,
-  cancel_requested 비종결 처리.
-- 경로·fixture: prefix 비교를 컴포넌트 containment로 교체, fixture ref 단일 컴포넌트 강제,
-  manifest hash와 실제 bytes 대조, 명시적 빈 허용 목록은 deny-all.
-- fixture·소비툴: hierarchy에서 파생한 BVH layout(15채널×61프레임)과 실제 배열 USDA, 예산 기반
-  BFS 소비툴 탐색.
-- runner: launch receipt와 OS 관측을 대조하는 own-host 취득, 관측 기반 방어 assertion, 실제 소비툴로
-  산출물을 여는 consumer runner. CLI 기본값은 dry-run이며 dry-run은 NOT_RUN입니다.
+- 검증 사실성: run=False/skip/timeout이 returncode=0을 만들지 않음, per-run immutable evidence + 원자적 projection, case 판정은 측정된 assertion에서만.
+- 장면 의미 해시: allowlist projection 하나, expected_state가 자기 해시에 재유입되지 않음, managed save/reopen의 generation·ref 규칙.
+- v4 계약: payload/artifacts/receipt_ref 분리, 역사적 receipt 인증과 entry deadline 검사 분리, 충돌 감사 기록 commit, DB issued 순서 큐 선택.
+- broker/복구: v3∪v4 inventory, leadership 선기록, checkpoint hash·generation·fixture에 묶인 서명 복원 grant, mutation 완료 증거 계약, terminal v4 명령의 인증된 settled 판정과 job 투영.
+- 경로·fixture: 컴포넌트 containment, fixture ref 단일 컴포넌트, 실제 bytes hash 검증, deny-all 빈 허용 목록.
+- runner: launch receipt 기반 own-host 취득, 관측 기반 방어 assertion, 실제 소비툴 consumer runner, 브로커 wake 클릭의 foreground 획득·검증(신선도 규칙은 120초 그대로, 완화 없음).
 
-## 미실행·범위
+## 설치 상태와 되돌리기
 
-- native MD 계층: R-NATIVE-HOST-NOT-ACQUIRED (docs/remaining_work_20260923/RESIDUALS.json).
-  사용자 라이선스 desktop 앱 실행은 이번 작업에서 수행하지 않았고, 그 결정을 residual로 명시했습니다.
-- 운영 cutover·기본 MCP 전환·사용자 문서/설정 변경·원격 push 없음.
-- docs/CLOSED_DECISIONS_VERIFICATION.json은 폐기하지 않고 history로 보존했습니다(superseded).
+candidate shadow(bundle a85cb7d3, deployment 96c6dbcb)가 이 머신에 남아 있습니다. 사용자 원본 plugin 엔트리·기본 MCP 등록은 무변경이며, 후보 엔트리는 deployments/96c6dbcb-.../backup/pluginSettings.json(pre_sha256 7663fcbb)로 복원할 수 있습니다. 절차 전문은 artifacts/md-mcp-remaining-20260923/native/native-run.md의 "How to undo the shadow"에 있습니다. 운영 cutover·기본 MCP 전환·사용자 문서 변경·원격 push는 없습니다.
 
 ## 산출물
 
-- 코드: 로컬 commit(구현·보정) + 이 전달 commit. 요약·잔여는
-  docs/REMAINING_20260923_IMPLEMENTATION_RECEIPT.md, case ledger는
-  docs/remaining_work_20260923/QUALIFICATION_LATEST.json.
-- 패키지: artifacts/md-mcp-remaining-20260923/delivery/ 의 ZIP·manifest·patch.
+- 코드: 로컬 commit(브랜치 codex/md-mcp-closed-decisions-20260922), 최종 전달 commit은 영수증 참조.
+- 영수증·ledger·잔여: docs/REMAINING_20260923_IMPLEMENTATION_RECEIPT.md, docs/remaining_work_20260923/QUALIFICATION_LATEST.json, docs/remaining_work_20260923/RESIDUALS.json.
+- 패키지: artifacts/md-mcp-remaining-20260923/delivery/ 의 ZIP·manifest·patch, native 기록과 스테이지 영수증 포함.

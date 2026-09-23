@@ -1,0 +1,107 @@
+{
+  "evidence": {
+    "assertion_count": 8,
+    "assertions": [
+      {
+        "actual": {},
+        "case_id": "RW-042",
+        "detail": null,
+        "expected": {},
+        "name": "user processes untouched",
+        "passed": true
+      },
+      {
+        "actual": {
+          "reason_code": null,
+          "receipt": null,
+          "status": "owned"
+        },
+        "case_id": "RW-043",
+        "detail": null,
+        "expected": "ownership requires a launch receipt",
+        "name": "ownership never granted without a matching receipt",
+        "passed": false
+      },
+      {
+        "actual": 0,
+        "case_id": "RW-045",
+        "detail": null,
+        "expected": 0,
+        "name": "acquisition never redirects to a user process",
+        "passed": true
+      },
+      {
+        "actual": "host_phase",
+        "case_id": "RW-048",
+        "detail": null,
+        "expected": "no native work in plan phase",
+        "name": "dry-run performed no process or native work",
+        "passed": true
+      },
+      {
+        "actual": {
+          "overwritten": 0,
+          "removed": [
+            "C:\\Users\\lufth\\AppData\\Local\\Temp\\marvd-shadow-in5gqr_o\\state\\candidate-deployment.json"
+          ],
+          "third_party_survives": true
+        },
+        "case_id": "RW-046",
+        "detail": null,
+        "expected": {
+          "overwritten": 0,
+          "third_party_survives": true
+        },
+        "name": "shadow teardown preserves third-party changes",
+        "passed": true
+      },
+      {
+        "actual": "status=owned pid=23324 creation_time=2026-09-23T17:04:55.796898+00:00 exe_sha256=97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de user_instances_touched=0 launcher_pid=23324",
+        "case_id": "RW-044",
+        "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\candidate\\\\launch-23324-1f08c1fb.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\launch.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\preflight.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\install.json\"], \"host\": 23324, \"limits\": \"the session id is reported but is not an ownership axis\", \"run_id\": \"native-20260923T1714Z\"}",
+        "expected": "the host runner reports OWNED only when the candidate launch receipt matches the OS observation on pid, process creation time and executable hash, and never redirects into an already running MD",
+        "name": "own-host acquisition from a candidate launch receipt",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-046",
+        "detail": "NATIVE_CASE_NOT_RECORDED:RW-046",
+        "expected": null,
+        "name": "RW-046: NativeRunInvalid",
+        "passed": false
+      },
+      {
+        "actual": null,
+        "case_id": "RW-047",
+        "detail": "NATIVE_CASE_NOT_RECORDED:RW-047",
+        "expected": null,
+        "name": "RW-047: NativeRunInvalid",
+        "passed": false
+      }
+    ],
+    "case_ids": [
+      "RW-044",
+      "RW-046",
+      "RW-047"
+    ],
+    "command": "host_runner:native_case_runner",
+    "executed": true,
+    "finished_at": null,
+    "layer": "host",
+    "note": "owned host pid=23324",
+    "origin": "host_runner",
+    "reason_code": null,
+    "returncode": 0,
+    "run_id": "run-20260924T0130-all",
+    "selection_complete": true,
+    "started_at": null,
+    "status": "failed",
+    "suite_only": false,
+    "unverified_case_ids": []
+  },
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "recorded_at": "2026-09-23T17:21:06.173646+00:00",
+  "run_id": "run-20260924T0130-all",
+  "schema_version": 2
+}

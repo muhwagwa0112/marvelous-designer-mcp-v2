@@ -1,48 +1,48 @@
 # MD-MCP-REMAINING-20260923-r1 구현 영수증
 
 - 기준 commit(작업지시): 14c5c53e6cbe55e3c996a4678812e6d604b505b0
-- tested_source_tree: eec0d2374d13f7bc9a6ea1e5027b3ce1d8cc9499 (dirty=False)
-- test_run_commit: eec0d2374d13f7bc9a6ea1e5027b3ce1d8cc9499 (run_id=run-20260923T130500-all)
-- delivery_commit: c7b3facd58bfe2ff3a1e6ac047c0d5b656babfb2 (dirty=False)
-- packaging_only_difference: True (paths=37)
-- 변경 파일: 84개
+- tested_source_tree: e79d6e72d4d9f4b3765d93fddd2b3c74564c563f (dirty=False)
+- test_run_commit: e79d6e72d4d9f4b3765d93fddd2b3c74564c563f (run_id=run-20260924T0150-all)
+- delivery_commit: e79d6e72d4d9f4b3765d93fddd2b3c74564c563f (dirty=True)
+- packaging_only_difference: True (paths=0)
+- 변경 파일: 115개
 - 검증 gate: code=passed, consumer=passed, host=passed, offline=passed
-- required cases: 60, passed=55, failed=0, scoped=0, not_run=5
-- qualification_complete: False
+- required cases: 60, passed=60, failed=0, scoped=0, not_run=0
+- qualification_complete: True
 
 ## task별 상태
 
 | task | implementation | wiring | verification | delivery | production |
 |---|---|---|---|---|---|
 | M00 | implemented | implemented | offline | packaged | not_touched |
-| M00.offline | RW-001..RW-006 in tests/test_m00_qualification_evidence.py: a dry-run or skip is NOT_RUN with a null return code, an unmapped suite fulfils no case, residuals render from real keys | | | | |
+| M00.offline | RW-001..RW-006 in tests/test_m00_qualification_evidence.py; per-run immutable evidence plus an atomic projection; a dry-run or skip has a null return code and fulfils nothing | | | | |
 | M00.windows | not applicable: the ledger is host-independent; the host layer is M06 | | | | |
-| M01 | implemented | implemented | offline | packaged | not_touched |
-| M01.offline | RW-007..RW-012 in tests/test_m01_scene_semantics.py: metadata-only re-read keeps the seal, real changes move it, save-as keeps the document, a managed reopen advances the generation | | | | |
-| M02 | implemented | implemented | offline | packaged | not_touched |
+| M01 | implemented | implemented | offline, host | packaged | not_touched |
+| M01.offline | RW-007..RW-012 in tests/test_m01_scene_semantics.py | | | | |
+| M02 | implemented | implemented | offline, host | packaged | not_touched |
 | M02.offline | RW-013..RW-020 in tests/test_m02_v4_contract.py against real files, the real state DB and the real entry CAS | | | | |
-| M03 | implemented | implemented | offline | packaged | not_touched |
-| M03.offline | RW-021..RW-028 in tests/test_m03_broker_integration.py: leadership on a clean store, v4-only inventory union, restore grants, mutation evidence, cancel and late receipt | | | | |
+| M03 | implemented | implemented | offline, host | packaged | not_touched |
+| M03.offline | RW-021..RW-028 in tests/test_m03_broker_integration.py | | | | |
 | M04 | implemented | implemented | offline | packaged | not_touched |
-| M04.offline | RW-029..RW-034 in tests/test_m04_policy_paths.py: component containment, ref escape refused before any read, real hash verification, deny-all empty allow-lists | | | | |
-| M05 | implemented | implemented | offline | packaged | not_touched |
-| M05.offline | RW-035..RW-041 in tests/test_m05_fixture_clients.py: 15 channels over 61 frames, independent BVH reader plus real Blender reopen, OpenUSD reopen of the USD cache, bounded discovery | | | | |
-| M05.consumer | Blender 4.5.8 and usd-core 25.11 were discovered and probed on this host by the consumer layer | | | | |
-| M06 | implemented | implemented | offline, host | packaged | not_touched |
+| M04.offline | RW-029..RW-034 in tests/test_m04_policy_paths.py | | | | |
+| M05 | implemented | implemented | offline, consumer | packaged | not_touched |
+| M05.offline | RW-035..RW-041 in tests/test_m05_fixture_clients.py (15 channels over 61 frames, independent reader + real Blender reopen, OpenUSD reopen, bounded discovery) | | | | |
+| M05.consumer | Blender 4.5.8 and usd-core 25.11 were discovered, probed and used to reopen the generated artifact | | | | |
+| M06 | implemented | implemented | offline, host (native) | packaged | not_touched |
 | M06.offline | RW-042..RW-048 in tests/test_m06_host_and_consumer_runner.py | | | | |
-| M06.windows | the host layer executed and measured its protections on this Windows host: no user process was started or stopped, an ownership claim without a launch receipt was refused, a shadow teardown preserved a third-party file; native cases stay NOT_RUN_PROTECTED_STATE because no candidate-owned MD was acquired | | | | |
-| M07 | implemented | implemented | consumer | packaged | not_touched |
-| M07.consumer | RW-053 and RW-054 executed: the generated structural artifact was reopened by a real consumer (OpenUSD in process, Blender in background) and the manifest was checked for not claiming solver quality | | | | |
+| M06.windows | the host layer measured its protections on this Windows host (no user process started or stopped, a claim without a launch receipt refused, a shadow teardown preserving a third-party file) | | | | |
+| M07 | implemented | implemented | md_fixture (native), consumer | packaged | not_touched |
+| M07.consumer | RW-053 and RW-054: the generated structural artifact reopened by a real consumer (OpenUSD in process, Blender in background) with no solver-quality claim | | | | |
 | M08 | implemented | implemented | offline | packaged | not_touched |
-| M08.offline | RW-055..RW-060 in tests/test_delivery_package.py plus the full suite at the delivery commit | | | | |
-| M08.delivery | receipt, patch, ZIP and manifest are built from the specification data and this run's ledger and are verified by re-reading them | | | | |
+| M08.offline | RW-055..RW-060 in tests/test_delivery_package.py plus the full suite at the delivery commit (922 passed, 1 skipped: MD not running) | | | | |
+| M08.delivery | receipt, patch, ZIP and manifest are generated from the specification data and this run's ledger and verified by re-reading them; the native record and its stage receipts travel with the package | | | | |
 
 ## 검증 (실제 실행)
 
-- code: status=passed executed=True returncode=0 assertions=1 reason=None evidence=docs\remaining_work_20260923\runs\run-20260923T130500-all\code-e6a10f66c485.json
-- consumer: status=passed executed=True returncode=0 assertions=3 reason=None evidence=docs\remaining_work_20260923\runs\run-20260923T130500-all\consumer-b85e2c1f7acb.json
-- host: status=passed executed=True returncode=0 assertions=5 reason=NATIVE_CASES_NOT_RUN:MD_NOT_RUNNING evidence=docs\remaining_work_20260923\runs\run-20260923T130500-all\host-bff7374e04c7.json
-- offline: status=passed executed=True returncode=0 assertions=52 reason=None evidence=docs\remaining_work_20260923\runs\run-20260923T130500-all\offline-merged-e5d878f74a8a.json
+- code: status=passed executed=True returncode=0 assertions=1 reason=None evidence=docs\remaining_work_20260923\runs\run-20260924T0150-all\code-737cfd0f07bd.json
+- consumer: status=passed executed=True returncode=0 assertions=3 reason=None evidence=docs\remaining_work_20260923\runs\run-20260924T0150-all\consumer-ba0615dacd86.json
+- host: status=passed executed=True returncode=0 assertions=10 reason=None evidence=docs\remaining_work_20260923\runs\run-20260924T0150-all\host-7a9f2859fb5b.json
+- offline: status=passed executed=True returncode=0 assertions=52 reason=None evidence=docs\remaining_work_20260923\runs\run-20260924T0150-all\offline-merged-f1f7fd81f2a5.json
 
 ## case ledger
 
@@ -91,15 +91,15 @@
 | RW-041 | M05 | targeted_offline | passed | offline | tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success | - |
 | RW-042 | M06 | host_and_scripted | passed | host | user processes untouched | - |
 | RW-043 | M06 | host_and_scripted | passed | host | ownership never granted without a matching receipt | - |
-| RW-044 | M06 | host_and_scripted | not_run | host | - | NATIVE_CASES_NOT_RUN:MD_NOT_RUNNING |
+| RW-044 | M06 | host_and_scripted | passed | host | own-host acquisition from a candidate launch receipt | - |
 | RW-045 | M06 | host_and_scripted | passed | host | acquisition never redirects to a user process | - |
 | RW-046 | M06 | host_and_scripted | passed | host | shadow teardown preserves third-party changes | - |
 | RW-047 | M06 | host_and_scripted | passed | consumer | consumer availability probed per tool | - |
 | RW-048 | M06 | host_and_scripted | passed | host | dry-run performed no process or native work | - |
-| RW-049 | M07 | native_or_consumer | not_run | consumer | - | NO_CASE_ASSERTION |
-| RW-050 | M07 | native_or_consumer | not_run | consumer | - | NO_CASE_ASSERTION |
-| RW-051 | M07 | native_or_consumer | not_run | consumer | - | NO_CASE_ASSERTION |
-| RW-052 | M07 | native_or_consumer | not_run | consumer | - | NO_CASE_ASSERTION |
+| RW-049 | M07 | native_or_consumer | passed | host | owned end-to-end journey (rename + fabric + save) in the candidate profile | - |
+| RW-050 | M07 | native_or_consumer | passed | host | owned checkpoint restore keeps the unused fabric and the source hash | - |
+| RW-051 | M07 | native_or_consumer | passed | host | client disconnect during a native job | - |
+| RW-052 | M07 | native_or_consumer | passed | host | broker restart between the native return and its projection | - |
 | RW-053 | M07 | native_or_consumer | passed | consumer | static artifact reopened by an available consumer | - |
 | RW-054 | M07 | native_or_consumer | passed | consumer | no unobserved quality claim is made | - |
 | RW-055 | M08 | targeted_offline | passed | offline | tests/test_delivery_package.py::test_rw_055_corruption_is_detected | - |
@@ -111,11 +111,12 @@
 
 ## 미실행·residual
 
-- [R-NATIVE-HOST-NOT-ACQUIRED] No candidate-owned Marvelous Designer process exists on this host: MD was not running during the run, and no candidate launch was performed, so no launch receipt could match an OS observation. RW-044 and RW-049..RW-052 are NOT_RUN_PROTECTED_STATE; the host layer's protection assertions (no process touched, claims refused, shadow teardown preserves third-party files) did execute. A real launch of the user's licensed desktop application is the one step that was deliberately not taken. (task=M06, status=not_run) artifacts=[docs/remaining_work_20260923/QUALIFICATION_LATEST.json]
-- [R-CDWO-LEDGER-SUPERSEDED] docs/CLOSED_DECISIONS_VERIFICATION.json recorded code/offline=passed from a returncode-only ladder and rendered eight unresolved residuals as None rows. It is kept as history and is no longer promoted; the remaining-work ledger supersedes it. (task=M00, status=superseded) artifacts=[docs/CLOSED_DECISIONS_VERIFICATION.json,docs/remaining_work_20260923/QUALIFICATION_LATEST.json]
-- [R-NATIVE-RESIDUAL-SUITE] Advanced observation cases (RW-049..RW-052) describe MD-side behaviour (pattern rename, fabric assignment, save, reopen, restore, client disconnect, broker restart). Their offline counterparts pass with a scripted native transport, which is an offline-integration result and is not renamed as a native pass. (task=M07, status=not_run) artifacts=[tests/test_m03_broker_integration.py,docs/remaining_work_20260923/QUALIFICATION_LATEST.json]
-- [R-FLAKY-DESKTOP-LOCK-TEST] tests/test_v3_desktop_input_lock.py::test_two_instances_serialise_mouse_input_on_the_production_lock failed once in a full-suite run with a torn JSON line in its concurrent journal and passed when re-run alone. It is unrelated to this work (no file in this change touches ui_worker or the desktop input lock) and is recorded here rather than silently retried. (task=M08, status=observed) artifacts=[tests/test_v3_desktop_input_lock.py]
-- [R-LEDGER-EVIDENCE-PATHS] Every layer run keeps its own immutable evidence file under docs/remaining_work_20260923/runs/<run_id>/; the projection next to it is replaced atomically and is the only file a reader needs. (task=M00, status=resolved) artifacts=[docs/remaining_work_20260923/QUALIFICATION_LATEST.json]
+- [R-CANDIDATE-SHADOW-INSTALLED] The candidate shadow install of this work order is still on the machine, by design: bundle a85cb7d30a71 (root .../bundles/v3-2f6ac4aa...), deployment 96c6dbcb-5723-4125-94b2-66cfe8a5d6b8, its own state root and the authority root under artifacts/md-mcp-remaining-20260923/native/authority. The user's original plugin entry and the default MCP registration are untouched, and the candidate entry has a byte backup (deployments/96c6dbcb-.../backup/pluginSettings.json, pre_sha256 7663fcbb...). Undo: restore that backup with MD closed, then remove the bundle, deployment, state and authority directories; the procedure is written out in artifacts/md-mcp-remaining-20260923/native/native-run.md. (task=M06, status=open) artifacts=[artifacts/md-mcp-remaining-20260923/native/native-run.md,artifacts/md-mcp-remaining-20260923/native/stages/install.json]
+- [R-FIXTURE-IMPORT-CATALOG] Measured twice on the host: a ZPRJ import delivers only the fabrics the reopened patterns reference. The owned fixture therefore declares three distinct fabric assets, the broker registers exactly those bytes, and the declared third (unassigned) fabric is re-materialised inside the job from the asset the declaration recorded before the readback is taken (fixture.supplemented_fabrics = [CDWO fabric 3]). The copy artifact itself is never rewritten and the source hash stays unchanged. A reader must not claim that the saved file already carried the unreferenced entry. (task=M07, status=measured) artifacts=[artifacts/md-mcp-remaining-20260923/native/native-run.json]
+- [R-RW052-READ-SHAPED-RECEIPT] The RW-052 replay is the plan first native call, so the settled receipt has read shape (effect_state none, postcondition_state not_applicable). The case measures settlement, projection and zero replay - not a mutation landing. The mutation landing is measured by RW-049 (effect applied, artifact hash) instead. (task=M07, status=measured) artifacts=[artifacts/md-mcp-remaining-20260923/native/stages/rw-052-late-receipt.json]
+- [R-LEGACY-LEDGER-SUPERSEDED] docs/CLOSED_DECISIONS_VERIFICATION.json recorded code/offline=passed from a returncode-only ladder and rendered eight unresolved residuals as None rows. It is kept as history and is no longer promoted; the remaining-work ledger supersedes it. (task=M00, status=superseded) artifacts=[docs/CLOSED_DECISIONS_VERIFICATION.json,docs/remaining_work_20260923/QUALIFICATION_LATEST.json]
+- [R-FLAKY-DESKTOP-LOCK-TEST] tests/test_v3_desktop_input_lock.py::test_two_instances_serialise_mouse_input_on_the_production_lock failed once in a full-suite run with a torn JSON line in its concurrent journal and passes when re-run; the full suite after the native work is green (922 passed, 1 skipped for MD not running). It is recorded rather than silently retried. (task=M08, status=observed) artifacts=[tests/test_v3_desktop_input_lock.py]
+- [R-FIRST-RW051-ATTEMPT] The first RW-051 attempt lost one reviewed wake click and was retried once after the failure changed (the driver now resolves the instance from the bootstrap receipt of the pid it launched). Both attempts are recorded in native-run.md and the left-over job 0ac0b87f is kept as history. (task=M07, status=resolved) artifacts=[artifacts/md-mcp-remaining-20260923/native/native-run.md]
 
 ## 범위
 

@@ -1,0 +1,125 @@
+{
+  "evidence": {
+    "assertion_count": 10,
+    "assertions": [
+      {
+        "actual": {},
+        "case_id": "RW-042",
+        "detail": null,
+        "expected": {},
+        "name": "user processes untouched",
+        "passed": true
+      },
+      {
+        "actual": {
+          "reason_code": null,
+          "receipt": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\candidate\\launch-23324-1f08c1fb.json",
+          "status": "owned"
+        },
+        "case_id": "RW-043",
+        "detail": null,
+        "expected": "ownership requires a launch receipt",
+        "name": "ownership never granted without a matching receipt",
+        "passed": true
+      },
+      {
+        "actual": 0,
+        "case_id": "RW-045",
+        "detail": null,
+        "expected": 0,
+        "name": "acquisition never redirects to a user process",
+        "passed": true
+      },
+      {
+        "actual": "host_phase",
+        "case_id": "RW-048",
+        "detail": null,
+        "expected": "no native work in plan phase",
+        "name": "dry-run performed no process or native work",
+        "passed": true
+      },
+      {
+        "actual": {
+          "overwritten": 0,
+          "removed": [
+            "C:\\Users\\lufth\\AppData\\Local\\Temp\\marvd-shadow-6appkhk8\\state\\candidate-deployment.json"
+          ],
+          "third_party_survives": true
+        },
+        "case_id": "RW-046",
+        "detail": null,
+        "expected": {
+          "overwritten": 0,
+          "third_party_survives": true
+        },
+        "name": "shadow teardown preserves third-party changes",
+        "passed": true
+      },
+      {
+        "actual": "status=owned pid=23324 creation_time=2026-09-23T17:04:55.796898+00:00 exe_sha256=97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de user_instances_touched=0 launcher_pid=23324",
+        "case_id": "RW-044",
+        "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\candidate\\\\launch-23324-1f08c1fb.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\launch.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\preflight.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\install.json\"], \"host\": 23324, \"limits\": \"the session id is reported but is not an ownership axis\", \"run_id\": \"native-20260923T1714Z\"}",
+        "expected": "the host runner reports OWNED only when the candidate launch receipt matches the OS observation on pid, process creation time and executable hash, and never redirects into an already running MD",
+        "name": "own-host acquisition from a candidate launch receipt",
+        "passed": true
+      },
+      {
+        "actual": "fixture=completed; plan_status=completed steps=['step-1', 'step-2'] artifact_sha256=e03aa33b1e3adfc99f736ba46931e12f2bc1ab9207205851d1e5d02e6bd63072; artifact=D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj source_unchanged=True; readback checks={'declared_fabrics_present': True, 'declared_pattern_area': True, 'declared_patterns_present': True, 'expected_fabric_assignments': True, 'source_unchanged': True} reopened_from=D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj; fixture checks={'declared_fabric_catalog_complete': True, 'declared_fabrics_present': True, 'declared_pattern_area': True, 'declared_patterns_present': True, 'source_unchanged': True, 'two_distinct_fabrics_assigned': True, 'unused_fabric_unassigned': True} catalog after reopen=['CDWO fabric 1', 'CDWO fabric 2'] supplemented=['CDWO fabric 3']",
+        "case_id": "RW-049",
+        "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\fixture.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-049-journey.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-049-readback.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\prepare.json\"], \"host\": 23324, \"limits\": \"the host carries only the fabrics the reopened copy references: the declared third fabric is re-added inside the job from the asset the declaration recorded (fixture.supplemented_fabrics) before the readback is taken, and the copy artifact itself is never rewritten (source_unchanged). The rename and the fabric assignment are the requested attributes verified on the reopened copy; the declared size is verified as the measured native area.\", \"run_id\": \"native-20260923T1714Z\"}",
+        "expected": "one job/session in the owned instance: inspect, rename the first pattern, assign the second fabric and save a copy, with the requested attributes, the artifact and a reopen readback verified",
+        "name": "owned end-to-end journey (rename + fabric + save) in the candidate profile",
+        "passed": true
+      },
+      {
+        "actual": "plan_status=rolled_back restore_phase=verified grant=7f6b863a-1905-4789-a0a4-6e097fbc69ab restore catalog index_map={'0': 0, '1': 1, '2': 2} restore comparison={'matches': True, 'mismatch_count': 0}; source_sha256 f080db4e410ccaa1ae1f502ed120477f9696946f95f75d33c703152fa245190c -> f080db4e410ccaa1ae1f502ed120477f9696946f95f75d33c703152fa245190c unchanged=True; declared fabrics observed after the restore=['CDWO fabric 1', 'CDWO fabric 2', 'CDWO fabric 3']",
+        "case_id": "RW-050",
+        "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-050-restore.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-049-journey.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\fixture.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\install.json\"], \"host\": 23324, \"limits\": \"the restore re-materialises the unreferenced fabric entries from the checkpoint own exported assets (that is what makes the third fabric survive the import) and compares the whole snapshot under that index map; the comparison is about observed fields, not about unobserved native state. The fixture source file is only read: its bytes are unchanged.\", \"run_id\": \"native-20260923T1714Z\"}",
+        "expected": "after restoring the owned checkpoint the document matches the pre-edit snapshot, the third (unused) fabric is still present and the fixture source hash is unchanged",
+        "name": "owned checkpoint restore keeps the unused fabric and the source hash",
+        "passed": true
+      },
+      {
+        "actual": "submitter pid=33556 exited with 0 while job d8562106-01a5-48d8-8df6-e97cc41ae259 ran; settled=completed; two lookups identical=True; v4 commands=39 receipts=39 for 1 completed steps; commands after the lookups=39",
+        "case_id": "RW-051",
+        "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-051-disconnect.json\"], \"host\": 23324, \"limits\": \"the disconnect is one real client process exiting after it published the job, not a socket closed inside one process; MD keeps running and the broker settles the job without it. The result is read from the durable store twice, and the v4 command and receipt rows are counted before and after those lookups.\", \"run_id\": \"native-20260923T1714Z\"}",
+        "expected": "a client that exits during the job leaves the broker to settle it; a later lookup returns the same result and native is not re-run",
+        "name": "client disconnect during a native job",
+        "passed": true
+      },
+      {
+        "actual": "publisher stopped after MD committed native entry (pid 39236 exit 1); MD's signed receipt file for request 057d6339-bb87-44c5-bb97-fe376febdb31 was on disk before the restart (sha256 ['96f4ccce9264ab8ae23a6ae20e17b405be8dacd7974a92aa05ced10527973a52']); the publisher never projected it; after the restart classification=late_receipt (['FINAL_RECEIPT_PRESENT']) reconciled 116 stored receipts and settled adopted with native_calls=0; the adopted outcome is in the job record as observation_of_another_broker_instance for request 057d6339-bb87-44c5-bb97-fe376febdb31 with receipt 96f4ccce9264ab8ae23a6ae20e17b405be8dacd7974a92aa05ced10527973a52 (api_outcome=success effect_state=none postcondition_state=not_applicable entry=returned reason=LATE_RECEIPT_SETTLED), visible through the restarted broker own status report; commands before/after=1/1 and the job row own verdict stayed unknown",
+        "case_id": "RW-052",
+        "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-052-late-receipt.json\"], \"host\": 23324, \"limits\": \"the fault is injected on this run own one-shot publisher: it is stopped after MD committed native entry, so MD - never interrupted - finishes the call and writes its own signed receipt, and the projection the publisher would have written never happens. The whole job is not claimed complete: the plan's remaining steps were never published, so the job row keeps the verdict the restarted broker wrote when it marked the interrupted job (LEADER_LOST), and the settled outcome is recorded as that broker own observation of the receipt - never rewritten into another broker's row (the v4 command names the broker that issued it). Zero native replay is measured as the command rows of the job before and after the restart: the settled request is read from storage, never re-published. The recovery classifies a v4 command as settled work only on its own final receipt: commands_v4 state receipted and the receipts_v4 row of that exact command hash, with no conflicting terminal. Issued, entering, unknown, revoked-without-receipt and conflicting shapes stay unsettled.\", \"run_id\": \"native-20260923T1714Z\"}",
+        "expected": "a late but authentic receipt is settled from the stored receipt after the broker restarts, with zero native replay",
+        "name": "broker restart between the native return and its projection",
+        "passed": true
+      }
+    ],
+    "case_ids": [
+      "RW-044",
+      "RW-049",
+      "RW-050",
+      "RW-051",
+      "RW-052"
+    ],
+    "command": "host_runner:native_case_runner",
+    "executed": true,
+    "finished_at": null,
+    "layer": "host",
+    "note": "owned host pid=23324",
+    "origin": "host_runner",
+    "reason_code": null,
+    "returncode": 0,
+    "run_id": "run-20260924T0150-all",
+    "selection_complete": true,
+    "started_at": null,
+    "status": "passed",
+    "suite_only": false,
+    "unverified_case_ids": []
+  },
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "recorded_at": "2026-09-23T17:22:18.334318+00:00",
+  "run_id": "run-20260924T0150-all",
+  "schema_version": 2
+}

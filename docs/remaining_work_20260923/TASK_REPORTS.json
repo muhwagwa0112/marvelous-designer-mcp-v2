@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "package_id": "MD-MCP-REMAINING-20260923-r1",
-  "note": "M00..M08 reports for the remaining work order. implementation/wiring/verification/delivery are separate axes; a value that was not measured says so. Source: run-20260923T130500-all at commit eec0d2374d13f7bc9a6ea1e5027b3ce1d8cc9499.",
+  "note": "M00..M08 reports for the remaining work order. implementation/wiring/verification/delivery are separate axes. Ledger source: run-20260924T0150-all at commit e79d6e72d4d9f4b3765d93fddd2b3c74564c563f; native source: artifacts/md-mcp-remaining-20260923/native/native-run.json (run_id native-20260923T1714Z).",
   "tasks": [
     {
       "id": "M00",
@@ -12,19 +12,14 @@
       "delivery": "packaged",
       "production": "not_touched",
       "layers": {
-        "offline": "RW-001..RW-006 in tests/test_m00_qualification_evidence.py: a dry-run or skip is NOT_RUN with a null return code, an unmapped suite fulfils no case, residuals render from real keys",
+        "offline": "RW-001..RW-006 in tests/test_m00_qualification_evidence.py; per-run immutable evidence plus an atomic projection; a dry-run or skip has a null return code and fulfils nothing",
         "windows": "not applicable: the ledger is host-independent; the host layer is M06"
       },
       "files": [
         "src/marvd_mcp/qualification/execution_evidence.py",
         "src/marvd_mcp/qualification/ledger.py",
         "scripts/qualify_cdwo_candidate.py",
-        "scripts/build_delivery.py",
-        "docs/remaining_work_20260923/QUALIFICATION_LATEST.json"
-      ],
-      "commands": [
-        "python -m pytest tests/test_m00_qualification_evidence.py -q",
-        "python scripts/qualify_cdwo_candidate.py --phase all --run-id run-20260923T130500-all"
+        "scripts/build_delivery.py"
       ]
     },
     {
@@ -32,14 +27,16 @@
       "title": "장면 의미 해시·문서 수명·복원 참조 일관성",
       "implementation": "implemented",
       "wiring": "implemented",
-      "verification": "offline",
+      "verification": "offline, host",
       "delivery": "packaged",
       "production": "not_touched",
       "layers": {
-        "offline": "RW-007..RW-012 in tests/test_m01_scene_semantics.py: metadata-only re-read keeps the seal, real changes move it, save-as keeps the document, a managed reopen advances the generation"
+        "offline": "RW-007..RW-012 in tests/test_m01_scene_semantics.py",
+        "md_fixture": "the owned journey exercised the same projection: the checkpoint save moved the document identity and only the alias path kept the sealed refs resolvable (measured 2026-09-24, fixed in broker/documents.py _aliased_session)"
       },
       "files": [
         "src/marvd_mcp/scene/snapshots.py",
+        "src/marvd_mcp/broker/documents.py",
         "src/marvd_mcp/native_runtime.py"
       ]
     },
@@ -48,18 +45,18 @@
       "title": "v4 결과·늦은 응답·활성 큐·충돌 기록 완결",
       "implementation": "implemented",
       "wiring": "implemented",
-      "verification": "offline",
+      "verification": "offline, host",
       "delivery": "packaged",
       "production": "not_touched",
       "layers": {
-        "offline": "RW-013..RW-020 in tests/test_m02_v4_contract.py against real files, the real state DB and the real entry CAS"
+        "offline": "RW-013..RW-020 in tests/test_m02_v4_contract.py against real files, the real state DB and the real entry CAS",
+        "md_fixture": "RW-052 measured the late-receipt path on the host: a signed receipt written before the broker restart, settled after it, with zero native replay"
       },
       "files": [
         "src/marvd_mcp/ipc_v4.py",
         "src/marvd_mcp/shared/command_v4.py",
         "src/marvd_mcp/state/execution.py",
-        "plugin/marvd_mcp_v3.py",
-        "src/marvd_mcp/native_runtime.py"
+        "plugin/marvd_mcp_v3.py"
       ]
     },
     {
@@ -67,18 +64,18 @@
       "title": "broker 권한·복구·작업 종료의 v4 통합",
       "implementation": "implemented",
       "wiring": "implemented",
-      "verification": "offline",
+      "verification": "offline, host",
       "delivery": "packaged",
       "production": "not_touched",
       "layers": {
-        "offline": "RW-021..RW-028 in tests/test_m03_broker_integration.py: leadership on a clean store, v4-only inventory union, restore grants, mutation evidence, cancel and late receipt"
+        "offline": "RW-021..RW-028 in tests/test_m03_broker_integration.py",
+        "md_fixture": "the recovery classification now settles terminal v4 commands from their own authenticated receipts (commands_v4 receipted + receipts_v4, not conflicting); the host run measured 116/116 settled and adopted the late receipt with native_calls 0"
       },
       "files": [
-        "src/marvd_mcp/broker/restore_grant.py",
         "src/marvd_mcp/broker/recovery.py",
-        "src/marvd_mcp/broker/worker.py",
-        "src/marvd_mcp/native_runtime.py",
-        "src/marvd_mcp/state/execution.py"
+        "src/marvd_mcp/broker/store.py",
+        "src/marvd_mcp/broker/restore_grant.py",
+        "src/marvd_mcp/broker/worker.py"
       ]
     },
     {
@@ -90,7 +87,7 @@
       "delivery": "packaged",
       "production": "not_touched",
       "layers": {
-        "offline": "RW-029..RW-034 in tests/test_m04_policy_paths.py: component containment, ref escape refused before any read, real hash verification, deny-all empty allow-lists"
+        "offline": "RW-029..RW-034 in tests/test_m04_policy_paths.py"
       },
       "files": [
         "src/marvd_mcp/policy/paths.py",
@@ -104,18 +101,18 @@
       "title": "BVH·USD fixture 교정 및 실제 소비툴 탐색",
       "implementation": "implemented",
       "wiring": "implemented",
-      "verification": "offline",
+      "verification": "offline, consumer",
       "delivery": "packaged",
       "production": "not_touched",
       "layers": {
-        "offline": "RW-035..RW-041 in tests/test_m05_fixture_clients.py: 15 channels over 61 frames, independent BVH reader plus real Blender reopen, OpenUSD reopen of the USD cache, bounded discovery",
-        "consumer": "Blender 4.5.8 and usd-core 25.11 were discovered and probed on this host by the consumer layer"
+        "offline": "RW-035..RW-041 in tests/test_m05_fixture_clients.py (15 channels over 61 frames, independent reader + real Blender reopen, OpenUSD reopen, bounded discovery)",
+        "consumer": "Blender 4.5.8 and usd-core 25.11 were discovered, probed and used to reopen the generated artifact"
       },
       "files": [
         "src/marvd_mcp/qualification/fixtures.py",
         "src/marvd_mcp/observation/mesh_snapshot.py",
-        "scripts/generate_cdwo_fixtures.py",
-        "src/marvd_mcp/qualification/consumers.py"
+        "src/marvd_mcp/qualification/consumers.py",
+        "scripts/generate_cdwo_fixtures.py"
       ]
     },
     {
@@ -123,39 +120,42 @@
       "title": "own-host 취득·shadow 설치·qualification 실행기 연결",
       "implementation": "implemented",
       "wiring": "implemented",
-      "verification": "offline, host",
+      "verification": "offline, host (native)",
       "delivery": "packaged",
       "production": "not_touched",
       "layers": {
         "offline": "RW-042..RW-048 in tests/test_m06_host_and_consumer_runner.py",
-        "windows": "the host layer executed and measured its protections on this Windows host: no user process was started or stopped, an ownership claim without a launch receipt was refused, a shadow teardown preserved a third-party file; native cases stay NOT_RUN_PROTECTED_STATE because no candidate-owned MD was acquired",
-        "md_fixture": "not run: MD is not running on this host and no candidate launch was performed"
+        "windows": "the host layer measured its protections on this Windows host (no user process started or stopped, a claim without a launch receipt refused, a shadow teardown preserving a third-party file)",
+        "md_fixture": "RW-044 executed on the real host: the run launched MD itself (pid 23324, launch receipt 1f08c1fb matched the OS observation, exe sha256 97854b7c, redirect false, user_instances_touched 0)"
       },
       "files": [
         "src/marvd_mcp/qualification/host_runner.py",
+        "src/marvd_mcp/qualification/native_cases.py",
         "src/marvd_mcp/qualification/consumer_runner.py",
-        "scripts/qualify_cdwo_candidate.py"
+        "scripts/run_native_host_cases.py"
       ],
       "commands": [
-        "python scripts/qualify_cdwo_candidate.py --phase host"
+        "python scripts/qualify_cdwo_candidate.py --phase host",
+        "<m07v python> -I scripts/run_native_host_cases.py preflight|install|launch|windows|bootstrap|read|bindings|prepare|fixture|edit|readback|disconnect|late|teardown|record"
       ]
     },
     {
       "id": "M07",
-      "title": "실제 제작 흐름·종료 경계의 잔여 인수",
+      "title": "실제 제작 흐름·종료 경계의 인수",
       "implementation": "implemented",
       "wiring": "implemented",
-      "verification": "consumer",
+      "verification": "md_fixture (native), consumer",
       "delivery": "packaged",
       "production": "not_touched",
       "layers": {
-        "consumer": "RW-053 and RW-054 executed: the generated structural artifact was reopened by a real consumer (OpenUSD in process, Blender in background) and the manifest was checked for not claiming solver quality",
-        "md_fixture": "RW-049..RW-052 not run: they need an owned MD host, and the rename/fabric/save/restore journey, client-disconnect boundary and broker-restart projection are exercised offline instead by CD-058/CD-074-equivalent cases"
+        "md_fixture": "owned fixture built in the owned instance (two 100x150 mm patterns, three distinct fabric assets, one unassigned, broker-registered from the verified creation stage; saved sha256 f080db4e). RW-049 rename+fabric+save with an unchanged source and a five-check reopen readback (artifact e03aa33b). RW-050 restore with grant 7f6b863a, index map 0->0/1->1/2->2, zero mismatches, all three fabrics and the source hash preserved. RW-051 a real client process exiting after submission with the job still settled and no replay. RW-052 broker restart with the late signed receipt settled and zero native replay.",
+        "consumer": "RW-053 and RW-054: the generated structural artifact reopened by a real consumer (OpenUSD in process, Blender in background) with no solver-quality claim"
       },
       "files": [
-        "src/marvd_mcp/workflows/runner.py",
-        "src/marvd_mcp/qualification/host_runner.py",
-        "src/marvd_mcp/qualification/consumer_runner.py"
+        "src/marvd_mcp/workflows/fixture.py",
+        "src/marvd_mcp/broker/worker.py",
+        "src/marvd_mcp/scene/restoration.py",
+        "src/marvd_mcp/workorder/policy.py"
       ]
     },
     {
@@ -167,8 +167,8 @@
       "delivery": "packaged",
       "production": "not_touched",
       "layers": {
-        "offline": "RW-055..RW-060 in tests/test_delivery_package.py plus the full suite at the delivery commit",
-        "delivery": "receipt, patch, ZIP and manifest are built from the specification data and this run's ledger and are verified by re-reading them"
+        "offline": "RW-055..RW-060 in tests/test_delivery_package.py plus the full suite at the delivery commit (922 passed, 1 skipped: MD not running)",
+        "delivery": "receipt, patch, ZIP and manifest are generated from the specification data and this run's ledger and verified by re-reading them; the native record and its stage receipts travel with the package"
       },
       "files": [
         "scripts/build_delivery.py",

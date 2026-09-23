@@ -4,19 +4,38 @@
   "baseline_sha": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
   "candidate_branch": "codex/md-mcp-closed-decisions-20260922",
   "production": "not_touched",
-  "note": "Remaining-work residuals. Every row carries id/task/status/detail/artifacts; the receipt renderer reads exactly those keys.",
+  "note": "Remaining-work residuals after the native host pass. Every row carries id/task/status/detail/artifacts; the receipt renderer reads exactly those keys.",
   "residuals": [
     {
-      "id": "R-NATIVE-HOST-NOT-ACQUIRED",
+      "id": "R-CANDIDATE-SHADOW-INSTALLED",
       "task": "M06",
-      "status": "not_run",
-      "detail": "No candidate-owned Marvelous Designer process exists on this host: MD was not running during the run, and no candidate launch was performed, so no launch receipt could match an OS observation. RW-044 and RW-049..RW-052 are NOT_RUN_PROTECTED_STATE; the host layer's protection assertions (no process touched, claims refused, shadow teardown preserves third-party files) did execute. A real launch of the user's licensed desktop application is the one step that was deliberately not taken.",
+      "status": "open",
+      "detail": "The candidate shadow install of this work order is still on the machine, by design: bundle a85cb7d30a71 (root .../bundles/v3-2f6ac4aa...), deployment 96c6dbcb-5723-4125-94b2-66cfe8a5d6b8, its own state root and the authority root under artifacts/md-mcp-remaining-20260923/native/authority. The user's original plugin entry and the default MCP registration are untouched, and the candidate entry has a byte backup (deployments/96c6dbcb-.../backup/pluginSettings.json, pre_sha256 7663fcbb...). Undo: restore that backup with MD closed, then remove the bundle, deployment, state and authority directories; the procedure is written out in artifacts/md-mcp-remaining-20260923/native/native-run.md.",
       "artifacts": [
-        "docs/remaining_work_20260923/QUALIFICATION_LATEST.json"
+        "artifacts/md-mcp-remaining-20260923/native/native-run.md",
+        "artifacts/md-mcp-remaining-20260923/native/stages/install.json"
       ]
     },
     {
-      "id": "R-CDWO-LEDGER-SUPERSEDED",
+      "id": "R-FIXTURE-IMPORT-CATALOG",
+      "task": "M07",
+      "status": "measured",
+      "detail": "Measured twice on the host: a ZPRJ import delivers only the fabrics the reopened patterns reference. The owned fixture therefore declares three distinct fabric assets, the broker registers exactly those bytes, and the declared third (unassigned) fabric is re-materialised inside the job from the asset the declaration recorded before the readback is taken (fixture.supplemented_fabrics = [CDWO fabric 3]). The copy artifact itself is never rewritten and the source hash stays unchanged. A reader must not claim that the saved file already carried the unreferenced entry.",
+      "artifacts": [
+        "artifacts/md-mcp-remaining-20260923/native/native-run.json"
+      ]
+    },
+    {
+      "id": "R-RW052-READ-SHAPED-RECEIPT",
+      "task": "M07",
+      "status": "measured",
+      "detail": "The RW-052 replay is the plan first native call, so the settled receipt has read shape (effect_state none, postcondition_state not_applicable). The case measures settlement, projection and zero replay - not a mutation landing. The mutation landing is measured by RW-049 (effect applied, artifact hash) instead.",
+      "artifacts": [
+        "artifacts/md-mcp-remaining-20260923/native/stages/rw-052-late-receipt.json"
+      ]
+    },
+    {
+      "id": "R-LEGACY-LEDGER-SUPERSEDED",
       "task": "M00",
       "status": "superseded",
       "detail": "docs/CLOSED_DECISIONS_VERIFICATION.json recorded code/offline=passed from a returncode-only ladder and rendered eight unresolved residuals as None rows. It is kept as history and is no longer promoted; the remaining-work ledger supersedes it.",
@@ -26,31 +45,21 @@
       ]
     },
     {
-      "id": "R-NATIVE-RESIDUAL-SUITE",
-      "task": "M07",
-      "status": "not_run",
-      "detail": "Advanced observation cases (RW-049..RW-052) describe MD-side behaviour (pattern rename, fabric assignment, save, reopen, restore, client disconnect, broker restart). Their offline counterparts pass with a scripted native transport, which is an offline-integration result and is not renamed as a native pass.",
-      "artifacts": [
-        "tests/test_m03_broker_integration.py",
-        "docs/remaining_work_20260923/QUALIFICATION_LATEST.json"
-      ]
-    },
-    {
       "id": "R-FLAKY-DESKTOP-LOCK-TEST",
       "task": "M08",
       "status": "observed",
-      "detail": "tests/test_v3_desktop_input_lock.py::test_two_instances_serialise_mouse_input_on_the_production_lock failed once in a full-suite run with a torn JSON line in its concurrent journal and passed when re-run alone. It is unrelated to this work (no file in this change touches ui_worker or the desktop input lock) and is recorded here rather than silently retried.",
+      "detail": "tests/test_v3_desktop_input_lock.py::test_two_instances_serialise_mouse_input_on_the_production_lock failed once in a full-suite run with a torn JSON line in its concurrent journal and passes when re-run; the full suite after the native work is green (922 passed, 1 skipped for MD not running). It is recorded rather than silently retried.",
       "artifacts": [
         "tests/test_v3_desktop_input_lock.py"
       ]
     },
     {
-      "id": "R-LEDGER-EVIDENCE-PATHS",
-      "task": "M00",
+      "id": "R-FIRST-RW051-ATTEMPT",
+      "task": "M07",
       "status": "resolved",
-      "detail": "Every layer run keeps its own immutable evidence file under docs/remaining_work_20260923/runs/<run_id>/; the projection next to it is replaced atomically and is the only file a reader needs.",
+      "detail": "The first RW-051 attempt lost one reviewed wake click and was retried once after the failure changed (the driver now resolves the instance from the bootstrap receipt of the pid it launched). Both attempts are recorded in native-run.md and the left-over job 0ac0b87f is kept as history.",
       "artifacts": [
-        "docs/remaining_work_20260923/QUALIFICATION_LATEST.json"
+        "artifacts/md-mcp-remaining-20260923/native/native-run.md"
       ]
     }
   ]

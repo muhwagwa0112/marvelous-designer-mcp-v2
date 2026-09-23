@@ -345,12 +345,12 @@
       "verdict": "passed"
     },
     "RW-044": {
-      "assertion": null,
+      "assertion": "own-host acquisition from a candidate launch receipt",
       "gate": "host",
       "level": "host_and_scripted",
-      "reason_code": "NATIVE_CASES_NOT_RUN:MD_NOT_RUNNING",
+      "reason_code": null,
       "task": "M06",
-      "verdict": "not_run"
+      "verdict": "passed"
     },
     "RW-045": {
       "assertion": "acquisition never redirects to a user process",
@@ -385,36 +385,36 @@
       "verdict": "passed"
     },
     "RW-049": {
-      "assertion": null,
-      "gate": "consumer",
+      "assertion": "owned end-to-end journey (rename + fabric + save) in the candidate profile",
+      "gate": "host",
       "level": "native_or_consumer",
-      "reason_code": "NO_CASE_ASSERTION",
+      "reason_code": null,
       "task": "M07",
-      "verdict": "not_run"
+      "verdict": "passed"
     },
     "RW-050": {
-      "assertion": null,
-      "gate": "consumer",
+      "assertion": "owned checkpoint restore keeps the unused fabric and the source hash",
+      "gate": "host",
       "level": "native_or_consumer",
-      "reason_code": "NO_CASE_ASSERTION",
+      "reason_code": null,
       "task": "M07",
-      "verdict": "not_run"
+      "verdict": "passed"
     },
     "RW-051": {
-      "assertion": null,
-      "gate": "consumer",
+      "assertion": "client disconnect during a native job",
+      "gate": "host",
       "level": "native_or_consumer",
-      "reason_code": "NO_CASE_ASSERTION",
+      "reason_code": null,
       "task": "M07",
-      "verdict": "not_run"
+      "verdict": "passed"
     },
     "RW-052": {
-      "assertion": null,
-      "gate": "consumer",
+      "assertion": "broker restart between the native return and its projection",
+      "gate": "host",
       "level": "native_or_consumer",
-      "reason_code": "NO_CASE_ASSERTION",
+      "reason_code": null,
       "task": "M07",
-      "verdict": "not_run"
+      "verdict": "passed"
     },
     "RW-053": {
       "assertion": "static artifact reopened by an available consumer",
@@ -502,22 +502,22 @@
       ],
       "case_ids": [],
       "command": "compile:src/marvd_mcp",
-      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260923T130500-all\\code-e6a10f66c485.json",
-      "evidence_sha256": "a6dc8837bebce290844544793b9a67a1ffa3544e09942c3bded95a13365bc5fe",
+      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260924T0150-all\\code-737cfd0f07bd.json",
+      "evidence_sha256": "fce98c1ef53b726f3ad2876f59747bbbaf45e390e49f018c25d67ccfd12c69d5",
       "executed": true,
-      "finished_at": "2026-09-23T12:16:03.607618+00:00",
+      "finished_at": "2026-09-23T17:21:55.502829+00:00",
       "layer": "code",
       "note": null,
       "origin": "code_static",
       "reason_code": null,
       "returncode": 0,
-      "run_id": "run-20260923T130500-all",
+      "run_id": "run-20260924T0150-all",
       "selection_complete": true,
-      "started_at": "2026-09-23T12:16:03.282574+00:00",
+      "started_at": "2026-09-23T17:21:55.131674+00:00",
       "status": "passed",
       "suite_only": true,
       "unverified_case_ids": [],
-      "updated_at": "2026-09-23T12:16:03.682586+00:00"
+      "updated_at": "2026-09-23T17:21:55.564913+00:00"
     },
     "consumer": {
       "assertion_count": 3,
@@ -591,16 +591,16 @@
         "RW-054"
       ],
       "command": "consumer_runner:openusd+blender",
-      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260923T130500-all\\consumer-b85e2c1f7acb.json",
-      "evidence_sha256": "90bd805180fcd84c6c9fe28d37b5ae2b25668a53f68085015ef59d03339047fb",
+      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260924T0150-all\\consumer-ba0615dacd86.json",
+      "evidence_sha256": "092e3828247df38145e55b33ff255ec7c3340e35cb4ef92583f6608ca9fa3cb7",
       "executed": true,
       "finished_at": null,
       "layer": "consumer",
-      "note": "{\"blender\": {\"reason_code\": null, \"state\": \"found\", \"version\": \"4.5.8\"}, \"fixture_content_id\": \"cdwo-fixture-58f608183c174677\", \"fixture_root\": \"C:\\\\Users\\\\lufth\\\\AppData\\\\Local\\\\Temp\\\\marvd-consumer-9qb1ol5f\", \"obj\": {\"exit_code\": 0, \"objects\": 1, \"polygons\": 4, \"reason_code\": null, \"state\": \"opened\", \"vertices\": 8}, \"openusd\": {\"reason_code\": null, \"state\": \"found\", \"version\": \"0.25.11\"}, \"usd\": {\"default_prim\": \"/Cloth\", \"end_time\": 60.0, \"errors\": [], \"face_vertex_counts\": [3, 3], \"meters_per_unit\": 0.001, \"path\": \"C:\\\\Users\\\\lufth\\\\AppData\\\\Local\\\\Temp\\\\marvd-consumer-9qb1ol5f\\\\cache-validator.usda\", \"point_count\": 0, \"reason_code\": null, \"samples\": false, \"start_time\": 0.0, \"state\": \"opened\", \"time_codes_per_second\": 30.0, \"up_axis\": \"Y\"}}",
+      "note": "{\"blender\": {\"reason_code\": null, \"state\": \"found\", \"version\": \"4.5.8\"}, \"fixture_content_id\": \"cdwo-fixture-58f608183c174677\", \"fixture_root\": \"C:\\\\Users\\\\lufth\\\\AppData\\\\Local\\\\Temp\\\\marvd-consumer-c8dip6sy\", \"obj\": {\"exit_code\": 0, \"objects\": 1, \"polygons\": 4, \"reason_code\": null, \"state\": \"opened\", \"vertices\": 8}, \"openusd\": {\"reason_code\": null, \"state\": \"found\", \"version\": \"0.25.11\"}, \"usd\": {\"default_prim\": \"/Cloth\", \"end_time\": 60.0, \"errors\": [], \"face_vertex_counts\": [3, 3], \"meters_per_unit\": 0.001, \"path\": \"C:\\\\Users\\\\lufth\\\\AppData\\\\Local\\\\Temp\\\\marvd-consumer-c8dip6sy\\\\cache-validator.usda\", \"point_count\": 0, \"reason_code\": null, \"samples\": false, \"start_time\": 0.0, \"state\": \"opened\", \"time_codes_per_second\": 30.0, \"up_axis\": \"Y\"}}",
       "origin": "consumer_runner",
       "reason_code": null,
       "returncode": 0,
-      "run_id": "run-20260923T130500-all",
+      "run_id": "run-20260924T0150-all",
       "selection_complete": true,
       "started_at": null,
       "status": "passed",
@@ -617,10 +617,10 @@
         "RW-051",
         "RW-052"
       ],
-      "updated_at": "2026-09-23T12:16:25.664732+00:00"
+      "updated_at": "2026-09-23T17:22:19.922904+00:00"
     },
     "host": {
-      "assertion_count": 5,
+      "assertion_count": 10,
       "assertions": [
         {
           "actual": {},
@@ -632,9 +632,9 @@
         },
         {
           "actual": {
-            "reason_code": "MD_NOT_RUNNING",
-            "receipt": null,
-            "status": "NOT_RUN_PROTECTED_STATE"
+            "reason_code": null,
+            "receipt": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\candidate\\launch-23324-1f08c1fb.json",
+            "status": "owned"
           },
           "case_id": "RW-043",
           "detail": null,
@@ -662,7 +662,7 @@
           "actual": {
             "overwritten": 0,
             "removed": [
-              "C:\\Users\\lufth\\AppData\\Local\\Temp\\marvd-shadow-v99rw516\\state\\candidate-deployment.json"
+              "C:\\Users\\lufth\\AppData\\Local\\Temp\\marvd-shadow-6appkhk8\\state\\candidate-deployment.json"
             ],
             "third_party_survives": true
           },
@@ -674,33 +674,72 @@
           },
           "name": "shadow teardown preserves third-party changes",
           "passed": true
+        },
+        {
+          "actual": "status=owned pid=23324 creation_time=2026-09-23T17:04:55.796898+00:00 exe_sha256=97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de user_instances_touched=0 launcher_pid=23324",
+          "case_id": "RW-044",
+          "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\candidate\\\\launch-23324-1f08c1fb.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\launch.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\preflight.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\install.json\"], \"host\": 23324, \"limits\": \"the session id is reported but is not an ownership axis\", \"run_id\": \"native-20260923T1714Z\"}",
+          "expected": "the host runner reports OWNED only when the candidate launch receipt matches the OS observation on pid, process creation time and executable hash, and never redirects into an already running MD",
+          "name": "own-host acquisition from a candidate launch receipt",
+          "passed": true
+        },
+        {
+          "actual": "fixture=completed; plan_status=completed steps=['step-1', 'step-2'] artifact_sha256=e03aa33b1e3adfc99f736ba46931e12f2bc1ab9207205851d1e5d02e6bd63072; artifact=D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj source_unchanged=True; readback checks={'declared_fabrics_present': True, 'declared_pattern_area': True, 'declared_patterns_present': True, 'expected_fabric_assignments': True, 'source_unchanged': True} reopened_from=D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj; fixture checks={'declared_fabric_catalog_complete': True, 'declared_fabrics_present': True, 'declared_pattern_area': True, 'declared_patterns_present': True, 'source_unchanged': True, 'two_distinct_fabrics_assigned': True, 'unused_fabric_unassigned': True} catalog after reopen=['CDWO fabric 1', 'CDWO fabric 2'] supplemented=['CDWO fabric 3']",
+          "case_id": "RW-049",
+          "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\fixture.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-049-journey.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-049-readback.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\prepare.json\"], \"host\": 23324, \"limits\": \"the host carries only the fabrics the reopened copy references: the declared third fabric is re-added inside the job from the asset the declaration recorded (fixture.supplemented_fabrics) before the readback is taken, and the copy artifact itself is never rewritten (source_unchanged). The rename and the fabric assignment are the requested attributes verified on the reopened copy; the declared size is verified as the measured native area.\", \"run_id\": \"native-20260923T1714Z\"}",
+          "expected": "one job/session in the owned instance: inspect, rename the first pattern, assign the second fabric and save a copy, with the requested attributes, the artifact and a reopen readback verified",
+          "name": "owned end-to-end journey (rename + fabric + save) in the candidate profile",
+          "passed": true
+        },
+        {
+          "actual": "plan_status=rolled_back restore_phase=verified grant=7f6b863a-1905-4789-a0a4-6e097fbc69ab restore catalog index_map={'0': 0, '1': 1, '2': 2} restore comparison={'matches': True, 'mismatch_count': 0}; source_sha256 f080db4e410ccaa1ae1f502ed120477f9696946f95f75d33c703152fa245190c -> f080db4e410ccaa1ae1f502ed120477f9696946f95f75d33c703152fa245190c unchanged=True; declared fabrics observed after the restore=['CDWO fabric 1', 'CDWO fabric 2', 'CDWO fabric 3']",
+          "case_id": "RW-050",
+          "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-050-restore.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-049-journey.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\fixture.json\", \"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\install.json\"], \"host\": 23324, \"limits\": \"the restore re-materialises the unreferenced fabric entries from the checkpoint own exported assets (that is what makes the third fabric survive the import) and compares the whole snapshot under that index map; the comparison is about observed fields, not about unobserved native state. The fixture source file is only read: its bytes are unchanged.\", \"run_id\": \"native-20260923T1714Z\"}",
+          "expected": "after restoring the owned checkpoint the document matches the pre-edit snapshot, the third (unused) fabric is still present and the fixture source hash is unchanged",
+          "name": "owned checkpoint restore keeps the unused fabric and the source hash",
+          "passed": true
+        },
+        {
+          "actual": "submitter pid=33556 exited with 0 while job d8562106-01a5-48d8-8df6-e97cc41ae259 ran; settled=completed; two lookups identical=True; v4 commands=39 receipts=39 for 1 completed steps; commands after the lookups=39",
+          "case_id": "RW-051",
+          "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-051-disconnect.json\"], \"host\": 23324, \"limits\": \"the disconnect is one real client process exiting after it published the job, not a socket closed inside one process; MD keeps running and the broker settles the job without it. The result is read from the durable store twice, and the v4 command and receipt rows are counted before and after those lookups.\", \"run_id\": \"native-20260923T1714Z\"}",
+          "expected": "a client that exits during the job leaves the broker to settle it; a later lookup returns the same result and native is not re-run",
+          "name": "client disconnect during a native job",
+          "passed": true
+        },
+        {
+          "actual": "publisher stopped after MD committed native entry (pid 39236 exit 1); MD's signed receipt file for request 057d6339-bb87-44c5-bb97-fe376febdb31 was on disk before the restart (sha256 ['96f4ccce9264ab8ae23a6ae20e17b405be8dacd7974a92aa05ced10527973a52']); the publisher never projected it; after the restart classification=late_receipt (['FINAL_RECEIPT_PRESENT']) reconciled 116 stored receipts and settled adopted with native_calls=0; the adopted outcome is in the job record as observation_of_another_broker_instance for request 057d6339-bb87-44c5-bb97-fe376febdb31 with receipt 96f4ccce9264ab8ae23a6ae20e17b405be8dacd7974a92aa05ced10527973a52 (api_outcome=success effect_state=none postcondition_state=not_applicable entry=returned reason=LATE_RECEIPT_SETTLED), visible through the restarted broker own status report; commands before/after=1/1 and the job row own verdict stayed unknown",
+          "case_id": "RW-052",
+          "detail": "{\"evidence\": [\"D:\\\\MarvD-work-order-20260921\\\\artifacts\\\\md-mcp-remaining-20260923\\\\native\\\\stages\\\\rw-052-late-receipt.json\"], \"host\": 23324, \"limits\": \"the fault is injected on this run own one-shot publisher: it is stopped after MD committed native entry, so MD - never interrupted - finishes the call and writes its own signed receipt, and the projection the publisher would have written never happens. The whole job is not claimed complete: the plan's remaining steps were never published, so the job row keeps the verdict the restarted broker wrote when it marked the interrupted job (LEADER_LOST), and the settled outcome is recorded as that broker own observation of the receipt - never rewritten into another broker's row (the v4 command names the broker that issued it). Zero native replay is measured as the command rows of the job before and after the restart: the settled request is read from storage, never re-published. The recovery classifies a v4 command as settled work only on its own final receipt: commands_v4 state receipted and the receipts_v4 row of that exact command hash, with no conflicting terminal. Issued, entering, unknown, revoked-without-receipt and conflicting shapes stay unsettled.\", \"run_id\": \"native-20260923T1714Z\"}",
+          "expected": "a late but authentic receipt is settled from the stored receipt after the broker restarts, with zero native replay",
+          "name": "broker restart between the native return and its projection",
+          "passed": true
         }
       ],
       "case_ids": [
         "RW-044",
-        "RW-046",
-        "RW-047"
+        "RW-049",
+        "RW-050",
+        "RW-051",
+        "RW-052"
       ],
-      "command": "host_runner:guard_assertions",
-      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260923T130500-all\\host-bff7374e04c7.json",
-      "evidence_sha256": "7c4096168cf6c82c699036fae888f8e877fae5c2c14c19c2bfb25c2e1f56d72a",
+      "command": "host_runner:native_case_runner",
+      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260924T0150-all\\host-7a9f2859fb5b.json",
+      "evidence_sha256": "9ff9712d9c9fa348104d4045147a41330e1470910af318284728b1bc6c14288e",
       "executed": true,
       "finished_at": null,
       "layer": "host",
-      "note": "{\"native_cases\": [\"RW-044\", \"RW-046\", \"RW-047\"], \"selection\": {\"instances_observed\": 0, \"reason_code\": \"MD_NOT_RUNNING\", \"status\": \"NOT_RUN_PROTECTED_STATE\", \"user_instances_touched\": 0}}",
+      "note": "owned host pid=23324",
       "origin": "host_runner",
-      "reason_code": "NATIVE_CASES_NOT_RUN:MD_NOT_RUNNING",
+      "reason_code": null,
       "returncode": 0,
-      "run_id": "run-20260923T130500-all",
+      "run_id": "run-20260924T0150-all",
       "selection_complete": true,
       "started_at": null,
       "status": "passed",
       "suite_only": false,
-      "unverified_case_ids": [
-        "RW-044",
-        "RW-047"
-      ],
-      "updated_at": "2026-09-23T12:16:24.113203+00:00"
+      "unverified_case_ids": [],
+      "updated_at": "2026-09-23T17:22:18.409257+00:00"
     },
     "offline": {
       "assertion_count": 52,
@@ -1176,19 +1215,19 @@
         "tests/test_m05_fixture_clients.py::test_rw_040_installed_consumers_are_probed_with_real_receipts",
         "tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success"
       ],
-      "command": "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe -m pytest tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_or_dry_run_layer_is_not_run_with_no_exit_status tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_test_is_recorded_as_not_measured tests/test_m00_qualification_evidence.py::test_rw_002_a_measured_host_result_passes_and_does_not_block_promotion tests/test_m00_qualification_evidence.py::test_rw_003_a_green_suite_without_case_mapping_fulfils_no_case tests/test_m00_qualification_evidence.py::test_rw_004_mixed_results_keep_their_own_case_states tests/test_m00_qualification_evidence.py::test_rw_005_residual_rows_are_rendered_from_real_keys tests/test_m00_qualification_evidence.py::test_rw_006_selection_batches_cover_the_whole_union_without_a_cut tests/test_m01_scene_semantics.py::test_rw_007_an_unchanged_scene_re_read_keeps_the_same_seal tests/test_m01_scene_semantics.py::test_rw_008_a_real_change_moves_the_hash_and_is_refused_before_native tests/test_m01_scene_semantics.py::test_rw_009_a_second_step_resolves_against_the_new_name tests/test_m01_scene_semantics.py::test_rw_010_a_managed_save_copy_keeps_the_document_and_moves_no_hash tests/test_m01_scene_semantics.py::test_rw_011_a_managed_reopen_advances_the_generation_and_invalidates_refs tests/test_m01_scene_semantics.py::test_rw_012_a_rollback_is_not_blocked_by_observation_time tests/test_m01_scene_semantics.py::test_rw_012_restore_comparison_is_semantic_not_positional tests/test_m02_v4_contract.py::test_rw_013_the_read_result_is_the_native_payload_not_a_nested_result tests/test_m02_v4_contract.py::test_rw_014_artifacts_survive_the_projection tests/test_m02_v4_contract.py::test_rw_015_a_late_authentic_receipt_is_settled_and_native_is_not_re_run tests/test_m02_v4_contract.py::test_rw_016_a_signed_receipt_that_names_another_scope_is_refused tests/test_m02_v4_contract.py::test_rw_017_a_conflicting_receipt_stays_recorded_after_the_error tests/test_candidate_profile_v4.py::test_rw_018_a_completed_backlog_never_starves_a_pending_command -q --no-header -p no:cacheprovider --junit-xml=D:\\MarvD-work-order-20260921\\.pytest_cache\\junit-run-20260923T130500-all-0.xml",
-      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260923T130500-all\\offline-merged-e5d878f74a8a.json",
-      "evidence_sha256": "751fdb6ae35b43a33bc94092583c9eca0f2fc725a275eeff9ba76526813f457e",
+      "command": "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe -m pytest tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_or_dry_run_layer_is_not_run_with_no_exit_status tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_test_is_recorded_as_not_measured tests/test_m00_qualification_evidence.py::test_rw_002_a_measured_host_result_passes_and_does_not_block_promotion tests/test_m00_qualification_evidence.py::test_rw_003_a_green_suite_without_case_mapping_fulfils_no_case tests/test_m00_qualification_evidence.py::test_rw_004_mixed_results_keep_their_own_case_states tests/test_m00_qualification_evidence.py::test_rw_005_residual_rows_are_rendered_from_real_keys tests/test_m00_qualification_evidence.py::test_rw_006_selection_batches_cover_the_whole_union_without_a_cut tests/test_m01_scene_semantics.py::test_rw_007_an_unchanged_scene_re_read_keeps_the_same_seal tests/test_m01_scene_semantics.py::test_rw_008_a_real_change_moves_the_hash_and_is_refused_before_native tests/test_m01_scene_semantics.py::test_rw_009_a_second_step_resolves_against_the_new_name tests/test_m01_scene_semantics.py::test_rw_010_a_managed_save_copy_keeps_the_document_and_moves_no_hash tests/test_m01_scene_semantics.py::test_rw_011_a_managed_reopen_advances_the_generation_and_invalidates_refs tests/test_m01_scene_semantics.py::test_rw_012_a_rollback_is_not_blocked_by_observation_time tests/test_m01_scene_semantics.py::test_rw_012_restore_comparison_is_semantic_not_positional tests/test_m02_v4_contract.py::test_rw_013_the_read_result_is_the_native_payload_not_a_nested_result tests/test_m02_v4_contract.py::test_rw_014_artifacts_survive_the_projection tests/test_m02_v4_contract.py::test_rw_015_a_late_authentic_receipt_is_settled_and_native_is_not_re_run tests/test_m02_v4_contract.py::test_rw_016_a_signed_receipt_that_names_another_scope_is_refused tests/test_m02_v4_contract.py::test_rw_017_a_conflicting_receipt_stays_recorded_after_the_error tests/test_candidate_profile_v4.py::test_rw_018_a_completed_backlog_never_starves_a_pending_command -q --no-header -p no:cacheprovider --junit-xml=D:\\MarvD-work-order-20260921\\.pytest_cache\\junit-run-20260924T0150-all-0.xml",
+      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260924T0150-all\\offline-merged-f1f7fd81f2a5.json",
+      "evidence_sha256": "39989a0daa2d3c625436f31d6395206da217e1036da5fc503cd46461c0f92f41",
       "executed": true,
-      "finished_at": "2026-09-23T12:16:23.686394+00:00",
+      "finished_at": "2026-09-23T17:22:17.885201+00:00",
       "layer": "offline",
       "note": "batch 1/3; requested=20 collected=20; batch 2/3; requested=20 collected=20; batch 3/3; requested=12 collected=12",
       "origin": "pytest_suite",
       "reason_code": null,
       "returncode": 0,
-      "run_id": "run-20260923T130500-all",
+      "run_id": "run-20260924T0150-all",
       "selection_complete": true,
-      "started_at": "2026-09-23T12:16:03.688952+00:00",
+      "started_at": "2026-09-23T17:21:55.572970+00:00",
       "status": "passed",
       "suite_only": false,
       "unverified_case_ids": [
@@ -1245,27 +1284,27 @@
         "tests/test_m05_fixture_clients.py::test_rw_040_installed_consumers_are_probed_with_real_receipts",
         "tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success"
       ],
-      "updated_at": "2026-09-23T12:16:23.720146+00:00"
+      "updated_at": "2026-09-23T17:22:17.976427+00:00"
     }
   },
   "note": "Scoped outcomes are not passes; qualification_complete requires every required case to be executed and measured.",
   "package_id": "MD-MCP-REMAINING-20260923-r1",
   "replaced_projection_sha256": null,
   "replaced_run_id": null,
-  "run_id": "run-20260923T130500-all",
+  "run_id": "run-20260924T0150-all",
   "schema_version": 2,
   "summary": {
     "failed_count": 0,
-    "not_run_count": 5,
-    "passed_count": 55,
-    "qualification_complete": false,
+    "not_run_count": 0,
+    "passed_count": 60,
+    "qualification_complete": true,
     "scoped_count": 0
   },
   "tested_source_tree": {
     "branch": "codex/md-mcp-closed-decisions-20260922",
-    "commit": "eec0d2374d13f7bc9a6ea1e5027b3ce1d8cc9499",
+    "commit": "e79d6e72d4d9f4b3765d93fddd2b3c74564c563f",
     "dirty": false,
     "dirty_paths": []
   },
-  "updated_at": "2026-09-23T12:16:25.664732+00:00"
+  "updated_at": "2026-09-23T17:22:19.923906+00:00"
 }
