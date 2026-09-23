@@ -852,7 +852,8 @@ STAGES = {"preflight": lambda args: stage_preflight(),
           "prepare": lambda args: stage_prepare(),
           "fixture": lambda args: stage_fixture(),
           "edit": lambda args: stage_edit(),
-          "readback": lambda args: stage_readback(),
+          "readback": lambda args: stage_readback(args),
+          "rollback": lambda args: stage_rollback(args),
           "disconnect": lambda args: stage_disconnect(),
           "late": lambda args: stage_late(args),
           "release-orphan": lambda args: stage_release_orphan(args),
@@ -873,6 +874,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="request file for the detached submitter (RW-051)")
     parser.add_argument("--kind", default="domain.plan", help="job kind for a detached submit")
     parser.add_argument("--broker-instance-id", default=None)
+    parser.add_argument("--plan-id", default=None,
+                        help="plan whose checkpoint the rollback stage restores")
+    parser.add_argument("--reopen-path", default=None,
+                        help="artifact the readback stage reopens (default: the edit copy)")
+    parser.add_argument("--reopen-expect", default="edit-copy",
+                        choices=("edit-copy", "fixture"),
+                        help="expectation the readback stage compares the reopened document to")
     parser.add_argument("--run-id", default=None,
                         help="run identifier recorded in native-run.json (defaults to a UTC stamp)")
     parser.add_argument("--close-md", action="store_true",
@@ -1234,27 +1242,65 @@ def stage_edit() -> dict:
     rolled = _submit("domain.plan", rollback_request)
     rollback_settled = _await_job(str(rolled["job_id"]))
     rollback_result = (rollback_settled.get("row") or {}).get("result") or {}
-    restore = {"status": "completed" if rollback_settled["state"] == "completed" else "stopped",
-               "request": rollback_request, "job": rolled, "settled": rollback_settled,
-               "plan_status": rollback_result.get("plan_status"),
-               "restore_phase": rollback_result.get("restore_phase"),
-               "restore_grant_id": rollback_result.get("restore_grant_id"),
-               "restore": rollback_result.get("restore"),
-               "restore_comparison": rollback_result.get("restore_comparison"),
-               "completed_steps": rollback_result.get("completed_steps"),
-               "effect_state": rollback_result.get("effect_state"),
-               "source_sha256_before": source_sha256,
-               "source_sha256_after": sha256_file(source),
-               "source_unchanged": sha256_file(source) == source_sha256,
-               "v4_rows": _v4_rows(str(rolled["job_id"]))}
+    restore = _rollback(plan_id=str(journey["plan_id"]), source=source,
+                        source_sha256=source_sha256)
+    restore["journey_job_id"] = journey.get("job", {}).get("job_id")
     write_receipt("rw-050-restore", restore)
     if rollback_settled["state"] != "completed":
         fail("rw-050-restore", "OWNED_CHECKPOINT_RESTORE_NOT_COMPLETED", **restore)
     return {"journey": journey, "restore": restore}
 
 
+def _rollback(*, plan_id: str, source: Path, source_sha256: str,
+              stage: str = "rw-050-restore") -> dict:
+    """Restore the checkpoint one recorded plan owns, through the broker own grant."""
+    rollback_request = _mutation_request(rollback_plan_id=plan_id)
+    rolled = _submit("domain.plan", rollback_request)
+    rollback_settled = _await_job(str(rolled["job_id"]))
+    rollback_result = (rollback_settled.get("row") or {}).get("result") or {}
+    return {"status": "completed" if rollback_settled["state"] == "completed" else "stopped",
+            "request": rollback_request, "job": rolled, "settled": rollback_settled,
+            "plan_id": plan_id,
+            "plan_status": rollback_result.get("plan_status"),
+            "restore_phase": rollback_result.get("restore_phase"),
+            "restore_grant_id": rollback_result.get("restore_grant_id"),
+            "restore": rollback_result.get("restore"),
+            "restore_comparison": rollback_result.get("restore_comparison"),
+            "completed_steps": rollback_result.get("completed_steps"),
+            "effect_state": rollback_result.get("effect_state"),
+            "source_path": str(source),
+            "source_sha256_before": source_sha256,
+            "source_sha256_after": sha256_file(source),
+            "source_unchanged": sha256_file(source) == source_sha256,
+            "v4_rows": _v4_rows(str(rolled["job_id"]))}
 
-def stage_readback() -> dict:
+
+def stage_rollback(args) -> dict:
+    """RW-050 for a plan this run already applied: restore its checkpoint, verify, record.
+
+    The plan id comes from the receipt of the journey that recorded the checkpoint (or from
+    --plan-id), so the restore is bound to that exact plan own checkpoint through the broker
+    granted restore, never to a remembered path. The source the checkpoint protects is read
+    before and after so the receipt states the hash is unchanged.
+    """
+    fixture = (_stage("fixture").get("fixture") or {})
+    source = Path((fixture.get("artifact") or {}).get("path")
+                  or (_staging_root() / FIXTURE_FILENAME))
+    plan_id = args.plan_id
+    if not plan_id:
+        plan_id = _stage_or_none("rw-049-journey").get("plan_id")
+    if not plan_id:
+        fail("rw-050-restore", "PLAN_ID_UNRECORDED",
+             detail="no rw-049-journey receipt carries a plan id; pass --plan-id")
+    restore = _rollback(plan_id=str(plan_id), source=source,
+                        source_sha256=sha256_file(source))
+    restore["source_exists"] = source.is_file()
+    write_receipt("rw-050-restore", restore)
+    if restore["status"] != "completed":
+        fail("rw-050-restore", "OWNED_CHECKPOINT_RESTORE_NOT_COMPLETED", **restore)
+    return restore
+
+def stage_readback(args=None) -> dict:
     """RW-049 readback: reopen the saved copy natively and compare the requested attributes.
 
     The expectation is what the edit job really requested: the renamed first pattern carries the
@@ -1262,18 +1308,32 @@ def stage_readback() -> dict:
     declared third fabric is present and unassigned. The reopen drops that unreferenced entry (the
     host carries only the referenced fabrics), so the job re-adds the declared entry from its own
     recorded asset before it reads the catalog back - the receipt keeps both observations.
+
+    With --reopen-path/--reopen-expect=fixture the same readback reopens the owned fixture artifact
+    and compares the fixture declaration instead. That is a preparation step (receipt
+    reopen-fixture), used to put the live document back into the declared fixture state after a
+    job that could not finish; it is not one of the case verdicts.
     """
     staging = _staging_root()
-    path = staging / EDIT_COPY_FILENAME
+    reopen_path = getattr(args, "reopen_path", None)
+    mode = getattr(args, "reopen_expect", None) or "edit-copy"
+    path = Path(reopen_path) if reopen_path else staging / EDIT_COPY_FILENAME
     prepare = _stage("prepare")
+    if mode == "fixture":
+        expectation = {"patterns": [{"name": FIRST_PATTERN, "fabric_name": FABRIC_NAMES[0]},
+                                    {"name": SECOND_PATTERN, "fabric_name": FABRIC_NAMES[1]}],
+                       "unassigned_fabrics": [FABRIC_NAMES[2]]}
+        receipt_name = "reopen-fixture"
+    else:
+        expectation = {"patterns": [{"name": FIRST_PATTERN_RENAMED,
+                                    "fabric_name": FABRIC_NAMES[1]},
+                                    {"name": SECOND_PATTERN, "fabric_name": FABRIC_NAMES[1]}],
+                       "unassigned_fabrics": [FABRIC_NAMES[2]]}
+        receipt_name = "rw-049-readback"
     request = _mutation_request(
         domain="qualification", profile_id="candidate",
         payload={"action": "reopen", "fixture_ref": FIXTURE_REF, "path": str(path),
-                 "expect": {"patterns": [{"name": FIRST_PATTERN_RENAMED,
-                                            "fabric_name": FABRIC_NAMES[1]},
-                                           {"name": SECOND_PATTERN,
-                                            "fabric_name": FABRIC_NAMES[1]}],
-                            "unassigned_fabrics": [FABRIC_NAMES[2]]},
+                 "expect": expectation,
                  "fabric_assets": [entry["path"] for entry in prepare["fabric_assets"]]})
     submitted = _submit("qualification.fixture", request)
     settled = _await_job(str(submitted["job_id"]))
@@ -1289,9 +1349,10 @@ def stage_readback() -> dict:
                "artifact": {"path": str(path),
                             "sha256": sha256_file(path) if path.is_file() else None},
                "v4_rows": _v4_rows(str(submitted["job_id"]))}
-    write_receipt("rw-049-readback", payload)
+    payload["mode"] = mode
+    write_receipt(receipt_name, payload)
     if settled["state"] != "completed":
-        fail("rw-049-readback", "REOPEN_READBACK_NOT_CONFIRMED", **payload)
+        fail(receipt_name, "REOPEN_READBACK_NOT_CONFIRMED", **payload)
     return payload
 
 
