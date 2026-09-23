@@ -1004,6 +1004,13 @@ class NativeSession:
         if valid:
             try:
                 self._accept_native_project_path(result)
+                # A checkpoint save writes the same live document to another file: that path is an
+                # alias of this document, never a new one. Without the alias the next observation
+                # binds a new document identity for the checkpoint path, which invalidates every
+                # reference sealed before the save and made the sealed plan unresolvable at its
+                # first step (measured 2026-09-24: TARGET_AMBIGUOUS_OR_UNRESOLVED after the
+                # checkpoint inside the same plan job).
+                self.record_document_transition("save_as", observed_path=str(path))
             except Exception:
                 valid = False
         return {"valid": valid, "path": str(path), "result": result,

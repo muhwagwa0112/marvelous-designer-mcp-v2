@@ -121,6 +121,20 @@ def test_cd055_save_as_keeps_the_document_and_adds_an_alias(tmp_path):
     aliased = registry.add_alias(session["document_id"], moved)
     assert aliased["document_id"] == session["document_id"]
     assert set(aliased["aliases"]) == {normalize_path(original), normalize_path(moved)}
+    # The same live document observed at its own other path keeps the identity: a Save-As (and a
+    # broker checkpoint save) must not move the document id, because every reference sealed before
+    # the save is derived from it (measured 2026-09-24: the plan checkpoint invalidated its own
+    # sealed plan and the first step failed with TARGET_AMBIGUOUS_OR_UNRESOLVED).
+    moved_artifact = artifact_id(moved)
+    reopened = registry.identify(instance_process_key=key, artifact=moved_artifact, path=moved,
+                                 plugin_nonce=identity.plugin_session_nonce, session_confirmed=True)
+    assert reopened["document_id"] == session["document_id"]
+    assert reopened["generation"] == session["generation"]
+    # But the same path open in another physical MD process stays a different document (CD-052).
+    other_key = physical_instance_key(_identity(3107), sid="S-1-5-21-1", session_id=1)
+    other = registry.identify(instance_process_key=other_key, artifact=moved_artifact, path=moved,
+                              session_confirmed=True)
+    assert other["document_id"] != session["document_id"]
 
 
 def test_cd056_a_manual_same_path_reopen_is_reported_as_undetected(tmp_path):
@@ -169,4 +183,3 @@ def test_cd052_the_runtime_binds_the_broker_issued_document(tmp_path):
     other = second.bind_document_path(str(path))
     assert other["artifact_id"] == bound["artifact_id"]
     assert other["document_id"] != bound["document_id"]
-

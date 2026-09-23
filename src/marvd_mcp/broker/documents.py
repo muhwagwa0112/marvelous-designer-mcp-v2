@@ -71,6 +71,22 @@ def artifact_id(path: str | os.PathLike) -> str:
     return str(uuid5(DOCUMENT_NAMESPACE, ARTIFACT_PREFIX + normalize_path(path)))
 
 
+def _aliased_session(db, *, instance_process_key: str,
+                     path: str | os.PathLike | None):
+    """The recorded session of this instance that already owns one path, or None.
+
+    Only sessions of the same physical instance are consulted: the same path open in another MD
+    process is a different document (CD-052), so that session never answers for a path alias here.
+    """
+    if path is None:
+        return None
+    return db.execute(
+        "SELECT s.* FROM document_aliases a JOIN document_sessions s "
+        "ON s.document_id = a.document_id "
+        "WHERE s.instance_process_key=? AND a.path=? ORDER BY a.last_seen DESC LIMIT 1",
+        (instance_process_key, normalize_path(path))).fetchone()
+
+
 # Historic name kept for existing callers: the value is now explicitly an artifact identity.
 document_identity = artifact_id
 
@@ -167,6 +183,12 @@ class DocumentSessionRegistry:
 
         A confirmed restart of the same physical process reuses the recorded id; a session that was
         never confirmed is renewed with a new id instead of trusting the old one (CD-052/053).
+
+        A path this instance already recorded as an alias of one of its own documents is that
+        document, not a second one: a Save-As (CD-055) and a broker checkpoint save both write the
+        same live document to another file while it stays open in the same process. Without this the
+        identity moved with the path and every reference sealed before the save stopped resolving
+        (measured 2026-09-24: the plan checkpoint invalidated its own sealed plan).
         """
         if not isinstance(instance_process_key, str) or not instance_process_key:
             raise ValueError("DOCUMENT_SESSION_INSTANCE_REQUIRED")
@@ -181,7 +203,16 @@ class DocumentSessionRegistry:
                     "SELECT * FROM document_sessions WHERE instance_process_key=? AND "
                     "artifact_id=?", (instance_process_key, artifact)).fetchone()
                 if row is None:
-                    document_id, generation, state = str(uuid4()), 0, "issued"
+                    aliased = _aliased_session(db, instance_process_key=instance_process_key,
+                                               path=path)
+                    if aliased is not None:
+                        # One document, another of its own paths: keep the identity and the
+                        # generation, and let this artifact be addressed as the same document.
+                        document_id = str(aliased["document_id"])
+                        generation = int(aliased["generation"])
+                        state = "aliased_save_as"
+                    else:
+                        document_id, generation, state = str(uuid4()), 0, "issued"
                     db.execute(
                         "INSERT INTO document_sessions(instance_process_key, plugin_nonce, "
                         "artifact_id, document_id, generation, confirmed, state, created_at, "
@@ -331,4 +362,3 @@ def observe_document_transition(*, document_id: str, generation: int, kind: str,
                 "guard_scope": "path_only",
                 "observation_limit": "no native getter exposes a same-path reopen generation"}
     raise ValueError("DOCUMENT_TRANSITION_KIND_UNKNOWN")
-
