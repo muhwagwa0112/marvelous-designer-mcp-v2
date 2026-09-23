@@ -359,6 +359,7 @@ def run_host_layer(*, run_id: str | None, instances: Iterable[Mapping[str, Any]]
         recorded_native = load_native_run(options.get("native_run_path"))
         if recorded_native is not None:
             options["native_case_runner"] = native_case_runner
+    from .native_cases import NATIVE_CASES as NATIVE_CASE_IDS
     supplied = [dict(row) for row in instances]
     receipts = [dict(row) for row in launch_receipts]
     observe = bool(options.get("observe", True))
@@ -373,9 +374,17 @@ def run_host_layer(*, run_id: str | None, instances: Iterable[Mapping[str, Any]]
     if recorded_native is not None and (recorded_native.get("host") or {}).get("owned") is True:
         # The recorded run acquired its own host at its own time; the observation above may be from
         # a later moment (for example after the candidate was torn down).
-        selection = {**selection, "status": "owned",
-                     "pid": (recorded_native.get("host") or {}).get("pid"),
-                     "reason_code": None, "native_run_id": recorded_native.get("run_id")}
+        host = recorded_native.get("host") or {}
+        selection = {**selection, "status": "owned", "pid": host.get("pid"), "reason_code": None,
+                     "native_run_id": recorded_native.get("run_id"),
+                     # The proof travels with the ownership claim: the launch receipt the recorded
+                     # run matched against its own observation.
+                     "proof": {"pid": host.get("pid"),
+                               "creation_time": host.get("process_creation_time"),
+                               "exe_sha256": host.get("exe_sha256")
+                               or host.get("md_exe_sha256"),
+                               "receipt_id": host.get("receipt_id")
+                               or host.get("launch_receipt_path")}}
     after = discover_host(receipt_root=options.get("receipt_root")) if observe else discovery
     assertions, unexecuted = _guard_assertions(before=discovery, after=after,
                                                selection=selection,
@@ -383,7 +392,10 @@ def run_host_layer(*, run_id: str | None, instances: Iterable[Mapping[str, Any]]
     if options.get("shadow_root") is not False:
         assertions.append(shadow_cleanup_assertion(root=options.get("shadow_root")))
     requested = [str(item) for item in case_ids]
-    native_cases = tuple(case for case in requested if case in unexecuted) or unexecuted
+    # Only the native cases go to the native runner: the guard cases were measured above, and a
+    # consumer case (RW-047) belongs to the consumer layer.
+    native_cases = tuple(case for case in requested if case in NATIVE_CASE_IDS) \
+        or tuple(NATIVE_CASE_IDS)
     if selection["status"] == "owned":
         outcome = run_owned_native_case(selection=selection, case_ids=list(native_cases),
                                         run_id=run_id, options=options)
