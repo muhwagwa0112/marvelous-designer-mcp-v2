@@ -1464,12 +1464,17 @@ def stage_publish_once(args) -> dict:
 
 
 def _queue_paths():
-    """The v4 queue of the recorded instance, plus the identity behind it.
+    """The v4 queue of the recorded instance, the identity behind it and where it was read from.
 
     The instance identity is read from the bootstrap receipt the kernel wrote for the process this
     run launched; the writer row is only the broker own claim of that instance and is released
     between jobs, so it cannot be the only source (measured 2026-09-24: INSTANCE_NOT_RECORDED with
     the queue of a healthy instance).
+
+    The writer row is matched to the pid this run launched, never to whichever row the table
+    happens to list first: the state root survives every earlier run of this work order, so a row
+    of a process that is long gone can still be sitting in the table (measured 2026-09-24: the
+    queue of a healthy fresh instance with INSTANCE_IDENTITY_MISMATCH against the stale row).
     """
     from marvd_mcp.ipc_v4 import CommandPaths
     from marvd_mcp.shared.bootstrap import bootstrap_receipt_path
@@ -1481,8 +1486,10 @@ def _queue_paths():
     writers = coordinator.inventory()["writers"]
     launch, install = _launch(), _install()
     if writers:
-        identity = InstanceIdentity.from_mapping(writers[0]["identity"])
-        source = "writer_row"
+        launched = int(launch["pid"])
+        mine = [row for row in writers if (row.get("identity") or {}).get("pid") == launched]
+        identity = InstanceIdentity.from_mapping((mine or writers)[0]["identity"])
+        source = "writer_row" if mine else "writer_row_of_another_process"
     else:
         receipt = bootstrap_receipt_path(install["sidecar_path"], int(launch["pid"]))
         if not receipt.is_file():
@@ -1497,7 +1504,7 @@ def _queue_paths():
              instance=identity.to_dict(), launched_pid=launch["pid"])
     paths = CommandPaths(Path(install["state_root"]) / "queue", identity)
     paths.ensure()
-    return identity, paths
+    return identity, paths, source
 
 
 def stage_late(args) -> dict:
@@ -1535,7 +1542,7 @@ def stage_late(args) -> dict:
                                   "publish-once", "--broker-instance-id", str(uuid.uuid4())],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                  encoding="utf-8", errors="replace", cwd=str(REPO))
-    _identity, paths = _queue_paths()
+    _identity, paths, identity_source = _queue_paths()
     # The marker and the receipt have to belong to THIS job own command: the queue keeps the files
     # of every command this instance ever ran, so "any file exists" is true before the publisher
     # even started (measured 2026-09-24: the publisher was killed pre-entry, no writer row was left
@@ -1594,7 +1601,9 @@ def stage_late(args) -> dict:
                 observed.append({"request_id": request_id, "receipt_ref": answer.get("receipt_ref"),
                                  "transport_state": answer.get("transport_state"),
                                  "api_outcome": answer.get("api_outcome"),
+                                 "postcondition_state": answer.get("postcondition_state"),
                                  "effect_state": answer.get("effect_state"),
+                                 "native_started": answer.get("native_started"),
                                  "command_state": answer.get("command_state"),
                                  "native_entry_state": answer.get("native_entry_state")})
                 return answer
@@ -1611,8 +1620,30 @@ def stage_late(args) -> dict:
     finally:
         runtime.close()
     replayed = _v4_rows(job_id)
+    # What the restart recorded, read back through the broker own report and from the store: the
+    # settled outcome has to be visible in the job record, and the job row own verdict (written by
+    # this restarted broker when it marked the interrupted job) must not have been overwritten by
+    # a projection of work another broker instance issued.
+    settled_status = store.status(job_id)
+    broker_report = client.status(job_id)
+    reported = broker_report.get("settled_receipts") or []
+    if not reported:
+        reported = settled_status.get("settled_receipts") or []
+    before_hashes = [row["sha256"] for row in before["receipt_files"]]
+    stage_projection = next((entry for entry in reported
+                             if entry.get("request_id") == request_id), None)
+    projection_axes = (stage_projection or {}).get("projection") or {}
+    projection_visible = bool(
+        stage_projection is not None
+        and projection_axes.get("request_id") == request_id
+        and projection_axes.get("receipt_hash") in before_hashes
+        and projection_axes.get("transport_state") == "responded"
+        and projection_axes.get("effect_state") is not None
+        and projection_axes.get("postcondition_state") is not None)
     payload = {"status": "completed" if outcome is not None and error is None else "stopped",
                "job_id": job_id, "request": request, "submitted": submitted,
+               "instance": {"key": _identity.key, "pid": _identity.pid,
+                            "identity_source": identity_source},
                "broker_environment": environment,
                "broker_stopped": stopped, "before_restart": before,
                "restarted": restarted, "job_state_after_restart": after_restart["state"],
@@ -1623,7 +1654,19 @@ def stage_late(args) -> dict:
                "commands_after": len(replayed["commands"]),
                "native_replay_zero": len(replayed["commands"])
                                      == len(before["v4_rows_before_restart"]["commands"]),
-               "job_events_after": store.events(job_id)}
+               "job_events_after": store.events(job_id),
+               "projections": (outcome or {}).get("projections") or [],
+               "job_state_after_settlement": settled_status["state"],
+               "job_result_after_settlement": settled_status.get("result"),
+               "settled_receipts": reported,
+               "broker_report": {"job_id": broker_report.get("job_id"),
+                                 "state": broker_report.get("state"),
+                                 "settled_receipts": broker_report.get("settled_receipts")},
+               "stage_request_projection": stage_projection,
+               "projection_visible_in_job_record": projection_visible,
+               "job_state_row_untouched_by_observation": (
+                   settled_status["state"] == after_restart["state"]
+                   and settled_status.get("result") == after_restart.get("result"))}
     write_receipt("rw-052-late-receipt", payload)
     if payload["status"] != "completed":
         fail("rw-052-late-receipt", "LATE_RECEIPT_NOT_SETTLED", **payload)
@@ -1927,43 +1970,66 @@ def stage_record(args) -> dict:
                     "resident broker executed it and the result was read back twice from the "
                     "durable store")},
        {"case_id": "RW-052",
-        "passed": bool(late.get("status") == "completed" and late.get("native_replay_zero") is True
-                       and late.get("job_state_after_restart") == "completed"
-                       and bool((late.get("before_restart") or {}).get("receipt_files"))
-                       and (late.get("outcome") or {}).get("native_calls") == 0),
-        "name": "broker restart between the native return and its projection",
-         "expected": ("a late but authentic receipt is settled from the stored receipt after the "
-                      "broker restarts, with zero native replay"),
-        "actual": ("publisher stopped after native entry (exit {code}); MD's signed receipt file "
-                   "{files} observed before the restart (request {request_id}); the old broker "
-                   "never projected it; after restart classification={classification} with "
-                   "native_calls={calls}; {reconciled} stored receipts were observed; commands "
-                   "before/after={before}/{after}; settlement error={error}").format(
+         "passed": bool(late.get("status") == "completed"
+                        and late.get("native_replay_zero") is True
+                        and late.get("projection_visible_in_job_record") is True
+                        and late.get("job_state_row_untouched_by_observation") is True
+                        and bool((late.get("before_restart") or {}).get("receipt_files"))
+                        and (late.get("outcome") or {}).get("status") == "adopted"
+                        and (late.get("outcome") or {}).get("native_calls") == 0),
+         "name": "broker restart between the native return and its projection",
+          "expected": ("a late but authentic receipt is settled from the stored receipt after the "
+                       "broker restarts, with zero native replay"),
+         "actual": ("publisher stopped after MD committed native entry (pid {pid} exit {code}); "
+                    "MD's signed receipt file for request {request_id} was on disk before the "
+                    "restart (sha256 {files}); the publisher never projected it; after the restart "
+                    "classification={classification} ({reasons}) reconciled {reconciled} stored "
+                    "receipts and settled {settlement} with native_calls={calls}; the adopted "
+                    "outcome is in the job record as {origin} for request {projection_request} "
+                    "with receipt {projection_hash} (api_outcome={api_outcome} "
+                    "effect_state={effect_state} postcondition_state={postcondition_state} "
+                    "entry={entry} reason={projection_reason}), visible through the restarted "
+                    "broker own status report; commands before/after={before}/{after} and the job "
+                    "row own verdict stayed {row_state}").format(
+            pid=(late.get("before_restart") or {}).get("publisher_pid"),
             code=(late.get("before_restart") or {}).get("publisher_returncode"),
-            files=late_receipt_hashes,
             request_id=(late.get("before_restart") or {}).get("request_id"),
+            files=late_receipt_hashes,
             classification=(late.get("plan") or {}).get("classification"),
-            calls=(late.get("outcome") or {}).get("native_calls"),
+            reasons=(late.get("plan") or {}).get("reason_codes"),
             reconciled=len(late.get("reconciliations") or []),
-            error=(late.get("error") or {}).get("reason_code"),
+            settlement=(late.get("outcome") or {}).get("status"),
+            calls=(late.get("outcome") or {}).get("native_calls"),
+            origin=(late.get("stage_request_projection") or {}).get("record_origin"),
+            projection_request=(late.get("stage_request_projection") or {}).get("request_id"),
+            projection_hash=(late.get("stage_request_projection") or {}).get("receipt_hash"),
+            api_outcome=(late.get("stage_request_projection") or {}).get("api_outcome"),
+            effect_state=(late.get("stage_request_projection") or {}).get("effect_state"),
+            postcondition_state=(late.get("stage_request_projection") or {}
+                                  ).get("postcondition_state"),
+            entry=(late.get("stage_request_projection") or {}).get("native_entry_state"),
+            projection_reason=(late.get("stage_request_projection") or {}).get("reason_code"),
+            row_state=late.get("job_state_after_settlement"),
             before=late.get("commands_before"), after=late.get("commands_after")),
-        "evidence": [receipt("rw-052-late-receipt")],
-        "limits": ("the fault injection itself worked and is measured: the publisher was stopped "
-                   "after MD committed native entry, MD own signed receipt file is on disk, the "
-                   "broker restarted and classified the surviving evidence as a late receipt with "
-                   "zero native replay (the command rows of the job do not grow). The settlement is "
-                   "refused with UNSETTLED_AFTER_RECONCILE: the reconciler is observation-only "
-                   "(DispatcherClientV4.observe validates and projects the receipt file, it never "
-                   "settles a request), while the recovery inventory counts every v4 command of "
-                   "this instance without a settled v3 journal row as unsettled work - including "
-                   "the hundreds of commands that were entered and receipted normally by this "
-                   "run earlier. Proposed fix for the next pass: a terminal v4 command (state "
-                   "receipted or revoked) is finished work and has to be classified settled in "
-                   "broker/recovery.py, and the job projection of the adopted receipt needs its "
-                   "own settlement step."),
-        "detail": ("the one-shot publisher was stopped after the entry marker, MD finished the "
-                    "call and left its signed receipt, the broker was restarted and the receipt "
-                    "was settled from storage by the reviewed recovery path")},
+         "evidence": [receipt("rw-052-late-receipt")],
+         "limits": ("the fault is injected on this run own one-shot publisher: it is stopped after "
+                    "MD committed native entry, so MD - never interrupted - finishes the call and "
+                    "writes its own signed receipt, and the projection the publisher would have "
+                    "written never happens. The whole job is not claimed complete: the plan's "
+                    "remaining steps were never published, so the job row keeps the verdict the "
+                    "restarted broker wrote when it marked the interrupted job (LEADER_LOST), and "
+                    "the settled outcome is recorded as that broker own observation of the receipt "
+                    "- never rewritten into another broker's row (the v4 command names the broker "
+                    "that issued it). Zero native replay is measured as the command rows of the "
+                    "job before and after the restart: the settled request is read from storage, "
+                    "never re-published. The recovery classifies a v4 command as settled work only "
+                    "on its own final receipt: commands_v4 state receipted and the receipts_v4 row "
+                    "of that exact command hash, with no conflicting terminal. Issued, entering, "
+                    "unknown, revoked-without-receipt and conflicting shapes stay unsettled."),
+         "detail": ("the one-shot publisher was stopped after the entry marker, MD finished the "
+                     "call and left its signed receipt, the broker was restarted and the receipt "
+                     "was settled from storage by the reviewed recovery path, and the settled "
+                     "outcome was projected into the job record the receipt belongs to")},
     ]
     payload = {
         "schema_version": 1, "run_id": args.run_id,
@@ -2022,6 +2088,13 @@ def stage_record(args) -> dict:
             "The import that reads a saved copy back needs the broker's own restore grant; both the fixture reopen and the plan rollback ran under grants issued for the exact checkpoint or artifact hash.",
             "The broker reads the session id from kernel32 because psutil 7.2.2 on this host exposes no Process.session_id; pid, creation time and executable hash remain the only ownership axes.",
             "RW-052 injects its fault on this run's own broker process (the one-shot publisher) after MD committed native entry; MD was never interrupted and its receipt file is the native return.",
+            "This pass re-measured RW-052 only: the host was launched and owned again by this run "
+            "(stages/launch.json, stages/bootstrap.json), the owned fixture was reopened natively to "
+            "put the live document of the fresh instance back into the declared fixture state "
+            "(stages/reopen-fixture.json - a preparation step, not a case verdict), and the "
+            "late-receipt stage then ran end to end. The fixture, journey, readback, restore and "
+            "disconnect receipts above are the earlier pass's measurements against this same "
+            "installed candidate; no case other than RW-052 is claimed from this pass.",
             "Delivery fix (Option 1). The broker-side wake/refresh click now owns its foreground: "
             "the worker resolves the owner window from evidence (the window that carries the menu "
             "bar the click walks), acquires the foreground with AttachThreadInput and verifies "
@@ -2056,8 +2129,9 @@ def stage_record(args) -> dict:
             "raised MD's own menu popup on a timer and raced the reviewed click, so the worker now "
             "owns focus acquisition alone; and the kernel records its own faults in "
             "<state_root>/kernel-faults/<pid>.json instead of letting the MD host swallow them.",
-           "Measured native work this run: 74 v4 commands were entered by the kernel and "
-           "receipted by MD across the read job and the fixture build (state rows: commands_v4 / "
+           "Measured native work of this work order (the read job and the fixture build, whose "
+           "receipts were produced by the earlier pass of this same candidate and are kept): 74 v4 "
+           "commands were entered by the kernel and receipted by MD (state rows: commands_v4 / "
            "receipts_v4 in the deployment state database, and MD's own api_plugin_log.txt). The "
            "fixture build produced the artifact "
            "artifacts/md-mcp-remaining-20260923/native/authority/fixtures/cdwo-source/staging/cdwo-owned.zprj "
@@ -2101,11 +2175,20 @@ def stage_record(args) -> dict:
     build_receipt = _stage_or_none("build")
     if build_receipt:
         payload["limits"].append(
-            "Candidate build of this run: {status} from {snapshot} (environment {python}); the "
-            "installed bundle is built from that snapshot, so the kernel fix is inside the bundle "
-            "MD loads.".format(status=build_receipt.get("status"),
-                              snapshot=build_receipt.get("snapshot"),
-                              python=build_receipt.get("python")))
+            "Candidate bundle under test: {status} from {snapshot} (environment {python}), and "
+            "that is the bundle install.json deployed - the one MD loaded and the one the fixture, "
+            "journey, readback, restore and disconnect receipts above were measured against."
+            .format(status=build_receipt.get("status"),
+                    snapshot=build_receipt.get("snapshot"),
+                    python=build_receipt.get("python")))
+    payload["limits"].append(
+        "The broker and this driver of the RW-052 pass are the snapshot {running} (environment "
+        "{python}); the deployment (the kernel inside MD) is deliberately the installed bundle "
+        "{installed} - the RW-052 fix is broker-side (recovery classification and the job "
+        "projection), so nothing had to be reinstalled, and the state root, authority root and "
+        "installed registration the five cases name are the same ones.".format(
+            running=str(_candidate_snapshot()), python=sys.executable,
+            installed=(build_receipt.get("snapshot") if build_receipt else "unrecorded")))
     atomic_write_json(NATIVE_ROOT / "native-run.json", payload)
     write_receipt("record", {"status": "recorded", "native_run": str(NATIVE_ROOT / "native-run.json"),
                               "cases": {row["case_id"]: row["passed"] for row in cases}})
