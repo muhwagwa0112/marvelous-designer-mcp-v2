@@ -245,13 +245,20 @@ def _gates_of(ledger: QualificationLedger) -> dict[str, dict[str, Any]]:
     return {name: dict(row) for name, row in (payload.get("gates") or {}).items()}
 
 
-def source_tree_state(*, root: Path = REPO) -> dict[str, Any]:
-    """Name the tree a run measured, without turning the delivery SHA into a self-reference."""
+def source_tree_state(*, root: Path = REPO, ledger_prefix: str = "docs/remaining_work_20260923/"
+                      ) -> dict[str, Any]:
+    """Name the tree a run measured, without turning the delivery SHA into a self-reference.
+
+    The run writes its own evidence under the ledger directory, so those files are excluded from
+    the dirty check: they are the record of this run, not a source change made after it started.
+    """
     def git(*args: str) -> str:
         return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True,
                               check=False).stdout.strip()
+    changed = [line[3:].strip() for line in git("status", "--porcelain").splitlines()
+               if len(line) > 3 and not line[3:].strip().startswith(ledger_prefix)]
     return {"commit": git("rev-parse", "HEAD") or None,
-            "dirty": bool(git("status", "--porcelain")),
+            "dirty": bool(changed), "dirty_paths": changed,
             "branch": git("rev-parse", "--abbrev-ref", "HEAD") or None}
 
 
