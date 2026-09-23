@@ -20,7 +20,7 @@ ledger는 60 case 전부 passed, qualification_complete=true입니다.
 
 ## native 실행 실측값
 
-기록: artifacts/md-mcp-remaining-20260923/native/native-run.json (run_id native-20260923T1714Z), 스테이지 영수증은 같은 디렉터리의 stages/.
+기록: native-run.json (run_id native-20260923T1714Z), 스테이지 영수증은 stages/ - 원본은 artifacts/md-mcp-remaining-20260923/native/에 있고, 전달을 위해 같은 내용을 docs/remaining_work_20260923/native/에 복사해 ZIP에 포함했습니다.
 
 | case | 실측 |
 |---|---|

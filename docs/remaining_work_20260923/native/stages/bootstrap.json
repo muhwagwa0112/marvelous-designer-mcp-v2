@@ -1,0 +1,60 @@
+{
+  "entry": {
+    "base_menu": "플러그인 / 플러그인",
+    "bom": false,
+    "digest_verified": true,
+    "duplicates": 1,
+    "entries_scanned": 2,
+    "source_field": "m_SourcePath",
+    "source_path": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\bundles\\v3-2f6ac4aae686c773beb5c935852ccbda8199bb2d27a9cdcd243d3f0f344d059d\\dispatch_v3.py",
+    "source_type": "script",
+    "title": "MarvD MCP Candidate CDWO"
+  },
+  "observed_at": "2026-09-23T17:05:20.514207+00:00",
+  "owner_hwnd": 10094488,
+  "probe": {
+    "bundle_id": "a85cb7d30a71b9bbab0a3973610131914fc94b52cbd8ad92a9676fd13def7df3",
+    "instance": {
+      "executable_identity": "97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de",
+      "pid": 23324,
+      "plugin_session_nonce": "47bba489-9ccf-44ed-9259-3d260e1f8df6",
+      "process_created_at": "2026-09-23T17:04:55.796898+00:00"
+    },
+    "observed_at": "2026-09-23T17:05:19.925887+00:00",
+    "verified": true
+  },
+  "process": {
+    "executable_identity": "97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de",
+    "executable_path": "C:\\Program Files\\Marvelous Designer Personal\\MarvelousDesigner_Personal.exe",
+    "executable_version": "2026.1.149.58486",
+    "pid": 23324,
+    "process_created_at": "2026-09-23T17:04:55.796898+00:00"
+  },
+  "reason": null,
+  "receipt_wait_seconds": 0.688,
+  "reply": {
+    "action_verified": false,
+    "api_outcome": "unknown",
+    "bootstrap_challenge": "e92e1065-d07e-4514-92c5-a29d297e69ee",
+    "bootstrap_intent_reused": false,
+    "effect_state": "unknown",
+    "evidence_origin": "host_observation",
+    "reason_code": null,
+    "request_id": "e92e1065-d07e-4514-92c5-a29d297e69ee",
+    "transport_state": "uncertain",
+    "trigger_attempted": true,
+    "window_evidence": {
+      "action": "bootstrap",
+      "foreground_hwnd": 10094488,
+      "menu_bar_hosts": null,
+      "owner_candidates": [
+        10094488
+      ],
+      "owner_hwnd": 10094488,
+      "owner_selection": "single_top_level_window",
+      "plugin_title": "MarvD MCP Candidate CDWO"
+    }
+  },
+  "stage": "bootstrap",
+  "status": "ready"
+}

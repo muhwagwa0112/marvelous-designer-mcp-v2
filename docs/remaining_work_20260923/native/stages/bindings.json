@@ -1,0 +1,15 @@
+{
+  "fingerprints_differ": true,
+  "installed_fingerprint": "1cdfcb40855e5cdf1e5397306990abe31874c359d4ae66b7ec9dce1d291c05b7",
+  "live_fingerprint": "1cdfcb40855e5cdf1e5397306990abe31874c359d4ae66b7ec9dce1d291c05b7",
+  "live_manifest": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\live-runtime-manifest.json",
+  "live_matches_installed_bindings": true,
+  "md_build": "2026.1.149.58486",
+  "observed_at": "2026-09-23T15:50:54.970642+00:00",
+  "plugin_hash": "bbffe8b343b6245fd11af78732eaea3e574a977750ee03f9ebb6d54f79cfd636",
+  "recorded_fingerprint": "385a69f509cfe792e1f02751cc68d5462daf650a5b9bbf3b3a2a6b61a524b57b",
+  "recorded_manifest": "D:\\MarvD-work-order-20260921\\artifacts\\host-fixtures\\live-resume-1-runtime-manifest.json",
+  "source": "domain.read workflow.runtime_manifest",
+  "stage": "bindings",
+  "status": "captured"
+}

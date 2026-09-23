@@ -1,0 +1,13 @@
+{
+  "candidate_snapshot": "D:\\MarvD-work-order-20260921\\artifacts\\native-m07w-build-12def568aa",
+  "deployment_destination": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native",
+  "instances": [],
+  "md_exe_sha256": "97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de",
+  "md_executable": "C:\\Program Files\\Marvelous Designer Personal\\MarvelousDesigner_Personal.exe",
+  "md_installed": true,
+  "observed_at": "2026-09-23T17:04:50.144110+00:00",
+  "psutil_session_shim": true,
+  "python": "3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]",
+  "stage": "preflight",
+  "status": "clean"
+}

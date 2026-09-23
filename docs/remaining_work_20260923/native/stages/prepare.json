@@ -1,0 +1,79 @@
+{
+  "authority_root": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority",
+  "canonical_path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\patterns.obj",
+  "declared": {
+    "fabrics": [
+      "CDWO fabric 1",
+      "CDWO fabric 2",
+      "CDWO fabric 3"
+    ],
+    "pattern_mm": [
+      100.0,
+      150.0
+    ],
+    "patterns": [
+      "front-bodice",
+      "back-bodice"
+    ]
+  },
+  "distinct_fabric_assets": 3,
+  "fabric_assets": [
+    {
+      "path": "C:\\Program Files\\Marvelous Designer Personal\\Preset\\Fold3D\\folding fabric.zfab",
+      "sha256": "ff5c38a8c8a9cd86aff1f9c96cc82a270d111f79db0d077a1b2c3ea681dd2b27"
+    },
+    {
+      "path": "D:\\MarvD-work-order-20260921\\artifacts\\host-fixtures\\checkpoint-fabrics\\02f0ed12-91fc-49df-a936-0ec48f039570\\0.zfab",
+      "sha256": "589c67aa688fb2771110fa3bc42eb9538797a09c8ccd73209f8bc109edfcbf0a"
+    },
+    {
+      "path": "D:\\MarvD-work-order-20260921\\artifacts\\host-fixtures\\checkpoint-fabrics\\049a8130-8714-4ac6-8350-0c1776e44bbb\\0.zfab",
+      "sha256": "ba13219e727e787e68227d4e7b5e35fcbc9e38643b2b99ee33d6a5f3f3d3f1bc"
+    }
+  ],
+  "files": {
+    "cache-validator.usda": "1a790448dacb7cb0807b4144d8ed0914561b4bfa47246e96b573f9faa7ce0d94",
+    "motion.bvh": "43dac4507dc8751df2aea798414bc44b2d4cb1d945636c23679fdafc7e3fb218",
+    "patterns.obj": "edf174c6c659d8d7334608a4ea2fcd5723186a82b8e7ebd5504343f980caf54a"
+  },
+  "fixture_ref": "cdwo-source",
+  "observed_at": "2026-09-23T15:51:01.218605+00:00",
+  "package_id": "MD-MCP-CDWO-20260922-r1",
+  "parser_receipts": {
+    "bvh": {
+      "reason_code": null,
+      "state": "validated"
+    },
+    "obj": {
+      "reason_code": null,
+      "state": "validated"
+    },
+    "usda": {
+      "reason_code": "OPENUSD_UNAVAILABLE",
+      "state": "unavailable"
+    }
+  },
+  "policy_id": "cdwo-candidate-default",
+  "recorded_manifest": {
+    "canonical_path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\patterns.obj",
+    "files": {
+      "cache-validator.usda": "1a790448dacb7cb0807b4144d8ed0914561b4bfa47246e96b573f9faa7ce0d94",
+      "motion.bvh": "43dac4507dc8751df2aea798414bc44b2d4cb1d945636c23679fdafc7e3fb218",
+      "patterns.obj": "edf174c6c659d8d7334608a4ea2fcd5723186a82b8e7ebd5504343f980caf54a"
+    },
+    "generator": {
+      "path": "src/marvd_mcp/qualification/fixtures.py",
+      "sha256": "d38cfdfcc3a129b9af6cb5b4aebb9fee9d530cd92a0386d2627786df0fb69aba"
+    },
+    "owner": "cdwo",
+    "seed": 20260922,
+    "sha256": "edf174c6c659d8d7334608a4ea2fcd5723186a82b8e7ebd5504343f980caf54a",
+    "staging_root": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging",
+    "work_order_id": "MD-MCP-CDWO-20260922-r1"
+  },
+  "sha256": "edf174c6c659d8d7334608a4ea2fcd5723186a82b8e7ebd5504343f980caf54a",
+  "source_read_only": true,
+  "stage": "prepare",
+  "staging_root": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging",
+  "status": "prepared"
+}

@@ -1,0 +1,41 @@
+{
+  "foreground_hwnd": 19269542,
+  "menu_bar_hosts": [],
+  "observed_at": "2026-09-23T15:50:00.302733+00:00",
+  "pid": 37992,
+  "resolution": "single_top_level_window",
+  "stage": "windows",
+  "status": "observed",
+  "top_level_windows": [
+    19269542
+  ],
+  "windows": [
+    {
+      "class": "Qt6103QWindowIcon",
+      "enabled": true,
+      "exstyle": 524288,
+      "hwnd": 19269542,
+      "iconic": false,
+      "owner_hwnd": null,
+      "rect": [
+        670,
+        244,
+        580,
+        591
+      ],
+      "style": -1778384896,
+      "title": "Marvelous Designer Personal",
+      "uia": {
+        "automation_id": "MVSingleApplication.LoginDialog",
+        "children": [
+          {
+            "control_type": "Custom",
+            "name": ""
+          }
+        ],
+        "control_type": "Window",
+        "name": "Marvelous Designer Personal"
+      }
+    }
+  ]
+}

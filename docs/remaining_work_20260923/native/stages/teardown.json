@@ -1,0 +1,20 @@
+{
+  "broker": {
+    "root": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority",
+    "status": "stopping",
+    "stopped": true
+  },
+  "installed_state_kept": true,
+  "md": {
+    "alive": false,
+    "closed": true,
+    "method": "WM_CLOSE to the owned window; no prompt was answered",
+    "pid": 23324,
+    "window_close_posted": true,
+    "wm_close_hwnd": 10094488
+  },
+  "observed_at": "2026-09-23T17:13:44.968901+00:00",
+  "stage": "teardown",
+  "status": "torn_down",
+  "user_instances_touched": 0
+}

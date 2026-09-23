@@ -1,0 +1,13 @@
+{
+  "cases": {
+    "RW-044": true,
+    "RW-049": true,
+    "RW-050": true,
+    "RW-051": true,
+    "RW-052": true
+  },
+  "native_run": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\native-run.json",
+  "observed_at": "2026-09-23T17:14:34.589617+00:00",
+  "stage": "record",
+  "status": "recorded"
+}

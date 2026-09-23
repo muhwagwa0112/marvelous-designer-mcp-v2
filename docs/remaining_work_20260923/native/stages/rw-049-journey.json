@@ -1,0 +1,696 @@
+{
+  "archived_previous_output": {
+    "archived_path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj.previous-20260923T162047Z",
+    "path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj",
+    "sha256": "0d15140f4f34d0f3b2dac71af1edfcf97ab3ffc3a95ade3e238165df3f1e0c28"
+  },
+  "artifact": {
+    "exists": true,
+    "path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj",
+    "save_result": {
+      "path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj",
+      "reopen_verified": false,
+      "result": {
+        "api_outcome": "success",
+        "artifacts": [
+          {
+            "path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj",
+            "sha256": "e03aa33b1e3adfc99f736ba46931e12f2bc1ab9207205851d1e5d02e6bd63072",
+            "verification_level": "presence"
+          }
+        ],
+        "command_state": "receipted",
+        "effect_state": "applied",
+        "evidence_origin": "md_native",
+        "native_entry_state": "returned",
+        "native_started": true,
+        "postcondition_state": "passed",
+        "protocol_version": 4,
+        "reason_code": null,
+        "receipt_ref": {
+          "receipt_hash": "0e3b280c4515337bea6fbab25c5acde735bf873fd9f616c9c2867d772ce52f30",
+          "request_id": "008b6f0c-c594-4483-891a-7da159467341",
+          "stored": "db"
+        },
+        "request_id": "008b6f0c-c594-4483-891a-7da159467341",
+        "result": {
+          "$codec": "map",
+          "items": [
+            [
+              "native_return",
+              "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj"
+            ],
+            [
+              "postcondition",
+              {
+                "$codec": "map",
+                "items": [
+                  [
+                    "adapter",
+                    "artifact_presence"
+                  ],
+                  [
+                    "verification_level",
+                    "presence"
+                  ],
+                  [
+                    "fresh_path",
+                    true
+                  ],
+                  [
+                    "reopen_verified",
+                    false
+                  ],
+                  [
+                    "active_path",
+                    "D:/MarvD-work-order-20260921/artifacts/md-mcp-remaining-20260923/native/authority/fixtures/cdwo-source/staging/edit-result.zprj"
+                  ],
+                  [
+                    "active_path_observed_in_native_call",
+                    true
+                  ]
+                ]
+              }
+            ]
+          ]
+        },
+        "transport_meta": {
+          "document_generation": 7,
+          "document_id": "21ee729b-41ba-4605-b260-187b261eace0",
+          "job_id": "84cf6106-0bc1-4715-8504-4304357c96c5",
+          "native_entry_state": "returned",
+          "permit_id": "4199e530-b8f4-4c88-8057-ee804bdd2f59",
+          "physical_instance_key": "ca133f2e4f14b20b86e0f35385107f1a307376144426c2d8a5045a9684de2159",
+          "plugin_nonce": "bc627823-95ac-4fbd-9994-4a794fabacd0",
+          "return_kind": "synchronous",
+          "step_id": "workflow.save_project"
+        },
+        "transport_state": "responded"
+      },
+      "valid": true,
+      "verification_level": "presence"
+    },
+    "sha256": "e03aa33b1e3adfc99f736ba46931e12f2bc1ab9207205851d1e5d02e6bd63072",
+    "source": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\cdwo-owned.zprj",
+    "source_sha256_after": "f080db4e410ccaa1ae1f502ed120477f9696946f95f75d33c703152fa245190c",
+    "source_sha256_before": "f080db4e410ccaa1ae1f502ed120477f9696946f95f75d33c703152fa245190c"
+  },
+  "checkpoint_recorded": true,
+  "completed_steps": [
+    "step-1",
+    "step-2"
+  ],
+  "effect_state": "applied",
+  "job": {
+    "cancel_requested": false,
+    "created_at": 1790180448.5850976,
+    "events": 1,
+    "job_id": "84cf6106-0bc1-4715-8504-4304357c96c5",
+    "kind": "domain.plan",
+    "md_window_focused": 2950908,
+    "request": {
+      "deployment": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\deployments\\96c6dbcb-5723-4125-94b2-66cfe8a5d6b8\\deployment.json",
+      "edits": [
+        {
+          "kind": "rename",
+          "name": "front-bodice-renamed",
+          "pattern_name": "front-bodice"
+        },
+        {
+          "fabric_name": "CDWO fabric 2",
+          "kind": "assign_fabric",
+          "pattern_name": "front-bodice",
+          "scope": "current_colorway"
+        }
+      ],
+      "execution_policy_id": "cdwo-candidate-default",
+      "output_path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj",
+      "owned_fixture_ref": "cdwo-owned",
+      "pid": 37992
+    },
+    "result": null,
+    "state": "queued",
+    "updated_at": 1790180448.5850976
+  },
+  "observed_at": "2026-09-23T16:22:53.247197+00:00",
+  "plan_id": "b2b5c241-3aad-4b42-a8cf-f26fded5a0bf",
+  "plan_status": "completed",
+  "request": {
+    "deployment": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\deployments\\96c6dbcb-5723-4125-94b2-66cfe8a5d6b8\\deployment.json",
+    "edits": [
+      {
+        "kind": "rename",
+        "name": "front-bodice-renamed",
+        "pattern_name": "front-bodice"
+      },
+      {
+        "fabric_name": "CDWO fabric 2",
+        "kind": "assign_fabric",
+        "pattern_name": "front-bodice",
+        "scope": "current_colorway"
+      }
+    ],
+    "execution_policy_id": "cdwo-candidate-default",
+    "output_path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj",
+    "owned_fixture_ref": "cdwo-owned",
+    "pid": 37992
+  },
+  "requested_attributes": {
+    "assign_fabric": {
+      "front-bodice": "CDWO fabric 2"
+    },
+    "output_path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj",
+    "rename": {
+      "front-bodice": "front-bodice-renamed"
+    }
+  },
+  "settled": {
+    "elapsed_seconds": 124.344,
+    "events": [
+      {
+        "at": 1790180448.5850976,
+        "detail": {
+          "kind": "domain.plan"
+        },
+        "kind": "submitted",
+        "seq": 184
+      },
+      {
+        "at": 1790180448.7554846,
+        "detail": null,
+        "kind": "started",
+        "seq": 185
+      },
+      {
+        "at": 1790180572.2696934,
+        "detail": {
+          "detail": {
+            "cancel_requested_during_run": false,
+            "classification": "completed",
+            "effect_state": "applied",
+            "missing_fields": null,
+            "reason_code": null
+          },
+          "state": "completed"
+        },
+        "kind": "state",
+        "seq": 186
+      }
+    ],
+    "job_id": "84cf6106-0bc1-4715-8504-4304357c96c5",
+    "row": {
+      "cancel_requested": false,
+      "created_at": 1790180448.5850976,
+      "events": 3,
+      "job_id": "84cf6106-0bc1-4715-8504-4304357c96c5",
+      "kind": "domain.plan",
+      "request": {
+        "deployment": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\deployments\\96c6dbcb-5723-4125-94b2-66cfe8a5d6b8\\deployment.json",
+        "edits": [
+          {
+            "kind": "rename",
+            "name": "front-bodice-renamed",
+            "pattern_name": "front-bodice"
+          },
+          {
+            "fabric_name": "CDWO fabric 2",
+            "kind": "assign_fabric",
+            "pattern_name": "front-bodice",
+            "scope": "current_colorway"
+          }
+        ],
+        "execution_policy_id": "cdwo-candidate-default",
+        "output_path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj",
+        "owned_fixture_ref": "cdwo-owned",
+        "pid": 37992
+      },
+      "result": {
+        "checkpoint_recorded": true,
+        "completed_steps": [
+          "step-1",
+          "step-2"
+        ],
+        "effect_state": "applied",
+        "job_id": "84cf6106-0bc1-4715-8504-4304357c96c5",
+        "partial": false,
+        "plan_id": "b2b5c241-3aad-4b42-a8cf-f26fded5a0bf",
+        "plan_status": "completed",
+        "reason_code": null,
+        "restore": null,
+        "restore_comparison": null,
+        "restore_phase": null,
+        "save_result": {
+          "path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj",
+          "reopen_verified": false,
+          "result": {
+            "api_outcome": "success",
+            "artifacts": [
+              {
+                "path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj",
+                "sha256": "e03aa33b1e3adfc99f736ba46931e12f2bc1ab9207205851d1e5d02e6bd63072",
+                "verification_level": "presence"
+              }
+            ],
+            "command_state": "receipted",
+            "effect_state": "applied",
+            "evidence_origin": "md_native",
+            "native_entry_state": "returned",
+            "native_started": true,
+            "postcondition_state": "passed",
+            "protocol_version": 4,
+            "reason_code": null,
+            "receipt_ref": {
+              "receipt_hash": "0e3b280c4515337bea6fbab25c5acde735bf873fd9f616c9c2867d772ce52f30",
+              "request_id": "008b6f0c-c594-4483-891a-7da159467341",
+              "stored": "db"
+            },
+            "request_id": "008b6f0c-c594-4483-891a-7da159467341",
+            "result": {
+              "$codec": "map",
+              "items": [
+                [
+                  "native_return",
+                  "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority\\fixtures\\cdwo-source\\staging\\edit-result.zprj"
+                ],
+                [
+                  "postcondition",
+                  {
+                    "$codec": "map",
+                    "items": [
+                      [
+                        "adapter",
+                        "artifact_presence"
+                      ],
+                      [
+                        "verification_level",
+                        "presence"
+                      ],
+                      [
+                        "fresh_path",
+                        true
+                      ],
+                      [
+                        "reopen_verified",
+                        false
+                      ],
+                      [
+                        "active_path",
+                        "D:/MarvD-work-order-20260921/artifacts/md-mcp-remaining-20260923/native/authority/fixtures/cdwo-source/staging/edit-result.zprj"
+                      ],
+                      [
+                        "active_path_observed_in_native_call",
+                        true
+                      ]
+                    ]
+                  }
+                ]
+              ]
+            },
+            "transport_meta": {
+              "document_generation": 7,
+              "document_id": "21ee729b-41ba-4605-b260-187b261eace0",
+              "job_id": "84cf6106-0bc1-4715-8504-4304357c96c5",
+              "native_entry_state": "returned",
+              "permit_id": "4199e530-b8f4-4c88-8057-ee804bdd2f59",
+              "physical_instance_key": "ca133f2e4f14b20b86e0f35385107f1a307376144426c2d8a5045a9684de2159",
+              "plugin_nonce": "bc627823-95ac-4fbd-9994-4a794fabacd0",
+              "return_kind": "synchronous",
+              "step_id": "workflow.save_project"
+            },
+            "transport_state": "responded"
+          },
+          "valid": true,
+          "verification_level": "presence"
+        },
+        "status": "ok"
+      },
+      "state": "completed",
+      "updated_at": 1790180572.2696934
+    },
+    "state": "completed"
+  },
+  "source_unchanged": true,
+  "stage": "rw-049-journey",
+  "status": "completed",
+  "v4_rows": {
+    "command_count": 50,
+    "commands": [
+      {
+        "created_at": 1790180450.6577744,
+        "permit_id": "713aa2dc-94f5-4d9e-abd4-063158ba9c69",
+        "request_id": "7efa901b-30c8-44c9-b12f-33e3c9c1b4d9",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180454.3769457,
+        "permit_id": "c016d5c4-45a4-4672-a976-82f46cebcc75",
+        "request_id": "a77ddde9-e455-40e8-a912-106a0551a74a",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180456.7808135,
+        "permit_id": "efc52731-93e3-4db4-8932-4f36286b3fd0",
+        "request_id": "ba3a5a17-d2f9-4848-9aa6-496ea2a9e50d",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180459.1222584,
+        "permit_id": "03de8bfd-f8c6-4642-97fa-7d18b7be9d98",
+        "request_id": "7ad8bdeb-e1ab-4474-8bfb-3f83e43c041a",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180461.502966,
+        "permit_id": "e71f61fc-ad42-4d36-8b44-a8d87631d100",
+        "request_id": "886c03db-1b8c-45d1-9870-213f8546ad24",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180463.824498,
+        "permit_id": "43c793a1-de72-4341-be10-2257e4811aa8",
+        "request_id": "c1328b79-df7e-4da4-aecd-0b1120bbd5a7",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180466.228684,
+        "permit_id": "8ac99b26-df23-40bc-bccb-b635d2910afd",
+        "request_id": "65020421-5bc4-4a62-b95b-cb6ddd28b862",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180468.6659403,
+        "permit_id": "b8069917-d6c5-45e1-9550-246ae76139de",
+        "request_id": "783a636e-bb62-4337-844d-df9ddb9729df",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180471.0483081,
+        "permit_id": "d7e52ee9-a9f4-4f8b-b710-cf727b97766e",
+        "request_id": "f012d7b2-7e43-4e06-b45d-d7ef7de50df8",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180473.3744245,
+        "permit_id": "bfc95fc8-5993-4f2d-acca-99f6bd1e5e71",
+        "request_id": "6851bc1b-05e2-4130-91d7-cc0dbb8657bb",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180475.7707298,
+        "permit_id": "34b85f14-49c4-41f0-9278-ac265387c255",
+        "request_id": "b5159640-570c-443e-b74c-ee6b7067aead",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180478.1519861,
+        "permit_id": "d2c7639f-0be6-4d5f-a562-cd4d4d140217",
+        "request_id": "b5f2dc27-7899-43c4-9502-3395b794c057",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180480.4990907,
+        "permit_id": "19a83a0c-cb44-41d2-8c22-f1c46df57a1a",
+        "request_id": "7c269634-2d07-4480-a3a1-9eeb5e49bddc",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180482.844195,
+        "permit_id": "98c0875b-86bc-4b9f-a4b1-16b7ae0ca38e",
+        "request_id": "faf31a5d-f867-4723-af8f-4f8633c75ce4",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180485.2591133,
+        "permit_id": "be4a5a9b-f54b-4922-94d4-a1d3c5eca8a4",
+        "request_id": "91103661-fe5f-4767-b855-4104e03395f1",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180487.5848825,
+        "permit_id": "7f11e5b5-ac69-4630-960b-a469b668b1ae",
+        "request_id": "5a0d8b31-872f-4f0b-8be2-235b571ade7e",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180489.962601,
+        "permit_id": "252be589-a985-474e-bf05-25a9f705e47d",
+        "request_id": "40d91743-1163-4126-b6e6-52b0a2d455ca",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180492.273491,
+        "permit_id": "72b3e9b3-5da9-4cb2-be3e-f788b8bb53db",
+        "request_id": "26a3e661-02a2-4aea-b040-6e25a1e8fc7f",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180494.6719913,
+        "permit_id": "2ef31d09-edf9-4129-8836-ac55569912fe",
+        "request_id": "78d31c09-c592-43c1-9820-f0a2d6627eca",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180497.0332315,
+        "permit_id": "27e084a5-b15c-4e81-be72-9f932e449d3e",
+        "request_id": "7240288e-8d88-4f9a-9359-cd1f49300ee8",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180499.4188166,
+        "permit_id": "cc1ea6a6-3485-4945-91eb-2403e4f50c24",
+        "request_id": "6a93b252-e8d7-4c02-bcd6-b82986ac8827",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180501.8851013,
+        "permit_id": "b4b4a760-f431-4e2d-9455-9d3bf02f305e",
+        "request_id": "a9449466-28ec-4a75-b4f2-d97d35595038",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180504.336851,
+        "permit_id": "fc5e6430-2f63-4366-aff1-b78980294077",
+        "request_id": "29b431c8-eb75-4e4f-9d5c-d4d7a6775739",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180506.802372,
+        "permit_id": "69eb559d-5000-4197-b5f2-930bf9afd775",
+        "request_id": "32c61d09-4cf7-4db2-aaaf-3926e9a800de",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180509.2843246,
+        "permit_id": "d93e366b-db1f-4387-90e3-d8f6a78532c6",
+        "request_id": "b6d85622-786f-415a-a17c-661aa35eb72f",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180511.700052,
+        "permit_id": "5432087b-e864-4e12-a28d-0555229c228f",
+        "request_id": "10ec0dc2-bd05-4be9-b202-3ced15faf676",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180514.120397,
+        "permit_id": "3668f3c0-0007-4a02-be4a-b2daa36dae49",
+        "request_id": "19f58dba-307c-4c25-9702-8d8fdaf188a3",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180516.9094832,
+        "permit_id": "261c41be-d8b8-4ad6-8897-ac293fd099ad",
+        "request_id": "07a0046b-66c2-4842-b3db-a08a815443a0",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180519.2503211,
+        "permit_id": "c4ba7d7a-4a98-447e-ba05-92a48e5e9de7",
+        "request_id": "a0f2fb58-7eb0-4dbe-8f84-88702e64b8c4",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180521.6066313,
+        "permit_id": "a93cbcc7-6fd8-4ce7-8866-13e781948cdf",
+        "request_id": "ed0324ee-0170-4dfd-b649-eff450eb7e12",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180524.0177665,
+        "permit_id": "7ea5a38e-71f2-4508-b46f-4954d1c23d0a",
+        "request_id": "0c27f9d2-b371-4a4f-aeae-3faf1f47d14c",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180526.453374,
+        "permit_id": "c6c8ffb2-0c45-40da-b2aa-8de1d2439f47",
+        "request_id": "f8eaa66d-72c9-447a-84f3-227385df9eeb",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180528.867265,
+        "permit_id": "b70aec37-7bd7-4383-a91c-3a3a9d37a519",
+        "request_id": "63690722-b9e0-4377-9587-80d1d1f3f039",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180531.2878258,
+        "permit_id": "86fd7cc1-a9e8-40ab-b5bb-debb39dc4fc2",
+        "request_id": "7b736d17-e368-4d29-aa41-34db134f047a",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180533.611397,
+        "permit_id": "505fe810-8b1d-4cca-b634-cb07e9edeb71",
+        "request_id": "10971e93-ecab-4544-82d8-3c386e9775f9",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180535.9164174,
+        "permit_id": "a36dd086-6751-4d44-99cb-22b41aaf660d",
+        "request_id": "e7f9bbf0-ae6c-4eae-9998-53cf91650346",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180538.3606377,
+        "permit_id": "150895cf-5fe1-4578-84a3-5fffc9b2cb40",
+        "request_id": "bcd6e11a-16c7-4d99-8294-99b93a06266b",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180540.6817784,
+        "permit_id": "6a730245-f310-437e-83d8-395daa0c409f",
+        "request_id": "d1e9398c-d444-4b1a-9159-906ea787c07b",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180543.0953724,
+        "permit_id": "4150ab27-dd4a-46ed-9bc9-dc9cbcaab6a8",
+        "request_id": "bc23d90e-4088-49b3-8249-cdc977dee38c",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180545.4215705,
+        "permit_id": "f1dd07f0-6f23-4b0e-99fb-a311080cfa67",
+        "request_id": "a5f38f82-8e9d-4af6-83a8-3c4dbbfc4b76",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180547.8083227,
+        "permit_id": "e88f608b-2694-4f5d-a93e-96ec32a24007",
+        "request_id": "6a66cac3-7db2-4986-8220-8091b6e2d631",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180550.2286308,
+        "permit_id": "52b02611-00d8-49b8-8f91-c91a3eb5f230",
+        "request_id": "16fbdf5e-5bf6-4e7e-8482-6c90deacd6b2",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180552.6511414,
+        "permit_id": "ce35afa3-2319-4a01-86cb-f7b15ff48820",
+        "request_id": "9c9c1b36-3c36-4a8a-bbdb-ed2a244630c5",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180555.0758793,
+        "permit_id": "782acd43-6e43-4025-b608-905d11a3e6d3",
+        "request_id": "7c83e0d0-142e-4d74-acde-0b1ba3076c93",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180557.5632932,
+        "permit_id": "09d7838b-4902-4673-ba4d-bba60eddded3",
+        "request_id": "c6a383e9-a154-4e4a-8ec7-3e68765acb69",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180559.931713,
+        "permit_id": "41df986a-1f30-47df-b151-b9dbc3a8870c",
+        "request_id": "4586e023-ba3b-493a-9e76-964360a51202",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180562.3106983,
+        "permit_id": "3a251b8c-afa9-4f29-bb24-203252f689eb",
+        "request_id": "ea7affd0-39a5-4bf4-a64f-f34895b603ba",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180564.799194,
+        "permit_id": "0c7b0f3e-652e-4fc1-8d2d-084fc5df802e",
+        "request_id": "7b554c4b-494f-4877-99cf-d93ba5e66160",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180567.1848738,
+        "permit_id": "4199e530-b8f4-4c88-8057-ee804bdd2f59",
+        "request_id": "008b6f0c-c594-4483-891a-7da159467341",
+        "state": "receipted"
+      },
+      {
+        "created_at": 1790180569.900287,
+        "permit_id": "1b86dd23-d4cd-40bf-9649-9eceb6880d71",
+        "request_id": "49af86ba-3042-4862-b1da-647016d0f1ae",
+        "state": "receipted"
+      }
+    ],
+    "database": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\states\\96c6dbcb-5723-4125-94b2-66cfe8a5d6b8\\v3\\state-v3.sqlite3",
+    "first_command_at": 1790180450.6577744,
+    "last_command_at": 1790180569.900287,
+    "receipt_count": 50,
+    "receipt_request_ids": [
+      "7efa901b-30c8-44c9-b12f-33e3c9c1b4d9",
+      "a77ddde9-e455-40e8-a912-106a0551a74a",
+      "ba3a5a17-d2f9-4848-9aa6-496ea2a9e50d",
+      "7ad8bdeb-e1ab-4474-8bfb-3f83e43c041a",
+      "886c03db-1b8c-45d1-9870-213f8546ad24",
+      "c1328b79-df7e-4da4-aecd-0b1120bbd5a7",
+      "65020421-5bc4-4a62-b95b-cb6ddd28b862",
+      "783a636e-bb62-4337-844d-df9ddb9729df",
+      "f012d7b2-7e43-4e06-b45d-d7ef7de50df8",
+      "6851bc1b-05e2-4130-91d7-cc0dbb8657bb",
+      "b5159640-570c-443e-b74c-ee6b7067aead",
+      "b5f2dc27-7899-43c4-9502-3395b794c057",
+      "7c269634-2d07-4480-a3a1-9eeb5e49bddc",
+      "faf31a5d-f867-4723-af8f-4f8633c75ce4",
+      "91103661-fe5f-4767-b855-4104e03395f1",
+      "5a0d8b31-872f-4f0b-8be2-235b571ade7e",
+      "40d91743-1163-4126-b6e6-52b0a2d455ca",
+      "26a3e661-02a2-4aea-b040-6e25a1e8fc7f",
+      "78d31c09-c592-43c1-9820-f0a2d6627eca",
+      "7240288e-8d88-4f9a-9359-cd1f49300ee8",
+      "6a93b252-e8d7-4c02-bcd6-b82986ac8827",
+      "a9449466-28ec-4a75-b4f2-d97d35595038",
+      "29b431c8-eb75-4e4f-9d5c-d4d7a6775739",
+      "32c61d09-4cf7-4db2-aaaf-3926e9a800de",
+      "b6d85622-786f-415a-a17c-661aa35eb72f",
+      "10ec0dc2-bd05-4be9-b202-3ced15faf676",
+      "19f58dba-307c-4c25-9702-8d8fdaf188a3",
+      "07a0046b-66c2-4842-b3db-a08a815443a0",
+      "a0f2fb58-7eb0-4dbe-8f84-88702e64b8c4",
+      "ed0324ee-0170-4dfd-b649-eff450eb7e12",
+      "0c27f9d2-b371-4a4f-aeae-3faf1f47d14c",
+      "f8eaa66d-72c9-447a-84f3-227385df9eeb",
+      "63690722-b9e0-4377-9587-80d1d1f3f039",
+      "7b736d17-e368-4d29-aa41-34db134f047a",
+      "10971e93-ecab-4544-82d8-3c386e9775f9",
+      "e7f9bbf0-ae6c-4eae-9998-53cf91650346",
+      "bcd6e11a-16c7-4d99-8294-99b93a06266b",
+      "d1e9398c-d444-4b1a-9159-906ea787c07b",
+      "bc23d90e-4088-49b3-8249-cdc977dee38c",
+      "a5f38f82-8e9d-4af6-83a8-3c4dbbfc4b76",
+      "6a66cac3-7db2-4986-8220-8091b6e2d631",
+      "16fbdf5e-5bf6-4e7e-8482-6c90deacd6b2",
+      "9c9c1b36-3c36-4a8a-bbdb-ed2a244630c5",
+      "7c83e0d0-142e-4d74-acde-0b1ba3076c93",
+      "c6a383e9-a154-4e4a-8ec7-3e68765acb69",
+      "4586e023-ba3b-493a-9e76-964360a51202",
+      "ea7affd0-39a5-4bf4-a64f-f34895b603ba",
+      "7b554c4b-494f-4877-99cf-d93ba5e66160",
+      "008b6f0c-c594-4483-891a-7da159467341",
+      "49af86ba-3042-4862-b1da-647016d0f1ae"
+    ]
+  }
+}

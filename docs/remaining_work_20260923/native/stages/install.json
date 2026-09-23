@@ -1,0 +1,82 @@
+{
+  "accepted_command_versions": [
+    4
+  ],
+  "authority_root": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\authority",
+  "bindings_fingerprint": "1cdfcb40855e5cdf1e5397306990abe31874c359d4ae66b7ec9dce1d291c05b7",
+  "bindings_manifest_source": "live_runtime_manifest",
+  "bundle_id": "a85cb7d30a71b9bbab0a3973610131914fc94b52cbd8ad92a9676fd13def7df3",
+  "bundle_root": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\bundles\\v3-2f6ac4aae686c773beb5c935852ccbda8199bb2d27a9cdcd243d3f0f344d059d",
+  "candidate_build": {
+    "reason_code": null,
+    "rebuild_performed": true,
+    "rebuilt_at": "2026-09-23T15:38:33.950027+00:00",
+    "rebuilt_by_receipt": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\stages\\build.json",
+    "rebuilt_python": "D:\\MarvD-v3-native\\MarvD-v3-native-m07p-6b246b0b1c\\Scripts\\python.exe",
+    "rebuilt_snapshot": "D:\\MarvD-work-order-20260921\\artifacts\\native-m07p-build-6b246b0b1c",
+    "server_bundle_sha256": "df62855d4589efc1a6d1c40db64235699ca8d5f63b47faac9533ed09c80ae967",
+    "snapshot": "D:\\MarvD-work-order-20260921\\artifacts\\native-m07p-build-6b246b0b1c",
+    "status": "current"
+  },
+  "deployment_path": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\deployments\\96c6dbcb-5723-4125-94b2-66cfe8a5d6b8\\deployment.json",
+  "domain_profiles": {
+    "qualification": [
+      "fabrics",
+      "native_unit",
+      "patterns",
+      "timeout_per_call",
+      "unused_fabric_name"
+    ]
+  },
+  "observed_at": "2026-09-23T15:38:43.311845+00:00",
+  "plugin_title": "MarvD MCP Candidate CDWO",
+  "profile_version": 4,
+  "registered_title": "MarvD MCP Candidate CDWO",
+  "registration": {
+    "backup": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\deployments\\96c6dbcb-5723-4125-94b2-66cfe8a5d6b8\\backup\\pluginSettings.json",
+    "bundle_root": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\bundles\\v3-2f6ac4aae686c773beb5c935852ccbda8199bb2d27a9cdcd243d3f0f344d059d",
+    "entries_after": 2,
+    "entries_before": 1,
+    "mode": "add_only_candidate_entry",
+    "post_sha256": "01e947230a9f2aecbb1443248a139fc794754f101f3aeb24c3f63a6cd9ca4d75",
+    "pre_sha256": "7663fcbb0007f33f59b0700164e12982bcfd111f4c328f0aac55ab4f761548dc",
+    "receipt_path": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\deployments\\96c6dbcb-5723-4125-94b2-66cfe8a5d6b8\\backup\\registration.json",
+    "settings_path": "C:\\Users\\Public\\Documents\\MarvelousDesigner\\Plugins\\pluginSettings.json",
+    "status": "registered",
+    "title": "MarvD MCP Candidate CDWO",
+    "user_entries_preserved": true,
+    "wrapper_path": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\bundles\\v3-2f6ac4aae686c773beb5c935852ccbda8199bb2d27a9cdcd243d3f0f344d059d\\dispatch_v3.py",
+    "wrapper_sha256": "a82f54d23bc64b6dade9a48a60b64886ef9f74c8075b2ebcde42e1c83d824885"
+  },
+  "retirement": {
+    "deployment": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\deployments\\4b167de7-2155-44e9-bc11-8a32e40bf635\\deployment.json",
+    "evidence": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\retirement-4b167de7-2155-44e9-bc11-8a32e40bf635.json",
+    "exists": false,
+    "returncode": 1,
+    "stderr": "ployment_path=args.retire_registration,\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"D:\\MarvD-v3-native\\MarvD-v3-native-m07p-6b246b0b1c\\Lib\\site-packages\\marvd_mcp\\install_v3.py\", line 210, in retire_shadow_registration\n    receipt = read_json(Path(deployment[\"backup_path\"]))\n                             ~~~~~~~~~~^^^^^^^^^^^^^^^\nKeyError: 'backup_path'",
+    "stdout": ""
+  },
+  "retirement_fallback": {
+    "backup": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\deployments\\4b167de7-2155-44e9-bc11-8a32e40bf635\\backup\\pluginSettings.removed-e0107e170b77403695679866483df4eb.json",
+    "deployment": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\deployments\\4b167de7-2155-44e9-bc11-8a32e40bf635\\deployment.json",
+    "entries_after": 1,
+    "entries_before": 2,
+    "method": "targeted_entry_removal",
+    "post_sha256": "7663fcbb0007f33f59b0700164e12982bcfd111f4c328f0aac55ab4f761548dc",
+    "pre_sha256": "fae40eb537f2180ddfe6326b73a7641cc09fe4dbbd331936ab3a25a1cdc8c16d",
+    "registration_post_sha256": "8f3e9b65685fe2fce7a8c4e073c123fb1bf927075280a7345e879a5c9b0c85e0",
+    "removed_title": "MarvD MCP Candidate CDWO",
+    "settings_path": "C:\\Users\\Public\\Documents\\MarvelousDesigner\\Plugins\\pluginSettings.json",
+    "status": "retired",
+    "wrapper_path": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\bundles\\v3-a8890f16a296f318571847127af90d828f0be2611cede22ca75e4bb377158e17\\dispatch_v3.py"
+  },
+  "runtime_manifest": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\native\\live-runtime-manifest.json",
+  "secret_path": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\states\\96c6dbcb-5723-4125-94b2-66cfe8a5d6b8\\v3\\secret-v3.bin",
+  "server_bundle_sha256": "df62855d4589efc1a6d1c40db64235699ca8d5f63b47faac9533ed09c80ae967",
+  "sidecar_path": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\deployments\\96c6dbcb-5723-4125-94b2-66cfe8a5d6b8\\bridge-v3.json",
+  "stage": "install",
+  "state_root": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\states\\96c6dbcb-5723-4125-94b2-66cfe8a5d6b8\\v3",
+  "status": "installed",
+  "wrapper_path": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\bundles\\v3-2f6ac4aae686c773beb5c935852ccbda8199bb2d27a9cdcd243d3f0f344d059d\\dispatch_v3.py",
+  "wrapper_sha256": "a82f54d23bc64b6dade9a48a60b64886ef9f74c8075b2ebcde42e1c83d824885"
+}

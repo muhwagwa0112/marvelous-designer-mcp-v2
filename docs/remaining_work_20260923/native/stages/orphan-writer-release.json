@@ -1,0 +1,35 @@
+{
+  "acknowledgement": "74e8969f-8af3-4ff1-aab4-36cc7eab93e4",
+  "claimed_at": 1790181495.9776547,
+  "identity": {
+    "executable_identity": "97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de",
+    "pid": 37992,
+    "plugin_session_nonce": "bc627823-95ac-4fbd-9994-4a794fabacd0",
+    "process_created_at": "2026-09-23T15:49:55.670998+00:00"
+  },
+  "instance_key": "ca133f2e4f14b20b86e0f35385107f1a307376144426c2d8a5045a9684de2159",
+  "launched_pid": 37992,
+  "lease_until": 1790185095.9776547,
+  "observations_oldest_first": true,
+  "observed_at": "2026-09-23T16:43:24.964202+00:00",
+  "owner_token": "b73107b1-36cf-4b87-ba50-195f0567bfcd",
+  "ownership": {
+    "broker_instance_id": "77a70487-e5ea-4513-88ae-8a1802208fd5",
+    "document_reason": null,
+    "document_trust": "unknown",
+    "instance_key": "ca133f2e4f14b20b86e0f35385107f1a307376144426c2d8a5045a9684de2159",
+    "leadership_epoch": 59,
+    "native_job_id": null,
+    "native_state": "idle",
+    "native_step_id": null,
+    "updated_at": 1790181522.9405138,
+    "workflow_job_id": null
+  },
+  "recovery_required": false,
+  "resolution_id": "6ce4828c-96b1-4565-9977-091816f8abc3",
+  "session_id": "f190eb88-3289-48e3-920c-438755fe81e2",
+  "stage": "orphan-writer-release",
+  "status": "released",
+  "unsettled_requests": [],
+  "writers_after": 0
+}

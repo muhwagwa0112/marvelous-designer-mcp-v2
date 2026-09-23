@@ -1,0 +1,20 @@
+{
+  "MarvD MCP Candidate CDWO": {
+    "accepted": false,
+    "error": "ValueError: Only the isolated v3 dispatcher is supported"
+  },
+  "MarvD MCP Dispatcher v3": {
+    "accepted": true
+  },
+  "observed_at": "2026-09-23T21:40:06+0900",
+  "pid": 7560,
+  "registry:MarvD MCP Candidate CDWO": {
+    "error": "ValueError: PLUGIN_ENTRY_NOT_REGISTERED",
+    "resolved": false
+  },
+  "registry:MarvD MCP Dispatcher v3": {
+    "resolved": true,
+    "source_path": "C:\\Users\\lufth\\AppData\\Local\\MarvD\\MCP\\v3-workorder-native\\bundles\\v3-f7fe6276a318309cf5cb60ac5bb1dca88d8d1eeadafb2e419017d86a1a745f7e\\dispatch_v3.py"
+  },
+  "stage": "ui-seam-probe"
+}

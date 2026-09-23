@@ -1,0 +1,42 @@
+{
+  "candidate_id": "a85cb7d30a71b9bbab0a3973610131914fc94b52cbd8ad92a9676fd13def7df3",
+  "creation_time": "2026-09-23T17:04:55.796898+00:00",
+  "launch_receipt_path": "D:\\MarvD-work-order-20260921\\artifacts\\md-mcp-remaining-20260923\\candidate\\launch-23324-1f08c1fb.json",
+  "launched_at": "2026-09-23T17:04:55.795336+00:00",
+  "launcher_pid": 23324,
+  "md_exe_sha256": "97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de",
+  "md_executable": "C:\\Program Files\\Marvelous Designer Personal\\MarvelousDesigner_Personal.exe",
+  "observed_at": "2026-09-23T17:04:56.010383+00:00",
+  "observed_instances": [
+    {
+      "creation_time": "2026-09-23T17:04:55.796898+00:00",
+      "exe": "C:\\Program Files\\Marvelous Designer Personal\\MarvelousDesigner_Personal.exe",
+      "exe_sha256": "97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de",
+      "name": "MarvelousDesigner_Personal.exe",
+      "owned": false,
+      "pid": 23324,
+      "session_id": 4
+    }
+  ],
+  "pid": 23324,
+  "receipt_id": "aab6c2cb-d0d9-4687-a794-3f39ab32f79d",
+  "receipts_on_host": 20,
+  "selection": {
+    "candidate_id": "a85cb7d30a71b9bbab0a3973610131914fc94b52cbd8ad92a9676fd13def7df3",
+    "instances_observed": 1,
+    "mutations_allowed": true,
+    "pid": 23324,
+    "proof": {
+      "creation_time": "2026-09-23T17:04:55.796898+00:00",
+      "exe_sha256": "97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de",
+      "pid": 23324,
+      "receipt_id": "aab6c2cb-d0d9-4687-a794-3f39ab32f79d"
+    },
+    "reason_code": null,
+    "status": "owned",
+    "user_instances_touched": 0
+  },
+  "session_id": 4,
+  "stage": "launch",
+  "status": "owned"
+}
