@@ -202,22 +202,81 @@ READ_KIND = "domain.read"
 FIXTURE_KIND = "qualification.fixture"
 
 
+def verified_creation_evidence(*, fixture: Mapping[str, Any],
+                               policy: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """What a produced fixture must prove before the broker registers it as owned (M07).
+
+    The registration decision belongs to the verified creation stage, not to the job own readback
+    verdict: the artifact has to exist inside the output roots this job grant allowed, its bytes on
+    disk have to hash to the hash the creation step recorded (the broker computes that hash here),
+    and the reopen of exactly those bytes has to be confirmed with the same hash. A create that did
+    not reach that point registers nothing, and the later mutation jobs are then refused by policy.
+    """
+    staging = fixture.get("staging_root")
+    artifact = fixture.get("artifact")
+    reopen = fixture.get("reopen")
+    granted = tuple(str(item) for item in ((policy or {}).get("allowed_output_roots") or ()))
+    if not isinstance(staging, str) or not staging:
+        return {"verified": False, "reason_code": "FIXTURE_STAGING_UNOBSERVED"}
+    target = artifact.get("path") if isinstance(artifact, Mapping) else None
+    if not isinstance(target, str) or not target:
+        # The same path is recorded as the creation target before the artifact hashes are known.
+        target = fixture.get("target")
+    if not isinstance(target, str) or not target:
+        return {"verified": False, "reason_code": "FIXTURE_ARTIFACT_UNOBSERVED"}
+    resolved = Path(target).resolve()
+    if not granted or not any(resolved == Path(item).resolve()
+                              or resolved.is_relative_to(Path(item).resolve())
+                              for item in granted):
+        # The artifact a job reports must be inside the output roots its own grant allowed.
+        return {"verified": False, "reason_code": "FIXTURE_ARTIFACT_OUTSIDE_GRANT"}
+    if not resolved.is_file() or resolved.stat().st_size == 0:
+        return {"verified": False, "reason_code": "FIXTURE_ARTIFACT_MISSING"}
+    sha256 = sha256_file(resolved)
+    if str((artifact or {}).get("sha256") or "") != sha256:
+        return {"verified": False, "reason_code": "FIXTURE_ARTIFACT_CHANGED_SINCE_CREATE",
+                "measured_sha256": sha256}
+    if not isinstance(reopen, Mapping) or reopen.get("valid") is not True:
+        return {"verified": False, "reason_code": "FIXTURE_CREATION_NOT_VERIFIED_BY_REOPEN",
+                "measured_sha256": sha256}
+    if str(reopen.get("sha256") or "") != sha256:
+        return {"verified": False, "reason_code": "FIXTURE_REOPEN_HASH_MISMATCH",
+                "reopened_sha256": reopen.get("sha256"), "measured_sha256": sha256}
+    readback = fixture.get("readback") if isinstance(fixture.get("readback"), Mapping) else {}
+    transition = (reopen.get("document_transition")
+                  if isinstance(reopen.get("document_transition"), Mapping) else {})
+    return {"verified": True, "reason_code": None, "artifact_path": str(resolved),
+            "sha256": sha256, "staging_root": str(Path(staging).resolve()),
+            "size": resolved.stat().st_size,
+            "document_session": {"document_id": readback.get("document_id"),
+                                 "document_generation": transition.get("generation"),
+                                 "pattern_count": readback.get("pattern_count"),
+                                 "fabric_count": readback.get("fabric_count"),
+                                 "topology_epoch": readback.get("topology_epoch")},
+            "reopen_grant_id": reopen.get("grant_id")}
+
+
 def record_created_fixture(*, kind: str, request: dict, result: Any, root: Path,
-                           policy: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
-    """Register the artifact a successful fixture job produced, from bytes the broker hashed.
+                           policy: Mapping[str, Any] | None = None,
+                           job_id: str | None = None) -> dict[str, Any] | None:
+    """Register the artifact a fixture job produced, from bytes the broker hashed itself.
 
     The job's own report is not the record: the manifest the policy resolver re-reads is built here
     from the file on disk, inside the staging root this job's grant named, and only when the grant
-    really allowed that root. A failed job, a missing artifact or a path outside the grant registers
-    nothing - the fixture simply stays unowned, which the next mutation job will refuse.
+    really allowed that root and the creation stage was verified (verified_creation_evidence). The
+    job's own readback checks are recorded in the manifest instead of deciding the registration: an
+    artifact that exists inside the grant and reopens is owned, and a declared-shape check that
+    failed stays visible in the record instead of silently leaving the artifact unregistered.
     """
     if kind != FIXTURE_KIND or not isinstance(result, Mapping):
         return None
     fixture = result.get("fixture")
     if not isinstance(fixture, Mapping) or fixture.get("action") != "create":
         return None
-    if result.get("status") != "ok":
-        return {"status": "not_registered", "reason_code": "FIXTURE_JOB_NOT_SUCCESSFUL"}
+    evidence = verified_creation_evidence(fixture=fixture, policy=policy)
+    if evidence.get("verified") is not True:
+        return {"status": "not_registered", "reason_code": evidence.get("reason_code"),
+                "evidence": evidence}
     from ..policy.fixture_refs import manifest_digest, validate_fixture_ref
     from ..workorder.policy import PACKAGE_ID, load_fixture_manifest, record_owned_fixture
 
@@ -225,34 +284,33 @@ def record_created_fixture(*, kind: str, request: dict, result: Any, root: Path,
         ref = validate_fixture_ref(fixture.get("fixture_ref"))
     except ValueError as error:
         return {"status": "not_registered", "reason_code": "FIXTURE_REF_INVALID:" + str(error)}
-    staging = fixture.get("staging_root")
-    target = fixture.get("target")
-    granted = tuple(str(item) for item in ((policy or {}).get("allowed_output_roots") or ()))
-    if not isinstance(staging, str) or not staging or not isinstance(target, str) or not target:
-        return {"status": "not_registered", "reason_code": "FIXTURE_STAGING_UNOBSERVED"}
-    resolved_target = Path(target).resolve()
-    if not granted or not any(resolved_target == Path(item).resolve()
-                              or resolved_target.is_relative_to(Path(item).resolve())
-                              for item in granted):
-        # The artifact a job reports must be inside the output roots its own grant allowed.
-        return {"status": "not_registered", "reason_code": "FIXTURE_ARTIFACT_OUTSIDE_GRANT"}
-    if not resolved_target.is_file() or resolved_target.stat().st_size == 0:
-        return {"status": "not_registered", "reason_code": "FIXTURE_ARTIFACT_MISSING"}
     existing = load_fixture_manifest(Path(root), ref)
     if existing is not None:
         # Never re-record a fixture over an existing manifest: the recorded hash is what a grant
         # binds, so a second registration under one ref would silently stale every grant of it.
         return {"status": "not_registered", "reason_code": "FIXTURE_REF_ALREADY_RECORDED",
                 "manifest_sha256": manifest_digest(existing)}
-    sha256 = sha256_file(resolved_target)
+    resolved_target = Path(str(evidence["artifact_path"]))
+    sha256 = str(evidence["sha256"])
     manifest = {"work_order_id": PACKAGE_ID, "owner": "cdwo",
                 "canonical_path": str(resolved_target), "sha256": sha256,
-                "staging_root": str(Path(staging).resolve()), "generation": 1,
+                "staging_root": str(evidence["staging_root"]), "generation": 1,
                 "files": {resolved_target.name: sha256},
                 "declared": {"patterns": fixture.get("patterns") or [],
                              "fabrics": fixture.get("fabrics") or [],
-                             "unused_fabric": fixture.get("unused_fabric")},
-                "native": {"created_by_job": None}}
+                             "unused_fabric": fixture.get("unused_fabric"),
+                             "source": fixture.get("declared") or {}},
+                "native": {"created_by_job": job_id,
+                           "registration_basis": "verified_creation_stage",
+                           "document_session": evidence["document_session"],
+                           "reopen_grant_id": evidence["reopen_grant_id"],
+                           "reopen_verified": True,
+                           "checks": fixture.get("checks"),
+                           "failed_checks": (fixture.get("failed_checks")
+                                             if isinstance(fixture.get("failed_checks"), list)
+                                             else sorted(name for name, value in
+                                                         (fixture.get("checks") or {}).items()
+                                                         if value is not True))}}
     try:
         recorded = record_owned_fixture(Path(root), ref, manifest)
     except ValueError as error:
@@ -433,9 +491,56 @@ def _plan_outcome(record: dict, job_id: str, *, plan_id: str | None = None) -> d
             "partial": plan_status == "cancelled" and bool(completed_steps),
             "checkpoint_recorded": bool(record.get("checkpoint")),
             "restore_phase": record.get("restore_phase"),
+            "restore": _restore_evidence(record),
+            "restore_comparison": _restore_comparison(record),
             "save_result": record.get("save_result")}
 
 
+def _restore_evidence(record: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Compact native evidence of one rollback: what the restore returned and which entries it
+    re-materialised. The receipts themselves stay in the plan record; a job row carries the axes a
+    caller can check (result states, catalog index map, the catalog observed after the restore).
+    """
+    restored = record.get("restore")
+    if not isinstance(restored, Mapping):
+        return None
+    result = restored.get("result") if isinstance(restored.get("result"), Mapping) else {}
+    catalog = (restored.get("fabric_catalog")
+               if isinstance(restored.get("fabric_catalog"), Mapping) else {})
+    observed = record.get("restore_observed_after")
+    observed = observed if isinstance(observed, Mapping) else {}
+    return {"valid": restored.get("valid"),
+            "recovery_required": restored.get("recovery_required"),
+            "catalog_error": restored.get("catalog_error"),
+            "result": {key: result.get(key) for key in ("transport_state", "api_outcome",
+                                                       "postcondition_state", "effect_state",
+                                                       "native_started")},
+            "fabric_catalog": {"status": catalog.get("status"),
+                               "catalog_observed": catalog.get("catalog_observed"),
+                               "index_map": {str(key): value
+                                             for key, value in
+                                             (catalog.get("index_map") or {}).items()},
+                               "entries": len(catalog.get("index_map") or {})},
+            "observed_after": {"document_id": observed.get("document_id"),
+                               "fabrics": [{"index": row.get("index"), "name": row.get("name")}
+                                           for row in (observed.get("fabrics") or [])
+                                           if isinstance(row, Mapping)],
+                               "patterns": [{"index": row.get("index"), "name": row.get("name"),
+                                             "fabric_index": row.get("fabric_index")}
+                                            for row in (observed.get("patterns") or [])
+                                            if isinstance(row, Mapping)]}}
+
+
+def _restore_comparison(record: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The pre-edit/after-restore comparison, with the mismatch count instead of every row."""
+    comparison = record.get("restore_comparison")
+    if not isinstance(comparison, Mapping):
+        return None
+    return {"matches": comparison.get("matches"),
+            "mismatch_count": len(comparison.get("mismatches") or []),
+            "mismatches": list(comparison.get("mismatches") or [])[:8],
+            "pattern_index_map": {str(key): value for key, value in
+                                  (comparison.get("pattern_index_map") or {}).items()}}
 def _resolve_edit_intents(edits: list[dict], session) -> list[dict]:
     """Turn index/name edit intents into snapshot refs inside the job's own session.
 
@@ -634,14 +739,16 @@ class JobWorker:
                         "effect_state": outcome["effect_state"]},
                 detail={"phase": "runner", "classification": outcome["classification"]})
         outcome = classify_job_result(result, mutation=bool(policy.mutation))
-        if outcome["state"] == "completed":
-            # The broker - not the job - records what a fixture job produced, and only from the
-            # bytes it can hash itself inside the roots the job's own grant allowed (M07).
-            registration = record_created_fixture(kind=str(claimed["kind"]),
-                                                  request=job["request"], result=result,
-                                                  root=self.store.root, policy=job["policy"])
-            if registration is not None and isinstance(result, dict):
-                result = {**result, "fixture_registration": registration}
+        # The broker - not the job - records what a fixture job produced, and only from the bytes
+        # it hashes itself inside the roots the job's own grant allowed, once that creation stage
+        # is verified (M07). A later readback check that failed does not unmake the artifact that
+        # exists and reopens: the verdict is recorded in the manifest instead of leaving the file
+        # unowned, so an edit job binds a fixture whose creation this broker really observed.
+        registration = record_created_fixture(kind=str(claimed["kind"]), request=job["request"],
+                                              result=result, root=self.store.root,
+                                              policy=job["policy"], job_id=job_id)
+        if registration is not None and isinstance(result, dict):
+            result = {**result, "fixture_registration": registration}
         after = self.store.status(job_id)
         detail = {"cancel_requested_during_run": bool(after["cancel_requested"]),
                   "classification": outcome["classification"],

@@ -148,7 +148,15 @@ class ScriptedCandidateSession:
         return ObservedSnapshot(value, self)
 
     def target_guard(self, pattern, snapshot, fabric=None):
-        return {"pattern": {"index": pattern["index"], "name": pattern["name"]}}
+        # The reviewed capsule of NativeSession.target_guard: a fabric-only call carries no pattern
+        # row at all, and a pattern call carries the exact row the call targets.
+        guard = ({"pattern": {"index": pattern["index"], "name": pattern["name"]}}
+                 if pattern else {})
+        if fabric is not None:
+            guard["fabric"] = {"index": fabric["index"], "name": fabric["name"]}
+            guard["fabric_catalog_sha256"] = digest([
+                {"index": row["index"], "name": row.get("name")} for row in snapshot["fabrics"]])
+        return guard
 
     def approval_scope(self, intent, snapshot):
         return {"intent": intent["plan_sha256"], "instance": self.instance.to_dict(),
@@ -202,7 +210,9 @@ class ScriptedCandidateSession:
                             for row in self.fabrics]
         elif function == "CreatePatternWithPoints":
             index = len(self.patterns)
-            self.patterns.append({"index": index, "name": "", "fabric_index": None})
+            # 100x150 mm in the native unit, which is what the readback area has to measure.
+            self.patterns.append({"index": index, "name": "", "fabric_index": None,
+                                  "area": 15000.0})
             native_return = index
         elif function == "SetPatternPieceName":
             index, name = operation["args"]
@@ -213,8 +223,11 @@ class ScriptedCandidateSession:
             self.patterns = [dict(row, fabric_index=fabric_index)
                              if row["index"] == pattern_index else row for row in self.patterns]
         elif internal_restore or function == "ImportZprjW":
-            # A reopen really reads the file the job saved: the readback is about those bytes.
+            # A reopen really reads the file the job saved, and the host delivers only the fabrics
+            # the patterns reference: unreferenced entries are dropped and the catalog is
+            # renumbered (measured on the MD host 2026-09-22 and 2026-09-23).
             assert self.written is not None and self.written.is_file()
+            self._import_saved_copy()
         return {"transport_state": "responded", "api_outcome": "success",
                 "postcondition_state": "passed", "effect_state": "applied",
                 "native_started": True, "reason_code": None,
@@ -226,6 +239,20 @@ class ScriptedCandidateSession:
         target.write_bytes(b"zprj:" + str(len(self.patterns)).encode())
         self.written = target
         return {"valid": True, "path": str(target), "result": {}, "reopen_verified": False}
+
+    def _import_saved_copy(self) -> None:
+        """What the host does to the catalog on import: referenced fabrics only, renumbered."""
+        referenced: list[int] = []
+        for row in self.patterns:
+            index = row.get("fabric_index")
+            if isinstance(index, int) and index not in referenced:
+                referenced.append(index)
+        mapping = {index: position for position, index in enumerate(referenced)}
+        self.fabrics = [dict(self.fabrics[index], index=position)
+                        for position, index in enumerate(referenced)]
+        self.patterns = [dict(row, fabric_index=mapping.get(row.get("fabric_index"), 0))
+                         for row in self.patterns]
+        self.document_id = str(uuid4())
 
 
 FIXTURE_PROFILE = {
@@ -346,6 +373,58 @@ def test_fixture_artifact_outside_the_grant_is_never_registered(tmp_path, monkey
     assert registration["status"] == "not_registered"
     assert registration["reason_code"] == "FIXTURE_ARTIFACT_OUTSIDE_GRANT"
     assert load_fixture_manifest(store.root, "cdwo-owned") is None
+
+
+def test_fixture_registration_comes_from_the_verified_creation_stage(tmp_path):
+    """Regression (M07): the registration gate is the verified creation, not the job verdict.
+
+    A readback check that failed after the artifact was saved and reopened used to leave the file
+    unregistered, so every later job was refused with FIXTURE_NOT_OWNED. What registers the fixture
+    is the evidence the broker can verify itself: the artifact inside the granted root, hashed
+    here, and the reopen of exactly those bytes confirmed - the job own checks are recorded.
+    """
+    from marvd_mcp.broker.worker import record_created_fixture
+
+    store = JobStore(tmp_path / "authority")
+    staging = tmp_path / "authority" / "fixtures" / "cdwo-source" / "staging"
+    staging.mkdir(parents=True)
+    produced = staging / "cdwo-owned.zprj"
+    produced.write_bytes(b"zprj bytes")
+    sha256 = hashlib.sha256(produced.read_bytes()).hexdigest()
+    fixture = {"action": "create", "fixture_ref": "cdwo-owned", "staging_root": str(staging),
+               "target": str(produced),
+               "artifact": {"path": str(produced), "sha256": sha256},
+               "reopen": {"valid": True, "sha256": sha256, "grant_id": "grant-1",
+                          "document_transition": {"generation": 3}},
+               "readback": {"document_id": "doc-1", "pattern_count": 2, "fabric_count": 2},
+               "checks": {"declared_fabric_catalog_complete": False},
+               "patterns": [{"index": 0, "name": "front-bodice"}],
+               "fabrics": [{"declared_index": 0, "name": "CDWO fabric 1"}]}
+    registration = record_created_fixture(
+        kind="qualification.fixture", request={}, result={"status": "failed", "fixture": fixture},
+        root=store.root, job_id="job-1", policy={"allowed_output_roots": [str(staging)]})
+    assert registration["status"] == "registered", registration
+    manifest = load_fixture_manifest(store.root, "cdwo-owned")
+    assert manifest["sha256"] == sha256
+    assert manifest["native"]["registration_basis"] == "verified_creation_stage"
+    assert manifest["native"]["created_by_job"] == "job-1"
+    assert manifest["native"]["document_session"]["document_generation"] == 3
+    assert manifest["native"]["failed_checks"] == ["declared_fabric_catalog_complete"]
+    # A create that never reached a confirmed reopen of those bytes registers nothing at all.
+    elsewhere = JobStore(tmp_path / "other-authority")
+    refused = record_created_fixture(
+        kind="qualification.fixture", request={},
+        result={"status": "ok", "fixture": {**fixture, "reopen": {"valid": False}}},
+        root=elsewhere.root, job_id="job-2", policy={"allowed_output_roots": [str(staging)]})
+    assert refused["reason_code"] == "FIXTURE_CREATION_NOT_VERIFIED_BY_REOPEN", refused
+    assert load_fixture_manifest(elsewhere.root, "cdwo-owned") is None
+    # And unchanged bytes are required: a file that no longer hashes to the value the creation
+    # step recorded is not the artifact that was created, so it is not (re-)registered either.
+    produced.write_bytes(b"tampered")
+    tampered = record_created_fixture(
+        kind="qualification.fixture", request={}, result={"status": "failed", "fixture": fixture},
+        root=store.root, job_id="job-3", policy={"allowed_output_roots": [str(staging)]})
+    assert tampered["reason_code"] == "FIXTURE_ARTIFACT_CHANGED_SINCE_CREATE", tampered
 
 
 class FakeProcess:

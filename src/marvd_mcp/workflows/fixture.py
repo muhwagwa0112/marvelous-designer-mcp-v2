@@ -11,6 +11,16 @@ The declared fixture (two 100x150 mm patterns, two different fabrics and one fab
 comes from ``qualification.fixtures``, the generator module, so the offline declaration and the
 native build cannot drift apart. Every claim in the result is a measured statement about the
 readback the job observed, never a promise that the edit was supposed to have happened.
+
+Measured host behaviour this workflow has to describe exactly: a ZPRJ import delivers the fabrics
+the patterns reference and drops an unreferenced catalog entry (2026-09-22: 3 -> 1; 2026-09-23:
+4 -> 2 for this fixture), and neither ImportZPRJOption nor ExportZPrjW has a field that carries it
+(ExportZPrjW's only option is the thumbnail bool). The declared catalog therefore survives as the
+recorded .zfab assets of the declared fabrics, and after the import this job re-adds exactly the
+declared entries the import dropped - the same supplement the checkpoint restore uses - before it
+reads the catalog back and compares it. The receipt keeps both observations: ``catalog_after_reopen``
+is what the file itself delivered, ``supplemented_fabrics`` says which declared entries were put
+back from which asset, and ``readback``/``checks`` describe the document that exists afterwards.
 """
 from __future__ import annotations
 
@@ -26,6 +36,11 @@ CREATE = "create"
 REOPEN = "reopen"
 ZPRJ_SUFFIX = ".zprj"
 CREATED_PATTERN_INDEX = "created_pattern_index_observed"
+#: A declared 100x150 mm pattern measures 15000 mm2 in the reopened document. Native float32 noise
+#: is a few thousandths of a mm2 (measured 2026-09-22: 15000.00390625), so this tolerance only
+#: distinguishes a unit or geometry error from that noise.
+AREA_RELATIVE_TOLERANCE = 0.001
+AREA_ABSOLUTE_TOLERANCE_MM2 = 0.5
 
 
 def declared_patterns(config: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -148,6 +163,11 @@ class FixtureRunner:
         record: dict[str, Any] = {"action": CREATE, "fixture_ref": ref,
                                   "staging_root": str(Path(payload["staging_root"])),
                                   "filename": filename, "target": str(staging),
+                                  "declared": {"patterns": [dict(entry) for entry in self.patterns],
+                                               "fabrics": [dict(entry) for entry in self.fabrics],
+                                               "native_unit": self.native_unit},
+                                  "unused_fabric": {"index": int(self.unused["index"]),
+                                                    "name": self.unused_name},
                                   "fabric_assets": [{"path": str(asset.resolve()),
                                                      "sha256": sha256_file(asset)}
                                                     for asset in assets]}
@@ -216,6 +236,11 @@ class FixtureRunner:
                               "size": staging.stat().st_size}
         reopened = self._reopen(staging, operation_context="fixture_reopen")
         record["reopen"] = reopened
+        # What the import itself delivered, before anything is put back: measured, never assumed.
+        after_import = self.session.inspect().value
+        record["catalog_after_reopen"] = self._readback_facts(after_import)
+        record["supplemented_fabrics"] = self._materialise_declared_fabrics(record["fabric_assets"],
+                                                                           after_import)
         readback = self.session.inspect().value
         record["readback"] = self._readback_facts(readback)
         record["source_sha256_after_reopen"] = sha256_file(staging)
@@ -232,7 +257,7 @@ class FixtureRunner:
 
     # -- reopen readback ---------------------------------------------------------
     def reopen(self, payload: Mapping[str, Any], *, cancel=lambda: False) -> dict[str, Any]:
-        fields = {"action", "fixture_ref", "path", "expect"}
+        fields = {"action", "fixture_ref", "path", "expect", "fabric_assets"}
         if set(payload) != fields:
             raise ValueError("FIXTURE_PAYLOAD_FIELDS_INVALID")
         from ..policy.fixture_refs import validate_fixture_ref
@@ -247,14 +272,25 @@ class FixtureRunner:
         for row in expect["patterns"]:
             if not isinstance(row, Mapping) or set(row) != {"name", "fabric_name"}:
                 raise ValueError("FIXTURE_EXPECTATION_FIELDS_INVALID")
+        assets = [Path(item) for item in payload["fabric_assets"]]
+        if len(assets) != len(self.fabrics) or any(not asset.is_absolute() or not asset.is_file()
+                                                  for asset in assets):
+            raise ValueError("FIXTURE_FABRIC_ASSETS_INVALID")
         record: dict[str, Any] = {"action": REOPEN, "fixture_ref": ref, "path": str(path),
                                   "expect": json.loads(json.dumps(expect)),
-                                  "sha256": sha256_file(path)}
+                                  "sha256": sha256_file(path),
+                                  "fabric_assets": [{"path": str(asset.resolve()),
+                                                     "sha256": sha256_file(asset)}
+                                                    for asset in assets]}
         if cancel():
             return {"status": "cancelled", "reason_code": "CANCEL_BEFORE_NATIVE",
                     "effect_state": "none", "job": record}
         with self.session.writer():
             record["reopen"] = self._reopen(path, operation_context="readback_reopen")
+            after_import = self.session.inspect().value
+            record["catalog_after_reopen"] = self._readback_facts(after_import)
+            record["supplemented_fabrics"] = self._materialise_declared_fabrics(
+                record["fabric_assets"], after_import)
             readback = self.session.inspect().value
             record["readback"] = self._readback_facts(readback)
             record["sha256_after_reopen"] = sha256_file(path)
@@ -311,6 +347,43 @@ class FixtureRunner:
                 "grant_id": self.session.bridge.restore_grant["grant_id"],
                 "native_return": returned(result), "document_transition": transition}
 
+    def _materialise_declared_fabrics(self, assets: list[dict[str, Any]],
+                                      snapshot: Mapping[str, Any]) -> dict[str, Any]:
+        """Put the declared fabric entries a ZPRJ import dropped back into the document.
+
+        The import carries the fabrics the patterns reference; an unreferenced catalog entry is not
+        in the delivered document (measured 2026-09-22, and again on this fixture), and no reviewed
+        option field changes that. So the declared catalog survives as the recorded asset bytes of
+        each declared fabric, and exactly the entries the import dropped are re-added from the asset
+        the declaration recorded - with their own reviewed AddFabric (and, when the host names the
+        new entry differently, SetFabricNameW) receipts. Nothing is invented and nothing else is
+        touched: an entry that is already present is left alone.
+        """
+        present = [str(row.get("name")) for row in snapshot["fabrics"]]
+        added: list[dict[str, Any]] = []
+        for asset, declared in zip(assets, self.fabrics):
+            if declared["name"] in present:
+                continue
+            index = self._call(self._api("fabric_api", "AddFabric", [asset["path"]]),
+                               preconditions=("owned_fixture_checkpoint",),
+                               reason_code="FIXTURE_DECLARED_FABRIC_NOT_RESTORED")
+            observed = self.session.inspect().value
+            row = self._fabric_row(observed, index)
+            renamed = False
+            if row.get("name") != declared["name"]:
+                self._call(self._api("fabric_api", "SetFabricNameW", [index, declared["name"]]),
+                           preconditions=("target_resolved",),
+                           guard=self.session.target_guard({}, observed, row),
+                           reason_code="FIXTURE_FABRIC_NOT_NAMED")
+                renamed = True
+            added.append({"declared_index": declared["index"], "name": declared["name"],
+                          "asset_path": asset["path"], "asset_sha256": asset["sha256"],
+                          "native_index": index, "renamed": renamed})
+        return {"present_after_import": present, "added": added,
+                "asset_order": "declared_fabric_index",
+                "scope": ("only declared entries missing from the imported catalog; an entry that "
+                          "is already present is never re-added or renamed")}
+
     # -- observation -------------------------------------------------------------
     def _pattern_row(self, snapshot: Mapping[str, Any], index: int, *, reason: str) -> dict[str, Any]:
         matches = [row for row in snapshot["patterns"] if row.get("index") == index]
@@ -325,8 +398,11 @@ class FixtureRunner:
         return matches[0]
 
     def _readback_facts(self, snapshot: Mapping[str, Any]) -> dict[str, Any]:
+        # Native area is the measured geometry of a pattern on the reopened document: the declared
+        # 100x150 mm pattern has to measure its declared area here, not only in the request.
         patterns = [{"index": row.get("index"), "name": row.get("name"),
-                     "fabric_index": row.get("fabric_index")} for row in snapshot["patterns"]]
+                     "fabric_index": row.get("fabric_index"),
+                     "area": row.get("area")} for row in snapshot["patterns"]]
         fabrics = [{"index": row.get("index"), "name": row.get("name")}
                    for row in snapshot["fabrics"]]
         assigned = {index for row in patterns for index in [row.get("fabric_index")]
@@ -348,7 +424,19 @@ class FixtureRunner:
         checks: dict[str, Any] = {}
         wanted_patterns = ([str(row["name"]) for row in expect["patterns"]] if expect is not None
                            else [entry["name"] for entry in self.patterns])
-        checks["declared_patterns_present"] = all(names.count(name) == 1 for name in wanted_patterns)
+        # Exactly the declared patterns, by name, plus the declared size measured on the reopened
+        # document rather than assumed from the call that created them.
+        checks["declared_patterns_present"] = sorted(names) == sorted(wanted_patterns)
+        declared_areas = [float(entry["width_mm"]) * float(entry["height_mm"])
+                          for entry in self.patterns]
+        measured_areas = [row.get("area") for row in readback["patterns"]
+                          if row["name"] in wanted_patterns]
+        checks["declared_pattern_area"] = bool(measured_areas) and all(
+            isinstance(area, (int, float)) and not isinstance(area, bool) and any(
+                abs(float(area) - expected) <= max(AREA_ABSOLUTE_TOLERANCE_MM2,
+                                                  AREA_RELATIVE_TOLERANCE * expected)
+                for expected in declared_areas)
+            for area in measured_areas)
         wanted_unused = ([str(name) for name in expect["unassigned_fabrics"]] if expect is not None
                          else [self.unused_name])
         checks["declared_fabrics_present"] = all(name in fabric_names for name in wanted_unused)
@@ -356,20 +444,28 @@ class FixtureRunner:
         after = record.get("sha256_after_reopen") or record.get("source_sha256_after_reopen")
         checks["source_unchanged"] = bool(before) and before == after
         if expect is None:
-            assigned = [row["fabric_index"] for row in readback["patterns"]]
-            # Declared indices are the fixture's own numbering; the native catalog may already hold
-            # entries (MD keeps a default fabric), so every comparison uses the native indices this
-            # job observed when it added each declared fabric.
-            native = {entry["declared_index"]: entry["native_index"] for entry in record["fabrics"]}
-            wanted = {native[entry["fabric_index"]] for entry in self.patterns}
-            checks["two_distinct_fabrics_assigned"] = (len(assigned) == 2
-                                                        and len(set(assigned)) == 2
-                                                        and set(assigned) == wanted)
-            unused_index = native[self.unused["index"]]
-            checks["unused_fabric_unassigned"] = (unused_index in readback["unassigned_fabric_indices"]
-                                                   and unused_index not in assigned)
+            # Declared indices are the fixture numbering, and the import renumbers the catalog, so
+            # every assignment comparison anchors on the declared fabric NAME and on the index the
+            # readback actually reports for that name - never on an index an earlier step observed.
+            catalog_by_name = {str(row["name"]): row["index"] for row in readback["fabrics"]}
+            declared_names = {entry["index"]: str(entry["name"]) for entry in self.fabrics}
+            pattern_rows = {str(row["name"]): row for row in readback["patterns"]}
             checks["declared_fabric_catalog_complete"] = all(
-                str(entry["name"]) in fabric_names for entry in self.fabrics)
+                name in catalog_by_name for name in declared_names.values())
+            per_pattern: list[bool] = []
+            assigned: list[Any] = []
+            for entry in self.patterns:
+                row = pattern_rows.get(entry["name"]) or {}
+                observed = row.get("fabric_index")
+                expected = catalog_by_name.get(declared_names[entry["fabric_index"]])
+                assigned.append(observed)
+                per_pattern.append(observed is not None and observed == expected)
+            checks["two_distinct_fabrics_assigned"] = (bool(per_pattern) and all(per_pattern)
+                                                       and len(set(assigned)) == len(self.patterns))
+            unused_index = catalog_by_name.get(self.unused_name)
+            checks["unused_fabric_unassigned"] = (
+                unused_index is not None and unused_index not in set(assigned)
+                and unused_index in readback["unassigned_fabric_indices"])
         else:
             expected_pairs = [(str(row["name"]), str(row["fabric_name"])) for row
                               in expect["patterns"]]
