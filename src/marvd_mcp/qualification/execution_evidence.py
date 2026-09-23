@@ -222,6 +222,14 @@ def case_summary(gates: Mapping[str, ExecutionEvidence],
                                                if item.case_id == case_id), None),
                             "reason_code": None})
                 break
+        else:
+            # A case a layer named but did not measure keeps that layer's own reason, so the
+            # ledger says "native not run because the host is not ours" instead of "no evidence".
+            for gate, evidence in gates.items():
+                if case_id in evidence.case_ids:
+                    row.update({"gate": gate,
+                                "reason_code": evidence.reason_code or "NO_CASE_ASSERTION"})
+                    break
         verdicts[case_id] = row
     passed = sorted(case for case, row in verdicts.items() if row["verdict"] == "passed")
     failed = sorted(case for case, row in verdicts.items() if row["verdict"] == "failed")
