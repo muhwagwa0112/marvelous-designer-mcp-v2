@@ -185,27 +185,99 @@ def _v4_rows(database, request_id: str) -> tuple[str | None, str | None, bool, b
             bool(receipt and receipt.get("conflicting")))
 
 
+def v4_request_ids(database, instance_key: str) -> list[str]:
+    """Request ids the v4 tables know for one physical instance, in issue order (M03 D-M03.1)."""
+    import sqlite3
+
+    try:
+        with database.connection() as db:
+            rows = db.execute("SELECT request_id FROM commands_v4 WHERE instance_process_key=? "
+                              "ORDER BY created_at, rowid", (instance_key,)).fetchall()
+    except sqlite3.Error:
+        return []
+    return [str(row["request_id"]) for row in rows]
+
+
+def _marker_present(paths, request_id: str) -> bool:
+    """Entry marker under either queue API: v3 markers carry a suffix, v4 ones do not."""
+    if paths is None:
+        return False
+    for suffix in (".native_started.json", ".entered.json"):
+        try:
+            candidate = paths.file("markers", request_id, suffix)
+        except TypeError:
+            try:
+                candidate = paths.file("markers", request_id)
+            except (ValueError, OSError):
+                return False
+        except (ValueError, OSError):
+            continue
+        try:
+            if candidate.exists():
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _receipt_file_present(paths, request_id: str) -> bool:
+    """A final receipt file under either queue API (v4 receipts, legacy v3 responses)."""
+    if paths is None:
+        return False
+    for area in ("receipts", "responses"):
+        try:
+            candidate = paths.file(area, request_id)
+        except (ValueError, TypeError, OSError):
+            continue
+        try:
+            if candidate.exists():
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def collect_request_evidence(*, coordinator, ownership: OwnershipStore, instance_key: str,
                              paths=None) -> tuple[RequestEvidence, ...]:
-    """Join the surviving evidence per request for one instance (observation only)."""
+    """Join the surviving evidence per request for one instance (observation only).
+
+    The v3 request journal and the v4 command tables are two records of one history, so the
+    inventory is their union: a v4-only command with no v3 writer row still appears, and a request
+    that both wires know is reported as a dual-wire conflict rather than being read from whichever
+    side happens to look better (M03 D-M03.1, RW-022).
+    """
     rows: list[RequestEvidence] = []
-    for request in coordinator.inventory()["requests"]:
-        if request["instance_key"] != instance_key:
-            continue
-        request_id = request["id"]
+    journal = {str(row["id"]): row for row in coordinator.inventory()["requests"]
+               if row["instance_key"] == instance_key}
+    v4_ids = v4_request_ids(coordinator.database, instance_key)
+    for request_id in [*journal, *(item for item in v4_ids if item not in journal)]:
+        request = journal.get(request_id)
+        if request is None:
+            # A v4-only command: the v3 journal has no row, so nothing about it is assumed beyond
+            # what the authenticated v4 tables and its own receipt say.
+            state, native_started, dual_wire = "unknown", False, False
+        else:
+            state, native_started = str(request["state"]), bool(request["native_started"])
+            dual_wire = request_id in set(v4_ids)
         try:
             detail = coordinator.get_request(request_id)
         except LookupError:
             detail = {}
         command_state, permit_state, has_receipt, conflicting = _v4_rows(coordinator.database,
                                                                         request_id)
-        marker = bool(paths is not None
-                      and paths.file("markers", request_id, ".native_started.json").exists())
-        receipt_file = bool(paths is not None and paths.file("responses", request_id).exists())
+        marker = _marker_present(paths, request_id)
+        receipt_file = _receipt_file_present(paths, request_id)
         stored = detail.get("receipt") if isinstance(detail, dict) else None
+        if dual_wire and state in SETTLED_STATES and command_state in {"issued", "entering",
+                                                                      "unknown"}:
+            # One wire says the request is finished while the other still holds an unsettled entry
+            # right for it. Report the conflict; never pick the convenient side silently.
+            rows.append(RequestEvidence(request_id, state, native_started, "conflicting", marker,
+                                        command_state, permit_state, "unknown_effect",
+                                        "DUAL_WIRE_RECORD_CONFLICT"))
+            continue
         rows.append(classify_request_evidence(
-            request_id=request_id, state=str(request["state"]),
-            native_started=bool(request["native_started"]),
+            request_id=request_id, state=state, native_started=native_started,
             receipt=bool(has_receipt or receipt_file or stored), conflicting_receipt=conflicting,
             marker=marker, v4_command=command_state, v4_permit=permit_state))
     return tuple(rows)

@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "baseline_sha": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+  "candidate_branch": "codex/md-mcp-closed-decisions-20260922",
+  "production": "not_touched",
+  "note": "Remaining-work residuals. Every row carries id/task/status/detail/artifacts; the receipt renderer reads those keys and refuses a malformed row.",
+  "residuals": [
+    {
+      "id": "R-CDWO-LEDGER-SUPERSEDED",
+      "task": "M00",
+      "status": "superseded",
+      "detail": "docs/CLOSED_DECISIONS_VERIFICATION.json recorded code/offline=passed from a returncode-only ladder and rendered unresolved residuals as None rows. The record is kept as history; the remaining-work ledger supersedes it and code/offline in it are no longer promoted.",
+      "artifacts": [
+        "docs/CLOSED_DECISIONS_VERIFICATION.json",
+        "docs/remaining_work_20260923/QUALIFICATION_LATEST.json"
+      ]
+    },
+    {
+      "id": "R-HOST-OWN-ACQUISITION",
+      "task": "M06",
+      "status": "not_run",
+      "detail": "No candidate-owned Marvelous Designer process has been acquired on this host yet. Until a launch receipt matches the OS observation, native cases stay NOT_RUN_PROTECTED_STATE and are not evidence of anything else.",
+      "artifacts": []
+    }
+  ]
+}

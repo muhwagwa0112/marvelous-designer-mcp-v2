@@ -98,6 +98,25 @@ class ExecutionStore:
         payload["receipt"] = json.loads(row["receipt_json"])
         return payload
 
+    def issued_commands(self, *, instance_process_key: str, limit: int = 128
+                        ) -> list[dict[str, Any]]:
+        """Eligible issued commands in issue order (M02 D-M02.5, RW-018).
+
+        The kernel used to take the first 128 file names it saw and sort them, so a directory full
+        of completed commands could starve a newly issued one behind the scan bound. Issued rows
+        are ordered by the database that issued them, and a terminal command is not issued at all,
+        so it can neither be replayed nor crowd out a pending request.
+        """
+        if int(limit) < 1:
+            raise ValueError("QUEUE_LIMIT_INVALID")
+        with self.database.connection() as db:
+            rows = db.execute(
+                "SELECT request_id, permit_id, created_at, updated_at FROM commands_v4 "
+                "WHERE instance_process_key=? AND state='issued' "
+                "ORDER BY created_at ASC, rowid ASC LIMIT ?",
+                (str(instance_process_key), int(limit))).fetchall()
+        return [dict(row) for row in rows]
+
     def events(self, request_id: str) -> list[dict[str, Any]]:
         strict_uuid(request_id)
         with self.database.connection() as db:
@@ -201,21 +220,29 @@ class ExecutionStore:
             if existing is not None:
                 if existing["receipt_hash"] == receipt_hash and existing["receipt_json"] == encoded:
                     return {"state": "existing", "receipt": json.loads(existing["receipt_json"])}
+                # The audit record is the point of this branch, so it is committed before the
+                # caller is told about the conflict (M02 D-M02.4, RW-017). Raising inside the same
+                # transaction used to roll the conflicting flag and its event back.
                 db.execute("UPDATE receipts_v4 SET conflicting=1 WHERE request_id=?", (request_id,))
                 self._event(db, request_id, "conflicting_terminal",
                             {"existing": existing["receipt_hash"], "incoming": receipt_hash})
-                raise StateConflict("CONFLICTING_TERMINAL")
-            db.execute(
-                "INSERT INTO receipts_v4(request_id, command_sha256, receipt_hash, receipt_json, "
-                "native_entry_state, transport_state, api_outcome, effect_state, written_at) "
-                "VALUES(?,?,?,?,?,?,?,?,?)",
-                (request_id, receipt["command_sha256"], receipt_hash, encoded,
-                 receipt["native_entry_state"], receipt["transport_state"], receipt["api_outcome"],
-                 receipt["effect_state"], now))
-            db.execute("UPDATE commands_v4 SET state='receipted', receipt_hash=?, "
-                       "native_return_kind=?, updated_at=? WHERE request_id=?",
-                       (receipt_hash, receipt.get("return_kind"), now, request_id))
-            self._event(db, request_id, "receipt", {"receipt_hash": receipt_hash,
-                                                     "api_outcome": receipt["api_outcome"],
-                                                     "effect_state": receipt["effect_state"]})
+                conflict = StateConflict("CONFLICTING_TERMINAL")
+            else:
+                conflict = None
+                db.execute(
+                    "INSERT INTO receipts_v4(request_id, command_sha256, receipt_hash, "
+                    "receipt_json, native_entry_state, transport_state, api_outcome, "
+                    "effect_state, written_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (request_id, receipt["command_sha256"], receipt_hash, encoded,
+                     receipt["native_entry_state"], receipt["transport_state"],
+                     receipt["api_outcome"], receipt["effect_state"], now))
+                db.execute("UPDATE commands_v4 SET state='receipted', receipt_hash=?, "
+                           "native_return_kind=?, updated_at=? WHERE request_id=?",
+                           (receipt_hash, receipt.get("return_kind"), now, request_id))
+                self._event(db, request_id, "receipt", {"receipt_hash": receipt_hash,
+                                                        "api_outcome": receipt["api_outcome"],
+                                                        "effect_state": receipt["effect_state"]})
+        if conflict is not None:
+            # The committed flag survives; the caller still gets the structured error.
+            raise conflict
         return {"state": "recorded", "receipt": dict(receipt)}

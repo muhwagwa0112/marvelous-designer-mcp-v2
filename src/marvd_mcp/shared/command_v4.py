@@ -23,6 +23,7 @@ from .protocol import (
     ProtocolError,
     sha256,
     signed,
+    timestamp,
     validate_request,
     validate_result,
 )
@@ -66,6 +67,15 @@ class ParsedCommand:
     def request_id(self) -> str:
         return str(self.request_view["request_id"])
 
+    @property
+    def deadline_at(self) -> float:
+        return timestamp(str(self.request_view["deadline_at"]))
+
+    def authorize_entry(self, now: float) -> None:
+        """Entry-time freshness: the one place a deadline is judged against the clock."""
+        if self.deadline_at <= float(now):
+            raise ProtocolError("REQUEST_DEADLINE_EXPIRED")
+
 
 def command_sha256(envelope: Mapping[str, Any]) -> str:
     """Hash of the canonical unsigned outer envelope (signature excluded)."""
@@ -75,6 +85,14 @@ def command_sha256(envelope: Mapping[str, Any]) -> str:
 
 def is_v4(value: Any) -> bool:
     return isinstance(value, Mapping) and value.get("protocol_version") == COMMAND_VERSION
+
+
+def _authorize_deadline(envelope: Mapping[str, Any], now: float | None) -> None:
+    """One reason code for a command that is authentic but no longer enterable at entry time."""
+    if now is None:
+        return
+    if timestamp(str(envelope["deadline_at"])) <= float(now):
+        raise ProtocolError("REQUEST_DEADLINE_EXPIRED")
 
 
 def envelope_v4(request: Mapping[str, Any], *, fence: FenceV4 | Mapping[str, Any],
@@ -97,7 +115,14 @@ def _frozen(value: Mapping[str, Any]) -> Mapping[str, Any]:
 def parse_command(value: Any, secret: bytes, *,
                   accepted_versions: tuple[int, ...] = CANDIDATE_ACCEPTED_VERSIONS,
                   instance: InstanceIdentity | None = None, now: float | None = None,
-                  authority_root: str | None = None) -> ParsedCommand:
+                  authority_root: str | None = None,
+                  authorize_entry: bool = True) -> ParsedCommand:
+    # Two different questions live here (M02 D-M02.2). Authentication - structure, signature,
+    # instance and authority scope - is what makes a stored command or receipt trustworthy at any
+    # later time. Entry authorization - is this command still inside its deadline - belongs to the
+    # kernel that is about to call native. authorize_entry=False therefore authenticates a
+    # historic command without judging it against the current clock, which is what lets a late but
+    # authentic receipt be settled instead of being re-read as an expired command (D08).
     """Validate one command and return ``(raw wire, unsigned view, fence)``."""
     if not isinstance(value, Mapping):
         raise ProtocolError("COMMAND_MUST_BE_AN_OBJECT")
@@ -105,7 +130,9 @@ def parse_command(value: Any, secret: bytes, *,
     if version == LEGACY_COMMAND_VERSION:
         if LEGACY_COMMAND_VERSION not in accepted_versions:
             raise ProtocolError("LEGACY_COMMAND_VERSION_REJECTED")
-        request = validate_request(dict(value), secret, instance=instance, now=now)
+        if authorize_entry:
+            _authorize_deadline(value, now)
+        request = validate_request(dict(value), secret, instance=instance, now=None)
         return ParsedCommand(wire_version=LEGACY_COMMAND_VERSION, raw_envelope=_frozen(value),
                              command_sha256=command_sha256(value),
                              verified_signature=str(value["signature"]),
@@ -120,8 +147,10 @@ def parse_command(value: Any, secret: bytes, *,
     if not verify(dict(value), secret):
         raise ProtocolError("V4_COMMAND_SIGNATURE_INVALID")
     request_view = {key: value[key] for key in V3_FIELDS}
+    if authorize_entry:
+        _authorize_deadline(request_view, now)
     validate_request({**request_view, "protocol_version": LEGACY_COMMAND_VERSION,
-                      "signature": "0" * 64}, None, instance=instance, now=now)
+                      "signature": "0" * 64}, None, instance=instance, now=None)
     try:
         fence = FenceV4.from_mapping(value["fence"])
     except ValueError as error:
@@ -213,7 +242,13 @@ def make_receipt_v4(parsed: ParsedCommand, result: Mapping[str, Any], *, secret:
 def validate_receipt_v4(value: Any, parsed: ParsedCommand, *, secret: bytes,
                         physical_instance_key: str | None = None,
                         plugin_nonce: str | None = None) -> dict[str, Any]:
-    """Exact-field, signed, correlation-checked receipt; a foreign receipt never matches."""
+    """Exact-field, signed, correlation-checked receipt; a foreign receipt never matches.
+
+    Correlation is not optional (M02 D-M02.3, RW-016): the caller states the physical instance key
+    and plugin nonce it expects, the outer receipt axes must agree with the operation_result they
+    carry, and a receipt that is signed with the right key while describing another document,
+    another session or another set of axes is refused instead of being accepted as probably ours.
+    """
     if parsed.fence is None:
         raise ProtocolError("V4_RECEIPT_REQUIRES_A_V4_COMMAND")
     if not isinstance(value, Mapping) or set(value) != V4_RECEIPT_FIELDS:
@@ -228,6 +263,8 @@ def validate_receipt_v4(value: Any, parsed: ParsedCommand, *, secret: bytes,
                 "document_generation": fence.document_generation,
                 "config_sha256": parsed.request_view["config_sha256"],
                 "contract_sha256": parsed.request_view["contract_sha256"]}
+    if physical_instance_key is None and plugin_nonce is None:
+        raise ProtocolError("RECEIPT_SCOPE_REQUIRED")
     if physical_instance_key is not None:
         expected["physical_instance_key"] = physical_instance_key
     if plugin_nonce is not None:
@@ -235,6 +272,21 @@ def validate_receipt_v4(value: Any, parsed: ParsedCommand, *, secret: bytes,
     for key, item in expected.items():
         if value[key] != item:
             raise ProtocolError("V4_RECEIPT_CORRELATION_MISMATCH:" + key)
+    if value["document_id"] != parsed.request_view["document_id"]:
+        raise ProtocolError("V4_RECEIPT_CORRELATION_MISMATCH:document_id")
+    operation = dict(value["operation_result"])
+    for axis in ("transport_state", "api_outcome", "postcondition_state", "effect_state"):
+        if value[axis] != operation.get(axis):
+            raise ProtocolError("V4_RECEIPT_AXES_DISAGREE:" + axis)
+    if list(value["artifacts"]) != list(operation.get("artifacts") or []):
+        raise ProtocolError("V4_RECEIPT_AXES_DISAGREE:artifacts")
+    entry_state = str(value["native_entry_state"])
+    if entry_state == "returned" and operation.get("transport_state") != "responded":
+        raise ProtocolError("V4_RECEIPT_ENTRY_STATE_INCONSISTENT")
+    if entry_state == "not_entered" and operation.get("native_started") is True:
+        raise ProtocolError("V4_RECEIPT_ENTRY_STATE_INCONSISTENT")
+    if entry_state == "async_pending" and value["return_kind"] == "synchronous":
+        raise ProtocolError("V4_RECEIPT_ENTRY_STATE_INCONSISTENT")
     if value["native_entry_state"] not in NATIVE_ENTRY_STATES:
         raise ProtocolError("NATIVE_ENTRY_STATE_INVALID")
     if value["return_kind"] not in RETURN_KINDS:

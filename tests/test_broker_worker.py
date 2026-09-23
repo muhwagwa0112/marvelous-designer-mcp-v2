@@ -132,7 +132,10 @@ def test_default_runner_wires_the_domain_service(tmp_path, monkeypatch):
     def fake_run_domain(context, domain, profile_id, payload, pid, *, cancel=lambda: False):
         recorded.update(domain=domain, profile_id=profile_id, payload=payload, pid=pid,
                         context=context)
-        return {"status": "ok", "domain": domain}
+        # The reviewed domain record shape: a completion claim carries its own entry, verified
+        # phase and effect, which is what the broker's mutation contract requires (M03 D-M03.5).
+        return {"status": "ok", "domain": domain, "mutations": 1, "phase": "verified_targets",
+                "effect_state": "applied"}
 
     monkeypatch.setattr(bootstrap, "create_v3_runtime", fake_runtime)
     monkeypatch.setattr(domain_services, "run_domain", fake_run_domain)

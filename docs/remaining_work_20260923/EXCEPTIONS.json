@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "default": "E16",
+  "rules": [
+    {
+      "id": "E01",
+      "condition": "repository_head_advanced",
+      "action": "changed files/source hashes를 비교하고 이미 반영된 수정 보존. current baseline record를 새로 쓰되 이전 관측을 재실행으로 표시하지 않음.",
+      "terminal": "continue_with_rebased_plan",
+      "retry_limit": 0,
+      "scope": "source_review",
+      "next_task": "M00"
+    },
+    {
+      "id": "E02",
+      "condition": "dirty_worktree",
+      "action": "사용자 변경 snapshot/hash를 보존하고 겹치는 편집은 current content 기반으로 적용. branch switch/reset/clean/stash 강제 금지.",
+      "terminal": "continue_without_destructive_git",
+      "retry_limit": 0,
+      "scope": "source_edit",
+      "next_task": "M00"
+    },
+    {
+      "id": "E03",
+      "condition": "source_or_wiring_failure",
+      "action": "최소 재현과 call trace 확보, 해당 M task에서 수정. 오류를 host 없음으로 재분류하지 않음.",
+      "terminal": "failed_until_fixed",
+      "retry_limit": 1,
+      "scope": "affected_task",
+      "next_task": "affected_task"
+    },
+    {
+      "id": "E04",
+      "condition": "unsupported_python",
+      "action": "설치된3.12→3.11 순서 탐색. 없으면 승인된 사용자수준 격리 환경1회 준비; 실패 시 dependency-independent 검사를 진행하고 지원환경 시험만 미실행.",
+      "terminal": "NOT_RUN_ENVIRONMENT",
+      "retry_limit": 1,
+      "scope": "supported_runtime_test",
+      "next_task": "independent_task"
+    },
+    {
+      "id": "E05",
+      "condition": "consumer_missing",
+      "action": "PATH/설치metadata/검증가능한 기존receipt/제한경로를 탐색. 없음이면 offline parser 구현과 구조검사를 완료하고 consumer만 미실행.",
+      "terminal": "NOT_RUN_ENVIRONMENT",
+      "retry_limit": 0,
+      "scope": "consumer_case",
+      "next_task": "independent_task"
+    },
+    {
+      "id": "E06",
+      "condition": "only_unowned_md",
+      "action": "새 candidate 독립프로세스 가능성을 안전하게1회 확인. 기존 instance redirect면 조작 중단. runner구현은 완료, native case만 미실행.",
+      "terminal": "NOT_RUN_PROTECTED_STATE",
+      "retry_limit": 0,
+      "scope": "native_case",
+      "next_task": "M08"
+    },
+    {
+      "id": "E07",
+      "condition": "login_license_or_privilege",
+      "action": "credentials/로그인/관리자승격/라이선스약관에 개입하지 않음. 해당 행동 미실행, 코드/독립검증/패키지는 계속.",
+      "terminal": "NOT_RUN_AUTH",
+      "retry_limit": 0,
+      "scope": "external_action",
+      "next_task": "independent_task"
+    },
+    {
+      "id": "E08",
+      "condition": "fixture_invalid",
+      "action": "현재 파일 보존. schema/hash/BVH channel/USD parser 결함은 M04/M05에서 수정하고 결정된 자체 생성기로 새 유효 fixture 작성.",
+      "terminal": "failed_until_fixed",
+      "retry_limit": 1,
+      "scope": "fixture",
+      "next_task": "M05"
+    },
+    {
+      "id": "E09",
+      "condition": "command_or_receipt_uncertain",
+      "action": "새 native 명령 발행 금지. 기존request/permit/receipt/state를 관측·인증하고 M02/M03 재조정 절차 수행.",
+      "terminal": "INCONCLUSIVE",
+      "retry_limit": 0,
+      "scope": "instance_mutation",
+      "next_task": "M03"
+    },
+    {
+      "id": "E10",
+      "condition": "native_still_running",
+      "action": "실행중 native를 강제 종료하지 않음. control/status만 관측하고 새 instance mutation은 보류. 문서 복원도 완료경계 전 실행금지.",
+      "terminal": "running_or_INCONCLUSIVE",
+      "retry_limit": 0,
+      "scope": "instance_mutation",
+      "next_task": "independent_task"
+    },
+    {
+      "id": "E11",
+      "condition": "legacy_unknown",
+      "action": "원본/잠정resolution 격리. agent UUID로 효과없음 판정하지 않음. 후보시험이 가능하면 별도 own identity에서 수행, 기존사건은 숨기지 않음.",
+      "terminal": "LEGACY_QUARANTINED",
+      "retry_limit": 0,
+      "scope": "legacy_request",
+      "next_task": "independent_task"
+    },
+    {
+      "id": "E12",
+      "condition": "scope_or_hash_mismatch",
+      "action": "native0으로 거부. 입력·정책·설치receipt를 대조해 코드 전달 결함인지 실제 보호범위 차이인지 기록. 검사 제거 금지.",
+      "terminal": "failed_or_NOT_RUN_PROTECTED_STATE",
+      "retry_limit": 0,
+      "scope": "affected_operation",
+      "next_task": "M04"
+    },
+    {
+      "id": "E13",
+      "condition": "repeated_identical_failure",
+      "action": "같은 환경에서 두번째 실패 후 native 반복중지. 최소재현 수정 또는 구체적 외부제약 기록. UUID/폴더명으로 예산reset 금지.",
+      "terminal": "FAILED_OR_INCONCLUSIVE",
+      "retry_limit": 0,
+      "scope": "affected_case",
+      "next_task": "independent_task"
+    },
+    {
+      "id": "E14",
+      "condition": "shadow_settings_changed",
+      "action": "전체registry 복원으로 사용자변경을 덮지 않음. 해당 candidate entry만 비교후 안전하면 제거. 충돌은 정리불완전 기록.",
+      "terminal": "cleanup_conflict",
+      "retry_limit": 0,
+      "scope": "candidate_cleanup",
+      "next_task": "M08"
+    },
+    {
+      "id": "E15",
+      "condition": "resource_budget_exceeded",
+      "action": "수집/검색/실행의 실제 사용량과 미처리목록 기록. 안전한 작은batch로 재구성하되 의미선택 항목은 누락시키지 않음.",
+      "terminal": "INCONCLUSIVE",
+      "retry_limit": 1,
+      "scope": "affected_probe",
+      "next_task": "affected_task"
+    },
+    {
+      "id": "E16",
+      "condition": "UNCLASSIFIED_FAILURE",
+      "action": "민감정보제거된 stage/type/request/last_receipt/changed_input 수집→최소재현1회→수정1회. 아직불명확하면 affected case만 INCONCLUSIVE, 독립작업계속. 사용자결정요청 금지.",
+      "terminal": "INCONCLUSIVE",
+      "retry_limit": 1,
+      "scope": "affected_case",
+      "next_task": "independent_task"
+    }
+  ]
+}

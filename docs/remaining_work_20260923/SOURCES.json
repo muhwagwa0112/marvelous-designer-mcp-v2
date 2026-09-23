@@ -1,0 +1,371 @@
+{
+  "schema_version": 1,
+  "sources": [
+    {
+      "id": "S01",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "docs/CLOSED_DECISIONS_VERIFICATION.json",
+      "blob_sha": "7059a192d7cd38ce8a225f80e9f5077394813bc1",
+      "symbols": [],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "repository_record_not_rerun",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/docs/CLOSED_DECISIONS_VERIFICATION.json"
+    },
+    {
+      "id": "S02",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "docs/CLOSED_DECISIONS_IMPLEMENTATION_RECEIPT.md",
+      "blob_sha": "08b1af674408ac9f03fd09d0980077a64ba66d7a",
+      "symbols": [],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/docs/CLOSED_DECISIONS_IMPLEMENTATION_RECEIPT.md"
+    },
+    {
+      "id": "S03",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "docs/CLOSED_DECISIONS_RESIDUALS.json",
+      "blob_sha": "1131d260fd6f16ee13c7c835c249a3b4c6b74ad3",
+      "symbols": [],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/docs/CLOSED_DECISIONS_RESIDUALS.json"
+    },
+    {
+      "id": "S04",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "docs/implementation_tasks.json",
+      "blob_sha": "e278d25edfb57b93ac4a78e9665b5fd040a82f05",
+      "symbols": [],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/docs/implementation_tasks.json"
+    },
+    {
+      "id": "S05",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "scripts/qualify_cdwo_candidate.py",
+      "blob_sha": "4f8be8fc55cf44d021b7b9deabe2044b0d66d18b",
+      "symbols": [
+        "qualify_candidate",
+        "execute_acceptance_ladder",
+        "record_scoped_verification",
+        "select_owned_host"
+      ],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/scripts/qualify_cdwo_candidate.py"
+    },
+    {
+      "id": "S06",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/native_runtime.py",
+      "blob_sha": "e141e205bb84855490d5bd581e3523906008ff18",
+      "symbols": [
+        "NativeBridge.job",
+        "NativeBridge.session",
+        "NativeSession.inspect",
+        "NativeSession._call_v4",
+        "NativeSession._reconcile_v4",
+        "NativeSession.read",
+        "NativeSession.restore"
+      ],
+      "read_ranges": [
+        "1-315",
+        "460-900"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/native_runtime.py"
+    },
+    {
+      "id": "S07",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/scene/snapshots.py",
+      "blob_sha": "95d4339b7446d1b6d7fc4a93fcea323510cf97a2",
+      "symbols": [
+        "semantic_snapshot",
+        "snapshot_hash"
+      ],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/scene/snapshots.py"
+    },
+    {
+      "id": "S08",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/workflows/runner.py",
+      "blob_sha": "30013018dcdd8237b2f9223ec9724d0ee9950d5b",
+      "symbols": [
+        "WorkflowRunner.seal_plan",
+        "WorkflowRunner.apply_plan",
+        "WorkflowRunner.request_rollback"
+      ],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/workflows/runner.py"
+    },
+    {
+      "id": "S09",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/ipc_v4.py",
+      "blob_sha": "d9b1141cf57b4b5174880d7adde709c54a3b99f8",
+      "symbols": [
+        "DispatcherClientV4.outcome",
+        "DispatcherClientV4.observe",
+        "DispatcherClientV4._parse_published",
+        "DispatcherPortV4.claim"
+      ],
+      "read_ranges": [
+        "visible source through claim; trailing file not fully read"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/ipc_v4.py"
+    },
+    {
+      "id": "S10",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/shared/command_v4.py",
+      "blob_sha": "877101ad7abc6610304b4337dc86c8dd0477a331",
+      "symbols": [
+        "parse_command",
+        "validate_receipt_v4",
+        "make_receipt_v4"
+      ],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/shared/command_v4.py"
+    },
+    {
+      "id": "S11",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/state/execution.py",
+      "blob_sha": "9f154456b43a270ef0935ced6fdec15dc7127501",
+      "symbols": [
+        "ExecutionStore.record_command",
+        "ExecutionStore.finalize_receipt",
+        "ExecutionStore.mark_unknown"
+      ],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/state/execution.py"
+    },
+    {
+      "id": "S12",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/state/db.py",
+      "blob_sha": "7beb0d139f7419c7f172fe0482887a7f93a29d08",
+      "symbols": [
+        "StateDatabase.transaction"
+      ],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/state/db.py"
+    },
+    {
+      "id": "S13",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/broker/recovery.py",
+      "blob_sha": "f5a4127fa3dda1bd9144742746d6fc31410a8312",
+      "symbols": [
+        "collect_request_evidence",
+        "instance_identity",
+        "plan_recovery"
+      ],
+      "read_ranges": [
+        "1-245"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/broker/recovery.py"
+    },
+    {
+      "id": "S14",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/broker/worker.py",
+      "blob_sha": "249ad9bb3d9f90c8aecd7c3ea7e7a3e119b7ee1f",
+      "symbols": [
+        "classify_job_result",
+        "default_runner",
+        "_open_runtime",
+        "JobWorker._resolve_policy",
+        "JobWorker.run_once"
+      ],
+      "read_ranges": [
+        "1-220",
+        "340-565"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/broker/worker.py"
+    },
+    {
+      "id": "S15",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/workorder/policy.py",
+      "blob_sha": "180713f790853d2dd2bca48e7dc1450ce8c6bee9",
+      "symbols": [
+        "_under",
+        "fixture_directory",
+        "resolve_execution_policy",
+        "record_owned_fixture"
+      ],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/workorder/policy.py"
+    },
+    {
+      "id": "S16",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/qualification/fixtures.py",
+      "blob_sha": "ee1543c382abcf970f3d8a5921e5fd5b70bd88fe",
+      "symbols": [
+        "motion_frames",
+        "motion_bvh",
+        "cache_validator_usda",
+        "resolve_fixture_automatically",
+        "discover_fixture_manifest"
+      ],
+      "read_ranges": [
+        "whole file"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/qualification/fixtures.py"
+    },
+    {
+      "id": "S17",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "plugin/marvd_mcp_v3.py",
+      "blob_sha": "2667ac7e2cb59a2ea503087d25a25214222f26e7",
+      "symbols": [
+        "dispatch_one_v4",
+        "main"
+      ],
+      "read_ranges": [
+        "1120-1370"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/plugin/marvd_mcp_v3.py"
+    },
+    {
+      "id": "S18",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/bundle.py",
+      "blob_sha": "78cf8d79c4a5de263bb23faf8ff737a4b979a4f2",
+      "symbols": [
+        "_source_files",
+        "_wrapper_source"
+      ],
+      "read_ranges": [
+        "1-145"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/bundle.py"
+    },
+    {
+      "id": "S19",
+      "type": "repository",
+      "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+      "commit": "14c5c53e6cbe55e3c996a4678812e6d604b505b0",
+      "path": "src/marvd_mcp/broker/ownership.py",
+      "blob_sha": "ecaee0dfa148c110b3a8632e5037c6a05d773140",
+      "symbols": [
+        "validate_policy_grant",
+        "VerifiedResolutionProof"
+      ],
+      "read_ranges": [
+        "1-140",
+        "470-690"
+      ],
+      "review": "static_source_read",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/14c5c53e6cbe55e3c996a4678812e6d604b505b0/src/marvd_mcp/broker/ownership.py"
+    },
+    {
+      "id": "W01",
+      "type": "official_documentation",
+      "url": "https://developer.marvelousdesigner.com/register.html",
+      "title": "Register Python Plug-In",
+      "checked_date": "2026-09-23",
+      "scope": "MD 내부 .py 플러그인 등록/실행 경로만 확인; headless·멀티인스턴스 지원을 입증하지 않음"
+    },
+    {
+      "id": "W02",
+      "type": "official_documentation",
+      "url": "https://learn.microsoft.com/en-us/windows/win32/sync/using-mutex-objects",
+      "title": "Using Mutex Objects",
+      "checked_date": "2026-09-23",
+      "scope": "mutex 스레드 소유와 abandoned 상태 해석"
+    },
+    {
+      "id": "W03",
+      "type": "official_documentation",
+      "url": "https://docs.python.org/3.12/library/sqlite3.html",
+      "title": "sqlite3 Python 3.12",
+      "checked_date": "2026-09-23",
+      "scope": "지원 Python 계열 SQLite 트랜잭션/backup 의미"
+    },
+    {
+      "id": "W04",
+      "type": "official_documentation",
+      "url": "https://openusd.org/release/tut_xforms.html",
+      "title": "Transformations, Animation, and Layer Offsets",
+      "checked_date": "2026-09-23",
+      "scope": "timeCodes와 seconds 분리; 버전 업그레이드 지시가 아님"
+    }
+  ]
+}

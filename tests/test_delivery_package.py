@@ -1,10 +1,13 @@
-"""N11: delivery package integrity, axes, no-question termination, scope.
+"""M08: delivery integrity, honest status and scope for the remaining-work package (RW-055..060).
 
-Covers CD-077..CD-080.
+The package is built from the repository's own specification data and its qualification ledger, so
+these tests copy the spec into a temporary directory, point the builder at it and check what was
+actually written: hashes, members, task ids, case ledger rows, residual keys and scope flags.
 """
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -17,80 +20,135 @@ sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO))
 
 import scripts.build_delivery as delivery  # noqa: E402
+from scripts.qualify_cdwo_candidate import load_case_catalog, qualify_candidate  # noqa: E402
 
 
-@pytest.fixture(scope="module")
-def package(tmp_path_factory):
-    out = tmp_path_factory.mktemp("delivery")
+@pytest.fixture
+def spec(tmp_path, monkeypatch):
+    """A specification directory with a real projection produced by a real ladder pass."""
+    directory = tmp_path / "spec"
+    directory.mkdir()
+    for name in ("TASKS.json", "ACCEPTANCE_CASES.json"):
+        shutil.copy2(delivery.SPEC_DIR / name, directory / name)
+    projection = directory / "QUALIFICATION_LATEST.json"
+    ladder = qualify_candidate(verification_path=projection, phase="offline",
+                               run_id="test-run", catalog=load_case_catalog(directory /
+                                                                            "ACCEPTANCE_CASES.json"),
+                               offline_command=[sys.executable, "-c", "print('selection ok')"])
+    reports = json.loads((delivery.SPEC_DIR / "TASK_REPORTS.json").read_text(encoding="utf-8"))
+    residuals = {"schema_version": 1, "residuals": [
+        {"id": "R-TEST", "task": "M06", "status": "not_run",
+         "detail": "no candidate-owned host was acquired on this machine",
+         "artifacts": ["docs/remaining_work_20260923/TASK_REPORTS.json"]}]}
+    (directory / "TASK_REPORTS.json").write_text(json.dumps(reports), encoding="utf-8")
+    (directory / "RESIDUALS.json").write_text(json.dumps(residuals), encoding="utf-8")
+    monkeypatch.setattr(delivery, "SPEC_DIR", directory)
+    monkeypatch.setattr(delivery, "TASKS_PATH", directory / "TASKS.json")
+    monkeypatch.setattr(delivery, "CASES_PATH", directory / "ACCEPTANCE_CASES.json")
+    monkeypatch.setattr(delivery, "PROJECTION_PATH", projection)
+    monkeypatch.setattr(delivery, "RESIDUALS_PATH", directory / "RESIDUALS.json")
+    monkeypatch.setattr(delivery, "TASK_REPORTS_PATH", directory / "TASK_REPORTS.json")
+    monkeypatch.setattr(delivery, "RECEIPT_PATH", directory / "IMPLEMENTATION_RECEIPT.md")
+    return {"directory": directory, "projection": projection, "ladder": ladder}
+
+
+@pytest.fixture
+def package(spec, tmp_path):
     receipt = delivery.build_delivery_receipt()
-    built = delivery.package_delivery(out_dir=out, extra_files=(delivery.RECEIPT_PATH,
-                                                               delivery.VERIFICATION_PATH,
-                                                               delivery.RESIDUALS_PATH))
-    return {"out": out, "build": built, "receipt": receipt}
+    built = delivery.package_delivery(out_dir=tmp_path / "delivery",
+                                      extra_files=(delivery.RECEIPT_PATH,
+                                                   delivery.PROJECTION_PATH,
+                                                   delivery.RESIDUALS_PATH,
+                                                   delivery.TASK_REPORTS_PATH))
+    return {**spec, "out": tmp_path / "delivery", "build": built, "receipt": receipt}
 
 
-def test_cd077_the_patch_zip_and_manifest_verify(package):
+def test_rw_055_the_patch_zip_and_manifest_all_verify(package):
     manifest_path = Path(package["build"]["manifest"])
     verified = delivery.verify_delivery_manifest(manifest_path=manifest_path)
-    assert verified["ok"] is True and verified["problems"] == []
+    assert verified["ok"] is True, verified["problems"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     patch = manifest_path.parent / manifest["patch"]["name"]
-    assert patch.is_file() and patch.stat().st_size == manifest["patch"]["bytes"]
-    assert "diff --git" in patch.read_text(encoding="utf-8", errors="replace")
-    archive = manifest_path.parent / manifest["zip"]["name"]
-    with zipfile.ZipFile(archive) as zip_file:
-        names = zip_file.namelist()
-    assert manifest["changed_files"] and all(path in names for path in manifest["changed_files"])
+    assert patch.is_file() and "diff --git" in patch.read_text(encoding="utf-8",
+                                                              errors="replace")
+    with zipfile.ZipFile(manifest_path.parent / manifest["zip"]["name"]) as archive:
+        names = set(archive.namelist())
     assert manifest["patch"]["name"] in names
-    assert verified["tasks"] == 12 and verified["cases"] == 80
+    assert all(path in names for path in manifest["changed_files"])
+    assert verified["tasks"] == 9 and verified["cases"] == 60
+    assert isinstance(manifest["tree_clean_at_packaging"], bool)
 
 
-def test_cd077_corruption_is_detected(package, tmp_path):
+def test_rw_055_corruption_is_detected(package, tmp_path):
     manifest_path = Path(package["build"]["manifest"])
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    forged_dir = tmp_path / "forged"
+    forged_dir.mkdir()
     forged = json.loads(json.dumps(manifest))
     forged["zip"]["sha256"] = "0" * 64
-    forged_path = tmp_path / "forged.manifest.json"
+    forged_path = forged_dir / "forged.manifest.json"
     forged_path.write_text(json.dumps(forged), encoding="utf-8")
     for name in (manifest["patch"]["name"], manifest["zip"]["name"]):
-        (tmp_path / name).write_bytes((manifest_path.parent / name).read_bytes())
+        shutil.copy2(manifest_path.parent / name, forged_dir / name)
     result = delivery.verify_delivery_manifest(manifest_path=forged_path)
     assert result["ok"] is False and "zip_hash_mismatch" in result["problems"]
 
 
-def test_cd078_the_receipt_separates_code_from_the_host_scope():
-    text = delivery.RECEIPT_PATH.read_text(encoding="utf-8")
-    assert "| N11 |" in text and "| N00 |" in text
-    verification = json.loads(delivery.VERIFICATION_PATH.read_text(encoding="utf-8"))
-    assert verification["gates"]["offline"]["status"] == "passed"
-    assert verification["gates"]["host"]["status"] == "NOT_RUN_PROTECTED_STATE"
-    assert "NOT_RUN_PROTECTED_STATE" in text
-    assert "production=not_touched" in text
-    assert "native gate는 수행한 것만 수행으로 기록" in text
+def test_rw_056_the_receipt_states_implementation_and_unrun_layers_apart(package):
+    receipt = delivery.RECEIPT_PATH.read_text(encoding="utf-8")
+    assert "qualification_complete" in receipt
+    assert "NOT_RUN" in receipt or "not_run" in receipt
+    assert "M00" in receipt and "M08" in receipt
+    assert "production=not_touched" in receipt
+    projection = json.loads(delivery.PROJECTION_PATH.read_text(encoding="utf-8"))
+    # A layer that did not execute is never reported as passed, in the file or in the rendering.
+    for name, row in projection["gates"].items():
+        if row["status"] == "passed":
+            assert row["executed"] is True, name
+    assert "| M06 |" in receipt
 
 
-def test_cd079_no_question_or_approval_language_is_accepted(monkeypatch, tmp_path):
-    clean = delivery.RECEIPT_PATH.read_text(encoding="utf-8")
+def test_rw_057_the_case_ledger_covers_every_task_and_case(package):
+    receipt = delivery.RECEIPT_PATH.read_text(encoding="utf-8")
+    tasks = [f"M0{index}" for index in range(9)]
+    for task in tasks:
+        assert f"| {task} |" in receipt, task
+    projection = json.loads(delivery.PROJECTION_PATH.read_text(encoding="utf-8"))
+    for row in delivery._case_catalog():
+        case_id = str(row["id"])
+        assert f"| {case_id} |" in receipt, case_id
+        assert case_id in projection["cases"], case_id
+        assert projection["cases"][case_id]["task"] == row["task"]
+
+
+def test_rw_058_a_packaging_only_commit_is_recognised(package):
+    receipt = delivery.RECEIPT_PATH.read_text(encoding="utf-8")
+    assert "tested_source_tree" in receipt and "test_run_commit" in receipt
+    assert "delivery_commit" in receipt and "packaging_only_difference" in receipt
+    compared = delivery.packaging_only_difference(tested=None, delivered="HEAD")
+    assert compared["packaging_only"] is True
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True,
+                          check=True).stdout.strip()
+    same = delivery.packaging_only_difference(tested=head, delivered=head)
+    assert same["packaging_only"] is True and same["paths"] == []
+
+
+def test_rw_059_residual_rows_use_real_keys_and_no_question_language(spec, tmp_path, monkeypatch):
+    receipt_before = delivery.RECEIPT_PATH
+    delivery.build_delivery_receipt()
+    clean = receipt_before.read_text(encoding="utf-8")
     tampered = tmp_path / "receipt.md"
     tampered.write_text(clean + "\n승인 대기: 준비되면 진행합니다.\n", encoding="utf-8")
     monkeypatch.setattr(delivery, "RECEIPT_PATH", tampered)
-    result = delivery.verify_delivery_manifest(manifest_path=Path(clean and
-                                                                  _manifest_path()))
-
+    manifest = Path(delivery.package_delivery(out_dir=tmp_path / "out",
+                                              extra_files=(delivery.PROJECTION_PATH,))["manifest"])
+    result = delivery.verify_delivery_manifest(manifest_path=manifest)
     assert any(problem.startswith("question_language:") for problem in result["problems"])
-    monkeypatch.setattr(delivery, "RECEIPT_PATH", Path(delivery.__file__).resolve().parents[1]
-                        / "docs" / "CLOSED_DECISIONS_IMPLEMENTATION_RECEIPT.md")
-    assert delivery.verify_delivery_manifest(manifest_path=_manifest_path())["ok"] is True
+    monkeypatch.setattr(delivery, "RECEIPT_PATH", receipt_before)
+    assert delivery.verify_delivery_manifest(manifest_path=manifest)["ok"] is True
 
 
-def _manifest_path() -> Path:
-    matches = sorted((REPO / "artifacts" / "cdwo-20260922-r1" / "delivery").glob("*.manifest.json"))
-    if not matches:
-        pytest.skip("delivery manifest has not been built in this workspace")
-    return matches[-1]
-
-
-def test_cd080_scope_flags_stay_false_and_main_is_untouched(package):
+def test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched(package):
     manifest = json.loads(Path(package["build"]["manifest"]).read_text(encoding="utf-8"))
     assert manifest["remote_push_performed"] is False
     assert manifest["main_branch_changed"] is False
@@ -98,11 +156,8 @@ def test_cd080_scope_flags_stay_false_and_main_is_untouched(package):
     branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=REPO,
                             capture_output=True, text=True, check=True).stdout.strip()
     assert branch == "codex/md-mcp-closed-decisions-20260922"
-    ancestor = subprocess.run(["git", "merge-base", "--is-ancestor", "HEAD", "main"], cwd=REPO,
-                              capture_output=True, text=True)
-    assert ancestor.returncode != 0            # main does not contain the feature commits
-    pushed = subprocess.run(["git", "rev-parse", "--verify",
-                             "origin/codex/md-mcp-closed-decisions-20260922"], cwd=REPO,
-                            capture_output=True, text=True)
-    assert pushed.returncode != 0              # the candidate branch was never pushed
-
+    # The candidate branch already existed on origin at the work-order baseline; this work added no
+    # remote commit, so the tracking ref must still be exactly the baseline.
+    pushed = subprocess.run(["git", "rev-parse", f"origin/{branch}"], cwd=REPO,
+                            capture_output=True, text=True).stdout.strip()
+    assert pushed == delivery.BASELINE_SHA

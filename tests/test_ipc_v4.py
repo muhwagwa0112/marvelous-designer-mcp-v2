@@ -109,7 +109,18 @@ def test_cd014_round_trip_correlates_one_command_hash(harness):
     outcome = harness.publish(request)
     request_id = request["request_id"]
     assert outcome["transport_state"] == "responded"
-    assert outcome["result"]["result"] == {"value": 7}
+    # The encoded native payload is the result; the axes sit beside it and the signed receipt is
+    # referenced separately instead of being nested inside result (M02 D-M02.1 / RW-013).
+    assert outcome["result"] == {"value": 7}
+    assert outcome["api_outcome"] == "success"
+    # The signed receipt is referenced, not nested: whichever copy was read, it is the one the
+    # store already holds.
+    assert outcome["receipt_ref"]["stored"] in {"db", "file"}
+    assert outcome["receipt_ref"]["receipt_hash"] == \
+        harness.execution.receipt(request_id)["receipt_hash"]
+    assert outcome["transport_meta"]["physical_instance_key"] == harness.identity.key
+    assert outcome["command_state"] == "receipted"
+    assert "operation_result" not in outcome
     assert outcome["native_entry_state"] == "returned"
     published = harness.paths.file("commands", request_id).read_bytes()
     parsed = parse_command(json.loads(published), SECRET, instance=harness.identity,

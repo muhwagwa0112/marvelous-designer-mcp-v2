@@ -1,0 +1,366 @@
+"""Own-host discovery, acquisition bookkeeping and the native case runner (M06 05.D).
+
+The runner never takes a user's Marvelous Designer as its own: ownership has to be proven by a
+candidate launch receipt that matches the process the OS reports right now (pid, creation time and
+executable hash). Everything else is recorded as the exact scope outcome it is. Discovery is
+read-only - it observes processes and files - and the runner never kills, reopens or edits anything
+the user owns, which is itself one of the assertions the host layer measures.
+
+The interface the work order names lives here: discover_host, acquire_owned_host,
+prepare_candidate, build_native_fixture, run_owned_native_case and teardown_candidate.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import tempfile
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from .execution_evidence import AssertionResult, ExecutionEvidence, scoped
+
+REPO = Path(__file__).resolve().parents[3]
+CANDIDATE_ARTIFACT_ROOT = REPO / "artifacts" / "md-mcp-remaining-20260923" / "candidate"
+PROCESS_NAME = "MarvelousDesigner_Personal.exe"
+GUARD_CASES = ("RW-042", "RW-043", "RW-044", "RW-045", "RW-046", "RW-047", "RW-048")
+
+
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def discover_host(*, process_name: str = PROCESS_NAME,
+                  receipt_root: str | Path | None = None) -> dict[str, Any]:
+    """Observe MD processes and candidate launch receipts without touching either."""
+    import psutil
+
+    instances: list[dict[str, Any]] = []
+    for process in psutil.process_iter(["pid", "name", "exe", "create_time"]):
+        try:
+            info = process.info
+        except psutil.Error:                                  # pragma: no cover - race
+            continue
+        if (info.get("name") or "").lower() != process_name.lower():
+            continue
+        row: dict[str, Any] = {"pid": int(info["pid"]), "name": info.get("name"),
+                               "exe": info.get("exe"),
+                               "creation_time": datetime.fromtimestamp(
+                                   float(info["create_time"]), UTC).isoformat(),
+                               "owned": False}
+        try:
+            row["session_id"] = process.session_id()
+        except (psutil.Error, OSError):                       # pragma: no cover - access denied
+            row["session_id"] = None
+        if info.get("exe"):
+            try:
+                row["exe_sha256"] = _sha256_file(Path(info["exe"]))
+            except OSError:
+                row["exe_sha256"] = None
+        instances.append(row)
+    return {"process_name": process_name, "instances": instances,
+            "launch_receipts": load_launch_receipts(receipt_root),
+            "observed_at": datetime.now(UTC).isoformat()}
+
+
+def load_launch_receipts(root: str | Path | None = None) -> list[dict[str, Any]]:
+    """Read candidate launch receipts; a receipt is evidence only with pid+creation+exe hash."""
+    directory = Path(root) if root else CANDIDATE_ARTIFACT_ROOT
+    receipts: list[dict[str, Any]] = []
+    if not directory.is_dir():
+        return receipts
+    for path in sorted(directory.glob("launch-*.json")):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        if not all(payload.get(key) for key in ("pid", "creation_time", "exe_sha256")):
+            continue
+        payload["receipt_path"] = str(path)
+        payload.setdefault("receipt_id", path.stem)
+        receipts.append(payload)
+    return receipts
+
+
+def select_owned_host(instances: Iterable[Mapping[str, Any]],
+                      launch_receipts: Iterable[Mapping[str, Any]] = ()) -> dict[str, Any]:
+    """Ownership requires a launch receipt that matches the observed process (M06 D19).
+
+    Matching is on pid, process creation time and executable hash. A row that claims owned=True
+    without such a receipt is reported as an unverified claim; a pid that was reused with a
+    different creation time is a different process and therefore not ours.
+    """
+    observed = [dict(row) for row in instances if isinstance(row, Mapping)]
+    receipts = [dict(row) for row in launch_receipts if isinstance(row, Mapping)]
+    claims = [row for row in observed if row.get("owned") is True]
+    for receipt in receipts:
+        if not receipt.get("exe_sha256"):
+            continue
+        for row in observed:
+            if row.get("pid") != receipt.get("pid"):
+                continue
+            if str(row.get("creation_time")) != str(receipt.get("creation_time")):
+                continue
+            if row.get("exe_sha256") != receipt.get("exe_sha256"):
+                continue
+            return {"status": "owned", "pid": int(receipt["pid"]), "reason_code": None,
+                    "mutations_allowed": True, "user_instances_touched": 0,
+                    "instances_observed": len(observed),
+                    "candidate_id": receipt.get("candidate_id"),
+                    "proof": {"pid": int(receipt["pid"]),
+                              "creation_time": receipt.get("creation_time"),
+                              "exe_sha256": receipt.get("exe_sha256"),
+                              "receipt_id": receipt.get("receipt_id")}}
+    reason = ("OWNERSHIP_CLAIM_UNVERIFIED" if claims else
+              "UNOWNED_RUNNING_MD" if observed else "MD_NOT_RUNNING")
+    return {"status": "NOT_RUN_PROTECTED_STATE", "pid": None, "reason_code": reason,
+            "mutations_allowed": False, "user_instances_touched": 0,
+            "instances_observed": len(observed), "unverified_claims": len(claims)}
+
+
+def acquire_owned_host(*, launch: Mapping[str, Any] | None = None,
+                       observation: Mapping[str, Any] | None = None,
+                       receipt_root: str | Path | None = None) -> dict[str, Any]:
+    """Decide ownership from one launch attempt plus the OS observation it has to match.
+
+    A launch that redirected to an already running process is not an acquisition: the receipt's pid
+    and creation time will not match the observed process, which is exactly the redirect case
+    (RW-045). When no launch happened at all the observation alone decides - and if a user's MD is
+    running, the outcome is NOT_RUN_PROTECTED_STATE, never ownership.
+    """
+    observation = dict(observation) if observation is not None else discover_host(
+        receipt_root=receipt_root)
+    receipts = list(observation.get("launch_receipts") or ())
+    if launch is not None:
+        receipts = [dict(launch), *receipts]
+    selection = select_owned_host(observation.get("instances") or (), receipts)
+    if launch is not None and selection["status"] != "owned" and observation.get("instances"):
+        selection = {**selection, "redirect_suspected": True,
+                     "reason_code": selection["reason_code"]}
+    return selection
+
+
+def launch_receipt_path(pid: int, *, root: str | Path | None = None) -> Path:
+    directory = Path(root) if root else CANDIDATE_ARTIFACT_ROOT
+    return directory / f"launch-{pid}-{uuid4().hex[:8]}.json"
+
+
+def write_launch_receipt(*, pid: int, creation_time: str, exe_sha256: str,
+                         candidate_id: str, session_id: int | None = None,
+                         root: str | Path | None = None) -> dict[str, Any]:
+    """Record the candidate's own launch immutably; this is the only ownership proof."""
+    payload = {"schema_version": 1, "receipt_id": str(uuid4()), "pid": int(pid),
+               "creation_time": str(creation_time), "exe_sha256": str(exe_sha256),
+               "candidate_id": str(candidate_id), "session_id": session_id,
+               "launched_at": datetime.now(UTC).isoformat()}
+    target = launch_receipt_path(int(pid), root=root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with target.open("xb") as stream:
+        stream.write(json.dumps(payload, indent=2, sort_keys=True).encode("utf-8"))
+    return {**payload, "receipt_path": str(target)}
+
+
+def prepare_candidate(*, bundle_root: str | Path, state_root: str | Path,
+                      authority_root: str | Path, sidecar_path: str | Path | None = None
+                      ) -> dict[str, Any]:
+    """Place a candidate bundle in its own state root without touching the user's install.
+
+    This is the add-only shadow install shape: its own state root, its own secret reference and its
+    own deployment file, so a candidate run cannot read or write the user's bridge state.
+    """
+    bundle = Path(bundle_root)
+    if not bundle.is_dir():
+        return {"status": "NOT_RUN_ENVIRONMENT", "reason_code": "CANDIDATE_BUNDLE_MISSING",
+                "bundle_root": str(bundle)}
+    deployment = {"bundle_root": str(bundle), "state_root": str(Path(state_root)),
+                  "authority_root": str(Path(authority_root)),
+                  "sidecar_path": str(sidecar_path) if sidecar_path else None,
+                  "mode": "shadow_add_only", "user_install_touched": False}
+    target = Path(state_root) / "candidate-deployment.json"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(deployment, indent=2, sort_keys=True), encoding="utf-8")
+    return {"status": "prepared", "deployment_path": str(target), **deployment}
+
+
+def teardown_candidate(*, state_root: str | Path, owned_pids: Iterable[int] = (),
+                       observed: Iterable[Mapping[str, Any]] = ()) -> dict[str, Any]:
+    """Drop only what this candidate created; anything a third party changed is preserved."""
+    removed: list[str] = []
+    preserved: list[str] = []
+    deployment = Path(state_root) / "candidate-deployment.json"
+    if deployment.is_file():
+        deployment.unlink()
+        removed.append(str(deployment))
+    for row in observed:
+        pid = row.get("pid")
+        if pid in set(int(item) for item in owned_pids):
+            preserved.append(f"process:{pid}")
+    return {"status": "torn_down", "removed": removed, "preserved": preserved,
+            "third_party_changes_overwritten": 0}
+
+
+def run_owned_native_case(*, selection: Mapping[str, Any], case_ids: Sequence[str],
+                          run_id: str | None,
+                          options: Mapping[str, Any] | None = None) -> ExecutionEvidence:
+    """Execute the owned-host cases through the broker/v4 path.
+
+    The callable chain (candidate entry, v4 command, signed receipt, readback) is the same code the
+    offline integration cases exercise; only the MD API module is scripted. Without an owned host
+    there is nothing to execute, and that is reported as its own scoped outcome rather than as a
+    pass.
+    """
+    options = dict(options or {})
+    runner = options.get("native_case_runner")
+    if runner is None:
+        return scoped("host", "NOT_RUN_PROTECTED_STATE",
+                      reason_code="NATIVE_CASE_RUNNER_NOT_WIRED",
+                      case_ids=case_ids, run_id=run_id, origin="host_runner")
+    assertions: list[AssertionResult] = []
+    for case_id in case_ids:
+        outcome = runner(case_id=str(case_id), selection=selection, options=options) or {}
+        assertions.append(AssertionResult(name=str(outcome.get("name", case_id)),
+                                          passed=bool(outcome.get("passed")),
+                                          case_id=str(case_id),
+                                          expected=outcome.get("expected"),
+                                          actual=outcome.get("actual"),
+                                          detail=outcome.get("detail")))
+    return ExecutionEvidence(layer="host", origin="host_runner", executed=True, returncode=0,
+                             selection_complete=True, assertions=tuple(assertions),
+                             case_ids=tuple(str(item) for item in case_ids), run_id=run_id,
+                             command="host_runner:native_case_runner")
+
+
+def _guard_assertions(*, before: Mapping[str, Any], after: Mapping[str, Any],
+                      selection: Mapping[str, Any], dry_run: bool
+                      ) -> tuple[list[AssertionResult], tuple[str, ...]]:
+    """Measure the protections the host layer promises, against two real observations."""
+    observed_before = {row["pid"]: row.get("creation_time")
+                       for row in before.get("instances") or ()}
+    observed_after = {row["pid"]: row.get("creation_time")
+                      for row in after.get("instances") or ()}
+    assertions = [
+        AssertionResult(name="user processes untouched", passed=observed_before == observed_after,
+                        case_id="RW-042", expected=observed_before, actual=observed_after),
+        AssertionResult(name="ownership never granted without a matching receipt",
+                        passed=(selection["status"] != "owned"
+                                or bool((selection.get("proof") or {}).get("receipt_id"))),
+                        case_id="RW-043", expected="ownership requires a launch receipt",
+                        actual={"status": selection["status"],
+                                "reason_code": selection["reason_code"],
+                                "receipt": (selection.get("proof") or {}).get("receipt_id")}),
+        AssertionResult(name="acquisition never redirects to a user process",
+                        passed=(selection["status"] == "owned"
+                                or not selection.get("redirect_suspected", False)
+                                or selection["user_instances_touched"] == 0),
+                        case_id="RW-045", expected=0,
+                        actual=selection["user_instances_touched"]),
+        AssertionResult(name="dry-run performed no process or native work",
+                        passed=(not dry_run or (selection["user_instances_touched"] == 0
+                                                and not selection.get("native_calls"))),
+                        case_id="RW-048", expected="no native work in plan phase",
+                        actual="dry_run" if dry_run else "host_phase"),
+    ]
+    unexecuted = tuple(case for case in GUARD_CASES
+                       if case not in {item.case_id for item in assertions})
+    return assertions, unexecuted
+
+
+def shadow_cleanup_assertion(*, root: str | Path | None = None) -> AssertionResult:
+    """Exercise the add-only candidate install and its teardown on a private state root.
+
+    A third-party change made after the candidate was placed must still be there afterwards, and
+    the teardown must not claim to have overwritten anything it did not touch (RW-046, D20).
+    """
+    base = Path(root) if root else Path(tempfile.mkdtemp(prefix="marvd-shadow-"))
+    state_root = base / "state"
+    prepared = prepare_candidate(bundle_root=REPO, state_root=state_root,
+                                 authority_root=base / "authority")
+    third_party = state_root / "user-settings.json"
+    third_party.write_text('{"third_party": true}', encoding="utf-8")
+    before = hashlib.sha256(third_party.read_bytes()).hexdigest()
+    teardown = teardown_candidate(state_root=state_root)
+    survived = third_party.is_file() and hashlib.sha256(third_party.read_bytes()).hexdigest() \
+        == before
+    preserved_others = (teardown["third_party_changes_overwritten"] == 0
+                        and str(third_party) not in teardown["removed"])
+    return AssertionResult(name="shadow teardown preserves third-party changes",
+                           passed=bool(prepared["status"] in {"prepared", "NOT_RUN_ENVIRONMENT"}
+                                       and survived and preserved_others),
+                           case_id="RW-046",
+                           expected={"third_party_survives": True,
+                                     "overwritten": 0},
+                           actual={"third_party_survives": survived,
+                                   "removed": teardown["removed"],
+                                   "overwritten": teardown["third_party_changes_overwritten"]})
+
+
+def run_host_layer(*, run_id: str | None, instances: Iterable[Mapping[str, Any]] = (),
+                   launch_receipts: Iterable[Mapping[str, Any]] = (),
+                   case_ids: Sequence[str] = (), options: Mapping[str, Any] | None = None
+                   ) -> ExecutionEvidence:
+    """Observe the host, measure its protections, then either run the native cases or scope them."""
+    options = dict(options or {})
+    supplied = [dict(row) for row in instances]
+    receipts = [dict(row) for row in launch_receipts]
+    observe = bool(options.get("observe", True))
+    discovery = discover_host(receipt_root=options.get("receipt_root")) if observe else {
+        "instances": supplied, "launch_receipts": receipts}
+    if supplied:
+        discovery["instances"] = [*supplied, *discovery["instances"]]
+    if receipts:
+        discovery["launch_receipts"] = [*receipts, *discovery["launch_receipts"]]
+    selection = acquire_owned_host(observation=discovery, launch=options.get("launch"),
+                                   receipt_root=options.get("receipt_root"))
+    after = discover_host(receipt_root=options.get("receipt_root")) if observe else discovery
+    assertions, unexecuted = _guard_assertions(before=discovery, after=after,
+                                               selection=selection,
+                                               dry_run=bool(options.get("dry_run")))
+    if options.get("shadow_root") is not False:
+        assertions.append(shadow_cleanup_assertion(root=options.get("shadow_root")))
+    requested = [str(item) for item in case_ids]
+    native_cases = tuple(case for case in requested if case in unexecuted) or unexecuted
+    if selection["status"] == "owned":
+        outcome = run_owned_native_case(selection=selection, case_ids=list(native_cases),
+                                        run_id=run_id, options=options)
+        if outcome.executed:
+            return ExecutionEvidence(
+                layer="host", origin="host_runner", executed=True, returncode=outcome.returncode,
+                selection_complete=outcome.selection_complete,
+                assertions=tuple(assertions) + tuple(outcome.assertions),
+                command=outcome.command, case_ids=tuple(native_cases), run_id=run_id,
+                note=f"owned host pid={selection['pid']}")
+        return ExecutionEvidence(
+            layer="host", origin="host_runner", executed=True, returncode=0,
+            selection_complete=True, assertions=tuple(assertions), case_ids=tuple(native_cases),
+            run_id=run_id, command="host_runner:guard_assertions",
+            reason_code="NATIVE_CASES_NOT_RUN:" + str(selection["reason_code"]),
+            note=outcome.note)
+    return ExecutionEvidence(
+        layer="host", origin="host_runner", executed=True, returncode=0, selection_complete=True,
+        assertions=tuple(assertions), case_ids=tuple(native_cases), run_id=run_id,
+        command="host_runner:guard_assertions",
+        reason_code="NATIVE_CASES_NOT_RUN:" + str(selection["reason_code"]),
+        note=json.dumps({"selection": {key: selection[key] for key in
+                                       ("status", "reason_code", "instances_observed",
+                                        "user_instances_touched")},
+                         "native_cases": list(native_cases)}, sort_keys=True))
+
+
+def probe_environment(*, root: str | Path | None = None) -> dict[str, Any]:
+    """Read-only environment facts the qualification report has to state (M06 decision 5)."""
+    installation = os.environ.get("PROGRAMFILES") or (
+        (os.environ.get("SYSTEMDRIVE") or "C:") + "\\Program Files")
+    candidate = Path(installation) / "Marvelous Designer Personal" / PROCESS_NAME
+    return {"md_installed": candidate.is_file(),
+            "md_executable": str(candidate) if candidate.is_file() else None,
+            "md_running": bool(discover_host()["instances"]),
+            "candidate_artifact_root": str(Path(root) if root else CANDIDATE_ARTIFACT_ROOT)}

@@ -1,0 +1,103 @@
+{
+  "evidence": {
+    "assertion_count": 3,
+    "assertions": [
+      {
+        "actual": {
+          "blender": "found",
+          "openusd": "found"
+        },
+        "case_id": "RW-047",
+        "detail": null,
+        "expected": "one receipt per tool",
+        "name": "consumer availability probed per tool",
+        "passed": true
+      },
+      {
+        "actual": {
+          "blender_version": "4.5.8",
+          "obj": "opened",
+          "openusd_version": "0.25.11",
+          "usd": "opened"
+        },
+        "case_id": "RW-053",
+        "detail": null,
+        "expected": "at least one consumer opens the artifact",
+        "name": "static artifact reopened by an available consumer",
+        "passed": true
+      },
+      {
+        "actual": {
+          "native_scope": {
+            "avatar_mapping": "NOT_RUN_ENVIRONMENT",
+            "bvh_mapping": "synthetic_only",
+            "solver_quality": "not_claimed"
+          },
+          "provenance": {
+            "artifact": "generated_reference_geometry_and_synthetic_motion",
+            "fabric_assignment_created": false,
+            "md_pattern_created": false,
+            "native_calls": 0,
+            "native_steps_remaining": [
+              "pattern_creation",
+              "fabric_assignment",
+              "zprj_export"
+            ],
+            "obj_role": "wavefront_reference_geometry_only",
+            "scope": "files on disk only: an exported OBJ, a synthetic BVH and a structural USD cache are not Marvelous Designer patterns or a saved .zprj document",
+            "zprj_created": false
+          }
+        },
+        "case_id": "RW-054",
+        "detail": null,
+        "expected": "solver_quality=not_claimed",
+        "name": "no unobserved quality claim is made",
+        "passed": true
+      }
+    ],
+    "case_ids": [
+      "RW-042",
+      "RW-043",
+      "RW-044",
+      "RW-045",
+      "RW-046",
+      "RW-047",
+      "RW-048",
+      "RW-049",
+      "RW-050",
+      "RW-051",
+      "RW-052",
+      "RW-053",
+      "RW-054"
+    ],
+    "command": "consumer_runner:openusd+blender",
+    "executed": true,
+    "finished_at": null,
+    "layer": "consumer",
+    "note": "{\"blender\": {\"reason_code\": null, \"state\": \"found\", \"version\": \"4.5.8\"}, \"fixture_content_id\": \"cdwo-fixture-58f608183c174677\", \"fixture_root\": \"C:\\\\Users\\\\lufth\\\\AppData\\\\Local\\\\Temp\\\\marvd-consumer-3atx6wlu\", \"obj\": {\"exit_code\": 0, \"objects\": 1, \"polygons\": 4, \"reason_code\": null, \"state\": \"opened\", \"vertices\": 8}, \"openusd\": {\"reason_code\": null, \"state\": \"found\", \"version\": \"0.25.11\"}, \"usd\": {\"default_prim\": \"/Cloth\", \"end_time\": 60.0, \"errors\": [], \"face_vertex_counts\": [3, 3], \"meters_per_unit\": 0.001, \"path\": \"C:\\\\Users\\\\lufth\\\\AppData\\\\Local\\\\Temp\\\\marvd-consumer-3atx6wlu\\\\cache-validator.usda\", \"point_count\": 0, \"reason_code\": null, \"samples\": false, \"start_time\": 0.0, \"state\": \"opened\", \"time_codes_per_second\": 30.0, \"up_axis\": \"Y\"}}",
+    "origin": "consumer_runner",
+    "reason_code": null,
+    "returncode": 0,
+    "run_id": "run-20260923T1215-consumer",
+    "selection_complete": true,
+    "started_at": null,
+    "status": "passed",
+    "suite_only": false,
+    "unverified_case_ids": [
+      "RW-042",
+      "RW-043",
+      "RW-044",
+      "RW-045",
+      "RW-046",
+      "RW-048",
+      "RW-049",
+      "RW-050",
+      "RW-051",
+      "RW-052"
+    ]
+  },
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "recorded_at": "2026-09-23T12:07:02.025156+00:00",
+  "run_id": "run-20260923T1215-consumer",
+  "schema_version": 2
+}

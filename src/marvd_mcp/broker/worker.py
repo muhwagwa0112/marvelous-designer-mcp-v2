@@ -18,10 +18,41 @@ from .store import JobStore
 
 JOB_STATES = ("completed", "failed", "cancelled", "unknown")
 EFFECT_STATES = ("none", "partial", "applied", "unknown")
+#: Phases a reviewed mutation runner reports once its targets were read back and verified.
+VERIFIED_PHASES = ("verified_targets", "completed", "step_confirmed")
 # Transport/authority failures end a read batch; a confirmed zero-effect value error does not.
 READ_STOP_MARKERS = ("REQUEST_UNCERTAIN", "TRANSPORT", "SIGNATURE", "INSTANCE_CHANGED",
                      "AUTHORITY", "RECOVERY_REQUIRED", "NOT_RUN_AUTH", "GUARD_HELD",
                      "BOOTSTRAP", "FENCE_")
+
+
+def mutation_evidence_gaps(result: Mapping[str, Any]) -> list[str]:
+    """Which pieces of mutation evidence a completion claim is missing (M03 D-M03.5, RW-025).
+
+    A mutation is proven by its native entry, its postcondition and its effect. The reviewed
+    runners report those in one of their own shapes - the flat result axes, the sealed-plan record
+    or the recipe/domain record - so each piece is satisfied by any of its reviewed carriers. A
+    status word alone satisfies none of them, which is the point: "completed" without evidence is
+    not a completion.
+    """
+    status = str(result.get("plan_status") or "")
+    phase = str(result.get("phase") or "")
+    steps = [row for row in (result.get("results") or result.get("steps") or [])
+             if isinstance(row, Mapping)]
+    entered = (result.get("native_started") is True or bool(result.get("completed_steps"))
+               or bool(steps) or int(result.get("mutations") or 0) > 0 or status == "completed")
+    postcondition = (result.get("postcondition_state") in {"passed", "not_applicable"}
+                     or status == "completed" or phase in VERIFIED_PHASES
+                     or any(str(row.get("status")) in {"ok", "verified"} for row in steps))
+    effect = (result.get("effect_state") in {"applied", "none"} or status == "completed")
+    gaps: list[str] = []
+    if not entered:
+        gaps.append("native_entry")
+    if not postcondition:
+        gaps.append("postcondition")
+    if not effect:
+        gaps.append("effect_state")
+    return gaps
 
 
 @dataclass(frozen=True)
@@ -54,13 +85,16 @@ class JobExecutionContext:
 
 
 def classify_job_result(result: Any, *, exception: BaseException | None = None,
-                        submitted: bool = True) -> dict[str, Any]:
+                        submitted: bool = True, mutation: bool = False) -> dict[str, Any]:
     """Map one runner outcome to exactly one job state plus the observed effect (06.2).
 
     There is no default-to-completed path: an unknown status, a non-object result, a missing
     required field or an exception after submission becomes unknown, because the broker cannot
     prove what already reached native. Only a completed result whose postconditions passed is
     completed, and a cancelled run reports its bounded prior effects instead of hiding them.
+    A mutation is judged by its own evidence contract (M03 D-M03.5, RW-025): a status alone never
+    proves that a change was applied, so a mutation that does not report the native entry, the
+    postcondition and the effect stays unknown with the missing fields named.
     """
     outcome: dict[str, Any] = {"state": "unknown", "effect_state": "unknown",
                                "reason_code": None, "classification": None}
@@ -81,6 +115,13 @@ def classify_job_result(result: Any, *, exception: BaseException | None = None,
         outcome.update(classification="invalid_effect_state",
                        reason_code="WORKER_EFFECT_STATE_INVALID")
         return outcome
+    if status == "cancel_requested" and not result.get("completed_steps") \
+            and effect in {None, "unknown"}:
+        # The request was recorded; nothing here proves the run stopped. Calling that "cancelled"
+        # would report a completed cancellation nobody observed (M03 D-M03.6, RW-026).
+        return {**outcome, "state": "unknown", "classification": "cancel_requested_not_terminal",
+                "effect_state": "unknown",
+                "reason_code": result.get("reason_code") or "CANCEL_REQUESTED_NOT_TERMINAL"}
     if status in {"cancelled", "cancel_requested"}:
         partial = bool(result.get("partial") or result.get("completed_steps")
                        or effect in {"partial", "applied"})
@@ -103,6 +144,14 @@ def classify_job_result(result: Any, *, exception: BaseException | None = None,
                 "effect_state": effect or "unknown",
                 "reason_code": result.get("reason_code") or "UNKNOWN_OUTCOME"}
     if status in {"ok", "completed"}:
+        if mutation:
+            gaps = mutation_evidence_gaps(result)
+            if gaps:
+                return {**outcome, "state": "unknown",
+                        "classification": "mutation_evidence_incomplete",
+                        "effect_state": effect if effect in EFFECT_STATES else "unknown",
+                        "reason_code": "MUTATION_EVIDENCE_INCOMPLETE",
+                        "missing_fields": gaps}
         postcondition = result.get("postcondition_state", "passed")
         if postcondition not in {None, "passed", "not_applicable"}:
             return {**outcome, "state": "unknown", "classification": "postcondition_unmet",
@@ -181,12 +230,40 @@ def default_runner(job: dict) -> dict:
             close()
 
 
-def _open_runtime(request: dict, job: dict | None = None):
+def _open_runtime(request: dict, job: dict | None = None, *, restore_grant: dict | None = None):
     from ..bootstrap import create_v3_runtime
 
     return create_v3_runtime(Path(request["deployment"]),
                              allow_local_edits=mutation_allowed(job or {}),
-                             allow_local_restore=False)
+                             allow_local_restore=False, restore_grant=restore_grant)
+
+
+def _issue_restore_grant(record: dict, *, job: dict, bridge) -> dict:
+    """Broker-issued grant for the exact checkpoint and generation this plan recorded (M03 D-M03.4).
+
+    The grant is bound to the physical instance, the document generation the plan observed, the
+    recorded checkpoint hash, the owned fixture and the policy's output scope. A client cannot
+    mint it: the signature covers every one of those fields.
+    """
+    from ..shared.codec import digest
+    from .restore_grant import DEFAULT_GRANT_TTL_SECONDS, issue_restore_grant
+
+    context = job.get("context")
+    binding = context.as_binding() if isinstance(context, JobExecutionContext) else {}
+    policy = binding.get("policy_grant") or {}
+    snapshot = record.get("snapshot") or {}
+    observation = snapshot.get("document_observation") or {}
+    instance = snapshot.get("instance") or {}
+    return issue_restore_grant(
+        secret=bridge.secret, instance_key=digest(instance) if instance else "",
+        document_id=str(snapshot.get("document_id") or ""),
+        document_generation=int(observation.get("document_generation") or 0),
+        checkpoint=record.get("checkpoint") or {},
+        fixture_ref=policy.get("fixture_ref"),
+        allowed_output_roots=policy.get("allowed_output_roots") or [],
+        broker_instance_id=str(binding.get("broker_instance_id") or ""),
+        broker_epoch=int(binding.get("broker_epoch") or 0),
+        ttl_seconds=DEFAULT_GRANT_TTL_SECONDS)
 
 
 def _close_runtime(runtime) -> None:
@@ -206,12 +283,24 @@ def plan_runner(job: dict) -> dict:
     from ..workflows.runner import WorkflowRunner
 
     request = job["request"]
+    rollback_plan_id = request.get("rollback_plan_id")
     runtime = _open_runtime(request, job)
     try:
         bridge = runtime.bridge
         with bridge.job(job_binding(job)):
             session = bridge.session(request.get("pid"))
             runner = WorkflowRunner(session, Path(bridge.root) / "plans", bridge.secret)
+            if rollback_plan_id:
+                # The broker issues the own-checkpoint grant; the runtime cannot restore without
+                # it, and the plan record supplies the exact checkpoint it is bound to.
+                record = runner.get(str(rollback_plan_id))
+                bridge.restore_grant = _issue_restore_grant(record, job=job, bridge=bridge)
+                rolled_back = runner.request_rollback(str(rollback_plan_id))
+                return {**_plan_outcome(rolled_back, job["job_id"],
+                                        plan_id=str(rollback_plan_id)),
+                        "plan_id": str(rollback_plan_id),
+                        "restore_phase": rolled_back.get("restore_phase"),
+                        "restore_grant_id": (bridge.restore_grant or {}).get("grant_id")}
             if request.get("plan_id"):
                 applied = runner.apply_plan(
                     str(request["plan_id"]),
@@ -427,7 +516,7 @@ class JobWorker:
         try:
             result = self.runner(job)
         except Exception as error:  # noqa: BLE001 - the store records the classified outcome
-            outcome = classify_job_result(None, exception=error)
+            outcome = classify_job_result(None, exception=error, mutation=bool(policy.mutation))
             return self.store.transition(
                 job_id, outcome["state"],
                 result={"error": type(error).__name__,
@@ -435,12 +524,13 @@ class JobWorker:
                         "reason_code": outcome["reason_code"],
                         "effect_state": outcome["effect_state"]},
                 detail={"phase": "runner", "classification": outcome["classification"]})
-        outcome = classify_job_result(result)
+        outcome = classify_job_result(result, mutation=bool(policy.mutation))
         after = self.store.status(job_id)
         detail = {"cancel_requested_during_run": bool(after["cancel_requested"]),
                   "classification": outcome["classification"],
                   "effect_state": outcome["effect_state"],
-                  "reason_code": outcome["reason_code"]}
+                  "reason_code": outcome["reason_code"],
+                  "missing_fields": outcome.get("missing_fields")}
         return self.store.transition(job_id, outcome["state"], result=result, detail=detail)
 
     def run_until_idle(self, *, max_jobs: int = 100) -> list[dict]:

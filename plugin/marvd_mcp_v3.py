@@ -1187,16 +1187,39 @@ def dispatch_one_v4(*, config: dict[str, Any], instance: InstanceIdentity, secre
     paths = CommandPaths(Path(config["state_root"]) / "queue", instance)
     paths.ensure()
     execution = ExecutionStore(database, clock=clock)
+    # Eligible issued commands come from the database in issue order, not from the first 128 file
+    # names on disk: a directory full of completed commands can no longer starve a new request,
+    # and a terminal command is never selected again (M02 D-M02.5, RW-018).
+    issued = execution.issued_commands(instance_process_key=instance.key, limit=MAX_QUEUE_SCAN)
     candidates = []
+    issued_ids = set()
+    for row in issued:
+        try:
+            source = paths.file("commands", str(row["request_id"]))
+        except ValueError:
+            continue
+        issued_ids.add(str(row["request_id"]))
+        candidates.append((str(row["request_id"]), source))
+    # A v4 command file the database never issued can never be entered (entry is a CAS over the
+    # issued row), so it is inventoried once instead of being re-scanned on every tick.
+    orphans = []
     with os.scandir(paths.commands) as entries:
         for entry in entries:
-            if len(candidates) >= MAX_QUEUE_SCAN:
+            if len(orphans) >= MAX_QUEUE_SCAN:
                 break
-            if entry.is_file(follow_symlinks=False) and entry.name.endswith(".json"):
-                candidates.append(Path(entry.path))
-    for source in sorted(candidates):
+            if (entry.is_file(follow_symlinks=False) and entry.name.endswith(".json")
+                    and Path(entry.name).stem not in issued_ids):
+                orphans.append(Path(entry.path))
+    for orphan in orphans:
+        quarantine(paths.quarantine, orphan)
+    for request_id, source in candidates:
+        if not source.is_file():
+            # The database says this command was issued but its bytes are gone: record the refusal
+            # instead of re-scanning the same dead row on every tick.
+            execution.revoke_issued(request_id, reason_code="COMMAND_FILE_MISSING")
+            continue
         try:
-            request_id = strict_uuid(source.stem)
+            request_id = strict_uuid(request_id)
             parsed = parse_command(read_envelope(source), secret, instance=instance, now=clock(),
                                    authority_root=authority_root,
                                    accepted_versions=accepted_versions)
@@ -1208,6 +1231,8 @@ def dispatch_one_v4(*, config: dict[str, Any], instance: InstanceIdentity, secre
         request = dict(parsed.request_view)
         binding = bindings.get(request["operation"]["capability_id"])
         if not isinstance(binding, dict):
+            # An unknown binding is a finite, authenticated refusal, not a silent retry loop.
+            execution.revoke_issued(request_id, reason_code="BINDING_UNKNOWN")
             continue
         port = DispatcherPortV4(paths, execution, secret=secret, authority_root=authority_root,
                                 config_sha256=compute_config_digest(config),

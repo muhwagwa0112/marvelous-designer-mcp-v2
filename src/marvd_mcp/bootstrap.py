@@ -40,13 +40,15 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
 
 
 def create_v3_runtime(deployment_path: Path, *, allow_local_edits: bool = False,
-                      allow_local_restore: bool = False) -> RuntimeContext:
+                      allow_local_restore: bool = False,
+                      restore_grant: dict | None = None) -> RuntimeContext:
     if os.name != "nt":
         raise RuntimeError("The installed MD bridge requires Windows")
     from .native_runtime import NativeBridge, V3Facade
     from .process import dependency_status, find_md_instances, launch_md
     bridge = NativeBridge(deployment_path, allow_local_edits=allow_local_edits,
-                          allow_local_restore=allow_local_restore)
+                          allow_local_restore=allow_local_restore,
+                          restore_grant=restore_grant)
     from .domain_runtime import build_domain_factories
     return RuntimeContext(state_root=bridge.root, output_roots=bridge.output_roots,
                           mode="windows_v3", bridge=bridge,

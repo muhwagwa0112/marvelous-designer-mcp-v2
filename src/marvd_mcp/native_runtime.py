@@ -30,7 +30,8 @@ from .ui_worker import UIWorkerClient
 
 class NativeBridge:
     def __init__(self, deployment_path: Path, *, allow_local_edits: bool = False,
-                 allow_local_restore: bool = False):
+                 allow_local_restore: bool = False,
+                 restore_grant: Mapping[str, Any] | None = None):
         self.deployment_path = Path(deployment_path).resolve()
         self.deployment = loads(self.deployment_path.read_bytes())
         self.config = load_bridge_config(self.deployment["sidecar_path"])
@@ -66,6 +67,8 @@ class NativeBridge:
         self.output_roots = tuple(Path(p) for p in self.config["artifact_roots"])
         self.allow_local_edits = allow_local_edits
         self.allow_local_restore = allow_local_restore
+        # A restore needs the broker's exact grant, not a boolean a caller can set (M03 D-M03.4).
+        self.restore_grant: Mapping[str, Any] | None = restore_grant
         self.session_id = str(uuid.uuid4())
         self._database = None
         self._owner = ContextVar("marvd_v3_writer_" + self.session_id, default=None)
@@ -451,7 +454,8 @@ class NativeSession:
              internal_checkpoint: bool = False, internal_restore: bool = False,
              observed_preconditions: tuple[str, ...] = (),
              target_preconditions: dict[str, Any] | None = None,
-             job_context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+             job_context: Mapping[str, Any] | None = None,
+             step_id: str | None = None) -> dict[str, Any]:
         from .policy import OperationContext, evaluate_effects
         operation = loads(canonical_bytes(operation))
         if "__marvd_guard_v3" in operation["kwargs"]:
@@ -472,7 +476,11 @@ class NativeSession:
                                    config_sha256=self.bridge.config_sha256,
                                    required_preconditions=tuple(binding.get("preconditions", [])),
                                    observed_preconditions=frozenset(observed_preconditions))
-        restore_authorized = (internal_restore and self.bridge.allow_local_restore
+        # An internal restore may proceed on the legacy boolean or on a verified broker grant; the
+        # capability and effect checks stay in both cases.
+        restore_authorized = (internal_restore
+                              and (self.bridge.allow_local_restore
+                                   or getattr(self, "_restore_authorized", None) is not None)
                               and operation["capability_id"] == "api.import_api.ImportZprjW"
                               and "external" not in effects)
         decision = evaluate_effects(context, approved_scope=restore_authorized)
@@ -494,7 +502,8 @@ class NativeSession:
         if self.bridge.profile_version == CANDIDATE_PROFILE_VERSION:
             return self._call_v4(operation, binding=binding, outputs=outputs, effects=effects,
                                  timeout=timeout, target_preconditions=target_preconditions,
-                                 job_context=dict(job_context or self.bridge.job_context or {}))
+                                 job_context=dict(job_context or self.bridge.job_context or {}),
+                                 step_id=step_id)
         with self.writer() as owner:
             if effects - {"scene_read"}:
                 scene = self.read("scene_info")
@@ -550,7 +559,8 @@ class NativeSession:
     def _call_v4(self, operation: dict[str, Any], *, binding: dict[str, Any],
                  outputs: list[dict[str, Any]], effects: frozenset[str], timeout: float,
                  target_preconditions: dict[str, Any] | None,
-                 job_context: Mapping[str, Any]) -> dict[str, Any]:
+                 job_context: Mapping[str, Any],
+                 step_id: str | None = None) -> dict[str, Any]:
         """Candidate wire (04.F): one broker-owned grant, one v4 command, one signed receipt.
 
         The broker fixes the request/permit/job identity, records the immutable command and its
@@ -573,10 +583,17 @@ class NativeSession:
             raise ValueError("JOB_CONTEXT_REQUIRED")
         grant_hash = validate_policy_grant(grant)
         authority_root = self.bridge.verify_authority_root()
-        ownership = OwnershipStore(JobStore(authority_root))
-        recorded = ownership.state(self.instance.key)
+        job_store = JobStore(authority_root)
+        ownership = OwnershipStore(job_store)
+        recorded = self.ensure_leadership(ownership=ownership, job_store=job_store,
+                                          job_context=job_context,
+                                          fallback_broker_id=self.new_id())
         permit_id = self.new_id()
-        step_id = str(operation["capability_id"])
+        # A step is identified by where it sits in the workflow, not by the capability it calls:
+        # two calls of the same capability in one workflow would otherwise share one identity
+        # (M03 step 2).
+        resolved_step_id = str(step_id or f"{operation['capability_id']}")
+        step_id = resolved_step_id
         document_generation = int(self.document_generation)
         with self.writer():
             guarded = dict(operation)
@@ -625,6 +642,29 @@ class NativeSession:
         self.ui.timeout = min(8.0, budget)
         self.ui.invoke_dispatcher(request_id)
 
+    def ensure_leadership(self, *, ownership, job_store, job_context: Mapping[str, Any],
+                          fallback_broker_id: str) -> dict[str, Any]:
+        """Establish this physical instance's broker leadership before the first command.
+
+        A clean store has no leadership row and the kernel refuses a fence nobody issued, so the
+        broker records its own leadership and instance binding first. Document trust is never
+        promoted by this: a fresh row keeps record-unknown trust, which is all a first read needs
+        (M03 step 2, RW-021).
+        """
+        recorded = ownership.state(self.instance.key) if ownership.recorded(self.instance.key) \
+            else None
+        context_broker = str(job_context.get("broker_instance_id") or "")
+        context_epoch = job_context.get("broker_epoch")
+        if recorded is not None and (not context_broker
+                                     or context_broker == recorded["broker_instance_id"]):
+            return recorded
+        claimed = ownership.claim_leadership(
+            self.instance.key,
+            broker_instance_id=(context_broker or fallback_broker_id) if recorded is None
+            else context_broker,
+            epoch=int(context_epoch if context_epoch is not None else job_store.claim_epoch()))
+        return claimed
+
     def _reconcile_v4(self, ownership, request: dict[str, Any], result: dict[str, Any],
                       *, job_id: str, step_id: str, permit_id: str) -> None:
         """Record observed entry and return separately; a client timeout never claims either."""
@@ -647,8 +687,21 @@ class NativeSession:
                                                              or "0" * 64),
                                           entered_at=time.time(), evidence=entry_evidence)
         if result.get("transport_state") == "responded":
+            return_kind = str((result.get("transport_meta") or {}).get("return_kind")
+                              or "synchronous")
             settled = (result.get("effect_state") in {"none", "applied"}
                        and result.get("postcondition_state") in {"passed", "not_applicable"})
+            if return_kind != "synchronous":
+                # The API returned but the work it started is still running: the reservation stays
+                # held and the return is recorded as its own observation instead of being promoted
+                # to a completion (M02 D-M02.7, RW-020).
+                with suppress(Exception):
+                    ownership.mark_native_unknown(
+                        self.instance.key, reason_code="NATIVE_ASYNC_PENDING",
+                        evidence={"request_id": request["request_id"], "permit_id": permit_id,
+                                  "return_kind": return_kind,
+                                  "native_entry_state": result.get("native_entry_state")})
+                return
             outcome = "completed" if settled else "unknown"
             with suppress(Exception):
                 # The signed receipt file stays authoritative if this projection cannot be written.
@@ -709,12 +762,8 @@ class NativeSession:
             "artifact_id": (self.document_session or {}).get("artifact_id"),
             "identity_limitation": "managed session identity; same-path native reopen has no observed generation API",
             "manual_reopen_detected": False, "guard_scope": "path+dirty-unobserved"}
-        # A fresh snapshot is the new expected state for later guards (N07 step 5).
-        self.expected_state = {"document_id": self.document_id,
-            "document_generation": self.document_generation,
-            "topology_epoch": self.topology_epoch, "snapshot_digest": digest(observed.value),
-            "observed_at": observed.value.get("observed_at")}
-        observed.value["expected_state"] = dict(self.expected_state)
+        # Fabric epochs and refs settle before the seal is taken (M01 D-M01.3): a digest taken
+        # before the refs were final would describe a scene that never existed.
         catalog = {row["index"]: row.get("name") for row in observed.value["fabrics"]}
         for index in self._fabric_catalog.keys() | catalog.keys():
             if index in self._fabric_catalog and self._fabric_catalog.get(index) != catalog.get(index):
@@ -725,6 +774,20 @@ class NativeSession:
             row["ref"] = str(uuid.uuid5(uuid.UUID(self.document_id),
                 f"fabric:{self.topology_epoch}:{epoch}:{row['index']}"))
         self._fabric_catalog = catalog
+        # A fresh snapshot is the new expected state for later guards (N07 step 5). The seal is the
+        # semantic projection of that final observation, and expected_state is not an input to it
+        # (M01 D-M01.2) - otherwise re-reading an unchanged scene would invalidate its own seal.
+        from .scene.snapshots import comparison_scope, snapshot_hash
+        scope = comparison_scope(observed.value)
+        self.expected_state = {"document_id": self.document_id,
+            "document_generation": self.document_generation,
+            "topology_epoch": self.topology_epoch,
+            "semantic_hash": snapshot_hash(observed.value),
+            "semantic_schema_version": scope["semantic_schema_version"],
+            "comparable_fields": scope["projected_fields"],
+            "unobserved_fields": scope["unobserved_fields"],
+            "observed_at": observed.value.get("observed_at")}
+        observed.value["expected_state"] = dict(self.expected_state)
         return observed
 
     def inspect_target(self, ref: str) -> dict[str, Any]:
@@ -832,10 +895,12 @@ class NativeSession:
             if action["scope"] != "current_colorway":
                 raise ValueError("COLORWAY_SCOPE_ADAPTER_REQUIRED")
             module, function, args = "fabric_api", "AssignFabricToPattern", [fabric["index"], pattern["index"], 1]
+        workflow_step = str(step.get("id") or "")
         return self.call({"kind": "api", "capability_id": f"api.{module}.{function}",
             "module": module, "function": function, "workflow": None, "args": args, "kwargs": {}},
             observed_preconditions=("target_resolved", "colorway_scope_resolved"),
-            target_preconditions=self.target_guard(pattern, snapshot, fabric))
+            target_preconditions=self.target_guard(pattern, snapshot, fabric),
+            step_id=(f"{workflow_step}:{module}.{function}" if workflow_step else None))
 
     def save_copy(self, path: str) -> dict[str, Any]:
         self.bridge.validate_path(path)
@@ -843,21 +908,72 @@ class NativeSession:
         file = Path(path)
         if result["api_outcome"] == "success":
             self._accept_native_project_path(result)
+            # Save As is not a new document: the live session keeps its identity and gains a path
+            # alias (M01 D-M01.4, CD-055).
+            self.record_document_transition("save_as", observed_path=path)
         return {"valid": result["api_outcome"] == "success" and result["postcondition_state"] == "passed"
                          and result["effect_state"] == "applied" and file.is_file() and file.stat().st_size > 0,
                 "path": path, "result": result, "verification_level": "presence", "reopen_verified": False}
 
+    def record_document_transition(self, kind: str, *, observed_path: str | None = None,
+                                   previous_path: str | None = None) -> dict[str, Any]:
+        """Persist one managed document event and let the session identity follow it.
+
+        save_as keeps the document and only records another path for it. import/reopen/restore
+        advances the generation and invalidates earlier refs, which is what makes an approval taken
+        before the event unusable afterwards. A same-path manual reopen has no native getter, so it
+        is reported as undetected instead of being invented here.
+        """
+        from .broker.documents import observe_document_transition
+
+        registry = self._document_registry()
+        transition = observe_document_transition(
+            document_id=self.document_id, generation=self.document_generation, kind=kind,
+            previous_path=previous_path if previous_path is not None else self._active_path,
+            observed_path=observed_path)
+        self.document_generation = int(transition["generation"])
+        if transition["invalidates_refs"]:
+            self.topology_epoch += 1
+            self._fabric_epochs = {}
+        if registry is not None:
+            if kind == "save_as" and observed_path is not None:
+                registry.add_alias(self.document_id, observed_path)
+            registry.mark_transition(self.document_id, kind=kind,
+                                     generation=self.document_generation)
+        if observed_path is not None:
+            self._active_path, self._path_observed = observed_path, True
+            if kind != "save_as":
+                self.original_path = observed_path
+        transition["document_id"] = self.document_id
+        transition["topology_epoch"] = self.topology_epoch
+        return transition
+
     def authorize_restore(self, record: dict[str, Any]) -> None:
-        if not self.bridge.allow_local_restore:
+        """Restore authority is the broker's own-checkpoint grant, never a boolean (M03 D-M03.4)."""
+        grant = getattr(self.bridge, "restore_grant", None)
+        if not isinstance(grant, Mapping):
             raise ValueError("LOCAL_RESTORE_POLICY_REQUIRED")
-        self.authorize(record["approval_scope"])
+        from .broker.restore_grant import verify_restore_grant
+
         checkpoint = record["checkpoint"]
+        verified = verify_restore_grant(grant, secret=self.bridge.secret,
+                                        instance_key=self.instance.key,
+                                        document_id=self.document_id,
+                                        document_generation=int(self.document_generation),
+                                        checkpoint=checkpoint,
+                                        fixture_ref=checkpoint.get("fixture_ref"))
+        self._restore_authorized = str(verified["grant_id"])
+        self.authorize(record["approval_scope"])
         if checkpoint["instance"] != self.instance.to_dict() or checkpoint["document_id"] != self.document_id:
             raise ValueError("CHECKPOINT_OWNER_MISMATCH")
 
     def restore(self, checkpoint: dict[str, Any]) -> dict[str, Any]:
         with self.writer():
-            return self._restore_owned(checkpoint)
+            try:
+                return self._restore_owned(checkpoint)
+            finally:
+                # One grant authorizes one restore: a second attempt needs a new grant.
+                self._restore_authorized = None
 
     def _restore_owned(self, checkpoint: dict[str, Any]) -> dict[str, Any]:
         from .adapters.project import compile_open_project
@@ -879,6 +995,9 @@ class NativeSession:
         try:
             if result["api_outcome"] == "success":
                 self._accept_native_project_path(result)
+                # A managed restore reloads the document from the checkpoint: a generation event
+                # that invalidates approvals taken against the pre-restore generation.
+                self.record_document_transition("reopen_confirmed", observed_path=str(path))
             if restored['valid'] and catalog is not None:
                 restored['fabric_catalog'] = adapter.restore_missing(catalog)
         except Exception as error:

@@ -217,8 +217,13 @@ def test_candidate_entry_runs_native_once_and_writes_one_receipt(plugin, candida
     assert receipt["native_entry_state"] == "returned"
     observed = client.observe(request["request_id"])
     assert observed["transport_state"] == "responded"
-    assert observed["result"]["api_outcome"] == "success"
-    assert observed["result"]["result"] is True
+    # M02 D-M02.1: the caller sees the native payload in result and the axes beside it, not a
+    # second copy of the whole operation result.
+    assert observed["api_outcome"] == "success"
+    assert observed["result"] is True
+    assert observed["evidence_origin"] == "md_native"
+    assert observed["native_entry_state"] == "returned"
+    assert observed["transport_meta"]["physical_instance_key"] == identity.key
     # A second wakeup never re-runs native and never re-writes the terminal receipt.
     monkeypatch.setitem(sys.modules, "pattern_api",
                         types.SimpleNamespace(SyntheticRead=lambda: calls.append("again") or True))
@@ -258,3 +263,74 @@ def test_candidate_entry_refuses_a_legacy_v3_command_and_never_reads_the_v3_inbo
     assert len(quarantined) == 1
     assert loads(quarantined[0].read_bytes()) == legacy          # original bytes preserved
     assert queued.exists() and not paths.file("receipts", legacy["request_id"]).exists()
+
+
+def test_rw_018_a_completed_backlog_never_starves_a_pending_command(
+        plugin, candidate, monkeypatch):
+    """The kernel entry picks issued rows from the database, not the first files in the queue."""
+    config = candidate["config"]
+    identity = InstanceIdentity.from_mapping(_identity())
+    binding = _binding()
+    database = StateDatabase(Path(config["state_root"]) / "state-v3.sqlite3", clock=time.time)
+    from marvd_mcp.state.execution import ExecutionStore
+
+    execution = ExecutionStore(database, clock=time.time)
+    paths = CommandPaths(Path(config["state_root"]) / "queue", identity)
+    paths.ensure()
+    terminal = []
+    for index in range(130):
+        request = _request(identity, config, binding)
+        request_id = request["request_id"]
+        execution.record_command(
+            request_id=request_id, command_sha256=f"{index:064d}",
+            raw_bytes=canonical_bytes({"terminal": index}),
+            instance_process_key=identity.key,
+            plugin_nonce=str(identity.plugin_session_nonce), job_id=str(uuid.uuid4()),
+            step_id=CAPABILITY, broker_id=str(uuid.uuid4()), epoch=1, permit_id=str(uuid.uuid4()),
+            policy_hash="e" * 64, document_id="fixture-document", document_generation=1,
+            expires_at=time.time() + 600)
+        execution.enter_native(
+            request_id=request_id, command_sha256=f"{index:064d}",
+            permit_id=execution.permit(request_id)["permit_id"],
+            instance_process_key=identity.key,
+            plugin_nonce=str(identity.plugin_session_nonce), broker_id=str(uuid.uuid4()),
+            epoch=1, job_id=str(uuid.uuid4()), step_id=CAPABILITY, document_generation=1,
+            grant_hash="e" * 64)
+        execution.finalize_receipt(
+            {"request_id": request_id, "command_sha256": f"{index:064d}",
+             "native_entry_state": "returned", "transport_state": "responded",
+             "api_outcome": "success", "effect_state": "applied", "return_kind": "synchronous",
+             "operation_result": {}}, receipt_hash=f"{index:064d}")
+        # Each completed command also left its now-terminal file in the queue directory.
+        leftover = paths.file("commands", request_id)
+        leftover.write_bytes(canonical_bytes({"terminal": index}))
+        terminal.append(leftover)
+    broker_id = str(uuid.uuid4())
+    _leadership(candidate, identity, broker_id=broker_id)
+    client = _client(candidate, identity, database, broker_id)
+    pending = _request(identity, config, binding)
+    fields = _fence_fields()
+    published = client.publish(
+        pending, fence_fields=fields, policy_hash="e" * 64, document_id="fixture-document",
+        document_generation=fields["document_generation"], instance_process_key=identity.key,
+        plugin_nonce=str(identity.plugin_session_nonce), job_id=fields["job_id"],
+        step_id=fields["step_id"], permit_id=fields["permit_id"], timeout=0.05)
+    assert published["transport_state"] == "uncertain"
+    calls = []
+    monkeypatch.setitem(sys.modules, "pattern_api",
+                        types.SimpleNamespace(SyntheticRead=lambda: calls.append("read") or True))
+    receipt = plugin.dispatch_one_v4(
+        config=config, instance=identity, secret=SECRET, bindings={CAPABILITY: binding}, helpers={},
+        database=database, authority_root=candidate["authority_root"], accepted_versions=(4,))
+    # The pending command was selected even though 130 terminal files precede it on disk.
+    assert receipt is not None and receipt["request_id"] == pending["request_id"]
+    assert calls == ["read"]
+    assert execution.command(pending["request_id"])["state"] == "receipted"
+    # A second pass has no eligible command left: no replay, no scan of the terminal backlog.
+    monkeypatch.setitem(sys.modules, "pattern_api",
+                        types.SimpleNamespace(SyntheticRead=lambda: calls.append("again") or True))
+    assert plugin.dispatch_one_v4(
+        config=config, instance=identity, secret=SECRET, bindings={CAPABILITY: binding}, helpers={},
+        database=database, authority_root=candidate["authority_root"],
+        accepted_versions=(4,)) is None
+    assert calls == ["read"]

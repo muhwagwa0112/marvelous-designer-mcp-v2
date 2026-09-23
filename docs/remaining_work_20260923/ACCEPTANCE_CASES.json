@@ -1,0 +1,907 @@
+{
+  "schema_version": 1,
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "note": "명세이며 제품 테스트 실행 결과가 아니다.",
+  "cases": [
+    {
+      "id": "RW-001",
+      "task": "M00",
+      "title": "시험 생략",
+      "setup": "run=False와 skip 입력",
+      "expected": "code/offline NOT_RUN; executed=false; passed 카운트 0",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-002",
+      "task": "M00",
+      "title": "유효 host 결과",
+      "setup": "실제 runner의 검증된 성공 evidence",
+      "expected": "host passed; host-layer count가 승격을 막지 않음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-003",
+      "task": "M00",
+      "title": "무관한 suite 성공",
+      "setup": "CD assertion mapping이 없는 returncode=0",
+      "expected": "suite 통과만 보고; CD 충족을 발명하지 않음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-004",
+      "task": "M00",
+      "title": "혼합 결과",
+      "setup": "실패/timeout/skip/valid pass 혼합",
+      "expected": "각 case 정확한 상태, 부분 결과를 전체 pass로 합치지 않음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-005",
+      "task": "M00",
+      "title": "잔여 렌더링",
+      "setup": "현재 RESIDUALS 스키마",
+      "expected": "None 행 0; resolved와 not_run 분리",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-006",
+      "task": "M00",
+      "title": "이미 개선된 selection 보존",
+      "setup": "60개 초과 선택 집합/20개 batch",
+      "expected": "전체 union 누락 0, 원래 선택 규칙을 불필요 재작성하지 않음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-007",
+      "task": "M01",
+      "title": "변경 없는 재조회",
+      "setup": "같은 장면, observed_at만 다름",
+      "expected": "semantic hash 동일, apply precondition 통과",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-008",
+      "task": "M01",
+      "title": "실제 변경",
+      "setup": "이름·원단·좌표·epoch 각각 변경",
+      "expected": "관련 hash/guard 변화, native 변경 전 거부",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-009",
+      "task": "M01",
+      "title": "순차 편집",
+      "setup": "이름 변경 후 같은 패턴 원단 지정",
+      "expected": "새 이름을 기준으로 두 번째 단계 성공",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-010",
+      "task": "M01",
+      "title": "managed save",
+      "setup": "checkpoint 또는 Save As",
+      "expected": "document session 유지, artifact만 갱신",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-011",
+      "task": "M01",
+      "title": "managed reopen/restore",
+      "setup": "같은 파일 경로를 명시적으로 열기",
+      "expected": "generation 증가, 이전 승인·ref 거부",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-012",
+      "task": "M01",
+      "title": "복원 검증",
+      "setup": "원단 index가 재매핑된 복원",
+      "expected": "semantic 보존 확인, 관측 시각 차이로 실패하지 않음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-013",
+      "task": "M02",
+      "title": "조회 결과 모양",
+      "setup": "scene_info의 실제 codec dict receipt",
+      "expected": "read가 원래 scene 값을 받음; 중첩 OperationResult 없음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-014",
+      "task": "M02",
+      "title": "파일 산출물",
+      "setup": "checkpoint/export receipt에 artifacts 있음",
+      "expected": "상위 결과에도 같은 목록·hash 유지",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-015",
+      "task": "M02",
+      "title": "늦은 응답",
+      "setup": "기한 전 entry, 기한 후 receipt 도착",
+      "expected": "재실행 0, authentic result 정산",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-016",
+      "task": "M02",
+      "title": "영수증 scope 변조",
+      "setup": "같은 키로 서명됐으나 document/nonce/axes 불일치",
+      "expected": "수용 0, conflict 기록",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-017",
+      "task": "M02",
+      "title": "충돌 지속성",
+      "setup": "서로 다른 terminal receipt 2개",
+      "expected": "원본 보존, 오류 이후 DB에도 conflict 남음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-018",
+      "task": "M02",
+      "title": "큐 공정성",
+      "setup": "scan 상한보다 많은 terminal+마지막 issued",
+      "expected": "새 요청이 유한 횟수 내 선택; terminal replay 0",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-019",
+      "task": "M02",
+      "title": "시간 예산",
+      "setup": "wake가 일부 budget 소비",
+      "expected": "wait가 전체 timeout을 새로 시작하지 않음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-020",
+      "task": "M02",
+      "title": "async 완료 구분",
+      "setup": "API returned, async completion 없음",
+      "expected": "완료/idle로 조기 승격하지 않음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-021",
+      "task": "M03",
+      "title": "fresh v4 read",
+      "setup": "새 broker DB/아직 document trust 없음",
+      "expected": "초기 관측 성공; 임의 trust 승격 없음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-022",
+      "task": "M03",
+      "title": "v4-only 복구",
+      "setup": "v3 requests에 행 없는 commands_v4",
+      "expected": "inventory에 나타나고 정확한 permit/receipt로 정산",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-023",
+      "task": "M03",
+      "title": "own restore",
+      "setup": "등록된 checkpoint와 정확한 grant",
+      "expected": "복원 경로 진입·readback; 원본 보호",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-024",
+      "task": "M03",
+      "title": "restore scope 불일치",
+      "setup": "다른 fixture/hash/generation",
+      "expected": "native 호출 0",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-025",
+      "task": "M03",
+      "title": "완료 증거 누락",
+      "setup": "mutation status=completed만 존재",
+      "expected": "completed 아님; 누락 필드 명시",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-026",
+      "task": "M03",
+      "title": "취소 경합",
+      "setup": "native running 중 cancel_requested",
+      "expected": "실행 효과 보존; 다음 step 실행 0",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-027",
+      "task": "M03",
+      "title": "old leader 지연",
+      "setup": "epoch 변경 뒤 오래된 명령 도착",
+      "expected": "같은 physical guard에서 entry 거부",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-028",
+      "task": "M03",
+      "title": "프로세스 종료",
+      "setup": "client 종료와 broker 종료 각각",
+      "expected": "client 종료는 계속, broker 종료는 replay 없이 복구",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-029",
+      "task": "M04",
+      "title": "형제 경로",
+      "setup": "allowed root와 allowed-other/output",
+      "expected": "거부",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-030",
+      "task": "M04",
+      "title": "ref 경로 탈출",
+      "setup": "../x 또는 절대경로 fixture_ref",
+      "expected": "읽기/쓰기 전에 거부",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-031",
+      "task": "M04",
+      "title": "실제 hash 변조",
+      "setup": "manifest hash 그대로 파일만 변경",
+      "expected": "resolved/grant 거부",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-032",
+      "task": "M04",
+      "title": "빈 manifest",
+      "setup": "files={} 또는 required file 누락",
+      "expected": "resolved 아님",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-033",
+      "task": "M04",
+      "title": "빈 허용 목록",
+      "setup": "allowed_job_kinds=[]",
+      "expected": "전체 job 허용으로 확장되지 않음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-034",
+      "task": "M04",
+      "title": "보호 파일",
+      "setup": "state key/db/config를 output으로 지정",
+      "expected": "정책 거부, 내용 변화 0",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-035",
+      "task": "M05",
+      "title": "BVH channel 일치",
+      "setup": "root+3 joints, 61frames",
+      "expected": "선언 15개와 모든 frame 15개 일치",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-036",
+      "task": "M05",
+      "title": "BVH 구조 재개방",
+      "setup": "Blender 또는 독립 parser",
+      "expected": "프레임·joint·시간축 정확; 단순 substring 검사 아님",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-037",
+      "task": "M05",
+      "title": "USDA 재개방",
+      "setup": "Sdf/Usd Stage parser",
+      "expected": "오류 0, Mesh points array+faces 유효",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-038",
+      "task": "M05",
+      "title": "시간·단위",
+      "setup": "61 samples와 stage metadata",
+      "expected": "duration 2초, mm scale와 Y-up 일치",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-039",
+      "task": "M05",
+      "title": "탐색 상한",
+      "setup": "매우 많은 비매칭 하위 디렉터리",
+      "expected": "visited budget에서 중단; 전체 rglob materialization 없음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-040",
+      "task": "M05",
+      "title": "consumer 발견",
+      "setup": "기존 executable이 있는 환경",
+      "expected": "기본 missing이 아닌 실제 probe/receipt",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-041",
+      "task": "M05",
+      "title": "native fixture 구분",
+      "setup": "생성 OBJ만 존재",
+      "expected": "MD 패턴 제작 성공으로 표시하지 않음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-042",
+      "task": "M06",
+      "title": "사용자 MD 보호",
+      "setup": "기존 unowned 프로세스 실행",
+      "expected": "kill/reopen/mutation0",
+      "level": "host_and_scripted",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-043",
+      "task": "M06",
+      "title": "거짓 own 주장",
+      "setup": "--instance=pid=owned이나 launch receipt 없음",
+      "expected": "소유권 인정하지 않음",
+      "level": "host_and_scripted",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-044",
+      "task": "M06",
+      "title": "own 취득",
+      "setup": "실제 새 candidate PID와 receipt 일치",
+      "expected": "host runner 실행, 상수 INCONCLUSIVE 반환 아님",
+      "level": "host_and_scripted",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-045",
+      "task": "M06",
+      "title": "single-instance redirect",
+      "setup": "새 launch가 기존 MD로 전달",
+      "expected": "사용자 MD 미조작, 해당 case 미실행 종결",
+      "level": "host_and_scripted",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-046",
+      "task": "M06",
+      "title": "shadow 정리 충돌",
+      "setup": "등록 이후 외부 설정 변경",
+      "expected": "해당 변경 보존, 전체 설정 덮어쓰기0",
+      "level": "host_and_scripted",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-047",
+      "task": "M06",
+      "title": "환경별 독립성",
+      "setup": "consumer만 있음/native 없음",
+      "expected": "consumer 실행, native만 정확히 NOT_RUN",
+      "level": "host_and_scripted",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-048",
+      "task": "M06",
+      "title": "dry-run",
+      "setup": "기본 CLI 또는 --phase plan",
+      "expected": "프로세스·native0, code/offline passed 발행0",
+      "level": "host_and_scripted",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-049",
+      "task": "M07",
+      "title": "편집 E2E",
+      "setup": "동일 job에서 rename→fabric→save",
+      "expected": "요청 속성·산출물·재개방 확인",
+      "level": "native_or_consumer",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-050",
+      "task": "M07",
+      "title": "복원 E2E",
+      "setup": "원본 owned checkpoint+unused fabric",
+      "expected": "모든 원단 및 원본 source hash 보존",
+      "level": "native_or_consumer",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-051",
+      "task": "M07",
+      "title": "client disconnect",
+      "setup": "작업 도중 클라이언트 종료",
+      "expected": "same job 결과 조회·중복 native0",
+      "level": "native_or_consumer",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-052",
+      "task": "M07",
+      "title": "broker restart",
+      "setup": "native 반환 후 projection 전 종료",
+      "expected": "late receipt 정산·native replay0",
+      "level": "native_or_consumer",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-053",
+      "task": "M07",
+      "title": "정적 export",
+      "setup": "animation unavailable",
+      "expected": "OBJ/USD 가용 소비툴로 검증 진행",
+      "level": "native_or_consumer",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-054",
+      "task": "M07",
+      "title": "고급 관측 경계",
+      "setup": "fixed steps/fit/record/cache 혼합",
+      "expected": "각 능력 별 실제 evidence; 미관측 품질 주장0",
+      "level": "native_or_consumer",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-055",
+      "task": "M08",
+      "title": "전달 무결성",
+      "setup": "ZIP+manifest+문서 링크",
+      "expected": "hash/상대경로/참조 전부 일치",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-056",
+      "task": "M08",
+      "title": "정직한 상태",
+      "setup": "구현 완료, native unavailable",
+      "expected": "implementation 완료와 native 미실행을 동시에 명시",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-057",
+      "task": "M08",
+      "title": "N/CD 추적성",
+      "setup": "N00..N11, CD001..080",
+      "expected": "누락·중복 책임 없음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-058",
+      "task": "M08",
+      "title": "보고서 고정점",
+      "setup": "packaging만 다시 수행",
+      "expected": "검증 SHA를 바꾸기 위한 무한 commit/재시험 없음",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-059",
+      "task": "M08",
+      "title": "무질문 예외",
+      "setup": "미등록 오류/auth/환경 없음",
+      "expected": "정의된 경로로 종결·independent task 계속",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    },
+    {
+      "id": "RW-060",
+      "task": "M08",
+      "title": "운영 보호",
+      "setup": "candidate 작업 완료",
+      "expected": "기본 MCP/사용자 문서/legacy DB 무단변경0",
+      "level": "targeted_offline",
+      "status": "not_run",
+      "required_evidence": [
+        "actual command or callable",
+        "input/source/fixture identity",
+        "assertions with measured values",
+        "origin and execution status"
+      ]
+    }
+  ]
+}

@@ -24,6 +24,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ..policy.fixture_refs import RESOLVED, manifest_digest, validate_fixture_ref
+from ..policy.paths import is_within
 from ..shared.codec import digest
 from ..shared.fence import Fence
 from .store import JobStore
@@ -42,13 +44,95 @@ _EVIDENCE_INVALIDATING_KINDS = ("native_begin", "native_unknown", "native_enter_
                                "document_untrusted")
 
 
-def validate_policy_grant(grant: Mapping[str, Any] | Any, *, mutation: bool | None = None) -> str:
+def _session_identity(ref: Any) -> str:
+    """Session identity of a grant or observation ref, so "id" and "id:0" are one session."""
+    document_id, _, generation = str(ref).strip().partition(":")
+    if not document_id:
+        raise ValueError("POLICY_GRANT_SESSION_INVALID")
+    try:
+        observed_generation = int(generation or 0)
+    except ValueError:
+        raise ValueError("POLICY_GRANT_SESSION_INVALID") from None
+    return f"{document_id.casefold()}:{observed_generation}"
+
+
+def _check_grant_admission(grant: Mapping[str, Any], *, installation_policy: Mapping[str, Any],
+                           fixture_manifest: Mapping[str, Any] | None,
+                           fixture_source: Mapping[str, Any] | None,
+                           observed_session_ref: str | None) -> None:
+    """Admission check of one grant against the state the broker observes now (M04 / 04.4).
+
+    A grant is a claim about an owned fixture and a document session, so every value used here comes
+    from the installed policy or from live observation, never from the request: the same policy id
+    must still be installed, the job kind must still be allowlisted (an empty allowlist denies all),
+    the recorded grant must name the currently registered fixture and its exact roots, the manifest
+    on disk must still be the recorded one, and the document session must be the current one.
+    """
+    if not isinstance(installation_policy, Mapping):
+        raise ValueError("POLICY_GRANT_POLICY_INVALID")
+    policy_id = installation_policy.get("policy_id")
+    if not isinstance(policy_id, str) or not policy_id:
+        raise ValueError("POLICY_GRANT_POLICY_INVALID:policy_id")
+    if grant["policy_id"] != policy_id:
+        raise ValueError("POLICY_GRANT_POLICY_STALE")
+    kinds = installation_policy.get("allowed_job_kinds")
+    if (not isinstance(kinds, (list, tuple)) or not kinds
+            or any(not isinstance(kind, str) or not kind for kind in kinds)):
+        # Only a declared allowlist admits a job; an empty list is deny-all, not "all kinds".
+        raise ValueError("POLICY_GRANT_JOB_KIND_NOT_ALLOWED")
+    if grant["job_kind"] not in kinds:
+        raise ValueError("POLICY_GRANT_JOB_KIND_NOT_ALLOWED")
+    installed_roots = installation_policy.get("allowed_output_roots")
+    if (not isinstance(installed_roots, (list, tuple))
+            or any(not isinstance(root, str) or not root for root in installed_roots)):
+        raise ValueError("POLICY_GRANT_POLICY_INVALID:allowed_output_roots")
+    if not grant["mutation"]:
+        return
+    fixtures = installation_policy.get("fixtures") or {}
+    entry = fixtures.get(grant["fixture_ref"]) if isinstance(fixtures, Mapping) else None
+    if not isinstance(entry, Mapping):
+        raise ValueError("POLICY_GRANT_FIXTURE_NOT_OWNED")
+    staging_root = entry.get("staging_root")
+    if not isinstance(staging_root, str) or not staging_root:
+        raise ValueError("POLICY_GRANT_FIXTURE_NOT_OWNED:staging_root")
+    if list(grant["allowed_output_roots"]) != [staging_root, *installed_roots]:
+        raise ValueError("POLICY_GRANT_ROOTS_MISMATCH")
+    if fixture_manifest is not None:
+        manifest = dict(fixture_manifest)
+        for key in ("work_order_id", "owner", "canonical_path", "sha256", "staging_root"):
+            if manifest.get(key) != entry.get(key):
+                raise ValueError("POLICY_GRANT_MANIFEST_MISMATCH:" + key)
+        if manifest.get("owner") != "cdwo":
+            raise ValueError("POLICY_GRANT_FIXTURE_NOT_OWNED")
+        if not is_within(str(manifest.get("canonical_path")), staging_root):
+            raise ValueError("POLICY_GRANT_SOURCE_ESCAPE")
+        if manifest_digest(manifest) != str(grant["fixture_manifest_sha256"]):
+            raise ValueError("POLICY_GRANT_MANIFEST_STALE")
+    if fixture_source is not None and (not isinstance(fixture_source, Mapping)
+                                       or fixture_source.get("status") != RESOLVED):
+        raise ValueError("POLICY_GRANT_SOURCE_NOT_VERIFIED")
+    if observed_session_ref is not None and (_session_identity(grant["document_session_ref"])
+                                             != _session_identity(observed_session_ref)):
+        raise ValueError("POLICY_GRANT_SESSION_MISMATCH")
+
+
+def validate_policy_grant(grant: Mapping[str, Any] | Any, *, mutation: bool | None = None,
+                          installation_policy: Mapping[str, Any] | None = None,
+                          fixture_manifest: Mapping[str, Any] | None = None,
+                          fixture_source: Mapping[str, Any] | None = None,
+                          observed_session_ref: str | None = None,
+                          require_context: bool = False) -> str:
     """Validate a broker-owned execution grant and return the hash a v4 fence must pin.
 
     The grant comes from the installation policy resolver (03.5); a request can neither add
     fields, widen output roots, nor declare a mutation without an owned fixture whose manifest
     digest was recorded. The same canonical hash is written into permits_v4.grant_hash, so a
     forged or stale grant can never enter native (CD-022, 04.C.2).
+
+    Shape alone is not an admission: the caller supplies the installation policy, the manifest, the
+    verified fixture source and the observed document session, and every value that is supplied is
+    enforced (M04 / 04.4). require_context makes that complete context mandatory for a mutation, so
+    an admission path can never silently fall back to the shape-only check.
     """
     if not isinstance(grant, Mapping) or set(grant) != POLICY_GRANT_FIELDS:
         raise ValueError("POLICY_GRANT_FIELDS_INVALID")
@@ -72,12 +156,24 @@ def validate_policy_grant(grant: Mapping[str, Any] | Any, *, mutation: bool | No
     if grant["mutation"]:
         if not isinstance(grant["fixture_ref"], str) or not grant["fixture_ref"]:
             raise ValueError("POLICY_GRANT_FIXTURE_REQUIRED")
+        try:
+            validate_fixture_ref(grant["fixture_ref"])
+        except ValueError:
+            raise ValueError("POLICY_GRANT_FIXTURE_REF_INVALID") from None
         if not re.fullmatch(r"[0-9a-f]{64}", str(grant["fixture_manifest_sha256"] or "")):
             raise ValueError("POLICY_GRANT_MANIFEST_REQUIRED")
         if not roots:
             raise ValueError("POLICY_GRANT_ROOTS_REQUIRED")
     elif grant["fixture_ref"] is not None or grant["fixture_manifest_sha256"] is not None:
         raise ValueError("POLICY_GRANT_READ_MUST_NOT_BIND_A_FIXTURE")
+    if require_context and (installation_policy is None
+                            or (grant["mutation"] and (fixture_manifest is None
+                                                       or observed_session_ref is None))):
+        raise ValueError("POLICY_GRANT_ADMISSION_CONTEXT_REQUIRED")
+    if installation_policy is not None:
+        _check_grant_admission(grant, installation_policy=installation_policy,
+                               fixture_manifest=fixture_manifest, fixture_source=fixture_source,
+                               observed_session_ref=observed_session_ref)
     return digest({name: grant[name] for name in sorted(POLICY_GRANT_FIELDS)})
 
 

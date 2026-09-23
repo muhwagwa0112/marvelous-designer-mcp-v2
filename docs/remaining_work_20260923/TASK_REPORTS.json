@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "note": "M00..M08 task reports for the remaining work order. implementation/wiring/verification/delivery are separate axes; a value that has not been measured says so.",
+  "tasks": [
+    {
+      "id": "M00",
+      "title": "검증 사실성·case ledger·최종 보고서",
+      "implementation": "implemented",
+      "wiring": "implemented",
+      "verification": "offline",
+      "delivery": "pending",
+      "production": "not_touched",
+      "layers": {
+        "offline": "RW-001..RW-006 regression tests in tests/test_m00_qualification_evidence.py",
+        "windows": "not_run - the ladder is host-independent; the host layer is M06"
+      },
+      "files": [
+        "src/marvd_mcp/qualification/execution_evidence.py",
+        "src/marvd_mcp/qualification/ledger.py",
+        "scripts/qualify_cdwo_candidate.py",
+        "scripts/build_delivery.py"
+      ]
+    },
+    {
+      "id": "M01",
+      "title": "장면 의미 해시·문서 수명·복원 참조",
+      "implementation": "pending",
+      "wiring": "pending",
+      "verification": "not_run",
+      "delivery": "pending",
+      "production": "not_touched"
+    },
+    {
+      "id": "M02",
+      "title": "v4 결과·늦은 응답·활성 큐·충돌 기록",
+      "implementation": "pending",
+      "wiring": "pending",
+      "verification": "not_run",
+      "delivery": "pending",
+      "production": "not_touched"
+    },
+    {
+      "id": "M03",
+      "title": "broker 권한·복구·작업 종료의 v4 통합",
+      "implementation": "pending",
+      "wiring": "pending",
+      "verification": "not_run",
+      "delivery": "pending",
+      "production": "not_touched"
+    },
+    {
+      "id": "M04",
+      "title": "fixture·권한 경로 검사 실효성",
+      "implementation": "pending",
+      "wiring": "pending",
+      "verification": "not_run",
+      "delivery": "pending",
+      "production": "not_touched"
+    },
+    {
+      "id": "M05",
+      "title": "BVH·USD fixture 교정과 소비툴 탐색",
+      "implementation": "pending",
+      "wiring": "pending",
+      "verification": "not_run",
+      "delivery": "pending",
+      "production": "not_touched"
+    },
+    {
+      "id": "M06",
+      "title": "own-host 취득·shadow 설치·qualification 실행기",
+      "implementation": "pending",
+      "wiring": "pending",
+      "verification": "not_run",
+      "delivery": "pending",
+      "production": "not_touched"
+    },
+    {
+      "id": "M07",
+      "title": "실제 제작 흐름·종료 경계 인수",
+      "implementation": "pending",
+      "wiring": "pending",
+      "verification": "not_run",
+      "delivery": "pending",
+      "production": "not_touched"
+    },
+    {
+      "id": "M08",
+      "title": "종료·증거·전달 일관성",
+      "implementation": "pending",
+      "wiring": "pending",
+      "verification": "not_run",
+      "delivery": "pending",
+      "production": "not_touched"
+    }
+  ]
+}

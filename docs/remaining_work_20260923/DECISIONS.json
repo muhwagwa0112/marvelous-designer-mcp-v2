@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "decisions": [
+    {
+      "id": "D01",
+      "topic": "기준선",
+      "value": "codex/md-mcp-closed-decisions-20260922 @ 14c5c53e6cbe55e3c996a4678812e6d604b505b0. 더 새 변경은 보존·차분 반영, reset 금지."
+    },
+    {
+      "id": "D02",
+      "topic": "구조",
+      "value": "기존 broker/v4/guard/domain을 유지하고 잔여 seam만 수정한다."
+    },
+    {
+      "id": "D03",
+      "topic": "수행 범위",
+      "value": "후속 에이전트는 코드·시험 runner·로컬 테스트·candidate 전달을 구현한다. 이 ZIP 자체는 설치 실행 승인이 아니다."
+    },
+    {
+      "id": "D04",
+      "topic": "질문",
+      "value": "기술 결정과 fixture를 사용자에게 되돌리지 않는다. 예외표의 유한 절차를 따른다."
+    },
+    {
+      "id": "D05",
+      "topic": "운영 보호",
+      "value": "사용자 MD·문서·기본 MCP·legacy DB·credentials는 수정/종료/정상화 대상이 아니다."
+    },
+    {
+      "id": "D06",
+      "topic": "코드 실패",
+      "value": "코드·배선 결함은 NOT_RUN 환경 사유로 닫지 않는다. 최소 재현→수정→관련 회귀를 수행한다."
+    },
+    {
+      "id": "D07",
+      "topic": "결과",
+      "value": "네이티브 encoded payload를 result에 그대로 둔다. axes와 artifacts를 원본 검증 후 동일하게 보존한다."
+    },
+    {
+      "id": "D08",
+      "topic": "시간",
+      "value": "실행 진입 기한과 역사적 receipt 인증을 분리한다. late receipt를 수집하되 다시 실행하지 않는다."
+    },
+    {
+      "id": "D09",
+      "topic": "snapshot",
+      "value": "시각/expected_state/hash를 의미 hash에 넣지 않는다. allowlist projection을 하나만 사용한다."
+    },
+    {
+      "id": "D10",
+      "topic": "문서",
+      "value": "Save As/checkpoint는 session 유지. New/Open/Restore는 generation 전진과 refs 무효화."
+    },
+    {
+      "id": "D11",
+      "topic": "복구",
+      "value": "v3/v4 합집합 inventory. permit/receipt를 요청별 정확히 join하고 동일 physical guard 아래 재확인."
+    },
+    {
+      "id": "D12",
+      "topic": "복원",
+      "value": "복원은 own checkpoint·hash·document generation에 한정된 broker grant. 임의 boolean 승인 금지."
+    },
+    {
+      "id": "D13",
+      "topic": "경로",
+      "value": "path component containment 사용. fixture_ref는 단일 제한 identifier. manifest actual file hashes 재확인."
+    },
+    {
+      "id": "D14",
+      "topic": "형식",
+      "value": "BVH root+3 joints=15 channels, FPS30×61samples. USDA points arrays와 stage metadata를 실제 parser로 검증."
+    },
+    {
+      "id": "D15",
+      "topic": "환경",
+      "value": "지원 Python 3.12 우선, 3.11 차선. lockfile 유지; 시험 위해 지원 범위를 임의 확장하지 않는다."
+    },
+    {
+      "id": "D16",
+      "topic": "consumer",
+      "value": "현재 PATH/설치/검증된 receipt를 유한 탐색. 과거 버전 기록을 현재 설치 사실로 사용하지 않는다."
+    },
+    {
+      "id": "D17",
+      "topic": "시험",
+      "value": "관련 선택 전체를20개씩 실행. 공통 wire/state 변경의 full suite는 통합후1회. 선택 목록을 자르지 않는다."
+    },
+    {
+      "id": "D18",
+      "topic": "native 재시도",
+      "value": "같은 실패+환경+fixture의 최초1회와 재시도1회까지. 이후 코드/입력 변화 없는 재실행 금지."
+    },
+    {
+      "id": "D19",
+      "topic": "호스트",
+      "value": "candidate launch receipt+OS identity만 own으로 인정. 기존 process redirect 시 조작하지 않는다."
+    },
+    {
+      "id": "D20",
+      "topic": "배포",
+      "value": "shadow add-only·backup/CAS·own teardown. 무조건 kernel/default cutover를 수행하지 않는다."
+    },
+    {
+      "id": "D21",
+      "topic": "보고",
+      "value": "implemented/wiring/test layers와 NOT_RUN을 별도 표시. skip은 passed가 아니다."
+    },
+    {
+      "id": "D22",
+      "topic": "증거",
+      "value": "suite 숫자와 per-case native evidence를 혼동하지 않는다. 기존 서명/legacy 결과는 수정하지 않는다."
+    },
+    {
+      "id": "D23",
+      "topic": "전달",
+      "value": "test source와 delivery commit을 분리. 매 packaging마다 SHA를 되쓰기하는 commit 루프 금지."
+    },
+    {
+      "id": "D24",
+      "topic": "push",
+      "value": "이번 요청은 잔여 지시 ZIP. 지금 또는 후속 기본 절차의 원격 push/main merge는 false."
+    }
+  ]
+}

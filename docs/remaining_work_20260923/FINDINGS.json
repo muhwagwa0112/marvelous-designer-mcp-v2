@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "findings": [
+    {
+      "id": "F01",
+      "priority": "P0",
+      "title": "검증 생략을 통과로 기록하고 실제 host 실행 경로가 없음",
+      "source_ids": [
+        "S05"
+      ],
+      "observed": "qualify_candidate(run=False)가 returncode=0/summary=not_run을 만든다. execute_acceptance_ladder는 returncode만 보고 code/offline=passed로 저장한다. host.status=owned 또는 passed는 SCOPED_STATUSES 밖이라 INCONCLUSIVE로 변환된다. 이 함수에는 실제 host runner가 없다.",
+      "recommendation": "코드 존재와 native 검증 완료를 분리해야 한다. run=False는 NOT_RUN, 유효한 host 결과는 실제 runner가 실행·검증한 경우에만 passed.",
+      "confidence": "source_confirmed",
+      "native_reproduced": false
+    },
+    {
+      "id": "F02",
+      "priority": "P0",
+      "title": "관측 시각이 의미 해시에 재유입되어 TARGET_STALE 루프 가능",
+      "source_ids": [
+        "S06",
+        "S07",
+        "S08"
+      ],
+      "observed": "NativeSession.inspect의 expected_state는 observed_at과 원본 snapshot digest를 포함한다. semantic_snapshot은 최상위 observed_at/document_observation만 제외하므로 expected_state는 hash에 남는다. apply_plan은 재조회 hash를 seal 시점 hash와 비교한다.",
+      "recommendation": "관측 metadata를 의미 상태 밖으로 옮기고 고정 필드 allowlist 기반 semantic projection 하나를 공유한다.",
+      "confidence": "cross_file_static_trace",
+      "native_reproduced": false
+    },
+    {
+      "id": "F03",
+      "priority": "P0",
+      "title": "v4 응답이 기존 결과 계약과 다른 모양으로 투영됨",
+      "source_ids": [
+        "S09",
+        "S06"
+      ],
+      "observed": "DispatcherClientV4.outcome은 result에 operation_result 전체를 넣고 artifacts=[]로 반환한다. NativeSession.read와 checkpoint는 result를 NativeCodec payload, artifacts를 실제 파일 목록으로 기대한다.",
+      "recommendation": "correlation을 검증한 operation_result를 동일한 상위 계약으로 투영하고 원본 receipt는 별도 receipt_ref/transport_meta로 보존한다.",
+      "confidence": "cross_file_static_trace",
+      "native_reproduced": false
+    },
+    {
+      "id": "F04",
+      "priority": "P0",
+      "title": "늦은 영수증이 실행 기한 검사에 다시 막힐 수 있음",
+      "source_ids": [
+        "S09",
+        "S10"
+      ],
+      "observed": "_parse_published가 parse_command(now=current_clock)를 호출하고 parse_command는 now를 validate_request에 넘긴다. observe에서도 이 경로를 먼저 사용하므로 실행 기한과 역사적 receipt 인증을 분리하지 못한다.",
+      "recommendation": "명령 실행용 freshness 검사와 저장된 명령/receipt의 무결성 검사를 분리한다. 늦은 인증 결과 수용은 명령 재실행 허가가 아니다.",
+      "confidence": "cross_file_static_trace",
+      "native_reproduced": false
+    },
+    {
+      "id": "F05",
+      "priority": "P0",
+      "title": "v4 전용 요청이 recovery inventory에서 빠질 수 있음",
+      "source_ids": [
+        "S13",
+        "S11"
+      ],
+      "observed": "collect_request_evidence는 coordinator.inventory()[requests]를 시작점으로 삼아 v4 테이블을 뒤에 join한다. record_command는 commands_v4/permits_v4에만 기록한다. v3 requests행이 없는 v4 요청은 현재 열거 경로에서 누락된다.",
+      "recommendation": "v3/v4 요청의 합집합과 wire_version별 상태를 열거하고 v4-only/nonce변경/owner행부재 회귀를 추가한다.",
+      "confidence": "cross_file_static_trace",
+      "native_reproduced": false
+    },
+    {
+      "id": "F06",
+      "priority": "P1",
+      "title": "충돌 영수증 감사 기록이 예외와 함께 rollback됨",
+      "source_ids": [
+        "S11",
+        "S12"
+      ],
+      "observed": "finalize_receipt는 conflicting=1과 event를 같은 transaction에 쓴 뒤 StateConflict를 raise한다. transaction context는 예외 시 rollback한다.",
+      "recommendation": "충돌 사실은 짧은 트랜잭션으로 commit한 뒤 호출자에게 오류를 반환/발생시킨다. 원본 receipt는 불변.",
+      "confidence": "cross_file_static_trace",
+      "native_reproduced": false
+    },
+    {
+      "id": "F07",
+      "priority": "P1",
+      "title": "완료된 큐 파일이 scan budget을 소모해 새 명령을 굶길 수 있음",
+      "source_ids": [
+        "S17",
+        "S09"
+      ],
+      "observed": "dispatch_one_v4는 디렉터리에서 상한까지 파일을 수집한 뒤 정렬한다. commands 파일은 정상 수신 후에도 보존되며 receipted 항목은 claim 거부로 continue된다. terminal 파일이 앞부분을 차지하면 pending 선택의 공정성이 보장되지 않는다.",
+      "recommendation": "DB의 실행 가능한 issued 목록을 순서대로 선택하거나 원본 archive와 활성 큐 인덱스를 분리한다. 알 수 없는 binding은 무응답 반복 대신 인증된 거부 결과를 남긴다.",
+      "confidence": "static_liveness_risk",
+      "native_reproduced": false
+    },
+    {
+      "id": "F08",
+      "priority": "P0",
+      "title": "복원 권한이 broker runtime 생성 시 항상 꺼짐",
+      "source_ids": [
+        "S14",
+        "S06",
+        "S08"
+      ],
+      "observed": "default_runner와 _open_runtime은 allow_local_restore=False로 고정한다. authorize_restore는 이 flag가 false이면 거부한다. 자체 fixture의 rename/fabric/save/restore 목표와 연결되지 않는다.",
+      "recommendation": "client boolean으로 열지 말고 broker 발급의 정확한 own-checkpoint 복원 권한을 연결한다.",
+      "confidence": "cross_file_static_trace",
+      "native_reproduced": false
+    },
+    {
+      "id": "F09",
+      "priority": "P0",
+      "title": "정책의 경로 포함 검사와 fixture 참조가 과도하게 느슨함",
+      "source_ids": [
+        "S15",
+        "S16"
+      ],
+      "observed": "_under가 문자열 startswith를 사용해 allowed와 allowed-other 형제 경로를 구분하지 못한다. fixture_directory는 ref를 그대로 join한다. fixture resolver는 manifest의 실제 파일 hash가 아닌 파일 존재만 확인한다.",
+      "recommendation": "플랫폼별 경로 구성요소 검사, 단일 component fixture ref, root containment와 실제 hash 검증을 적용한다.",
+      "confidence": "source_confirmed",
+      "native_reproduced": false
+    },
+    {
+      "id": "F10",
+      "priority": "P1",
+      "title": "자체 모션·캐시 fixture의 형식과 provenance 검증이 미완",
+      "source_ids": [
+        "S16"
+      ],
+      "observed": "BVH는 root 6채널+3 joint×3채널=15개를 선언하지만 motion_frames(joints=4)는 6+4×3=18개를 쓴다. USDA는 point3f[] sample에 tuple만 쓰며 배열 형식을 보장하지 않고 timeCodesPerSecond도 지정하지 않는다. 자체 OBJ는 MD 패턴 프로젝트와 동일하지 않다.",
+      "recommendation": "계층에서 channel layout을 파생하고 소비툴 parser로 확인한다. USDA를 SDK 또는 검증된 writer로 생성하고 native fixture 구축을 별도 단계로 둔다.",
+      "confidence": "source_confirmed_with_parser_validation_pending",
+      "native_reproduced": false
+    },
+    {
+      "id": "F11",
+      "priority": "P0",
+      "title": "job 완료 판정이 누락 postcondition을 통과로 가정함",
+      "source_ids": [
+        "S14"
+      ],
+      "observed": "classify_job_result는 ok/completed에서 누락 postcondition을 passed로 기본화하고 None도 허용한다. mutation 여부를 받지 않아 실제 변경 작업의 불완전 결과도 completed가 될 수 있다.",
+      "recommendation": "job kind/effects별 필수 증거 스키마를 적용한다. selftest/read와 mutation의 완료 조건을 분리하고 cancel_requested는 native가 끝난 취소와 구분한다.",
+      "confidence": "source_confirmed",
+      "native_reproduced": false
+    },
+    {
+      "id": "F12",
+      "priority": "P1",
+      "title": "최종 영수증이 잔여와 검증 수준을 정확히 전달하지 못함",
+      "source_ids": [
+        "S01",
+        "S02",
+        "S03",
+        "S04"
+      ],
+      "observed": "N00~N11 verification=passed로 표시되는 반면 host/consumer는 미실행이다. 잔여 목록은 None 8행이며 원격 push 없음이라는 과거 문구도 남아 있다. 최신 기록의 846 pass는 이번 검토에서 재실행한 결과가 아니다.",
+      "recommendation": "태스크 구현/연결/검증 계층별 상태와 per-case evidence를 렌더링한다. scope 종결은 feature 검증 완료와 별개.",
+      "confidence": "source_confirmed",
+      "native_reproduced": false
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "evidence": {
+    "assertion_count": 0,
+    "assertions": [],
+    "case_ids": [
+      "RW-055",
+      "RW-056",
+      "RW-057",
+      "RW-058",
+      "RW-059",
+      "RW-060"
+    ],
+    "command": null,
+    "executed": false,
+    "finished_at": null,
+    "layer": "offline",
+    "note": "NO_TEST_FOR_CASE:RW-055,RW-056,RW-057,RW-058,RW-059,RW-060",
+    "origin": "not_selected",
+    "reason_code": "NOT_RUN_ENVIRONMENT",
+    "returncode": null,
+    "run_id": "run-20260923T1215-consumer",
+    "selection_complete": false,
+    "started_at": null,
+    "status": "NOT_RUN_ENVIRONMENT",
+    "suite_only": false,
+    "unverified_case_ids": [
+      "RW-055",
+      "RW-056",
+      "RW-057",
+      "RW-058",
+      "RW-059",
+      "RW-060"
+    ]
+  },
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "recorded_at": "2026-09-23T12:07:00.538407+00:00",
+  "run_id": "run-20260923T1215-consumer",
+  "schema_version": 2
+}

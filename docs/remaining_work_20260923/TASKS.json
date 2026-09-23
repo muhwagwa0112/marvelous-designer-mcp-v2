@@ -1,0 +1,623 @@
+{
+  "schema_version": 1,
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "tasks": [
+    {
+      "id": "M00",
+      "title": "검증의 사실성·case ledger·최종 보고서 수정",
+      "depends_on": [],
+      "prior_tasks": [
+        "N01",
+        "N10",
+        "N11"
+      ],
+      "finding_ids": [
+        "F01",
+        "F12"
+      ],
+      "source_ids": [
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S05"
+      ],
+      "files": [
+        "scripts/qualify_cdwo_candidate.py",
+        "scripts/build_delivery.py",
+        "src/marvd_mcp/qualification/gates.py",
+        "docs/CLOSED_DECISIONS_VERIFICATION.json",
+        "docs/CLOSED_DECISIONS_IMPLEMENTATION_RECEIPT.md",
+        "docs/CLOSED_DECISIONS_RESIDUALS.json"
+      ],
+      "symbols": [
+        "qualify_candidate",
+        "execute_acceptance_ladder",
+        "record_scoped_verification",
+        "delivery report renderer"
+      ],
+      "decisions": [
+        "run=False/skip/timeout/collection error는 returncode=0 대용값을 만들지 않는다. ExecutionEvidence에 executed, returncode(nullable), selection_complete, assertion_results, origin, run_id를 명시한다.",
+        "host 계층이라는 이유만으로 승격을 막지 않는다. 실제 실행한 대응 case의 유효한 증거가 있으면 충족, 없으면 미충족이다. owned라는 분류만으로 passed를 만들지도 않는다.",
+        "게이트 파일은 per-run immutable evidence를 저장하고 latest projection을 원자적으로 교체한다. case 집합을 과거 기록과 무조건 합친 뒤 새 상태를 덮어쓰지 않는다.",
+        "846 pass는 S01의 과거 전체-suite 관측이다. CD별 assertion 매핑이 없으면 전체 80개 인수 통과로 환산하지 않는다.",
+        "N 전체 verification=passed와 None residual 렌더링을 제거한다. implementation/wiring/offline/windows/md/consumer/delivery를 분리한다."
+      ],
+      "steps": [
+        "skip과 owned-positive 분기에 대한 최소 회귀를 먼저 작성한다.",
+        "기존 qualification/gates.py를 단일 판정점으로 재사용하고 새 무관한 gate 라이브러리를 만들지 않는다.",
+        "코드 시험 실행기와 host/consumer 실행기의 반환 타입을 통일하되 실행하지 않은 계층에 증거를 생성하지 않는다.",
+        "case별 assertions와 evidence 경로/hash/수행 커밋을 기록하고 표시는 그 기록에서만 파생한다.",
+        "보고서 renderer는 residual 필드(id/status/detail/artifacts)를 실제 키로 읽고 누락 시 schema 오류를 표시한다.",
+        "N 상태는 이 패키지 PRIOR_STATUS의 재검토 결과로 갱신한다. 과거 기록은 삭제하지 않고 superseded/adjudicated를 별도 기록한다."
+      ],
+      "acceptance_ids": [
+        "RW-001",
+        "RW-002",
+        "RW-003",
+        "RW-004",
+        "RW-005",
+        "RW-006"
+      ],
+      "status": "planned",
+      "task_file": "work_orders/M00.md",
+      "dependency_semantics": "code/interface completion; missing external host does not block independent implementation",
+      "finish_policy": "no questions; explicit not_run layers; no false feature completion"
+    },
+    {
+      "id": "M01",
+      "title": "장면 의미 해시·문서 수명·복원 참조 일관성",
+      "depends_on": [
+        "M00"
+      ],
+      "prior_tasks": [
+        "N07",
+        "N08"
+      ],
+      "finding_ids": [
+        "F02"
+      ],
+      "source_ids": [
+        "S06",
+        "S07",
+        "S08"
+      ],
+      "files": [
+        "src/marvd_mcp/native_runtime.py",
+        "src/marvd_mcp/scene/snapshots.py",
+        "src/marvd_mcp/broker/documents.py",
+        "src/marvd_mcp/workflows/planner.py",
+        "src/marvd_mcp/workflows/runner.py"
+      ],
+      "symbols": [
+        "semantic_snapshot",
+        "snapshot_hash",
+        "NativeSession.inspect",
+        "NativeSession.bind_document_path",
+        "WorkflowRunner.apply_plan",
+        "WorkflowRunner.request_rollback"
+      ],
+      "decisions": [
+        "canonical semantic_projection은 document_id/generation, physical instance identity, topology epochs, pattern/fabric identity와 실제 관측 속성만 포함한다. observed_at/expected_state/snapshot_digest/증거경로/latency는 포함하지 않는다.",
+        "expected_state는 의미 projection으로 계산한 semantic_hash와 metadata만 보유하며 자신의 hash 계산에 다시 들어가지 않는다. 모든 seals/readback/restore 비교가 같은 함수를 쓴다.",
+        "원단 ref/epoch를 최종 확정한 후 hash를 계산한다. unknown과 실제 null/empty는 구분한다.",
+        "Save As 및 checkpoint 저장은 동일한 live document session에서 artifact/path 관계만 갱신한다. 명시적 New/Open/Restore/Reattach는 문서 generation을 전진시키고 오래된 refs를 무효화한다.",
+        "관측 API가 없는 same-path 수동 reopen은 감지했다고 주장하지 않는다. own fixture 독점과 대상 readback으로 범위를 제한한다."
+      ],
+      "steps": [
+        "동일 raw 장면+다른 시각의 두 inspect 결과를 구성해 현재 TARGET_STALE 경로를 재현한다.",
+        "allowlist 기반 semantic_projection을 구현하고 기존 semantic_snapshot이 이를 호출하도록 한다.",
+        "NativeSession.inspect의 expected_state 생성 순서를 고치고 field ordering과 units 정규화를 고정한다.",
+        "seal→재조회→apply에서 metadata만 바뀌면 진행, 실제 이름/원단/좌표/epoch가 바뀌면 실행 전에 중단하도록 검증한다.",
+        "문서 registry에 managed save/open/restore 사건을 명시적으로 연결한다. path 변화만으로 원본 문서 ID를 재발급하지 않는다.",
+        "복원은 refs 동일성 대신 generation 전환을 인정한 semantic restoration comparison으로 원본/원단 속성을 비교한다."
+      ],
+      "acceptance_ids": [
+        "RW-007",
+        "RW-008",
+        "RW-009",
+        "RW-010",
+        "RW-011",
+        "RW-012"
+      ],
+      "status": "planned",
+      "task_file": "work_orders/M01.md",
+      "dependency_semantics": "code/interface completion; missing external host does not block independent implementation",
+      "finish_policy": "no questions; explicit not_run layers; no false feature completion"
+    },
+    {
+      "id": "M02",
+      "title": "v4 결과·늦은 응답·활성 큐·충돌 기록 완결",
+      "depends_on": [
+        "M00"
+      ],
+      "prior_tasks": [
+        "N02",
+        "N03",
+        "N04",
+        "N06"
+      ],
+      "finding_ids": [
+        "F03",
+        "F04",
+        "F06",
+        "F07"
+      ],
+      "source_ids": [
+        "S06",
+        "S09",
+        "S10",
+        "S11",
+        "S12",
+        "S17"
+      ],
+      "files": [
+        "src/marvd_mcp/ipc_v4.py",
+        "src/marvd_mcp/shared/command_v4.py",
+        "src/marvd_mcp/state/execution.py",
+        "src/marvd_mcp/state/db.py",
+        "plugin/marvd_mcp_v3.py",
+        "src/marvd_mcp/native_runtime.py"
+      ],
+      "symbols": [
+        "DispatcherClientV4.outcome",
+        "DispatcherClientV4.observe",
+        "DispatcherClientV4._parse_published",
+        "validate_receipt_v4",
+        "ExecutionStore.finalize_receipt",
+        "dispatch_one_v4"
+      ],
+      "decisions": [
+        "OperationResult의 result는 NativeCodec payload, artifacts는 native 영수증의 산출물 그대로 둔다. receipt metadata는 별도 receipt_ref/transport_meta로 분리한다.",
+        "parse_command(authenticate)는 불변 구조·서명·scope 검증이고 authorize_entry는 현재 epoch/permit/deadline 검사다. observe는 만료 뒤에도 authentic receipt를 읽되 entry 허가는 절대 발급하지 않는다.",
+        "outer/inner transport/api/postcondition/effect/native-entry 상태와 document_id/physical key/plugin nonce/job/step/command hash를 교차 대조한다. 선택 인수를 생략해서 correlation을 느슨하게 만들지 않는다.",
+        "conflict 이벤트는 commit 이후 예외를 발생시키거나 구조화 오류로 반환한다. 정상 원본 receipt는 수정하지 않는다.",
+        "terminal 파일을 삭제해서 빨라지게 하지 않는다. immutable archive와 DB eligible-issued 인덱스를 분리하거나 DB에서 issued 순서로 request_id를 선택한다.",
+        "wake 대기와 receipt 관측은 같은 overall deadline에서 잔여 budget을 계산한다. client 관측 timeout과 native-start deadline을 분리한다.",
+        "알 수 없는 binding/만료/서명 거부는 거부 또는 격리 원인을 기록한다. 계속 같은 파일만 scan하는 무응답 루프를 만들지 않는다."
+      ],
+      "steps": [
+        "실제 _call_v4→publish→kernel helper→receipt→read의 결과 형태 계약을 하나의 file/DB integration test로 고정한다.",
+        "result/artifacts/evidence_origin 투영을 고치고 v3 facade가 사용하는 반환 모양도 유지한다.",
+        "역사적 인증과 실행 기한 검사를 분리하고 DB raw command bytes를 authoritative copy로 사용할 때 파일 이동도 견딘다.",
+        "receipt identity 및 outer/inner 일치 검사를 강화한다. plain dict 존재만으로 trusted로 취급하지 않는다.",
+        "충돌 영수증의 감사 기록 commit 경계를 수정한다.",
+        "큐 선택을 eligible-issued 인덱스 기준으로 바꾸고 현재 MAX_QUEUE_SCAN보다 많은 terminal 항목 뒤의 새 요청을 시험한다.",
+        "async-start/persistent-mode는 API 반환 후에도 해당 resource reservation을 유지한다. 단일 terminal record를 덮어쓰기보다 별도 completion observation을 붙인다."
+      ],
+      "acceptance_ids": [
+        "RW-013",
+        "RW-014",
+        "RW-015",
+        "RW-016",
+        "RW-017",
+        "RW-018",
+        "RW-019",
+        "RW-020"
+      ],
+      "status": "planned",
+      "task_file": "work_orders/M02.md",
+      "dependency_semantics": "code/interface completion; missing external host does not block independent implementation",
+      "finish_policy": "no questions; explicit not_run layers; no false feature completion"
+    },
+    {
+      "id": "M03",
+      "title": "broker 권한·복구·작업 종료를 실제 v4에 통합",
+      "depends_on": [
+        "M01",
+        "M02",
+        "M04"
+      ],
+      "prior_tasks": [
+        "N03",
+        "N04",
+        "N05",
+        "N06",
+        "N08"
+      ],
+      "finding_ids": [
+        "F05",
+        "F08",
+        "F11"
+      ],
+      "source_ids": [
+        "S06",
+        "S08",
+        "S11",
+        "S13",
+        "S14"
+      ],
+      "files": [
+        "src/marvd_mcp/broker/worker.py",
+        "src/marvd_mcp/broker/ownership.py",
+        "src/marvd_mcp/broker/recovery.py",
+        "src/marvd_mcp/broker/service.py",
+        "src/marvd_mcp/native_runtime.py",
+        "src/marvd_mcp/state/execution.py",
+        "src/marvd_mcp/state/recovery.py"
+      ],
+      "symbols": [
+        "classify_job_result",
+        "JobWorker.run_once",
+        "NativeSession._call_v4",
+        "NativeSession._reconcile_v4",
+        "collect_request_evidence",
+        "plan_recovery",
+        "NativeSession.authorize_restore"
+      ],
+      "decisions": [
+        "v4-only command/permit/receipt와 v3 requests의 합집합을 wire_version별로 열거한다. v3 writer행이 없어도 physical process identity를 인증된 instance registry에서 찾는다.",
+        "새 broker가 첫 native read를 실행하기 전에 leadership/허용된 job context/instance binding을 setup한다. fresh read를 위해 근거 없는 document trusted 승격을 만들지 않는다.",
+        "초기 관측, 일반 변경, own checkpoint 복구는 서로 다른 permit 목적이다. 변경 불명 시에도 제한된 read-only recovery observation은 가능한 경로로 둔다.",
+        "복원 권한은 정확한 checkpoint hash, source document generation, own fixture, 출력범위, grant 만료에 묶는다. 외부 입력 allow_local_restore=true나 operator UUID는 권한이 아니다.",
+        "job 완료 판정은 mutation/read/selftest를 입력받는다. mutation의 누락 postcondition/native evidence는 INCONCLUSIVE 또는 unknown, selftest/read는 해당 계약으로 판정한다.",
+        "cancel_requested는 실행 취소 완료가 아니다. API 중에는 요청만 남기고 다음 step 차단; 이미 발생한 효과는 partial/applied로 보존한다.",
+        "legacy 미확정 요청은 보존·격리하며 v4 자격 근거에 쓰지 않는다. 새 UUID/state root로 사건을 숨기지 않는다."
+      ],
+      "steps": [
+        "clean store의 domain.read→inspect, domain.plan→rename/fabric/save와 own restore 경로를 실제 runtime 클래스 결합으로 시험한다.",
+        "broker 생성한 epoch와 runtime에 기록된 leadership을 일치시키고 request의 step_id는 capability명 단독이 아니라 workflow 위치를 포함한 안정 ID로 바꾼다.",
+        "collect_request_evidence를 v3/v4 합집합으로 수정하고 receipt 파일 existence가 아닌 인증 결과로 분류한다.",
+        "타임아웃의 delivery_unknown과 entry_committed/returned를 분리하고 _reconcile_v4가 unknown 문자열만으로 entry 사실을 만들어내지 않게 한다.",
+        "복원 grant를 runtime 생성에 연결해 하드코딩된 False를 제거하되 grant 검증 없는 True 전환은 금지한다.",
+        "동일 process guard 아래 복구 계획을 재검증하고 v4 permit revoke/late receipt/own restore에 따른 상태 projection만 바꾼다.",
+        "worker 결과 스키마와 exception-before-publication 증거를 이용해 실패를 분류한다. 미실행 예외를 습관적으로 native unknown으로 만들지 않는다."
+      ],
+      "acceptance_ids": [
+        "RW-021",
+        "RW-022",
+        "RW-023",
+        "RW-024",
+        "RW-025",
+        "RW-026",
+        "RW-027",
+        "RW-028"
+      ],
+      "status": "planned",
+      "task_file": "work_orders/M03.md",
+      "dependency_semantics": "code/interface completion; missing external host does not block independent implementation",
+      "finish_policy": "no questions; explicit not_run layers; no false feature completion"
+    },
+    {
+      "id": "M04",
+      "title": "fixture·권한 경로 검사의 실효성 보완",
+      "depends_on": [
+        "M00"
+      ],
+      "prior_tasks": [
+        "N00",
+        "N03",
+        "N05",
+        "N09"
+      ],
+      "finding_ids": [
+        "F09"
+      ],
+      "source_ids": [
+        "S15",
+        "S16"
+      ],
+      "files": [
+        "src/marvd_mcp/workorder/policy.py",
+        "src/marvd_mcp/policy/paths.py",
+        "src/marvd_mcp/qualification/fixtures.py",
+        "src/marvd_mcp/broker/ownership.py"
+      ],
+      "symbols": [
+        "_under",
+        "fixture_directory",
+        "record_owned_fixture",
+        "load_fixture_manifest",
+        "resolve_execution_policy",
+        "validate_policy_grant"
+      ],
+      "decisions": [
+        "fixture_ref는 [A-Za-z0-9][A-Za-z0-9._-]{0,63} 단일 component이며 .와 ..는 거부한다. absolute/drive/UNC/ADS/구분자 포함 ref는 거부한다.",
+        "Windows containment는 해당 호스트의 canonical Path.relative_to/is_relative_to와 normcase 비교를 결합한다. prefix 문자열 비교는 금지한다.",
+        "Linux 오프라인 검사는 PureWindowsPath로 문법만 확인하고 실제 존재·권한·reparse 확인 결과는 not_observed로 남긴다.",
+        "manifest 필드 일치와 source 파일 실제 sha256 일치를 모두 요구한다. 외부 경로·symlink/reparse가 승인 root를 벗어나면 거부한다.",
+        "허용 job kinds가 명시적으로 빈 목록이면 deny-all이다. or JOB_KINDS로 확대하지 않는다. claim 시점에 설치 policy를 다시 검증한다.",
+        "정책 파일·fixture 등록은 후보 루트 내에서 원자적·잠금 기반 갱신한다. 비밀키·DB·코드·운영 설정은 산출물 허용 경로에 포함하지 않는다."
+      ],
+      "steps": [
+        "allowed vs allowed-other 형제 경로와 ../fixture_ref 테스트를 먼저 추가한다.",
+        "기존 host path validator를 단일 경로로 재사용하고 _under의 prefix 구현을 폐기한다.",
+        "load/record 양쪽에 ref 검증과 fixture-root canonical 검사를 공통 적용한다.",
+        "fixture resolved는 required file set/schema/actual hash가 일치할 때만 반환한다.",
+        "grant가 문서세션과 current fixture source를 실제로 가리키는지 broker admission에서 확인한다.",
+        "설치 policy 기본 생성은 setup에 한정하고 control/status에서는 파일을 만들지 않게 한다."
+      ],
+      "acceptance_ids": [
+        "RW-029",
+        "RW-030",
+        "RW-031",
+        "RW-032",
+        "RW-033",
+        "RW-034"
+      ],
+      "status": "planned",
+      "task_file": "work_orders/M04.md",
+      "dependency_semantics": "code/interface completion; missing external host does not block independent implementation",
+      "finish_policy": "no questions; explicit not_run layers; no false feature completion"
+    },
+    {
+      "id": "M05",
+      "title": "BVH·USD fixture 교정 및 실제 소비툴 탐색",
+      "depends_on": [
+        "M00"
+      ],
+      "prior_tasks": [
+        "N09",
+        "N10"
+      ],
+      "finding_ids": [
+        "F10",
+        "F09"
+      ],
+      "source_ids": [
+        "S15",
+        "S16",
+        "W04"
+      ],
+      "files": [
+        "src/marvd_mcp/qualification/fixtures.py",
+        "scripts/generate_cdwo_fixtures.py",
+        "src/marvd_mcp/observation/mesh_snapshot.py"
+      ],
+      "symbols": [
+        "motion_frames",
+        "motion_bvh",
+        "cache_validator_usda",
+        "generate_owned_fixture_set",
+        "discover_fixture_manifest",
+        "resolve_fixture_automatically"
+      ],
+      "decisions": [
+        "BVH 총 joints=4는 root 1+child 3, frame channel count=6+3*(4-1)=15다. hierarchy에서 channel layout을 파생해 writer/parser 양쪽 동일한 순서를 쓴다.",
+        "fixture 시간은 FPS=30, frames=61, time range=0..60, duration=2초로 고정한다. root offset과 root position의 중복 900mm를 없애 명시적인 기준을 둔다.",
+        "USDA는 4 vertices/2 triangles의 Mesh, point3f[] sample value는 [(x,y,z),...] 배열이다. startTimeCode=0,endTimeCode=60,timeCodesPerSecond=30,framesPerSecond=30,metersPerUnit=0.001,upAxis=Y.",
+        "파일 존재/텍스트 substring 통과가 아닌 parser 재개방을 필수로 한다. OpenUSD가 있으면 Sdf/Usd 재개방, Blender가 있으면 subprocess import·객체/프레임/channel 검사.",
+        "생성 OBJ는 native pattern이 아니다. own native instance에서 point recipe와 원단 생성/할당으로 .zprj를 만들고 실제 counts/readback으로 qualify한다.",
+        "consumer 탐색은 설치된 경로/PATH/기존 작업 receipt의 검증 가능한 executable 순. 기존 로그의 Blender 4.5.8/OpenUSD 0.25.11은 힌트일 뿐 현재 설치 사실이 아니다.",
+        "파일 탐색은 os.scandir 기반 BFS로 visited directories/files를 사전에 제한한다. sorted(rglob()) 뒤 match 수만 세는 방식은 금지한다."
+      ],
+      "steps": [
+        "현재 motion_bvh의 선언 channel 합과 frame 열 수를 실제 생성 결과로 비교한다.",
+        "layout-driven BVH generator와 독립 parser를 구현해 61행 전부 검사한다.",
+        "USD는 가능한 SDK 작성기를 사용하고 stdlib writer fallback은 실제 소비툴 parse 전까지 structural_only로 남긴다.",
+        "fixture manifest에 required files, byte hashes, generator source hash, seed/units/FPS와 parser receipts를 저장한다.",
+        "기존 파일은 hash가 같은 경우에만 재사용한다. 다르면 새 content-addressed fixture 디렉터리로 작성하되 실패 budget이나 legacy 격리의 회피 수단으로 쓰지 않는다.",
+        "consumer 자동 탐색의 발견 경로·버전·exit code를 기록한다. 탐색하지 않고 기본 CONSUMER_MISSING을 쓰지 않는다.",
+        "native .zprj 구축 함수의 호출 명세를 M06 host runner와 연결한다. skeleton/avatar 호환성이 없으면 모션 생성 완료와 MD animation qualify를 분리한다."
+      ],
+      "acceptance_ids": [
+        "RW-035",
+        "RW-036",
+        "RW-037",
+        "RW-038",
+        "RW-039",
+        "RW-040",
+        "RW-041"
+      ],
+      "status": "planned",
+      "task_file": "work_orders/M05.md",
+      "dependency_semantics": "code/interface completion; missing external host does not block independent implementation",
+      "finish_policy": "no questions; explicit not_run layers; no false feature completion"
+    },
+    {
+      "id": "M06",
+      "title": "실제 own-host 취득·shadow 설치·qualification 실행기 연결",
+      "depends_on": [
+        "M03",
+        "M05"
+      ],
+      "prior_tasks": [
+        "N06",
+        "N09",
+        "N10"
+      ],
+      "finding_ids": [
+        "F01",
+        "F08",
+        "F12"
+      ],
+      "source_ids": [
+        "S01",
+        "S02",
+        "S03",
+        "S04",
+        "S05",
+        "S06",
+        "S08",
+        "S14",
+        "W01",
+        "W02"
+      ],
+      "files": [
+        "scripts/qualify_cdwo_candidate.py",
+        "src/marvd_mcp/install_v3.py",
+        "src/marvd_mcp/bundle.py",
+        "src/marvd_mcp/plugin_entry.py",
+        "src/marvd_mcp/qualification/host_runner.py (new)",
+        "src/marvd_mcp/qualification/consumer_runner.py (new)"
+      ],
+      "symbols": [
+        "select_owned_host",
+        "qualify_candidate",
+        "execute_acceptance_ladder",
+        "new:acquire_owned_host",
+        "new:run_owned_native_case",
+        "new:discover_consumers"
+      ],
+      "decisions": [
+        "owned=True CLI 입력은 실소유 증명이 아니다. worker가 생성한 launch receipt(PID+creation time+exe hash+Windows session+candidate id)를 OS 재관측과 대조한다.",
+        "기존 사용자 MD가 있다는 사실만으로 host suite를 즉시 포기하지 않는다. 승인된 add-only candidate 설정/별도 프로세스 가능성을 한 번 탐색한다. 단, 새 실행이 기존 프로세스로 전달되면 own host가 아니므로 조작을 멈춘다.",
+        "사용자 프로세스 종료/프로젝트 reopen/credential 입력/기본 MCP cutover는 수행하지 않는다. 안전한 own host를 얻지 못하면 해당 host cases만 NOT_RUN_PROTECTED_STATE이며 구현 완료의 대체 증거가 아니다.",
+        "candidate 초기 설치→authenticated bootstrap→ticket-free exact entry→v4 read→own fixture 생성→단계 시험을 실제로 실행한다. private endpoint 생성/권한 상승/라이선스 우회는 하지 않는다.",
+        "host capability를 코드에서 구현한 뒤 환경 부족은 실행 결과로만 남긴다. host 없음 때문에 runner 구현을 생략하지 않는다.",
+        "CLI는 default dry-run이며 dry-run=NOT_RUN이다. --phase plan/offline/host/consumer/all와 --run-id는 이번 작업에서 구현할 새 interface로 문서에 표시한다. 사용자 질문 대신 package policy에 따라 executor가 선택한다."
+      ],
+      "steps": [
+        "M00 gate evidence 타입으로 실행기 입력/출력을 고정한다.",
+        "현재 host/consumer 선택 함수의 기본 dummy 값을 제거하고 OS/도구 discovery를 수행한다.",
+        "신규 host acquisition을 최소한의 한 번 시도로 구현하고 기존 PID 재사용을 own으로 오인하지 않는지 검사한다.",
+        "add-only registration과 파일/설정 backup·hash guard를 적용한다. default legacy entry는 교체하지 않는다.",
+        "host runner가 actual native test callable을 호출하고 case별 assertions/requests/receipts/artifacts를 수집하도록 한다.",
+        "teardown은 own PID/own registry entry/own staging만 대상으로 한다. 변경충돌 시 자동 덮어쓰기나 전체 설정 rollback을 금지한다.",
+        "host·consumer가 unavailable이면 나머지 구현/test/report는 계속하되 qualification_complete=false를 유지한다."
+      ],
+      "acceptance_ids": [
+        "RW-042",
+        "RW-043",
+        "RW-044",
+        "RW-045",
+        "RW-046",
+        "RW-047",
+        "RW-048"
+      ],
+      "status": "planned",
+      "task_file": "work_orders/M06.md",
+      "dependency_semantics": "code/interface completion; missing external host does not block independent implementation",
+      "finish_policy": "no questions; explicit not_run layers; no false feature completion"
+    },
+    {
+      "id": "M07",
+      "title": "실제 제작 흐름·종료 경계의 잔여 인수",
+      "depends_on": [
+        "M06"
+      ],
+      "prior_tasks": [
+        "N08",
+        "N09",
+        "N10"
+      ],
+      "finding_ids": [
+        "F02",
+        "F03",
+        "F08",
+        "F10",
+        "F11"
+      ],
+      "source_ids": [
+        "S06",
+        "S07",
+        "S08",
+        "S09",
+        "S14",
+        "S16"
+      ],
+      "files": [
+        "src/marvd_mcp/workflows/runner.py",
+        "src/marvd_mcp/domain_services.py",
+        "src/marvd_mcp/domain_runtime.py",
+        "src/marvd_mcp/qualification/host_runner.py (new)",
+        "src/marvd_mcp/qualification/consumer_runner.py (new)"
+      ],
+      "symbols": [
+        "WorkflowRunner.apply_plan",
+        "WorkflowRunner.request_rollback",
+        "domain.plan",
+        "domain.recipe",
+        "domain.export",
+        "domain.simulation",
+        "domain.animation"
+      ],
+      "decisions": [
+        "첫 인수는 100×150mm 두 패턴·서로 다른 원단·사용되지 않는 원단 1개가 포함된 owned .zprj에서 한다. 기존 생성기를 보정한 후 사용하고 원본 fixture source는 read-only로 유지한다.",
+        "동일 job에서 inspect→rename first pattern→assign second fabric→별도 save→reopen 확인→owned checkpoint restore를 실행한다. 단계마다 장면·파일·원단 참조가 기대값과 일치해야 한다.",
+        "정적 export는 OBJ→Blender, USD→OpenUSD 순으로 사용 가능한 소비툴에 검증한다. animation 가용성은 정적 export gate와 무관하다.",
+        "패턴/재봉은 existing recipe 및 native edge binding을 사용한다. fixed steps는 계산량 완료만, fit/collision quality는 별도 observation으로 보고한다.",
+        "BVH/USDA fixture가 열려도 MD animation은 실제 import/mapping/record/cache/consumer를 확인해야 pass다. 미지원 조합은 해당 advanced case의 범위 결과로 남긴다.",
+        "fault injection은 own broker/client와 own fixture 작업에서만 수행한다. MD native 도중 강제 kill을 기본 테스트로 쓰지 않는다."
+      ],
+      "steps": [
+        "핵심 happy-path CD-074 대응을 가장 먼저 실행한다. 실패하면 아래 advanced native 재시도를 추가하지 말고 request/receipt 경계로 단일 defect를 고친다.",
+        "클라이언트 종료 후 같은 job을 조회하고 broker restart 후 late receipt만 정산하는 경계를 시험한다.",
+        "허용된 own restore가 문서 및 unused fabric을 보존하는지 확인한다.",
+        "정적 export 생성과 소비툴 parser 확인을 독립 실행한다.",
+        "재봉·제한 simulation·animation은 필요한 관측이 실제로 가능한 범위에서 실행하고 provenance 층을 섞지 않는다.",
+        "각 case 결과를 최신 immutable ledger에 연결하고 전체 suite 숫자로 domain case를 대체하지 않는다."
+      ],
+      "acceptance_ids": [
+        "RW-049",
+        "RW-050",
+        "RW-051",
+        "RW-052",
+        "RW-053",
+        "RW-054"
+      ],
+      "status": "planned",
+      "task_file": "work_orders/M07.md",
+      "dependency_semantics": "code/interface completion; missing external host does not block independent implementation",
+      "finish_policy": "no questions; explicit not_run layers; no false feature completion"
+    },
+    {
+      "id": "M08",
+      "title": "남은 작업 종료·증거·전달 일관성 확정",
+      "depends_on": [
+        "M00",
+        "M01",
+        "M02",
+        "M03",
+        "M04",
+        "M05",
+        "M06",
+        "M07"
+      ],
+      "prior_tasks": [
+        "N00",
+        "N01",
+        "N11"
+      ],
+      "finding_ids": [
+        "F12"
+      ],
+      "source_ids": [
+        "S01",
+        "S02",
+        "S03",
+        "S04"
+      ],
+      "files": [
+        "scripts/build_delivery.py",
+        "docs/CLOSED_DECISIONS_IMPLEMENTATION_RECEIPT.md",
+        "docs/CLOSED_DECISIONS_RESIDUALS.json",
+        "docs/CLOSED_DECISIONS_VERIFICATION.json",
+        "docs/implementation_tasks.json",
+        "README.md"
+      ],
+      "symbols": [
+        "delivery builder",
+        "task report renderer",
+        "qualification snapshot"
+      ],
+      "decisions": [
+        "implemented는 코드가 실제 진입점에 연결됐다는 뜻, verified는 명시 계층에서 관측됐다는 뜻이다. NOT_RUN은 오류 은폐가 아니라 미실행이며 제품 자격완료를 대신하지 않는다.",
+        "최종 커밋 자체의 SHA를 같은 커밋 내용에 무한히 되쓰기하지 않는다. tested_source_tree, test_run_commit, delivery_commit을 분리하고 packaging-only commit의 영향 범위를 명시한다.",
+        "기존 provisional legacy 해제는 다시 정상화하지 않고 격리 근거를 유지한다. 파괴적인 history rewrite/행 삭제/force push 금지.",
+        "이번 작업의 원격 push는 기본 false다. 로컬 구현 commit과 전달 zip/patch는 작성하되 사용자 원격 변경 지시가 별도로 있을 때만 push한다.",
+        "최종 보고는 사용자 결정 요구·fixture 요청·승인 대기를 만들지 않는다. 남은 외부 제약은 구체적인 NOT_RUN 이유·영향 case만 보고하고 independent 구현은 끝낸다."
+      ],
+      "steps": [
+        "related tests는 변경범위로 한 번, 수정 후 같은 signature 최대2회 재검증한다. 공통 wire/state 수정으로 필요한 full suite는 통합 후 한 번 수행한다.",
+        "N/CD mapping과 M/RW mapping을 ledger에 검증한다. 명세상 case만 존재하면 not_run, assertion evidence 없으면 unverified다.",
+        "code/import/wheel/shared bundle seam을 검증하고 제품 시험과 package hash 검사를 별도 결과로 기록한다.",
+        "실제 sources/commits/명령/환경/배포 상태/변경파일/미실행층/원본보존을 보고서에 채운다. 값이 없으면 null+reason이지 문자열 None 반복이 아니다.",
+        "zip/patch/manifest 생성 후 정확한 파일 수·hash·경로·내부 링크를 검사한다.",
+        "다음 사람이 다시 N00 전체 재설계를 시작하지 않도록 보존할 모듈과 남은 host 검증만 명시한다."
+      ],
+      "acceptance_ids": [
+        "RW-055",
+        "RW-056",
+        "RW-057",
+        "RW-058",
+        "RW-059",
+        "RW-060"
+      ],
+      "status": "planned",
+      "task_file": "work_orders/M08.md",
+      "dependency_semantics": "code/interface completion; missing external host does not block independent implementation",
+      "finish_policy": "no questions; explicit not_run layers; no false feature completion"
+    }
+  ]
+}

@@ -146,9 +146,16 @@ def test_deadline_and_instance_are_still_enforced_for_v4():
     request = signed({key: value for key, value in request.items() if key != "signature"}, SECRET)
     command = envelope_v4(request, fence=fence(request["request_id"]), broker_root=AUTHORITY,
                           secret=SECRET)
-    with pytest.raises(ProtocolError, match="expired"):
+    # Entry authorization reports the stable reason code; authentication alone does not judge the
+    # clock, so the same command parses for observation after its deadline (M02 D-M02.2).
+    with pytest.raises(ProtocolError, match="REQUEST_DEADLINE_EXPIRED"):
         parse_command(command, SECRET, instance=INSTANCE, authority_root=AUTHORITY,
                       now=4_000_000_000.0)
+    observed = parse_command(command, SECRET, instance=INSTANCE, authority_root=AUTHORITY,
+                             now=4_000_000_000.0, authorize_entry=False)
+    assert observed.request_id == request["request_id"]
+    with pytest.raises(ProtocolError, match="REQUEST_DEADLINE_EXPIRED"):
+        observed.authorize_entry(4_000_000_000.0)
     other = InstanceIdentity(1, "2030-01-01T00:00:00+00:00", "b" * 64, str(uuid4()))
     fresh, _ = envelope()
     with pytest.raises(ProtocolError, match="Instance identity mismatch"):
@@ -206,4 +213,3 @@ def test_n03_physical_guard_key_ignores_the_session_nonce():
     assert key == physical_instance_key(second, sid="S-1-5-21-1", session_id=2)
     assert key != physical_instance_key(first, sid="S-1-5-21-1", session_id=3)
     assert execution_guard_name(sid="S-1-5-21-1", process_key=key).startswith("Local")
-
