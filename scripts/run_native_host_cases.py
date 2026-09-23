@@ -1248,15 +1248,11 @@ def stage_edit() -> dict:
     if settled["state"] != "completed":
         fail("rw-049-journey", "EDIT_JOB_NOT_COMPLETED", **journey)
 
-    rollback_request = _mutation_request(rollback_plan_id=journey["plan_id"])
-    rolled = _submit("domain.plan", rollback_request)
-    rollback_settled = _await_job(str(rolled["job_id"]))
-    rollback_result = (rollback_settled.get("row") or {}).get("result") or {}
     restore = _rollback(plan_id=str(journey["plan_id"]), source=source,
                         source_sha256=source_sha256)
     restore["journey_job_id"] = journey.get("job", {}).get("job_id")
     write_receipt("rw-050-restore", restore)
-    if rollback_settled["state"] != "completed":
+    if restore["status"] != "completed":
         fail("rw-050-restore", "OWNED_CHECKPOINT_RESTORE_NOT_COMPLETED", **restore)
     return {"journey": journey, "restore": restore}
 
