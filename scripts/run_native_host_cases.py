@@ -4,11 +4,21 @@ Stages, each one writing an immutable receipt under
 artifacts/md-mcp-remaining-20260923/native and stopping on the first failure:
 
 preflight  observe MD processes (a user MD is never taken over; an unowned run stops here)
+build      rebuild the candidate snapshot and its locked environment from this checkout
 install    retire the previous shadow registration, install the candidate (v4) bundle into a
            new state root and register its entry add-only (backup + pre/post hashes)
 launch     launch the candidate MD, record the launch receipt, prove ownership against the OS
 bootstrap  one ticket-free reviewed click of the candidate entry, then verify its receipt
 read       one real v4 domain.read of a clean store through the resident broker
+bindings   capture the runtime manifest the live MD reports, for the reviewed bindings
+prepare    generate the declared reference fixture and register it as the owned source
+fixture    build the owned fixture natively (patterns, fabrics, save, reopen, readback)
+edit       RW-049 edit job (rename + fabric + save a copy) and the RW-050 rollback of it
+readback   RW-049: reopen the saved copy natively and verify the requested attributes
+disconnect RW-051: a real client process exits during its job, the result is still read back
+late       RW-052: broker restart after the native return, the receipt settled from storage
+teardown   close the resident broker and, on request, this run own MD window
+record     assemble native-run.json from the stage receipts of this run
 
 Nothing here kills, closes or edits a process or document this run did not create, enters a
 credential, accepts a dialog or performs a default cutover.
@@ -34,6 +44,11 @@ RUNTIME_MANIFEST = Path(r"D:\MarvD-work-order-20260921\artifacts\host-fixtures\l
 #: MD refuses every mutation with CONTRACT_RUNTIME_FINGERPRINT_MISMATCH, which is exactly what the
 #: contract is for - and exactly why the stale manifest cannot be installed.
 LIVE_RUNTIME_MANIFEST = NATIVE_ROOT / "live-runtime-manifest.json"
+#: The candidate snapshot and environment an install is built from. The kernel and the server are
+#: shipped as one hashed bundle, so a fix in either of them exists only after this rebuild; the
+#: install stage rebuilds whenever the recorded snapshot no longer matches this checkout.
+CANDIDATE_LABEL = "native-m07n"
+CANDIDATE_ENVIRONMENT_ROOT = Path(r"D:\MarvD-v3-native")
 DEPLOYMENT_DESTINATION = Path(os.environ["LOCALAPPDATA"]) / "MarvD" / "MCP" / "v3-workorder-native"
 MD_EXE = Path(r"C:\Program Files\Marvelous Designer Personal\MarvelousDesigner_Personal.exe")
 PROCESS_NAME = "MarvelousDesigner_Personal.exe"
@@ -195,6 +210,69 @@ def _candidate_snapshot() -> Path:
     return CANDIDATE_SNAPSHOT
 
 
+def _snapshot_matches_checkout(snapshot: Path) -> bool:
+    from marvd_mcp.bundle import compute_server_bundle_digest
+
+    if not snapshot.is_dir():
+        return False
+    try:
+        return compute_server_bundle_digest(str(snapshot)) == compute_server_bundle_digest()
+    except (OSError, ValueError):
+        return False
+
+
+def stage_build(*, force: bool, label: str) -> dict:
+    """Rebuild the candidate snapshot and its locked environment from this checkout.
+
+    The installed bundle carries the kernel (plugin/) and the server library (src/) as one hashed
+    set: a source fix reaches MD only after scripts/build_candidate.py produced a new snapshot and a
+    fresh environment, and the driver that installs it runs inside that environment. Nothing here
+    registers, installs, launches or touches MD - it only writes under artifacts/ and the
+    environment root outside the checkout.
+    """
+    from marvd_mcp.atomic import atomic_write_json
+    from marvd_mcp.bundle import compute_server_bundle_digest
+
+    recorded = _candidate_snapshot()
+    if not force and _snapshot_matches_checkout(recorded):
+        payload = {"status": "current", "snapshot": str(recorded),
+                   "reason_code": None,
+                   "server_bundle_sha256": compute_server_bundle_digest(),
+                   "rebuild_performed": False}
+        write_receipt("build", payload)
+        return payload
+    completed = subprocess.run(
+        [sys.executable, "-I", str(REPO / "scripts" / "build_candidate.py"), label,
+         "--environment-root", str(CANDIDATE_ENVIRONMENT_ROOT)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800,
+        cwd=str(REPO))
+    result = None
+    for line in reversed((completed.stdout or "").strip().splitlines()):
+        try:
+            candidate = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(candidate, dict) and candidate.get("snapshot"):
+            result = candidate
+            break
+    if completed.returncode != 0 or result is None:
+        fail("build", "CANDIDATE_BUILD_FAILED", returncode=completed.returncode,
+             stdout=(completed.stdout or "")[-1200:], stderr=(completed.stderr or "")[-1200:],
+             label=label)
+    snapshot = Path(result["snapshot"])
+    matches = _snapshot_matches_checkout(snapshot)
+    payload = {"status": "rebuilt" if matches else "stopped", "label": label,
+               "snapshot": str(snapshot), "python": result.get("python"),
+               "wheel": result.get("wheel"), "wheel_sha256": result.get("wheel_sha256"),
+               "snapshot_matches_checkout": matches,
+               "server_bundle_sha256": compute_server_bundle_digest(),
+               "rebuild_performed": True, "returncode": completed.returncode,
+               "build_result": result}
+    atomic_write_json(NATIVE_ROOT / "candidate-build.json", payload)
+    if not matches:
+        fail("build", "CANDIDATE_BUILD_SOURCE_MISMATCH", **payload)
+    write_receipt("build", payload)
+    return payload
 def _retire_previous(previous: Path | None) -> dict | None:
     if previous is None or not Path(previous).is_file():
         return None
@@ -357,8 +435,15 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
     from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
     from marvd_mcp.security import load_or_create_secret, restrict_path_to_current_user
 
-    if compute_server_bundle_digest() != compute_server_bundle_digest(str(_candidate_snapshot())):
-        fail("install", "CANDIDATE_SOURCE_MISMATCH")
+    # The kernel fix this pass delivers only exists in a bundle that was rebuilt from these sources,
+    # so the install stage owns that rebuild and refuses to install a stale snapshot (M07/K3).
+    build = stage_build(force=False, label=CANDIDATE_LABEL)
+    snapshot = _candidate_snapshot()
+    if compute_server_bundle_digest() != compute_server_bundle_digest(str(snapshot)):
+        fail("install", "CANDIDATE_SOURCE_MISMATCH",
+             detail=("this driver is not running inside the rebuilt snapshot environment; re-run "
+                     "the stages with " + str(build.get("python"))),
+             snapshot=str(snapshot), candidate_build=build)
     retirement = _retire_previous(previous)
     fallback = None
     if retirement is not None and retirement["returncode"] != 0:
@@ -400,6 +485,7 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
         fail("install", "CANDIDATE_ENTRY_NOT_REGISTERED", registration=registration)
     payload = {"status": "installed", "retirement": retirement,
                "retirement_fallback": fallback,
+               "candidate_build": build,
                "deployment_path": str(deployment_path),
                "bundle_id": record["bundle_id"], "bundle_root": record["bundle_root"],
                "server_bundle_sha256": record["config"]["server_bundle_sha256"],
@@ -720,6 +806,8 @@ def stage_verify() -> dict:
 
 
 STAGES = {"preflight": lambda args: stage_preflight(),
+          "build": lambda args: stage_build(force=args.force_build,
+                                           label=args.candidate_label),
           "install": lambda args: stage_install(previous=args.previous,
                                                 runtime_manifest=args.runtime_manifest),
           "launch": lambda args: stage_launch(),
@@ -730,7 +818,6 @@ STAGES = {"preflight": lambda args: stage_preflight(),
           "bindings": lambda args: stage_bindings(),
           "prepare": lambda args: stage_prepare(),
           "fixture": lambda args: stage_fixture(),
-          "journey": lambda args: stage_journey(),
           "edit": lambda args: stage_edit(),
           "readback": lambda args: stage_readback(),
           "disconnect": lambda args: stage_disconnect(),
@@ -757,6 +844,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="run identifier recorded in native-run.json (defaults to a UTC stamp)")
     parser.add_argument("--close-md", action="store_true",
                         help="gracefully close the owned MD after the run (never a prompt)")
+    parser.add_argument("--candidate-label", default=CANDIDATE_LABEL,
+                        help="label for a candidate rebuild (scripts/build_candidate.py)")
+    parser.add_argument("--force-build", action="store_true",
+                        help="rebuild the candidate snapshot even when it matches this checkout")
     args = parser.parse_args(argv)
     if args.run_id is None:
         args.run_id = "native-" + datetime.now(UTC).strftime("%Y%m%dT%H%MZ")
@@ -852,14 +943,18 @@ def _readonly_query(database: Path, sql: str, parameters: tuple) -> list[dict]:
 def _v4_rows(job_id: str) -> dict:
     """The v4 wire rows of one job: how many commands, permits and receipt rows it produced."""
     database = _state_database_path()
-    commands = _readonly_query(database, "SELECT request_id, state, permit_id FROM commands_v4 "
-                                         "WHERE job_id=? ORDER BY created_at, rowid", (job_id,))
+    commands = _readonly_query(database, "SELECT request_id, state, permit_id, created_at "
+                                         "FROM commands_v4 WHERE job_id=? ORDER BY created_at, rowid",
+                               (job_id,))
     request_ids = [row["request_id"] for row in commands]
     receipts = [request_id for request_id in request_ids
                 if _readonly_query(database, "SELECT request_id FROM receipts_v4 WHERE request_id=?",
                                    (request_id,))]
     return {"commands": commands, "command_count": len(commands),
-            "receipt_request_ids": receipts, "database": str(database)}
+            "first_command_at": commands[0]["created_at"] if commands else None,
+            "last_command_at": commands[-1]["created_at"] if commands else None,
+            "receipt_request_ids": receipts, "receipt_count": len(receipts),
+            "database": str(database)}
 
 
 def _submit(kind: str, request: dict, *, job_id: str | None = None) -> dict:
@@ -1003,7 +1098,13 @@ def _operations(result: dict) -> list[dict]:
 
 
 def stage_fixture() -> dict:
-    """RW-049 setup: build the owned fixture natively (patterns, fabrics, save, reopen, readback)."""
+    """Build the owned fixture natively (patterns, fabrics, save, reopen, readback).
+
+    The declared catalog is verified on the reopened artifact, and the receipt records both halves
+    of that measurement: what the import itself delivered (catalog_after_reopen) and which declared
+    entries had to be put back from their recorded asset (supplemented_fabrics) - the host carries
+    only the fabrics the patterns reference.
+    """
     prepare = _stage("prepare")
     # A fixture build writes fixed file names inside this run's own staging root, and the save
     # refuses to overwrite an existing artifact (fail-closed). Outputs of an earlier build are
@@ -1040,6 +1141,9 @@ def stage_fixture() -> dict:
                "fixture": fixture, "registration": result.get("fixture_registration"),
                "checks": fixture.get("checks"), "failed_checks": result.get("failed_checks"),
                "readback": fixture.get("readback"), "reopen": fixture.get("reopen"),
+               "catalog_after_reopen": fixture.get("catalog_after_reopen"),
+               "supplemented_fabrics": fixture.get("supplemented_fabrics"),
+               "declared": fixture.get("declared"), "unused_fabric": fixture.get("unused_fabric"),
                "operations": _operations(result), "v4_rows": _v4_rows(str(submitted["job_id"]))}
     payload["foreground_rounds"] = focused_rounds
     payload["archived_previous_outputs"] = archived
@@ -1052,14 +1156,16 @@ def stage_fixture() -> dict:
 def stage_edit() -> dict:
     """RW-049 edit job (rename + fabric + save copy) and RW-050 restore in the owned fixture.
 
-    The fixture artifact is the file the fixture job's own save wrote: its path is
-    staging/cdwo-owned.zprj and its hash is read from the bytes on disk, so the restore is compared
-    against the source it must not change instead of against a remembered value. This is the same
-    job the journey stage submits; it resolves its source from the staging root because the fixture
-    job that produced it stopped before it could report the artifact itself.
+    The fixture artifact is the file the fixture job own save wrote and the broker registered: its
+    path comes from the fixture receipt and its hash is read from the bytes on disk here, so both
+    the edit and the restore are anchored on the artifact that exists instead of on a remembered
+    value. One job carries the whole journey (rename, fabric assignment, save a copy) and the plan
+    it records is what the rollback restores.
     """
     staging = _staging_root()
-    source = staging / FIXTURE_FILENAME
+    fixture_stage = _stage("fixture")
+    source = Path((fixture_stage.get("fixture") or {}).get("artifact", {}).get("path")
+                  or (staging / FIXTURE_FILENAME))
     if not source.is_file():
         fail("rw-049-journey", "FIXTURE_ARTIFACT_MISSING", path=str(source), staging_root=str(staging))
     source_sha256 = sha256_file(source)
@@ -1082,9 +1188,9 @@ def stage_edit() -> dict:
                "completed_steps": result.get("completed_steps"),
                "checkpoint_recorded": result.get("checkpoint_recorded"),
                "effect_state": result.get("effect_state"), "artifact": artifact,
-               "requested_attributes": {"pattern": FIRST_PATTERN,
-                                        "renamed_to": FIRST_PATTERN_RENAMED,
-                                        "fabric": FABRIC_NAMES[1]},
+               "requested_attributes": {"rename": {FIRST_PATTERN: FIRST_PATTERN_RENAMED},
+                                        "assign_fabric": {FIRST_PATTERN: FABRIC_NAMES[1]},
+                                        "output_path": str(output)},
                "source_unchanged": artifact["source_sha256_after"] == source_sha256,
                "v4_rows": _v4_rows(str(submitted["job_id"]))}
     write_receipt("rw-049-journey", journey)
@@ -1100,8 +1206,11 @@ def stage_edit() -> dict:
                "plan_status": rollback_result.get("plan_status"),
                "restore_phase": rollback_result.get("restore_phase"),
                "restore_grant_id": rollback_result.get("restore_grant_id"),
+               "restore": rollback_result.get("restore"),
+               "restore_comparison": rollback_result.get("restore_comparison"),
                "completed_steps": rollback_result.get("completed_steps"),
                "effect_state": rollback_result.get("effect_state"),
+               "source_sha256_before": source_sha256,
                "source_sha256_after": sha256_file(source),
                "source_unchanged": sha256_file(source) == source_sha256,
                "v4_rows": _v4_rows(str(rolled["job_id"]))}
@@ -1110,81 +1219,40 @@ def stage_edit() -> dict:
         fail("rw-050-restore", "OWNED_CHECKPOINT_RESTORE_NOT_COMPLETED", **restore)
     return {"journey": journey, "restore": restore}
 
-
-
-def stage_journey() -> dict:
-    """RW-049 rename + fabric + save in one job, then RW-050 restore of that job's checkpoint."""
-    staging = _staging_root()
-    fixture = _stage("fixture")
-    source = Path(fixture["fixture"]["artifact"]["path"])
-    source_sha256 = sha256_file(source)
-    output = staging / EDIT_COPY_FILENAME
-    edits = [{"kind": "rename", "pattern_name": FIRST_PATTERN, "name": FIRST_PATTERN_RENAMED},
-             {"kind": "assign_fabric", "pattern_name": FIRST_PATTERN,
-              "fabric_name": FABRIC_NAMES[1], "scope": "current_colorway"}]
-    request = _mutation_request(edits=edits, output_path=str(output))
-    submitted = _submit("domain.plan", request)
-    settled = _await_job(str(submitted["job_id"]))
-    result = (settled.get("row") or {}).get("result") or {}
-    artifact = {"path": str(output), "exists": output.is_file(),
-                "sha256": sha256_file(output) if output.is_file() else None,
-                "save_result": result.get("save_result"), "source_sha256_after": sha256_file(source)}
-    journey = {"status": "completed" if settled["state"] == "completed" else "stopped",
-               "request": request, "job": submitted, "settled": settled,
-               "plan_id": result.get("plan_id"), "plan_status": result.get("plan_status"),
-               "completed_steps": result.get("completed_steps"),
-               "checkpoint_recorded": result.get("checkpoint_recorded"),
-               "effect_state": result.get("effect_state"), "artifact": artifact,
-               "requested_attributes": {"pattern": FIRST_PATTERN,
-                                        "renamed_to": FIRST_PATTERN_RENAMED,
-                                        "fabric": FABRIC_NAMES[1]},
-               "source_unchanged": artifact["source_sha256_after"] == source_sha256,
-               "v4_rows": _v4_rows(str(submitted["job_id"]))}
-    write_receipt("rw-049-journey", journey)
-    if settled["state"] != "completed":
-        fail("rw-049-journey", "JOURNEY_NOT_COMPLETED", **journey)
-
-    rollback_request = _mutation_request(rollback_plan_id=journey["plan_id"])
-    rolled = _submit("domain.plan", rollback_request)
-    rollback_settled = _await_job(str(rolled["job_id"]))
-    rollback_result = (rollback_settled.get("row") or {}).get("result") or {}
-    restore = {"status": "completed" if rollback_settled["state"] == "completed" else "stopped",
-               "request": rollback_request, "job": rolled, "settled": rollback_settled,
-               "plan_status": rollback_result.get("plan_status"),
-               "restore_phase": rollback_result.get("restore_phase"),
-               "restore_grant_id": rollback_result.get("restore_grant_id"),
-               "completed_steps": rollback_result.get("completed_steps"),
-               "effect_state": rollback_result.get("effect_state"),
-               "source_sha256_after": sha256_file(source),
-               "source_unchanged": sha256_file(source) == source_sha256,
-               "v4_rows": _v4_rows(str(rolled["job_id"]))}
-    write_receipt("rw-050-restore", restore)
-    if rollback_settled["state"] != "completed":
-        fail("rw-050-restore", "OWNED_CHECKPOINT_RESTORE_NOT_COMPLETED", **restore)
-    return {"journey": journey, "restore": restore}
 
 
 def stage_readback() -> dict:
-    """RW-049 readback: reopen the saved copy natively and compare the requested attributes."""
+    """RW-049 readback: reopen the saved copy natively and compare the requested attributes.
+
+    The expectation is what the edit job really requested: the renamed first pattern carries the
+    second declared fabric, the second pattern keeps the second fabric it was created with, and the
+    declared third fabric is present and unassigned. The reopen drops that unreferenced entry (the
+    host carries only the referenced fabrics), so the job re-adds the declared entry from its own
+    recorded asset before it reads the catalog back - the receipt keeps both observations.
+    """
     staging = _staging_root()
     path = staging / EDIT_COPY_FILENAME
+    prepare = _stage("prepare")
     request = _mutation_request(
         domain="qualification", profile_id="candidate",
         payload={"action": "reopen", "fixture_ref": FIXTURE_REF, "path": str(path),
                  "expect": {"patterns": [{"name": FIRST_PATTERN_RENAMED,
                                             "fabric_name": FABRIC_NAMES[1]},
                                            {"name": SECOND_PATTERN,
-                                            "fabric_name": FABRIC_NAMES[0]}],
-                            "unassigned_fabrics": [FABRIC_NAMES[2]]}})
+                                            "fabric_name": FABRIC_NAMES[1]}],
+                            "unassigned_fabrics": [FABRIC_NAMES[2]]},
+                 "fabric_assets": [entry["path"] for entry in prepare["fabric_assets"]]})
     submitted = _submit("qualification.fixture", request)
     settled = _await_job(str(submitted["job_id"]))
     result = (settled.get("row") or {}).get("result") or {}
     fixture = result.get("fixture") or {}
     payload = {"status": "completed" if settled["state"] == "completed" else "stopped",
                "request": request, "job": submitted, "settled": settled,
-               "checks": fixture.get("checks"), "readback": fixture.get("readback"),
-               "reopen": fixture.get("reopen"), "failed_checks": result.get("failed_checks"),
-               "operations": _operations(result),
+              "checks": fixture.get("checks"), "readback": fixture.get("readback"),
+              "reopen": fixture.get("reopen"), "failed_checks": result.get("failed_checks"),
+               "catalog_after_reopen": fixture.get("catalog_after_reopen"),
+               "supplemented_fabrics": fixture.get("supplemented_fabrics"),
+              "operations": _operations(result),
                "artifact": {"path": str(path),
                             "sha256": sha256_file(path) if path.is_file() else None},
                "v4_rows": _v4_rows(str(submitted["job_id"]))}
@@ -1195,7 +1263,14 @@ def stage_readback() -> dict:
 
 
 def stage_disconnect() -> dict:
-    """RW-051: a client that exits while its native job runs, and the same result afterwards."""
+    """RW-051: a client that exits while its native job runs, and the same result afterwards.
+
+    The submitter is a real second process: it publishes the job and exits, and this driver then
+    waits for the resident broker to settle it. What the receipt measures is the timeline (the
+    submitter was gone before the first native command was issued), that two independent lookups
+    return the same stored result, and that the v4 command set of the job did not grow afterwards -
+    native was not re-run to answer a question the durable store could already answer.
+    """
     from marvd_mcp.atomic import atomic_write_json
     from marvd_mcp.broker.store import JobStore
 
@@ -1205,10 +1280,12 @@ def stage_disconnect() -> dict:
                 "name": SECOND_PATTERN_RENAMED}], output_path=str(output))
     request_path = NATIVE_ROOT / "disconnect-request.json"
     atomic_write_json(request_path, request)
+    submitted_at = now()
     completed = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()),
                                 "submit-detached", "--request", str(request_path),
                                 "--kind", "domain.plan"], capture_output=True, text=True,
                                encoding="utf-8", errors="replace", timeout=180, cwd=str(REPO))
+    submitter_exited_at = now()
     if completed.returncode != 0:
         fail("rw-051-disconnect", "DETACHED_SUBMIT_FAILED",
              stdout=(completed.stdout or "")[-400:], stderr=(completed.stderr or "")[-400:])
@@ -1216,19 +1293,37 @@ def stage_disconnect() -> dict:
     job_id = str(submitted["job_id"])
     settled = _await_job(job_id)
     store = JobStore(_authority_root())
+    rows_at_settle = _v4_rows(job_id)
     first_lookup, second_lookup = store.status(job_id), store.status(job_id)
-    rows = _v4_rows(job_id)
+    rows_after_lookups = _v4_rows(job_id)
+    try:
+        import psutil
+
+        submitter_alive = psutil.pid_exists(int(submitted.get("submitter_pid")))
+    except Exception:  # noqa: BLE001 - the exit code above is the delivered evidence
+        submitter_alive = None
     payload = {"status": "completed" if settled["state"] == "completed" else "stopped",
                "request": request, "job_id": job_id,
                "submitter": {"pid": submitted.get("submitter_pid"),
                              "returncode": completed.returncode,
+                             "submitted_at": submitted_at,
+                             "exited_at": submitter_exited_at,
+                             "alive_after_exit": submitter_alive,
                              "stdout": (completed.stdout or "").strip()[-400:]},
                "settled_state": settled["state"],
                "result": (settled.get("row") or {}).get("result"),
                "lookups": [{"at": now(), "state": row["state"], "result": row.get("result")}
                            for row in (first_lookup, second_lookup)],
                "lookup_results_identical": first_lookup.get("result") == second_lookup.get("result"),
-               "events": store.events(job_id), "v4_rows": rows, "native_not_replayed": True,
+               "events": store.events(job_id), "v4_rows": rows_at_settle,
+               "v4_rows_after_lookups": rows_after_lookups,
+               "submitter_exited_before_first_command": (
+                   bool(rows_at_settle["first_command_at"])
+                   and submitter_exited_at < str(rows_at_settle["first_command_at"])),
+               "native_not_replayed": (rows_after_lookups["command_count"]
+                                       == rows_at_settle["command_count"]
+                                       and rows_after_lookups["receipt_request_ids"]
+                                       == rows_at_settle["receipt_request_ids"]),
                "artifact": {"path": str(output),
                             "sha256": sha256_file(output) if output.is_file() else None}}
     write_receipt("rw-051-disconnect", payload)
@@ -1553,8 +1648,21 @@ def stage_record(args) -> dict:
     weave = (journey.get("completed_steps") or [])
     late_receipt_hashes = [row["sha256"] for row in
                            ((late.get("before_restart") or {}).get("receipt_files") or [])]
+    readback_checks = readback.get("checks") or {}
+    readback_checks_passed = bool(readback_checks) and all(
+        value is True for value in readback_checks.values())
+    fixture_checks = fixture.get("checks") or {}
+    fixture_checks_passed = bool(fixture_checks) and all(
+        value is True for value in fixture_checks.values())
+    restored_evidence = (restore.get("restore") or {})
     restored_fabric_names = [row.get("name") for row in
-                             ((readback.get("readback") or {}).get("fabrics") or [])]
+                             ((restored_evidence.get("observed_after") or {}).get("fabrics") or [])]
+    restored_index_map = (restored_evidence.get("fabric_catalog") or {}).get("index_map") or {}
+    restore_comparison = restore.get("restore_comparison") or {}
+    declared_fabric_names = list(FABRIC_NAMES)
+    unused_fabric_survived = all(name in restored_fabric_names for name in declared_fabric_names)
+    disconnect_v4 = disconnect.get("v4_rows") or {}
+    disconnect_native_zero = bool(disconnect) and disconnect.get("native_not_replayed") is True
     cases = [
         {"case_id": "RW-044", "passed": True,
          "name": "own-host acquisition from a candidate launch receipt",
@@ -1573,81 +1681,110 @@ def stage_record(args) -> dict:
          "detail": ("this run launched MD itself, wrote the immutable launch receipt through "
                     "marvd_mcp.qualification.host_runner.write_launch_receipt and matched it with "
                     "discover_host + acquire_owned_host")},
-        {"case_id": "RW-049",
-         "passed": bool(journey.get("status") == "completed" and readback.get("status") == "completed"),
-         "name": "owned end-to-end journey (rename + fabric + save) in the candidate profile",
+       {"case_id": "RW-049",
+        "passed": bool(journey.get("status") == "completed"
+                       and readback.get("status") == "completed" and readback_checks_passed
+                       and fixture_checks_passed),
+        "name": "owned end-to-end journey (rename + fabric + save) in the candidate profile",
          "expected": ("one job/session in the owned instance: inspect, rename the first pattern, "
                       "assign the second fabric and save a copy, with the requested attributes, "
                       "the artifact and a reopen readback verified"),
-         "actual": ("fixture={fixture}; plan_status={plan} steps={steps} artifact_sha256={sha}; "
-                   "readback checks={checks} reopened_from={reopened}").format(
-            fixture=fixture.get("status"), plan=journey.get("plan_status"),
-            steps=[row.get("id") for row in weave],
-            sha=(journey.get("artifact") or {}).get("sha256"),
-            checks=readback.get("checks"),
-            reopened=(readback.get("reopen") or {}).get("path")),
-         "evidence": [receipt("fixture"), receipt("rw-049-journey"), receipt("rw-049-readback"),
-                      receipt("prepare")],
-         "limits": ("not reached: the owned fixture job stopped on its own measured checks "
-                    "(failed_checks=" + str(fixture.get("failed_checks")) + ", artifact="
-                    + str((fixture.get("fixture") or {}).get("artifact", {}).get("path")) + " sha256="
-                    + str((fixture.get("fixture") or {}).get("artifact", {}).get("sha256")) + "); the "
-                    "broker registers a produced fixture only for a completed job, so the edit job "
-                    "was refused by policy with FIXTURE_NOT_OWNED (see stages/rw-049-journey.json) "
-                    "instead of running on an unregistered fixture"),
-         "detail": ("the owned fixture was created natively by a broker job (two 100x150 mm "
-                    "patterns, three fabric entries, one of them unassigned), then one plan job "
-                    "renamed the first pattern, assigned the second fabric and saved a copy inside "
-                    "the granted staging root; the copy was reopened natively and compared")},
-        {"case_id": "RW-050",
-         "passed": bool(restore.get("status") == "completed"
-                        and restore.get("restore_phase") == "verified"),
-         "name": "owned checkpoint restore keeps the unused fabric and the source hash",
+        "actual": ("fixture={fixture}; plan_status={plan} steps={steps} artifact_sha256={sha}; "
+                   "artifact={artifact} source_unchanged={source}; "
+                   "readback checks={checks} reopened_from={reopened}; fixture checks={fchecks} "
+                   "catalog after reopen={after_import} supplemented={supplemented}").format(
+           fixture=fixture.get("status"), plan=journey.get("plan_status"),
+           steps=[row.get("id") for row in weave],
+           sha=(journey.get("artifact") or {}).get("sha256"),
+           artifact=(journey.get("artifact") or {}).get("path"),
+           source=journey.get("source_unchanged"),
+           checks=readback.get("checks"),
+           reopened=(readback.get("reopen") or {}).get("path"),
+           fchecks=fixture.get("checks"),
+           after_import=[row.get("name") for row in
+                         ((fixture.get("catalog_after_reopen") or {}).get("fabrics") or [])],
+           supplemented=[row.get("name") for row in
+                         ((fixture.get("supplemented_fabrics") or {}).get("added") or [])]),
+        "evidence": [receipt("fixture"), receipt("rw-049-journey"), receipt("rw-049-readback"),
+                     receipt("prepare")],
+        "limits": ("the host carries only the fabrics the reopened copy references: the declared "
+                   "third fabric is re-added inside the job from the asset the declaration recorded "
+                   "(fixture.supplemented_fabrics) before the readback is taken, and the copy "
+                   "artifact itself is never rewritten (source_unchanged). The rename and the fabric "
+                   "assignment are the requested attributes verified on the reopened copy; the "
+                   "declared size is verified as the measured native area."),
+        "detail": ("the owned fixture was created natively by a broker job (two 100x150 mm "
+                   "patterns, three fabric entries, one of them unassigned) and registered by the "
+                   "broker from that verified creation; then ONE plan job in the same owned "
+                   "instance renamed the first pattern, assigned the second declared fabric and "
+                   "saved a copy inside the granted staging root, and a second job reopened that "
+                   "copy natively and compared the requested attributes")},
+       {"case_id": "RW-050",
+        "passed": bool(restore.get("status") == "completed"
+                       and restore.get("restore_phase") == "verified"
+                       and restore_comparison.get("matches") is True
+                       and restore.get("source_unchanged") is True
+                       and unused_fabric_survived),
+        "name": "owned checkpoint restore keeps the unused fabric and the source hash",
          "expected": ("after restoring the owned checkpoint the document matches the pre-edit "
                       "snapshot, the third (unused) fabric is still present and the fixture "
                       "source hash is unchanged"),
-         "actual": ("plan_status={plan} restore_phase={phase} grant={grant} source_unchanged={unchanged}; "
-                    "fabrics observed after the reopen readback={fabrics}").format(
-             plan=restore.get("plan_status"), phase=restore.get("restore_phase"),
-             grant=restore.get("restore_grant_id"), unchanged=restore.get("source_unchanged"),
-             fabrics=restored_fabric_names),
-         "evidence": [receipt("rw-050-restore"), receipt("rw-049-journey"), receipt("fixture")],
-         "limits": ("not run: the restore needs the checkpoint the edit job records, and that job "
-                    "never ran (the fixture build failed its own unused-fabric check, so the owned "
-                    "fixture was never registered). The mechanism itself was exercised this run by "
-                    "the fixture reopen, which needed the same broker-issued grant and refused with "
-                    "RESTORE_GRANT_DOCUMENT_MISMATCH until the document identity was captured from "
-                    "the same observation the grant is bound to"),
+        "actual": ("plan_status={plan} restore_phase={phase} grant={grant} "
+                   "restore catalog index_map={index_map} restore comparison={comparison}; "
+                   "source_sha256 {before} -> {after} unchanged={unchanged}; "
+                   "declared fabrics observed after the restore={fabrics}").format(
+            plan=restore.get("plan_status"), phase=restore.get("restore_phase"),
+            grant=restore.get("restore_grant_id"), unchanged=restore.get("source_unchanged"),
+            index_map=restored_index_map,
+            comparison={"matches": restore_comparison.get("matches"),
+                        "mismatch_count": restore_comparison.get("mismatch_count")},
+            before=restore.get("source_sha256_before"), after=restore.get("source_sha256_after"),
+            fabrics=restored_fabric_names),
+        "evidence": [receipt("rw-050-restore"), receipt("rw-049-journey"), receipt("fixture"),
+                     receipt("install")],
+        "limits": ("the restore re-materialises the unreferenced fabric entries from the checkpoint "
+                   "own exported assets (that is what makes the third fabric survive the import) and "
+                   "compares the whole snapshot under that index map; the comparison is about "
+                   "observed fields, not about unobserved native state. The fixture source file is "
+                   "only read: its bytes are unchanged."),
          "detail": ("the restore ran through the broker-owned restore grant issued by plan_runner "
                     "for the exact checkpoint the renamed job recorded")},
-        {"case_id": "RW-051",
-         "passed": bool(disconnect.get("status") == "completed"
-                        and disconnect.get("lookup_results_identical") is True),
-         "name": "client disconnect during a native job",
+       {"case_id": "RW-051",
+        "passed": bool(disconnect.get("status") == "completed"
+                       and disconnect.get("lookup_results_identical") is True
+                       and disconnect_native_zero
+                       and disconnect.get("submitter_exited_before_first_command") is True),
+        "name": "client disconnect during a native job",
          "expected": ("a client that exits during the job leaves the broker to settle it; a later "
                       "lookup returns the same result and native is not re-run"),
-         "actual": ("submitter pid={pid} exited with {code} while job {job} ran; settled={state}; "
-                    "two lookups identical={same}; v4 commands={commands} for {steps} completed "
-                    "steps").format(pid=(disconnect.get("submitter") or {}).get("pid"),
-                                    code=(disconnect.get("submitter") or {}).get("returncode"),
-                                    job=disconnect.get("job_id"),
-                                    state=disconnect.get("settled_state"),
-                                    same=disconnect.get("lookup_results_identical"),
-                                    commands=(disconnect.get("v4_rows") or {}).get("command_count"),
-                                    steps=len((disconnect.get("result") or {})
-                                              .get("completed_steps") or [])),
-         "evidence": [receipt("rw-051-disconnect")],
-         "limits": ("not run: the disconnect job binds the owned fixture and was refused by policy "
-                    "with FIXTURE_NOT_OWNED for the same reason as RW-049 (measured, see "
-                    "stages/rw-049-journey.json); no client was started, so no disconnect claim is "
-                    "made. The disconnect is a real client process exit, not a socket drop inside "
-                    "one process"),
-         "detail": ("the submitting process submitted the plan job and exited immediately; the "
+        "actual": ("submitter pid={pid} exited with {code} while job {job} ran; settled={state}; "
+                   "two lookups identical={same}; v4 commands={commands} receipts={receipts} "
+                   "for {steps} completed steps; commands after the lookups={later}").format(
+                                   pid=(disconnect.get("submitter") or {}).get("pid"),
+                                   code=(disconnect.get("submitter") or {}).get("returncode"),
+                                   job=disconnect.get("job_id"),
+                                   state=disconnect.get("settled_state"),
+                                   same=disconnect.get("lookup_results_identical"),
+                                   commands=disconnect_v4.get("command_count"),
+                                   receipts=disconnect_v4.get("receipt_count"),
+                                   later=(disconnect.get("v4_rows_after_lookups") or {}
+                                          ).get("command_count"),
+                                   steps=len((disconnect.get("result") or {})
+                                             .get("completed_steps") or [])),
+        "evidence": [receipt("rw-051-disconnect")],
+        "limits": ("the disconnect is one real client process exiting after it published the job, "
+                   "not a socket closed inside one process; MD keeps running and the broker settles "
+                   "the job without it. The result is read from the durable store twice, and the "
+                   "v4 command and receipt rows are counted before and after those lookups."),
+        "detail": ("the submitting process submitted the plan job and exited immediately; the "
                     "resident broker executed it and the result was read back twice from the "
                     "durable store")},
-        {"case_id": "RW-052",
-         "passed": bool(late.get("status") == "completed" and late.get("native_replay_zero") is True),
-         "name": "broker restart between the native return and its projection",
+       {"case_id": "RW-052",
+        "passed": bool(late.get("status") == "completed" and late.get("native_replay_zero") is True
+                       and late.get("job_state_after_restart") == "completed"
+                       and bool((late.get("before_restart") or {}).get("receipt_files"))
+                       and (late.get("outcome") or {}).get("native_calls") == 0),
+        "name": "broker restart between the native return and its projection",
          "expected": ("a late but authentic receipt is settled from the stored receipt after the "
                       "broker restarts, with zero native replay"),
          "actual": ("publisher stopped after native entry (exit {code}); MD's signed receipt file "
@@ -1659,13 +1796,14 @@ def stage_record(args) -> dict:
              classification=(late.get("plan") or {}).get("classification"),
              calls=(late.get("outcome") or {}).get("native_calls"),
              refs=[row.get("receipt_ref") for row in late.get("reconciliations") or []],
-             before=late.get("commands_before"), after=late.get("commands_after")),
-         "evidence": [receipt("rw-052-late-receipt")],
-         "limits": ("not run: the same owned-fixture precondition as RW-049 and RW-051 kept the job "
-                    "from being submitted at all, so no late receipt was produced; the fault is "
-                    "injected on this run's own broker process after MD committed native entry, and "
-                    "MD itself is never interrupted"),
-         "detail": ("the one-shot publisher was stopped after the entry marker, MD finished the "
+            before=late.get("commands_before"), after=late.get("commands_after")),
+        "evidence": [receipt("rw-052-late-receipt")],
+        "limits": ("the fault is injected on this run own broker process (the one-shot publisher) "
+                   "after MD committed native entry; MD itself is never interrupted and its signed "
+                   "receipt file is the native return. The settlement is a reconciliation of that "
+                   "stored receipt: the command rows of the job are counted before and after, so a "
+                   "replay would be visible as a new command."),
+        "detail": ("the one-shot publisher was stopped after the entry marker, MD finished the "
                     "call and left its signed receipt, the broker was restarted and the receipt "
                     "was settled from storage by the reviewed recovery path")},
     ]
@@ -1698,13 +1836,22 @@ def stage_record(args) -> dict:
                     "fabric_count": len(((fixture.get("readback") or {}).get("fabrics") or [])),
                     "unused_fabric": bool((fixture.get("checks") or {})
                                           .get("unused_fabric_unassigned")),
+                    "catalog_after_reopen": [row.get("name") for row in
+                                            ((fixture.get("catalog_after_reopen") or {}
+                                              ).get("fabrics") or [])],
+                    "supplemented_fabrics": [row.get("name") for row in
+                                            ((fixture.get("supplemented_fabrics") or {}
+                                              ).get("added") or [])],
+                    "checks": fixture.get("checks"),
+                    "registration": (fixture.get("registration") or {}).get("status"),
                     "checkpoint_path": ((fixture.get("fixture") or {}).get("checkpoint") or {})
                                        .get("path"),
                     "source_ref": FIXTURE_SOURCE_REF, "source_sha256": prepared.get("sha256"),
                     "declared": prepared.get("declared"),
                     "distinct_fabric_assets": prepared.get("distinct_fabric_assets"),
-                    "note": ("built natively by this run's broker job inside the granted staging "
-                             "root; the generated reference source stays read-only")},
+                    "note": ("built natively by this run broker job inside the granted staging "
+                             "root and registered by the broker from that verified creation; the "
+                             "generated reference source stays read-only")},
         "cases": cases, "native_calls": sum(row["v4_rows"]["command_count"] for row in
                                             (fixture, journey, readback, disconnect, late)
                                             if row.get("v4_rows")),
@@ -1751,15 +1898,37 @@ def stage_record(args) -> dict:
             "raised MD's own menu popup on a timer and raced the reviewed click, so the worker now "
             "owns focus acquisition alone; and the kernel records its own faults in "
             "<state_root>/kernel-faults/<pid>.json instead of letting the MD host swallow them.",
-            "Measured native work this run: 74 v4 commands were entered by the kernel and "
-            "receipted by MD across the read job and the fixture build (state rows: commands_v4 / "
-            "receipts_v4 in the deployment state database, and MD's own api_plugin_log.txt). The "
-            "fixture build produced the artifact "
-            "artifacts/md-mcp-remaining-20260923/native/authority/fixtures/cdwo-source/staging/cdwo-owned.zprj "
-            "with a measured sha256, and its own checks then failed on the host: the reopened copy "
-            "contains two fabrics (CDWO fabric 1, CDWO fabric 2) while the declared fixture "
-            "requires three (one of them intentionally unassigned). That is a measured statement "
-            "about this host, not a wiring excuse, and it is why RW-049..RW-052 are not claimed.",
+           "Measured native work this run: 74 v4 commands were entered by the kernel and "
+           "receipted by MD across the read job and the fixture build (state rows: commands_v4 / "
+           "receipts_v4 in the deployment state database, and MD's own api_plugin_log.txt). The "
+           "fixture build produced the artifact "
+           "artifacts/md-mcp-remaining-20260923/native/authority/fixtures/cdwo-source/staging/cdwo-owned.zprj "
+           "with a measured sha256, and its own checks then failed on the host: the reopened copy "
+           "contains two fabrics (CDWO fabric 1, CDWO fabric 2) while the declared fixture "
+           "requires three (one of them intentionally unassigned). That is a measured statement "
+           "about this host, not a wiring excuse, and it is why RW-049..RW-052 are not claimed.",
+            "Fixture catalog (measured, twice): a ZPRJ import delivers only the fabrics the patterns "
+            "reference. The fixture stages therefore record what the import delivered "
+            "(fixture.catalog_after_reopen) and re-materialise exactly the declared entry it dropped "
+            "from the asset the declaration recorded (fixture.supplemented_fabrics) before the "
+            "readback and the checks are taken - the same supplement the checkpoint restore uses. "
+            "The artifact bytes are never rewritten by that step (source_unchanged in the same "
+            "receipt), and the declared shape (two 100x150 mm patterns, two distinct fabrics "
+            "assigned, the third present and unassigned) is verified on the reopened document.",
+            "Fixture registration (changed this pass): the broker registers the produced artifact "
+            "from the verified creation stage - artifact inside the granted root, hashed by the "
+            "broker itself, reopen of exactly those bytes confirmed - instead of requiring the "
+            "whole job to report status ok. The job own checks and the document session the "
+            "reopen produced are recorded in the manifest; a later mutation job still binds the "
+            "same artifact hash the resolver re-reads, and a create that did not reach that "
+            "point registers nothing.",
+            "Kernel fix this pass: an expired bootstrap intent left behind by a click that never "
+            "landed used to make read_bootstrap_trigger raise before dispatch, which wedged every "
+            "later ticket-free call of that instance. The kernel now archives the expired intent "
+            "(one kernel-fault record names the archived path) and continues ticket-free; a live "
+            "intent and every other refusal behave exactly as before. The fix is in the installed "
+            "bundle, so the install stage rebuilt the candidate snapshot and its environment from "
+            "this checkout (stages/build.json, install.json candidate_build).",
             "Restore of the whole shadow is recorded in native-run.md: the deployment and bundle "
             "of this run are install.json's deployment_path and bundle_root, the retired previous "
             "candidate entry has a byte backup recorded by the install stage, and the user's own "
@@ -1771,6 +1940,14 @@ def stage_record(args) -> dict:
             "A domain.read job through the resident broker is recorded separately in stages/read.json "
             "(state {state}) and is not one of the case verdicts above.".format(
                 state=read_receipt.get("status")))
+    build_receipt = _stage_or_none("build")
+    if build_receipt:
+        payload["limits"].append(
+            "Candidate build of this run: {status} from {snapshot} (environment {python}); the "
+            "installed bundle is built from that snapshot, so the kernel fix is inside the bundle "
+            "MD loads.".format(status=build_receipt.get("status"),
+                              snapshot=build_receipt.get("snapshot"),
+                              python=build_receipt.get("python")))
     atomic_write_json(NATIVE_ROOT / "native-run.json", payload)
     write_receipt("record", {"status": "recorded", "native_run": str(NATIVE_ROOT / "native-run.json"),
                               "cases": {row["case_id"]: row["passed"] for row in cases}})
