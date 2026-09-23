@@ -1003,14 +1003,14 @@ class NativeSession:
             valid, artifact_error = False, type(error).__name__
         if valid:
             try:
-                self._accept_native_project_path(result)
+                accepted = self._accept_native_project_path(result)
                 # A checkpoint save writes the same live document to another file: that path is an
                 # alias of this document, never a new one. Without the alias the next observation
                 # binds a new document identity for the checkpoint path, which invalidates every
                 # reference sealed before the save and made the sealed plan unresolvable at its
                 # first step (measured 2026-09-24: TARGET_AMBIGUOUS_OR_UNRESOLVED after the
                 # checkpoint inside the same plan job).
-                self.record_document_transition("save_as", observed_path=str(path))
+                self.record_document_transition("save_as", observed_path=accepted or str(path))
             except Exception:
                 valid = False
         return {"valid": valid, "path": str(path), "result": result,
@@ -1020,8 +1020,13 @@ class NativeSession:
                 "instance": self.instance.to_dict(), "document_id": self.document_id,
                 "effect_state": result["effect_state"], "reopen_verified": False}
 
-    def _accept_native_project_path(self, result: dict[str, Any]) -> None:
-        """Only a correlated same-call observation can advance document path hints."""
+    def _accept_native_project_path(self, result: dict[str, Any]) -> str | None:
+        """Only a correlated same-call observation can advance document path hints.
+
+        The path MD itself reported is returned so a caller can reuse that exact spelling: the
+        native getter reports forward slashes, and storing a caller-spelled variant as the expected
+        path made the next call refuse with DOCUMENT_TARGET_STALE (measured 2026-09-24).
+        """
         from .shared.codec import NativeCodec
         if (result.get("transport_state") != "responded" or result.get("api_outcome") != "success"
                 or result.get("postcondition_state") != "passed"):
@@ -1035,6 +1040,7 @@ class NativeSession:
         if type(current) is not str or Path(current).resolve() != Path(path).resolve():
             raise ValueError("DOCUMENT_CHANGED_AFTER_PROJECT_OPERATION")
         self._active_path, self._path_observed = path, True
+        return str(path)
 
     def execute_step(self, step: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
         from .scene import resolve_ref
@@ -1060,10 +1066,10 @@ class NativeSession:
         result = self.call(self.operation("save_project", {"path": path}))
         file = Path(path)
         if result["api_outcome"] == "success":
-            self._accept_native_project_path(result)
+            accepted = self._accept_native_project_path(result)
             # Save As is not a new document: the live session keeps its identity and gains a path
             # alias (M01 D-M01.4, CD-055).
-            self.record_document_transition("save_as", observed_path=path)
+            self.record_document_transition("save_as", observed_path=accepted or path)
         return {"valid": result["api_outcome"] == "success" and result["postcondition_state"] == "passed"
                          and result["effect_state"] == "applied" and file.is_file() and file.stat().st_size > 0,
                 "path": path, "result": result, "verification_level": "presence", "reopen_verified": False}
