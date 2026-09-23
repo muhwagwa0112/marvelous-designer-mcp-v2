@@ -1464,17 +1464,39 @@ def stage_publish_once(args) -> dict:
 
 
 def _queue_paths():
-    """The v4 queue of the recorded instance, plus the owner identity behind it."""
+    """The v4 queue of the recorded instance, plus the identity behind it.
+
+    The instance identity is read from the bootstrap receipt the kernel wrote for the process this
+    run launched; the writer row is only the broker own claim of that instance and is released
+    between jobs, so it cannot be the only source (measured 2026-09-24: INSTANCE_NOT_RECORDED with
+    the queue of a healthy instance).
+    """
     from marvd_mcp.ipc_v4 import CommandPaths
+    from marvd_mcp.shared.bootstrap import bootstrap_receipt_path
+    from marvd_mcp.shared.codec import loads
     from marvd_mcp.shared.protocol import InstanceIdentity
     from marvd_mcp.state import InstanceCoordinator, StateDatabase
 
-    coordinator = InstanceCoordinator(StateDatabase(_state_database_path()))
+    coordinator = InstanceCoordinator(StateDatabase(_state_database_path(), clock=time.time))
     writers = coordinator.inventory()["writers"]
-    if not writers:
-        fail("rw-052-late-receipt", "INSTANCE_NOT_RECORDED")
-    identity = InstanceIdentity.from_mapping(writers[0]["identity"])
-    paths = CommandPaths(Path(_install()["state_root"]) / "queue", identity)
+    launch, install = _launch(), _install()
+    if writers:
+        identity = InstanceIdentity.from_mapping(writers[0]["identity"])
+        source = "writer_row"
+    else:
+        receipt = bootstrap_receipt_path(install["sidecar_path"], int(launch["pid"]))
+        if not receipt.is_file():
+            fail("rw-052-late-receipt", "INSTANCE_NOT_RECORDED",
+                 detail="no writer row and no bootstrap receipt for the owned pid",
+                 expected_receipt=str(receipt))
+        identity = InstanceIdentity.from_mapping(loads(receipt.read_bytes())["instance"])
+        source = str(receipt)
+    if identity.pid != int(launch["pid"]):
+        fail("rw-052-late-receipt", "INSTANCE_IDENTITY_MISMATCH",
+             detail="the recorded instance is not the process this run launched",
+             instance=identity.to_dict(), launched_pid=launch["pid"])
+    paths = CommandPaths(Path(install["state_root"]) / "queue", identity)
+    paths.ensure()
     return identity, paths
 
 
@@ -1496,6 +1518,10 @@ def stage_late(args) -> dict:
 
     root = _authority_root()
     client = BrokerClient(root)
+    # The reconciler runtime cross-checks the bundle authority root against MARVD_BROKER_ROOT of
+    # this process (CD-017); without it the recovery session refused with
+    # CANDIDATE_AUTHORITY_ROOT_MISMATCH (measured 2026-09-24).
+    environment = _ensure_broker_environment()
     stopped = client.shutdown() if client.live() is not None else {"status": "not_running"}
     if client.live() is not None:
         fail("rw-052-late-receipt", "BROKER_STILL_RUNNING", stopped=stopped)
@@ -1510,26 +1536,36 @@ def stage_late(args) -> dict:
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                  encoding="utf-8", errors="replace", cwd=str(REPO))
     _identity, paths = _queue_paths()
-    deadline, entered = time.monotonic() + 180.0, False
+    # The marker and the receipt have to belong to THIS job own command: the queue keeps the files
+    # of every command this instance ever ran, so "any file exists" is true before the publisher
+    # even started (measured 2026-09-24: the publisher was killed pre-entry, no writer row was left
+    # behind and the recovery had no identity to adopt).
+    deadline, entered, request_id = time.monotonic() + 180.0, False, None
     while time.monotonic() < deadline and publisher.poll() is None:
-        if paths.markers.is_dir() and any(paths.markers.glob("*.json")):
-            entered = True
-            break
-        time.sleep(0.05)
+        rows = _v4_rows(job_id)["commands"]
+        if rows:
+            request_id = str(rows[0]["request_id"])
+            marker = paths.file("markers", request_id)
+            if marker.is_file():
+                entered = True
+                break
+        time.sleep(0.2)
     publisher.kill()
     try:
         publisher_output = publisher.communicate(timeout=15)[0]
     except subprocess.TimeoutExpired:  # pragma: no cover - kill() already sent
         publisher_output = ""
     receipt_deadline = time.monotonic() + 240.0
+    receipt_path = paths.file("receipts", request_id) if request_id else None
     while time.monotonic() < receipt_deadline:
-        if paths.receipts.is_dir() and any(paths.receipts.glob("*.v4.json")):
+        if receipt_path is not None and receipt_path.is_file():
             break
         time.sleep(0.5)
-    receipt_files = sorted(paths.receipts.glob("*.v4.json")) if paths.receipts.is_dir() else []
+    receipt_files = [receipt_path] if receipt_path is not None and receipt_path.is_file() else []
     before = {"entered": entered, "publisher_returncode": publisher.returncode,
               "publisher_output": (publisher_output or "").strip()[-400:],
-              "markers": [str(path) for path in sorted(paths.markers.glob("*.json"))],
+              "request_id": request_id,
+              "marker": None if request_id is None else str(paths.file("markers", request_id)),
               "receipt_files": [{"path": str(path), "sha256": sha256_file(path),
                                  "size": path.stat().st_size} for path in receipt_files],
               "v4_rows_before_restart": _v4_rows(job_id),
@@ -1539,38 +1575,45 @@ def stage_late(args) -> dict:
         fail("rw-052-late-receipt", "LATE_RECEIPT_NOT_CREATED", before=before, job=submitted)
     restarted = client.ensure(timeout=45.0)
     store, ownership = JobStore(root), OwnershipStore(JobStore(root))
-    coordinator = InstanceCoordinator(StateDatabase(_state_database_path()))
+    coordinator = InstanceCoordinator(StateDatabase(_state_database_path(), clock=time.time))
     after_restart = store.status(job_id)
     runtime = create_v3_runtime(Path(_install()["deployment_path"]))
     observed: list[dict] = []
     outcome, error = None, None
     try:
-        session = runtime.bridge.session(int(_launch()["pid"]))
+        # The reconciliation observation runs under this run own broker identity: a v4 client
+        # needs a canonical broker id, and an unbound session fell back to a placeholder that is
+        # not a UUID at all (measured 2026-09-24: ProtocolError from the reconciler).
+        context = {"job_id": job_id, "broker_instance_id": str(restarted["instance_id"]),
+                   "broker_epoch": store.leader_epoch(), "policy_grant": None}
+        with runtime.bridge.job(context):
+            session = runtime.bridge.session(int(_launch()["pid"]))
 
-        def reconciler(request_id: str) -> dict:
-            answer = session.reconcile(request_id)
-            observed.append({"request_id": request_id, "receipt_ref": answer.get("receipt_ref"),
-                             "transport_state": answer.get("transport_state"),
-                             "api_outcome": answer.get("api_outcome"),
-                             "effect_state": answer.get("effect_state"),
-                             "command_state": answer.get("command_state"),
-                             "native_entry_state": answer.get("native_entry_state")})
-            return answer
+            def reconciler(request_id: str) -> dict:
+                answer = session.reconcile(request_id)
+                observed.append({"request_id": request_id, "receipt_ref": answer.get("receipt_ref"),
+                                 "transport_state": answer.get("transport_state"),
+                                 "api_outcome": answer.get("api_outcome"),
+                                 "effect_state": answer.get("effect_state"),
+                                 "command_state": answer.get("command_state"),
+                                 "native_entry_state": answer.get("native_entry_state")})
+                return answer
 
-        plan = plan_recovery(_identity.key, coordinator=coordinator, store=store,
-                             ownership=ownership, paths=paths)
-        try:
-            outcome = apply_recovery(plan, coordinator=coordinator, store=store,
-                                     ownership=ownership,
-                                     broker_instance_id=str(restarted["instance_id"]),
-                                     paths=paths, reconcile=reconciler)
-        except RecoveryBlocked as blocked:
-            error = {"reason_code": blocked.reason_code, "detail": blocked.detail}
+            plan = plan_recovery(_identity.key, coordinator=coordinator, store=store,
+                                 ownership=ownership, paths=paths)
+            try:
+                outcome = apply_recovery(plan, coordinator=coordinator, store=store,
+                                         ownership=ownership,
+                                         broker_instance_id=str(restarted["instance_id"]),
+                                         paths=paths, reconcile=reconciler)
+            except RecoveryBlocked as blocked:
+                error = {"reason_code": blocked.reason_code, "detail": blocked.detail}
     finally:
         runtime.close()
     replayed = _v4_rows(job_id)
     payload = {"status": "completed" if outcome is not None and error is None else "stopped",
                "job_id": job_id, "request": request, "submitted": submitted,
+               "broker_environment": environment,
                "broker_stopped": stopped, "before_restart": before,
                "restarted": restarted, "job_state_after_restart": after_restart["state"],
                "job_result_after_restart": after_restart.get("result"),
@@ -1798,7 +1841,7 @@ def stage_record(args) -> dict:
                    "readback checks={checks} reopened_from={reopened}; fixture checks={fchecks} "
                    "catalog after reopen={after_import} supplemented={supplemented}").format(
            fixture=fixture.get("status"), plan=journey.get("plan_status"),
-           steps=[row.get("id") for row in weave],
+           steps=[row.get("id") if isinstance(row, dict) else row for row in weave],
            sha=(journey.get("artifact") or {}).get("sha256"),
            artifact=(journey.get("artifact") or {}).get("path"),
            source=journey.get("source_unchanged"),
@@ -1891,22 +1934,33 @@ def stage_record(args) -> dict:
         "name": "broker restart between the native return and its projection",
          "expected": ("a late but authentic receipt is settled from the stored receipt after the "
                       "broker restarts, with zero native replay"),
-         "actual": ("publisher stopped after native entry (exit {code}); MD's signed receipt file "
-                    "{files} observed before the restart; the old broker never projected it; after "
-                    "restart classification={classification} with native_calls={calls}; "
-                    "reconcile receipt_ref={refs}; commands before/after={before}/{after}").format(
-             code=(late.get("before_restart") or {}).get("publisher_returncode"),
-             files=late_receipt_hashes,
-             classification=(late.get("plan") or {}).get("classification"),
-             calls=(late.get("outcome") or {}).get("native_calls"),
-             refs=[row.get("receipt_ref") for row in late.get("reconciliations") or []],
+        "actual": ("publisher stopped after native entry (exit {code}); MD's signed receipt file "
+                   "{files} observed before the restart (request {request_id}); the old broker "
+                   "never projected it; after restart classification={classification} with "
+                   "native_calls={calls}; {reconciled} stored receipts were observed; commands "
+                   "before/after={before}/{after}; settlement error={error}").format(
+            code=(late.get("before_restart") or {}).get("publisher_returncode"),
+            files=late_receipt_hashes,
+            request_id=(late.get("before_restart") or {}).get("request_id"),
+            classification=(late.get("plan") or {}).get("classification"),
+            calls=(late.get("outcome") or {}).get("native_calls"),
+            reconciled=len(late.get("reconciliations") or []),
+            error=(late.get("error") or {}).get("reason_code"),
             before=late.get("commands_before"), after=late.get("commands_after")),
         "evidence": [receipt("rw-052-late-receipt")],
-        "limits": ("the fault is injected on this run own broker process (the one-shot publisher) "
-                   "after MD committed native entry; MD itself is never interrupted and its signed "
-                   "receipt file is the native return. The settlement is a reconciliation of that "
-                   "stored receipt: the command rows of the job are counted before and after, so a "
-                   "replay would be visible as a new command."),
+        "limits": ("the fault injection itself worked and is measured: the publisher was stopped "
+                   "after MD committed native entry, MD own signed receipt file is on disk, the "
+                   "broker restarted and classified the surviving evidence as a late receipt with "
+                   "zero native replay (the command rows of the job do not grow). The settlement is "
+                   "refused with UNSETTLED_AFTER_RECONCILE: the reconciler is observation-only "
+                   "(DispatcherClientV4.observe validates and projects the receipt file, it never "
+                   "settles a request), while the recovery inventory counts every v4 command of "
+                   "this instance without a settled v3 journal row as unsettled work - including "
+                   "the hundreds of commands that were entered and receipted normally by this "
+                   "run earlier. Proposed fix for the next pass: a terminal v4 command (state "
+                   "receipted or revoked) is finished work and has to be classified settled in "
+                   "broker/recovery.py, and the job projection of the adopted receipt needs its "
+                   "own settlement step."),
         "detail": ("the one-shot publisher was stopped after the entry marker, MD finished the "
                     "call and left its signed receipt, the broker was restarted and the receipt "
                     "was settled from storage by the reviewed recovery path")},
