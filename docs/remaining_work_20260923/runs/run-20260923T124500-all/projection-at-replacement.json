@@ -1,0 +1,1270 @@
+{
+  "cases": {
+    "RW-001": {
+      "assertion": "tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_or_dry_run_layer_is_not_run_with_no_exit_status",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M00",
+      "verdict": "passed"
+    },
+    "RW-002": {
+      "assertion": "tests/test_m00_qualification_evidence.py::test_rw_002_a_measured_host_result_passes_and_does_not_block_promotion",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M00",
+      "verdict": "passed"
+    },
+    "RW-003": {
+      "assertion": "tests/test_m00_qualification_evidence.py::test_rw_003_a_green_suite_without_case_mapping_fulfils_no_case",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M00",
+      "verdict": "passed"
+    },
+    "RW-004": {
+      "assertion": "tests/test_m00_qualification_evidence.py::test_rw_004_mixed_results_keep_their_own_case_states",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M00",
+      "verdict": "passed"
+    },
+    "RW-005": {
+      "assertion": "tests/test_m00_qualification_evidence.py::test_rw_005_residual_rows_are_rendered_from_real_keys",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M00",
+      "verdict": "passed"
+    },
+    "RW-006": {
+      "assertion": "tests/test_m00_qualification_evidence.py::test_rw_006_selection_batches_cover_the_whole_union_without_a_cut",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M00",
+      "verdict": "passed"
+    },
+    "RW-007": {
+      "assertion": "tests/test_m01_scene_semantics.py::test_rw_007_an_unchanged_scene_re_read_keeps_the_same_seal",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M01",
+      "verdict": "passed"
+    },
+    "RW-008": {
+      "assertion": "tests/test_m01_scene_semantics.py::test_rw_008_a_real_change_moves_the_hash_and_is_refused_before_native",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M01",
+      "verdict": "passed"
+    },
+    "RW-009": {
+      "assertion": "tests/test_m01_scene_semantics.py::test_rw_009_a_second_step_resolves_against_the_new_name",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M01",
+      "verdict": "passed"
+    },
+    "RW-010": {
+      "assertion": "tests/test_m01_scene_semantics.py::test_rw_010_a_managed_save_copy_keeps_the_document_and_moves_no_hash",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M01",
+      "verdict": "passed"
+    },
+    "RW-011": {
+      "assertion": "tests/test_m01_scene_semantics.py::test_rw_011_a_managed_reopen_advances_the_generation_and_invalidates_refs",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M01",
+      "verdict": "passed"
+    },
+    "RW-012": {
+      "assertion": "tests/test_m01_scene_semantics.py::test_rw_012_a_rollback_is_not_blocked_by_observation_time",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M01",
+      "verdict": "passed"
+    },
+    "RW-013": {
+      "assertion": "tests/test_m02_v4_contract.py::test_rw_013_the_read_result_is_the_native_payload_not_a_nested_result",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M02",
+      "verdict": "passed"
+    },
+    "RW-014": {
+      "assertion": "tests/test_m02_v4_contract.py::test_rw_014_artifacts_survive_the_projection",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M02",
+      "verdict": "passed"
+    },
+    "RW-015": {
+      "assertion": "tests/test_m02_v4_contract.py::test_rw_015_a_late_authentic_receipt_is_settled_and_native_is_not_re_run",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M02",
+      "verdict": "passed"
+    },
+    "RW-016": {
+      "assertion": "tests/test_m02_v4_contract.py::test_rw_016_a_signed_receipt_that_names_another_scope_is_refused",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M02",
+      "verdict": "passed"
+    },
+    "RW-017": {
+      "assertion": "tests/test_m02_v4_contract.py::test_rw_017_a_conflicting_receipt_stays_recorded_after_the_error",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M02",
+      "verdict": "passed"
+    },
+    "RW-018": {
+      "assertion": "tests/test_candidate_profile_v4.py::test_rw_018_a_completed_backlog_never_starves_a_pending_command",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M02",
+      "verdict": "passed"
+    },
+    "RW-019": {
+      "assertion": "tests/test_m02_v4_contract.py::test_rw_019_the_wakeup_consumes_part_of_one_timeout_budget",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M02",
+      "verdict": "passed"
+    },
+    "RW-020": {
+      "assertion": "tests/test_m02_v4_contract.py::test_rw_020_an_async_return_is_not_promoted_to_a_completion",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M02",
+      "verdict": "passed"
+    },
+    "RW-021": {
+      "assertion": "tests/test_m03_broker_integration.py::test_rw_021_a_clean_store_records_leadership_without_promoting_trust",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M03",
+      "verdict": "passed"
+    },
+    "RW-022": {
+      "assertion": "tests/test_m03_broker_integration.py::test_rw_022_a_v4_only_command_appears_in_the_recovery_inventory",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M03",
+      "verdict": "passed"
+    },
+    "RW-023": {
+      "assertion": "tests/test_m03_broker_integration.py::test_rw_023_a_broker_granted_own_checkpoint_can_be_restored",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M03",
+      "verdict": "passed"
+    },
+    "RW-024": {
+      "assertion": "tests/test_m03_broker_integration.py::test_rw_024_a_restore_outside_the_grant_scope_never_reaches_native",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M03",
+      "verdict": "passed"
+    },
+    "RW-025": {
+      "assertion": "tests/test_m03_broker_integration.py::test_rw_025_a_mutation_claim_without_evidence_is_not_a_completion",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M03",
+      "verdict": "passed"
+    },
+    "RW-026": {
+      "assertion": "tests/test_m03_broker_integration.py::test_rw_026_a_cancel_request_is_not_a_finished_cancellation",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M03",
+      "verdict": "passed"
+    },
+    "RW-027": {
+      "assertion": "tests/test_m03_broker_integration.py::test_rw_027_a_command_from_a_replaced_leader_is_refused_at_entry",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M03",
+      "verdict": "passed"
+    },
+    "RW-028": {
+      "assertion": "tests/test_m03_broker_integration.py::test_rw_028_a_client_leaving_and_a_broker_restart_settle_the_same_job",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M03",
+      "verdict": "passed"
+    },
+    "RW-029": {
+      "assertion": "tests/test_m04_policy_paths.py::test_rw_029_sibling_root_is_rejected",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M04",
+      "verdict": "passed"
+    },
+    "RW-030": {
+      "assertion": "tests/test_m04_policy_paths.py::test_rw_030_fixture_ref_escape_is_refused_before_any_read",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M04",
+      "verdict": "passed"
+    },
+    "RW-031": {
+      "assertion": "tests/test_m04_policy_paths.py::test_rw_031_tampered_fixture_bytes_refuse_resolution_and_grant",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M04",
+      "verdict": "passed"
+    },
+    "RW-032": {
+      "assertion": "tests/test_m04_policy_paths.py::test_rw_032_empty_or_incomplete_manifest_is_never_resolved",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M04",
+      "verdict": "passed"
+    },
+    "RW-033": {
+      "assertion": "tests/test_m04_policy_paths.py::test_rw_033_empty_allow_lists_stay_deny_all",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M04",
+      "verdict": "passed"
+    },
+    "RW-034": {
+      "assertion": "tests/test_m04_policy_paths.py::test_rw_034_protected_state_key_db_and_config_are_refused_unchanged",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M04",
+      "verdict": "passed"
+    },
+    "RW-035": {
+      "assertion": "tests/test_m05_fixture_clients.py::test_rw_035_bvh_channel_count_matches_declared_layout",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M05",
+      "verdict": "passed"
+    },
+    "RW-036": {
+      "assertion": "tests/test_m05_fixture_clients.py::test_rw_036_bvh_reopens_with_an_independent_reader",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M05",
+      "verdict": "passed"
+    },
+    "RW-037": {
+      "assertion": "tests/test_m05_fixture_clients.py::test_rw_037_the_usd_cache_reopens_with_openusd_without_errors",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M05",
+      "verdict": "passed"
+    },
+    "RW-038": {
+      "assertion": "tests/test_m05_fixture_clients.py::test_rw_038_time_axis_and_units_match_the_motion_fixture",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M05",
+      "verdict": "passed"
+    },
+    "RW-039": {
+      "assertion": "tests/test_m05_fixture_clients.py::test_rw_039_discovery_stops_at_the_declared_budget",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M05",
+      "verdict": "passed"
+    },
+    "RW-040": {
+      "assertion": "tests/test_m05_fixture_clients.py::test_rw_040_installed_consumers_are_probed_with_real_receipts",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M05",
+      "verdict": "passed"
+    },
+    "RW-041": {
+      "assertion": "tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M05",
+      "verdict": "passed"
+    },
+    "RW-042": {
+      "assertion": "user processes untouched",
+      "gate": "host",
+      "level": "host_and_scripted",
+      "reason_code": null,
+      "task": "M06",
+      "verdict": "passed"
+    },
+    "RW-043": {
+      "assertion": "ownership never granted without a matching receipt",
+      "gate": "host",
+      "level": "host_and_scripted",
+      "reason_code": null,
+      "task": "M06",
+      "verdict": "passed"
+    },
+    "RW-044": {
+      "assertion": null,
+      "gate": "host",
+      "level": "host_and_scripted",
+      "reason_code": "NATIVE_CASES_NOT_RUN:MD_NOT_RUNNING",
+      "task": "M06",
+      "verdict": "not_run"
+    },
+    "RW-045": {
+      "assertion": "acquisition never redirects to a user process",
+      "gate": "host",
+      "level": "host_and_scripted",
+      "reason_code": null,
+      "task": "M06",
+      "verdict": "passed"
+    },
+    "RW-046": {
+      "assertion": "shadow teardown preserves third-party changes",
+      "gate": "host",
+      "level": "host_and_scripted",
+      "reason_code": null,
+      "task": "M06",
+      "verdict": "passed"
+    },
+    "RW-047": {
+      "assertion": "consumer availability probed per tool",
+      "gate": "consumer",
+      "level": "host_and_scripted",
+      "reason_code": null,
+      "task": "M06",
+      "verdict": "passed"
+    },
+    "RW-048": {
+      "assertion": "dry-run performed no process or native work",
+      "gate": "host",
+      "level": "host_and_scripted",
+      "reason_code": null,
+      "task": "M06",
+      "verdict": "passed"
+    },
+    "RW-049": {
+      "assertion": null,
+      "gate": "consumer",
+      "level": "native_or_consumer",
+      "reason_code": "NO_CASE_ASSERTION",
+      "task": "M07",
+      "verdict": "not_run"
+    },
+    "RW-050": {
+      "assertion": null,
+      "gate": "consumer",
+      "level": "native_or_consumer",
+      "reason_code": "NO_CASE_ASSERTION",
+      "task": "M07",
+      "verdict": "not_run"
+    },
+    "RW-051": {
+      "assertion": null,
+      "gate": "consumer",
+      "level": "native_or_consumer",
+      "reason_code": "NO_CASE_ASSERTION",
+      "task": "M07",
+      "verdict": "not_run"
+    },
+    "RW-052": {
+      "assertion": null,
+      "gate": "consumer",
+      "level": "native_or_consumer",
+      "reason_code": "NO_CASE_ASSERTION",
+      "task": "M07",
+      "verdict": "not_run"
+    },
+    "RW-053": {
+      "assertion": "static artifact reopened by an available consumer",
+      "gate": "consumer",
+      "level": "native_or_consumer",
+      "reason_code": null,
+      "task": "M07",
+      "verdict": "passed"
+    },
+    "RW-054": {
+      "assertion": "no unobserved quality claim is made",
+      "gate": "consumer",
+      "level": "native_or_consumer",
+      "reason_code": null,
+      "task": "M07",
+      "verdict": "passed"
+    },
+    "RW-055": {
+      "assertion": "tests/test_delivery_package.py::test_rw_055_corruption_is_detected",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M08",
+      "verdict": "passed"
+    },
+    "RW-056": {
+      "assertion": "tests/test_delivery_package.py::test_rw_056_the_receipt_states_implementation_and_unrun_layers_apart",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M08",
+      "verdict": "passed"
+    },
+    "RW-057": {
+      "assertion": "tests/test_delivery_package.py::test_rw_057_the_case_ledger_covers_every_task_and_case",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M08",
+      "verdict": "passed"
+    },
+    "RW-058": {
+      "assertion": "tests/test_delivery_package.py::test_rw_058_a_packaging_only_commit_is_recognised",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M08",
+      "verdict": "passed"
+    },
+    "RW-059": {
+      "assertion": "tests/test_delivery_package.py::test_rw_059_residual_rows_use_real_keys_and_no_question_language",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M08",
+      "verdict": "passed"
+    },
+    "RW-060": {
+      "assertion": "tests/test_delivery_package.py::test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched",
+      "gate": "offline",
+      "level": "targeted_offline",
+      "reason_code": null,
+      "task": "M08",
+      "verdict": "passed"
+    }
+  },
+  "executed_layer_statuses": {
+    "code": "passed",
+    "consumer": "passed",
+    "host": "passed",
+    "offline": "passed"
+  },
+  "gates": {
+    "code": {
+      "assertion_count": 1,
+      "assertions": [
+        {
+          "actual": 0,
+          "case_id": null,
+          "detail": null,
+          "expected": 0,
+          "name": "compile:tree",
+          "passed": true
+        }
+      ],
+      "case_ids": [],
+      "command": "compile:src/marvd_mcp",
+      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260923T124500-all\\code-b01b53017a46.json",
+      "evidence_sha256": "c5384fdbda84e4c6353ffb3122446f27a15320eff24b88cd2a0df54f88f893bc",
+      "executed": true,
+      "finished_at": "2026-09-23T12:14:44.136580+00:00",
+      "layer": "code",
+      "note": null,
+      "origin": "code_static",
+      "reason_code": null,
+      "returncode": 0,
+      "run_id": "run-20260923T124500-all",
+      "selection_complete": true,
+      "started_at": "2026-09-23T12:14:43.805252+00:00",
+      "status": "passed",
+      "suite_only": true,
+      "unverified_case_ids": [],
+      "updated_at": "2026-09-23T12:14:44.203006+00:00"
+    },
+    "consumer": {
+      "assertion_count": 3,
+      "assertions": [
+        {
+          "actual": {
+            "blender": "found",
+            "openusd": "found"
+          },
+          "case_id": "RW-047",
+          "detail": null,
+          "expected": "one receipt per tool",
+          "name": "consumer availability probed per tool",
+          "passed": true
+        },
+        {
+          "actual": {
+            "blender_version": "4.5.8",
+            "obj": "opened",
+            "openusd_version": "0.25.11",
+            "usd": "opened"
+          },
+          "case_id": "RW-053",
+          "detail": null,
+          "expected": "at least one consumer opens the artifact",
+          "name": "static artifact reopened by an available consumer",
+          "passed": true
+        },
+        {
+          "actual": {
+            "native_scope": {
+              "avatar_mapping": "NOT_RUN_ENVIRONMENT",
+              "bvh_mapping": "synthetic_only",
+              "solver_quality": "not_claimed"
+            },
+            "provenance": {
+              "artifact": "generated_reference_geometry_and_synthetic_motion",
+              "fabric_assignment_created": false,
+              "md_pattern_created": false,
+              "native_calls": 0,
+              "native_steps_remaining": [
+                "pattern_creation",
+                "fabric_assignment",
+                "zprj_export"
+              ],
+              "obj_role": "wavefront_reference_geometry_only",
+              "scope": "files on disk only: an exported OBJ, a synthetic BVH and a structural USD cache are not Marvelous Designer patterns or a saved .zprj document",
+              "zprj_created": false
+            }
+          },
+          "case_id": "RW-054",
+          "detail": null,
+          "expected": "solver_quality=not_claimed",
+          "name": "no unobserved quality claim is made",
+          "passed": true
+        }
+      ],
+      "case_ids": [
+        "RW-042",
+        "RW-043",
+        "RW-044",
+        "RW-045",
+        "RW-046",
+        "RW-047",
+        "RW-048",
+        "RW-049",
+        "RW-050",
+        "RW-051",
+        "RW-052",
+        "RW-053",
+        "RW-054"
+      ],
+      "command": "consumer_runner:openusd+blender",
+      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260923T124500-all\\consumer-5711964d2960.json",
+      "evidence_sha256": "dcb09db16d062d231276c9ee39be5e6738ae627189a15c61b107b87e25906df4",
+      "executed": true,
+      "finished_at": null,
+      "layer": "consumer",
+      "note": "{\"blender\": {\"reason_code\": null, \"state\": \"found\", \"version\": \"4.5.8\"}, \"fixture_content_id\": \"cdwo-fixture-58f608183c174677\", \"fixture_root\": \"C:\\\\Users\\\\lufth\\\\AppData\\\\Local\\\\Temp\\\\marvd-consumer-wmn2b52_\", \"obj\": {\"exit_code\": 0, \"objects\": 1, \"polygons\": 4, \"reason_code\": null, \"state\": \"opened\", \"vertices\": 8}, \"openusd\": {\"reason_code\": null, \"state\": \"found\", \"version\": \"0.25.11\"}, \"usd\": {\"default_prim\": \"/Cloth\", \"end_time\": 60.0, \"errors\": [], \"face_vertex_counts\": [3, 3], \"meters_per_unit\": 0.001, \"path\": \"C:\\\\Users\\\\lufth\\\\AppData\\\\Local\\\\Temp\\\\marvd-consumer-wmn2b52_\\\\cache-validator.usda\", \"point_count\": 0, \"reason_code\": null, \"samples\": false, \"start_time\": 0.0, \"state\": \"opened\", \"time_codes_per_second\": 30.0, \"up_axis\": \"Y\"}}",
+      "origin": "consumer_runner",
+      "reason_code": null,
+      "returncode": 0,
+      "run_id": "run-20260923T124500-all",
+      "selection_complete": true,
+      "started_at": null,
+      "status": "passed",
+      "suite_only": false,
+      "unverified_case_ids": [
+        "RW-042",
+        "RW-043",
+        "RW-044",
+        "RW-045",
+        "RW-046",
+        "RW-048",
+        "RW-049",
+        "RW-050",
+        "RW-051",
+        "RW-052"
+      ],
+      "updated_at": "2026-09-23T12:15:06.273467+00:00"
+    },
+    "host": {
+      "assertion_count": 5,
+      "assertions": [
+        {
+          "actual": {},
+          "case_id": "RW-042",
+          "detail": null,
+          "expected": {},
+          "name": "user processes untouched",
+          "passed": true
+        },
+        {
+          "actual": {
+            "reason_code": "MD_NOT_RUNNING",
+            "receipt": null,
+            "status": "NOT_RUN_PROTECTED_STATE"
+          },
+          "case_id": "RW-043",
+          "detail": null,
+          "expected": "ownership requires a launch receipt",
+          "name": "ownership never granted without a matching receipt",
+          "passed": true
+        },
+        {
+          "actual": 0,
+          "case_id": "RW-045",
+          "detail": null,
+          "expected": 0,
+          "name": "acquisition never redirects to a user process",
+          "passed": true
+        },
+        {
+          "actual": "host_phase",
+          "case_id": "RW-048",
+          "detail": null,
+          "expected": "no native work in plan phase",
+          "name": "dry-run performed no process or native work",
+          "passed": true
+        },
+        {
+          "actual": {
+            "overwritten": 0,
+            "removed": [
+              "C:\\Users\\lufth\\AppData\\Local\\Temp\\marvd-shadow-75w9jh_e\\state\\candidate-deployment.json"
+            ],
+            "third_party_survives": true
+          },
+          "case_id": "RW-046",
+          "detail": null,
+          "expected": {
+            "overwritten": 0,
+            "third_party_survives": true
+          },
+          "name": "shadow teardown preserves third-party changes",
+          "passed": true
+        }
+      ],
+      "case_ids": [
+        "RW-044",
+        "RW-046",
+        "RW-047"
+      ],
+      "command": "host_runner:guard_assertions",
+      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260923T124500-all\\host-e8fbf2152df5.json",
+      "evidence_sha256": "d52fa1aa85743606ff9b36c79f40012144ea85dd32865098829ed2614c13ff7d",
+      "executed": true,
+      "finished_at": null,
+      "layer": "host",
+      "note": "{\"native_cases\": [\"RW-044\", \"RW-046\", \"RW-047\"], \"selection\": {\"instances_observed\": 0, \"reason_code\": \"MD_NOT_RUNNING\", \"status\": \"NOT_RUN_PROTECTED_STATE\", \"user_instances_touched\": 0}}",
+      "origin": "host_runner",
+      "reason_code": "NATIVE_CASES_NOT_RUN:MD_NOT_RUNNING",
+      "returncode": 0,
+      "run_id": "run-20260923T124500-all",
+      "selection_complete": true,
+      "started_at": null,
+      "status": "passed",
+      "suite_only": false,
+      "unverified_case_ids": [
+        "RW-044",
+        "RW-047"
+      ],
+      "updated_at": "2026-09-23T12:15:04.692429+00:00"
+    },
+    "offline": {
+      "assertion_count": 52,
+      "assertions": [
+        {
+          "actual": null,
+          "case_id": "RW-001",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_or_dry_run_layer_is_not_run_with_no_exit_status",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-001",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_test_is_recorded_as_not_measured",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-002",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m00_qualification_evidence.py::test_rw_002_a_measured_host_result_passes_and_does_not_block_promotion",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-003",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m00_qualification_evidence.py::test_rw_003_a_green_suite_without_case_mapping_fulfils_no_case",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-004",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m00_qualification_evidence.py::test_rw_004_mixed_results_keep_their_own_case_states",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-005",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m00_qualification_evidence.py::test_rw_005_residual_rows_are_rendered_from_real_keys",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-006",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m00_qualification_evidence.py::test_rw_006_selection_batches_cover_the_whole_union_without_a_cut",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-007",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m01_scene_semantics.py::test_rw_007_an_unchanged_scene_re_read_keeps_the_same_seal",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-008",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m01_scene_semantics.py::test_rw_008_a_real_change_moves_the_hash_and_is_refused_before_native",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-009",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m01_scene_semantics.py::test_rw_009_a_second_step_resolves_against_the_new_name",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-010",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m01_scene_semantics.py::test_rw_010_a_managed_save_copy_keeps_the_document_and_moves_no_hash",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-011",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m01_scene_semantics.py::test_rw_011_a_managed_reopen_advances_the_generation_and_invalidates_refs",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-012",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m01_scene_semantics.py::test_rw_012_a_rollback_is_not_blocked_by_observation_time",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-012",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m01_scene_semantics.py::test_rw_012_restore_comparison_is_semantic_not_positional",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-013",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m02_v4_contract.py::test_rw_013_the_read_result_is_the_native_payload_not_a_nested_result",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-014",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m02_v4_contract.py::test_rw_014_artifacts_survive_the_projection",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-015",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m02_v4_contract.py::test_rw_015_a_late_authentic_receipt_is_settled_and_native_is_not_re_run",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-016",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m02_v4_contract.py::test_rw_016_a_signed_receipt_that_names_another_scope_is_refused",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-017",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m02_v4_contract.py::test_rw_017_a_conflicting_receipt_stays_recorded_after_the_error",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-018",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_candidate_profile_v4.py::test_rw_018_a_completed_backlog_never_starves_a_pending_command",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-018",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m02_v4_contract.py::test_rw_018_a_terminal_backlog_cannot_starve_a_pending_command",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-019",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m02_v4_contract.py::test_rw_019_the_wakeup_consumes_part_of_one_timeout_budget",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-020",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m02_v4_contract.py::test_rw_020_an_async_return_is_not_promoted_to_a_completion",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-021",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m03_broker_integration.py::test_rw_021_a_clean_store_records_leadership_without_promoting_trust",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-022",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m03_broker_integration.py::test_rw_022_a_v4_only_command_appears_in_the_recovery_inventory",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-023",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m03_broker_integration.py::test_rw_023_a_broker_granted_own_checkpoint_can_be_restored",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-024",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m03_broker_integration.py::test_rw_024_a_restore_outside_the_grant_scope_never_reaches_native",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-025",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m03_broker_integration.py::test_rw_025_a_mutation_claim_without_evidence_is_not_a_completion",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-026",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m03_broker_integration.py::test_rw_026_a_cancel_request_is_not_a_finished_cancellation",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-027",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m03_broker_integration.py::test_rw_027_a_command_from_a_replaced_leader_is_refused_at_entry",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-028",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m03_broker_integration.py::test_rw_028_a_client_leaving_and_a_broker_restart_settle_the_same_job",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-029",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m04_policy_paths.py::test_rw_029_sibling_root_is_rejected",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-030",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m04_policy_paths.py::test_rw_030_fixture_ref_escape_is_refused_before_any_read",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-031",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m04_policy_paths.py::test_rw_031_tampered_fixture_bytes_refuse_resolution_and_grant",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-032",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m04_policy_paths.py::test_rw_032_empty_or_incomplete_manifest_is_never_resolved",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-033",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m04_policy_paths.py::test_rw_033_empty_allow_lists_stay_deny_all",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-034",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m04_policy_paths.py::test_rw_034_protected_state_key_db_and_config_are_refused_unchanged",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-035",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m05_fixture_clients.py::test_rw_035_bvh_channel_count_matches_declared_layout",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-036",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m05_fixture_clients.py::test_rw_036_bvh_reopens_with_an_independent_reader",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-036",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m05_fixture_clients.py::test_rw_036_the_same_bvh_reopens_in_blender_background",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-037",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m05_fixture_clients.py::test_rw_037_the_usd_cache_reopens_with_openusd_without_errors",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-038",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m05_fixture_clients.py::test_rw_038_time_axis_and_units_match_the_motion_fixture",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-039",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m05_fixture_clients.py::test_rw_039_discovery_stops_at_the_declared_budget",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-040",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m05_fixture_clients.py::test_rw_040_installed_consumers_are_probed_with_real_receipts",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-041",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-055",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_delivery_package.py::test_rw_055_corruption_is_detected",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-055",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_delivery_package.py::test_rw_055_the_patch_zip_and_manifest_all_verify",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-056",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_delivery_package.py::test_rw_056_the_receipt_states_implementation_and_unrun_layers_apart",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-057",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_delivery_package.py::test_rw_057_the_case_ledger_covers_every_task_and_case",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-058",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_delivery_package.py::test_rw_058_a_packaging_only_commit_is_recognised",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-059",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_delivery_package.py::test_rw_059_residual_rows_use_real_keys_and_no_question_language",
+          "passed": true
+        },
+        {
+          "actual": null,
+          "case_id": "RW-060",
+          "detail": null,
+          "expected": null,
+          "name": "tests/test_delivery_package.py::test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched",
+          "passed": true
+        }
+      ],
+      "case_ids": [
+        "tests/test_candidate_profile_v4.py::test_rw_018_a_completed_backlog_never_starves_a_pending_command",
+        "tests/test_delivery_package.py::test_rw_055_corruption_is_detected",
+        "tests/test_delivery_package.py::test_rw_055_the_patch_zip_and_manifest_all_verify",
+        "tests/test_delivery_package.py::test_rw_056_the_receipt_states_implementation_and_unrun_layers_apart",
+        "tests/test_delivery_package.py::test_rw_057_the_case_ledger_covers_every_task_and_case",
+        "tests/test_delivery_package.py::test_rw_058_a_packaging_only_commit_is_recognised",
+        "tests/test_delivery_package.py::test_rw_059_residual_rows_use_real_keys_and_no_question_language",
+        "tests/test_delivery_package.py::test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched",
+        "tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_or_dry_run_layer_is_not_run_with_no_exit_status",
+        "tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_test_is_recorded_as_not_measured",
+        "tests/test_m00_qualification_evidence.py::test_rw_002_a_measured_host_result_passes_and_does_not_block_promotion",
+        "tests/test_m00_qualification_evidence.py::test_rw_003_a_green_suite_without_case_mapping_fulfils_no_case",
+        "tests/test_m00_qualification_evidence.py::test_rw_004_mixed_results_keep_their_own_case_states",
+        "tests/test_m00_qualification_evidence.py::test_rw_005_residual_rows_are_rendered_from_real_keys",
+        "tests/test_m00_qualification_evidence.py::test_rw_006_selection_batches_cover_the_whole_union_without_a_cut",
+        "tests/test_m01_scene_semantics.py::test_rw_007_an_unchanged_scene_re_read_keeps_the_same_seal",
+        "tests/test_m01_scene_semantics.py::test_rw_008_a_real_change_moves_the_hash_and_is_refused_before_native",
+        "tests/test_m01_scene_semantics.py::test_rw_009_a_second_step_resolves_against_the_new_name",
+        "tests/test_m01_scene_semantics.py::test_rw_010_a_managed_save_copy_keeps_the_document_and_moves_no_hash",
+        "tests/test_m01_scene_semantics.py::test_rw_011_a_managed_reopen_advances_the_generation_and_invalidates_refs",
+        "tests/test_m01_scene_semantics.py::test_rw_012_a_rollback_is_not_blocked_by_observation_time",
+        "tests/test_m01_scene_semantics.py::test_rw_012_restore_comparison_is_semantic_not_positional",
+        "tests/test_m02_v4_contract.py::test_rw_013_the_read_result_is_the_native_payload_not_a_nested_result",
+        "tests/test_m02_v4_contract.py::test_rw_014_artifacts_survive_the_projection",
+        "tests/test_m02_v4_contract.py::test_rw_015_a_late_authentic_receipt_is_settled_and_native_is_not_re_run",
+        "tests/test_m02_v4_contract.py::test_rw_016_a_signed_receipt_that_names_another_scope_is_refused",
+        "tests/test_m02_v4_contract.py::test_rw_017_a_conflicting_receipt_stays_recorded_after_the_error",
+        "tests/test_m02_v4_contract.py::test_rw_018_a_terminal_backlog_cannot_starve_a_pending_command",
+        "tests/test_m02_v4_contract.py::test_rw_019_the_wakeup_consumes_part_of_one_timeout_budget",
+        "tests/test_m02_v4_contract.py::test_rw_020_an_async_return_is_not_promoted_to_a_completion",
+        "tests/test_m03_broker_integration.py::test_rw_021_a_clean_store_records_leadership_without_promoting_trust",
+        "tests/test_m03_broker_integration.py::test_rw_022_a_v4_only_command_appears_in_the_recovery_inventory",
+        "tests/test_m03_broker_integration.py::test_rw_023_a_broker_granted_own_checkpoint_can_be_restored",
+        "tests/test_m03_broker_integration.py::test_rw_024_a_restore_outside_the_grant_scope_never_reaches_native",
+        "tests/test_m03_broker_integration.py::test_rw_025_a_mutation_claim_without_evidence_is_not_a_completion",
+        "tests/test_m03_broker_integration.py::test_rw_026_a_cancel_request_is_not_a_finished_cancellation",
+        "tests/test_m03_broker_integration.py::test_rw_027_a_command_from_a_replaced_leader_is_refused_at_entry",
+        "tests/test_m03_broker_integration.py::test_rw_028_a_client_leaving_and_a_broker_restart_settle_the_same_job",
+        "tests/test_m04_policy_paths.py::test_rw_029_sibling_root_is_rejected",
+        "tests/test_m04_policy_paths.py::test_rw_030_fixture_ref_escape_is_refused_before_any_read",
+        "tests/test_m04_policy_paths.py::test_rw_031_tampered_fixture_bytes_refuse_resolution_and_grant",
+        "tests/test_m04_policy_paths.py::test_rw_032_empty_or_incomplete_manifest_is_never_resolved",
+        "tests/test_m04_policy_paths.py::test_rw_033_empty_allow_lists_stay_deny_all",
+        "tests/test_m04_policy_paths.py::test_rw_034_protected_state_key_db_and_config_are_refused_unchanged",
+        "tests/test_m05_fixture_clients.py::test_rw_035_bvh_channel_count_matches_declared_layout",
+        "tests/test_m05_fixture_clients.py::test_rw_036_bvh_reopens_with_an_independent_reader",
+        "tests/test_m05_fixture_clients.py::test_rw_036_the_same_bvh_reopens_in_blender_background",
+        "tests/test_m05_fixture_clients.py::test_rw_037_the_usd_cache_reopens_with_openusd_without_errors",
+        "tests/test_m05_fixture_clients.py::test_rw_038_time_axis_and_units_match_the_motion_fixture",
+        "tests/test_m05_fixture_clients.py::test_rw_039_discovery_stops_at_the_declared_budget",
+        "tests/test_m05_fixture_clients.py::test_rw_040_installed_consumers_are_probed_with_real_receipts",
+        "tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success"
+      ],
+      "command": "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe -m pytest tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_or_dry_run_layer_is_not_run_with_no_exit_status tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_test_is_recorded_as_not_measured tests/test_m00_qualification_evidence.py::test_rw_002_a_measured_host_result_passes_and_does_not_block_promotion tests/test_m00_qualification_evidence.py::test_rw_003_a_green_suite_without_case_mapping_fulfils_no_case tests/test_m00_qualification_evidence.py::test_rw_004_mixed_results_keep_their_own_case_states tests/test_m00_qualification_evidence.py::test_rw_005_residual_rows_are_rendered_from_real_keys tests/test_m00_qualification_evidence.py::test_rw_006_selection_batches_cover_the_whole_union_without_a_cut tests/test_m01_scene_semantics.py::test_rw_007_an_unchanged_scene_re_read_keeps_the_same_seal tests/test_m01_scene_semantics.py::test_rw_008_a_real_change_moves_the_hash_and_is_refused_before_native tests/test_m01_scene_semantics.py::test_rw_009_a_second_step_resolves_against_the_new_name tests/test_m01_scene_semantics.py::test_rw_010_a_managed_save_copy_keeps_the_document_and_moves_no_hash tests/test_m01_scene_semantics.py::test_rw_011_a_managed_reopen_advances_the_generation_and_invalidates_refs tests/test_m01_scene_semantics.py::test_rw_012_a_rollback_is_not_blocked_by_observation_time tests/test_m01_scene_semantics.py::test_rw_012_restore_comparison_is_semantic_not_positional tests/test_m02_v4_contract.py::test_rw_013_the_read_result_is_the_native_payload_not_a_nested_result tests/test_m02_v4_contract.py::test_rw_014_artifacts_survive_the_projection tests/test_m02_v4_contract.py::test_rw_015_a_late_authentic_receipt_is_settled_and_native_is_not_re_run tests/test_m02_v4_contract.py::test_rw_016_a_signed_receipt_that_names_another_scope_is_refused tests/test_m02_v4_contract.py::test_rw_017_a_conflicting_receipt_stays_recorded_after_the_error tests/test_candidate_profile_v4.py::test_rw_018_a_completed_backlog_never_starves_a_pending_command -q --no-header -p no:cacheprovider --junit-xml=D:\\MarvD-work-order-20260921\\.pytest_cache\\junit-run-20260923T124500-all-0.xml",
+      "evidence_path": "docs\\remaining_work_20260923\\runs\\run-20260923T124500-all\\offline-merged-49d524224b09.json",
+      "evidence_sha256": "42323798f8caa4bdc794d88f7d8b015f12ceace28223dc28aa3a89378766fff8",
+      "executed": true,
+      "finished_at": "2026-09-23T12:15:04.203165+00:00",
+      "layer": "offline",
+      "note": "batch 1/3; requested=20 collected=20; batch 2/3; requested=20 collected=20; batch 3/3; requested=12 collected=12",
+      "origin": "pytest_suite",
+      "reason_code": null,
+      "returncode": 0,
+      "run_id": "run-20260923T124500-all",
+      "selection_complete": true,
+      "started_at": "2026-09-23T12:14:44.211600+00:00",
+      "status": "passed",
+      "suite_only": false,
+      "unverified_case_ids": [
+        "tests/test_candidate_profile_v4.py::test_rw_018_a_completed_backlog_never_starves_a_pending_command",
+        "tests/test_delivery_package.py::test_rw_055_corruption_is_detected",
+        "tests/test_delivery_package.py::test_rw_055_the_patch_zip_and_manifest_all_verify",
+        "tests/test_delivery_package.py::test_rw_056_the_receipt_states_implementation_and_unrun_layers_apart",
+        "tests/test_delivery_package.py::test_rw_057_the_case_ledger_covers_every_task_and_case",
+        "tests/test_delivery_package.py::test_rw_058_a_packaging_only_commit_is_recognised",
+        "tests/test_delivery_package.py::test_rw_059_residual_rows_use_real_keys_and_no_question_language",
+        "tests/test_delivery_package.py::test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched",
+        "tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_or_dry_run_layer_is_not_run_with_no_exit_status",
+        "tests/test_m00_qualification_evidence.py::test_rw_001_a_skipped_test_is_recorded_as_not_measured",
+        "tests/test_m00_qualification_evidence.py::test_rw_002_a_measured_host_result_passes_and_does_not_block_promotion",
+        "tests/test_m00_qualification_evidence.py::test_rw_003_a_green_suite_without_case_mapping_fulfils_no_case",
+        "tests/test_m00_qualification_evidence.py::test_rw_004_mixed_results_keep_their_own_case_states",
+        "tests/test_m00_qualification_evidence.py::test_rw_005_residual_rows_are_rendered_from_real_keys",
+        "tests/test_m00_qualification_evidence.py::test_rw_006_selection_batches_cover_the_whole_union_without_a_cut",
+        "tests/test_m01_scene_semantics.py::test_rw_007_an_unchanged_scene_re_read_keeps_the_same_seal",
+        "tests/test_m01_scene_semantics.py::test_rw_008_a_real_change_moves_the_hash_and_is_refused_before_native",
+        "tests/test_m01_scene_semantics.py::test_rw_009_a_second_step_resolves_against_the_new_name",
+        "tests/test_m01_scene_semantics.py::test_rw_010_a_managed_save_copy_keeps_the_document_and_moves_no_hash",
+        "tests/test_m01_scene_semantics.py::test_rw_011_a_managed_reopen_advances_the_generation_and_invalidates_refs",
+        "tests/test_m01_scene_semantics.py::test_rw_012_a_rollback_is_not_blocked_by_observation_time",
+        "tests/test_m01_scene_semantics.py::test_rw_012_restore_comparison_is_semantic_not_positional",
+        "tests/test_m02_v4_contract.py::test_rw_013_the_read_result_is_the_native_payload_not_a_nested_result",
+        "tests/test_m02_v4_contract.py::test_rw_014_artifacts_survive_the_projection",
+        "tests/test_m02_v4_contract.py::test_rw_015_a_late_authentic_receipt_is_settled_and_native_is_not_re_run",
+        "tests/test_m02_v4_contract.py::test_rw_016_a_signed_receipt_that_names_another_scope_is_refused",
+        "tests/test_m02_v4_contract.py::test_rw_017_a_conflicting_receipt_stays_recorded_after_the_error",
+        "tests/test_m02_v4_contract.py::test_rw_018_a_terminal_backlog_cannot_starve_a_pending_command",
+        "tests/test_m02_v4_contract.py::test_rw_019_the_wakeup_consumes_part_of_one_timeout_budget",
+        "tests/test_m02_v4_contract.py::test_rw_020_an_async_return_is_not_promoted_to_a_completion",
+        "tests/test_m03_broker_integration.py::test_rw_021_a_clean_store_records_leadership_without_promoting_trust",
+        "tests/test_m03_broker_integration.py::test_rw_022_a_v4_only_command_appears_in_the_recovery_inventory",
+        "tests/test_m03_broker_integration.py::test_rw_023_a_broker_granted_own_checkpoint_can_be_restored",
+        "tests/test_m03_broker_integration.py::test_rw_024_a_restore_outside_the_grant_scope_never_reaches_native",
+        "tests/test_m03_broker_integration.py::test_rw_025_a_mutation_claim_without_evidence_is_not_a_completion",
+        "tests/test_m03_broker_integration.py::test_rw_026_a_cancel_request_is_not_a_finished_cancellation",
+        "tests/test_m03_broker_integration.py::test_rw_027_a_command_from_a_replaced_leader_is_refused_at_entry",
+        "tests/test_m03_broker_integration.py::test_rw_028_a_client_leaving_and_a_broker_restart_settle_the_same_job",
+        "tests/test_m04_policy_paths.py::test_rw_029_sibling_root_is_rejected",
+        "tests/test_m04_policy_paths.py::test_rw_030_fixture_ref_escape_is_refused_before_any_read",
+        "tests/test_m04_policy_paths.py::test_rw_031_tampered_fixture_bytes_refuse_resolution_and_grant",
+        "tests/test_m04_policy_paths.py::test_rw_032_empty_or_incomplete_manifest_is_never_resolved",
+        "tests/test_m04_policy_paths.py::test_rw_033_empty_allow_lists_stay_deny_all",
+        "tests/test_m04_policy_paths.py::test_rw_034_protected_state_key_db_and_config_are_refused_unchanged",
+        "tests/test_m05_fixture_clients.py::test_rw_035_bvh_channel_count_matches_declared_layout",
+        "tests/test_m05_fixture_clients.py::test_rw_036_bvh_reopens_with_an_independent_reader",
+        "tests/test_m05_fixture_clients.py::test_rw_036_the_same_bvh_reopens_in_blender_background",
+        "tests/test_m05_fixture_clients.py::test_rw_037_the_usd_cache_reopens_with_openusd_without_errors",
+        "tests/test_m05_fixture_clients.py::test_rw_038_time_axis_and_units_match_the_motion_fixture",
+        "tests/test_m05_fixture_clients.py::test_rw_039_discovery_stops_at_the_declared_budget",
+        "tests/test_m05_fixture_clients.py::test_rw_040_installed_consumers_are_probed_with_real_receipts",
+        "tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success"
+      ],
+      "updated_at": "2026-09-23T12:15:04.303538+00:00"
+    }
+  },
+  "note": "Scoped outcomes are not passes; qualification_complete requires every required case to be executed and measured.",
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "replaced_projection_sha256": null,
+  "replaced_run_id": null,
+  "run_id": "run-20260923T124500-all",
+  "schema_version": 2,
+  "summary": {
+    "failed_count": 0,
+    "not_run_count": 5,
+    "passed_count": 55,
+    "qualification_complete": false,
+    "scoped_count": 0
+  },
+  "tested_source_tree": {
+    "branch": "codex/md-mcp-closed-decisions-20260922",
+    "commit": "77d8f6f5f295d87669fee41fcea437b5eb0cfdf5",
+    "dirty": true
+  },
+  "updated_at": "2026-09-23T12:15:06.273467+00:00"
+}

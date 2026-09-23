@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "package_id": "MD-MCP-REMAINING-20260923-r1",
-  "note": "M00..M08 task reports for the remaining work order. implementation/wiring/verification/delivery are separate axes; a value that has not been measured says so.",
+  "note": "M00..M08 reports for the remaining work order. implementation/wiring/verification/delivery are separate axes; a value that was not measured says so. Source: run-20260923T130500-all at commit eec0d2374d13f7bc9a6ea1e5027b3ce1d8cc9499.",
   "tasks": [
     {
       "id": "M00",
@@ -9,90 +9,173 @@
       "implementation": "implemented",
       "wiring": "implemented",
       "verification": "offline",
-      "delivery": "pending",
+      "delivery": "packaged",
       "production": "not_touched",
       "layers": {
-        "offline": "RW-001..RW-006 regression tests in tests/test_m00_qualification_evidence.py",
-        "windows": "not_run - the ladder is host-independent; the host layer is M06"
+        "offline": "RW-001..RW-006 in tests/test_m00_qualification_evidence.py: a dry-run or skip is NOT_RUN with a null return code, an unmapped suite fulfils no case, residuals render from real keys",
+        "windows": "not applicable: the ledger is host-independent; the host layer is M06"
       },
       "files": [
         "src/marvd_mcp/qualification/execution_evidence.py",
         "src/marvd_mcp/qualification/ledger.py",
         "scripts/qualify_cdwo_candidate.py",
-        "scripts/build_delivery.py"
+        "scripts/build_delivery.py",
+        "docs/remaining_work_20260923/QUALIFICATION_LATEST.json"
+      ],
+      "commands": [
+        "python -m pytest tests/test_m00_qualification_evidence.py -q",
+        "python scripts/qualify_cdwo_candidate.py --phase all --run-id run-20260923T130500-all"
       ]
     },
     {
       "id": "M01",
-      "title": "장면 의미 해시·문서 수명·복원 참조",
-      "implementation": "pending",
-      "wiring": "pending",
-      "verification": "not_run",
-      "delivery": "pending",
-      "production": "not_touched"
+      "title": "장면 의미 해시·문서 수명·복원 참조 일관성",
+      "implementation": "implemented",
+      "wiring": "implemented",
+      "verification": "offline",
+      "delivery": "packaged",
+      "production": "not_touched",
+      "layers": {
+        "offline": "RW-007..RW-012 in tests/test_m01_scene_semantics.py: metadata-only re-read keeps the seal, real changes move it, save-as keeps the document, a managed reopen advances the generation"
+      },
+      "files": [
+        "src/marvd_mcp/scene/snapshots.py",
+        "src/marvd_mcp/native_runtime.py"
+      ]
     },
     {
       "id": "M02",
-      "title": "v4 결과·늦은 응답·활성 큐·충돌 기록",
-      "implementation": "pending",
-      "wiring": "pending",
-      "verification": "not_run",
-      "delivery": "pending",
-      "production": "not_touched"
+      "title": "v4 결과·늦은 응답·활성 큐·충돌 기록 완결",
+      "implementation": "implemented",
+      "wiring": "implemented",
+      "verification": "offline",
+      "delivery": "packaged",
+      "production": "not_touched",
+      "layers": {
+        "offline": "RW-013..RW-020 in tests/test_m02_v4_contract.py against real files, the real state DB and the real entry CAS"
+      },
+      "files": [
+        "src/marvd_mcp/ipc_v4.py",
+        "src/marvd_mcp/shared/command_v4.py",
+        "src/marvd_mcp/state/execution.py",
+        "plugin/marvd_mcp_v3.py",
+        "src/marvd_mcp/native_runtime.py"
+      ]
     },
     {
       "id": "M03",
       "title": "broker 권한·복구·작업 종료의 v4 통합",
-      "implementation": "pending",
-      "wiring": "pending",
-      "verification": "not_run",
-      "delivery": "pending",
-      "production": "not_touched"
+      "implementation": "implemented",
+      "wiring": "implemented",
+      "verification": "offline",
+      "delivery": "packaged",
+      "production": "not_touched",
+      "layers": {
+        "offline": "RW-021..RW-028 in tests/test_m03_broker_integration.py: leadership on a clean store, v4-only inventory union, restore grants, mutation evidence, cancel and late receipt"
+      },
+      "files": [
+        "src/marvd_mcp/broker/restore_grant.py",
+        "src/marvd_mcp/broker/recovery.py",
+        "src/marvd_mcp/broker/worker.py",
+        "src/marvd_mcp/native_runtime.py",
+        "src/marvd_mcp/state/execution.py"
+      ]
     },
     {
       "id": "M04",
-      "title": "fixture·권한 경로 검사 실효성",
-      "implementation": "pending",
-      "wiring": "pending",
-      "verification": "not_run",
-      "delivery": "pending",
-      "production": "not_touched"
+      "title": "fixture·권한 경로 검사의 실효성 보완",
+      "implementation": "implemented",
+      "wiring": "implemented",
+      "verification": "offline",
+      "delivery": "packaged",
+      "production": "not_touched",
+      "layers": {
+        "offline": "RW-029..RW-034 in tests/test_m04_policy_paths.py: component containment, ref escape refused before any read, real hash verification, deny-all empty allow-lists"
+      },
+      "files": [
+        "src/marvd_mcp/policy/paths.py",
+        "src/marvd_mcp/policy/fixture_refs.py",
+        "src/marvd_mcp/workorder/policy.py",
+        "src/marvd_mcp/broker/ownership.py"
+      ]
     },
     {
       "id": "M05",
-      "title": "BVH·USD fixture 교정과 소비툴 탐색",
-      "implementation": "pending",
-      "wiring": "pending",
-      "verification": "not_run",
-      "delivery": "pending",
-      "production": "not_touched"
+      "title": "BVH·USD fixture 교정 및 실제 소비툴 탐색",
+      "implementation": "implemented",
+      "wiring": "implemented",
+      "verification": "offline",
+      "delivery": "packaged",
+      "production": "not_touched",
+      "layers": {
+        "offline": "RW-035..RW-041 in tests/test_m05_fixture_clients.py: 15 channels over 61 frames, independent BVH reader plus real Blender reopen, OpenUSD reopen of the USD cache, bounded discovery",
+        "consumer": "Blender 4.5.8 and usd-core 25.11 were discovered and probed on this host by the consumer layer"
+      },
+      "files": [
+        "src/marvd_mcp/qualification/fixtures.py",
+        "src/marvd_mcp/observation/mesh_snapshot.py",
+        "scripts/generate_cdwo_fixtures.py",
+        "src/marvd_mcp/qualification/consumers.py"
+      ]
     },
     {
       "id": "M06",
-      "title": "own-host 취득·shadow 설치·qualification 실행기",
-      "implementation": "pending",
-      "wiring": "pending",
-      "verification": "not_run",
-      "delivery": "pending",
-      "production": "not_touched"
+      "title": "own-host 취득·shadow 설치·qualification 실행기 연결",
+      "implementation": "implemented",
+      "wiring": "implemented",
+      "verification": "offline, host",
+      "delivery": "packaged",
+      "production": "not_touched",
+      "layers": {
+        "offline": "RW-042..RW-048 in tests/test_m06_host_and_consumer_runner.py",
+        "windows": "the host layer executed and measured its protections on this Windows host: no user process was started or stopped, an ownership claim without a launch receipt was refused, a shadow teardown preserved a third-party file; native cases stay NOT_RUN_PROTECTED_STATE because no candidate-owned MD was acquired",
+        "md_fixture": "not run: MD is not running on this host and no candidate launch was performed"
+      },
+      "files": [
+        "src/marvd_mcp/qualification/host_runner.py",
+        "src/marvd_mcp/qualification/consumer_runner.py",
+        "scripts/qualify_cdwo_candidate.py"
+      ],
+      "commands": [
+        "python scripts/qualify_cdwo_candidate.py --phase host"
+      ]
     },
     {
       "id": "M07",
-      "title": "실제 제작 흐름·종료 경계 인수",
-      "implementation": "pending",
-      "wiring": "pending",
-      "verification": "not_run",
-      "delivery": "pending",
-      "production": "not_touched"
+      "title": "실제 제작 흐름·종료 경계의 잔여 인수",
+      "implementation": "implemented",
+      "wiring": "implemented",
+      "verification": "consumer",
+      "delivery": "packaged",
+      "production": "not_touched",
+      "layers": {
+        "consumer": "RW-053 and RW-054 executed: the generated structural artifact was reopened by a real consumer (OpenUSD in process, Blender in background) and the manifest was checked for not claiming solver quality",
+        "md_fixture": "RW-049..RW-052 not run: they need an owned MD host, and the rename/fabric/save/restore journey, client-disconnect boundary and broker-restart projection are exercised offline instead by CD-058/CD-074-equivalent cases"
+      },
+      "files": [
+        "src/marvd_mcp/workflows/runner.py",
+        "src/marvd_mcp/qualification/host_runner.py",
+        "src/marvd_mcp/qualification/consumer_runner.py"
+      ]
     },
     {
       "id": "M08",
-      "title": "종료·증거·전달 일관성",
-      "implementation": "pending",
-      "wiring": "pending",
-      "verification": "not_run",
-      "delivery": "pending",
-      "production": "not_touched"
+      "title": "남은 작업 종료·증거·전달 일관성 확정",
+      "implementation": "implemented",
+      "wiring": "implemented",
+      "verification": "offline",
+      "delivery": "packaged",
+      "production": "not_touched",
+      "layers": {
+        "offline": "RW-055..RW-060 in tests/test_delivery_package.py plus the full suite at the delivery commit",
+        "delivery": "receipt, patch, ZIP and manifest are built from the specification data and this run's ledger and are verified by re-reading them"
+      },
+      "files": [
+        "scripts/build_delivery.py",
+        "docs/REMAINING_20260923_IMPLEMENTATION_RECEIPT.md",
+        "docs/REMAINING_20260923_DELIVERY_REPORT.md",
+        "docs/remaining_work_20260923/RESIDUALS.json"
+      ]
     }
   ]
 }

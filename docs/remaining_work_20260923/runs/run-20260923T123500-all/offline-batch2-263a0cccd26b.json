@@ -1,0 +1,228 @@
+{
+  "evidence": {
+    "assertion_count": 20,
+    "assertions": [
+      {
+        "actual": null,
+        "case_id": "RW-018",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m02_v4_contract.py::test_rw_018_a_terminal_backlog_cannot_starve_a_pending_command",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-019",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m02_v4_contract.py::test_rw_019_the_wakeup_consumes_part_of_one_timeout_budget",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-020",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m02_v4_contract.py::test_rw_020_an_async_return_is_not_promoted_to_a_completion",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-021",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m03_broker_integration.py::test_rw_021_a_clean_store_records_leadership_without_promoting_trust",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-022",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m03_broker_integration.py::test_rw_022_a_v4_only_command_appears_in_the_recovery_inventory",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-023",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m03_broker_integration.py::test_rw_023_a_broker_granted_own_checkpoint_can_be_restored",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-024",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m03_broker_integration.py::test_rw_024_a_restore_outside_the_grant_scope_never_reaches_native",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-025",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m03_broker_integration.py::test_rw_025_a_mutation_claim_without_evidence_is_not_a_completion",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-026",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m03_broker_integration.py::test_rw_026_a_cancel_request_is_not_a_finished_cancellation",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-027",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m03_broker_integration.py::test_rw_027_a_command_from_a_replaced_leader_is_refused_at_entry",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-028",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m03_broker_integration.py::test_rw_028_a_client_leaving_and_a_broker_restart_settle_the_same_job",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-029",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m04_policy_paths.py::test_rw_029_sibling_root_is_rejected",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-030",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m04_policy_paths.py::test_rw_030_fixture_ref_escape_is_refused_before_any_read",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-031",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m04_policy_paths.py::test_rw_031_tampered_fixture_bytes_refuse_resolution_and_grant",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-032",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m04_policy_paths.py::test_rw_032_empty_or_incomplete_manifest_is_never_resolved",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-033",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m04_policy_paths.py::test_rw_033_empty_allow_lists_stay_deny_all",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-034",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m04_policy_paths.py::test_rw_034_protected_state_key_db_and_config_are_refused_unchanged",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-035",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m05_fixture_clients.py::test_rw_035_bvh_channel_count_matches_declared_layout",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-036",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m05_fixture_clients.py::test_rw_036_bvh_reopens_with_an_independent_reader",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-036",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m05_fixture_clients.py::test_rw_036_the_same_bvh_reopens_in_blender_background",
+        "passed": true
+      }
+    ],
+    "case_ids": [
+      "tests/test_m02_v4_contract.py::test_rw_018_a_terminal_backlog_cannot_starve_a_pending_command",
+      "tests/test_m02_v4_contract.py::test_rw_019_the_wakeup_consumes_part_of_one_timeout_budget",
+      "tests/test_m02_v4_contract.py::test_rw_020_an_async_return_is_not_promoted_to_a_completion",
+      "tests/test_m03_broker_integration.py::test_rw_021_a_clean_store_records_leadership_without_promoting_trust",
+      "tests/test_m03_broker_integration.py::test_rw_022_a_v4_only_command_appears_in_the_recovery_inventory",
+      "tests/test_m03_broker_integration.py::test_rw_023_a_broker_granted_own_checkpoint_can_be_restored",
+      "tests/test_m03_broker_integration.py::test_rw_024_a_restore_outside_the_grant_scope_never_reaches_native",
+      "tests/test_m03_broker_integration.py::test_rw_025_a_mutation_claim_without_evidence_is_not_a_completion",
+      "tests/test_m03_broker_integration.py::test_rw_026_a_cancel_request_is_not_a_finished_cancellation",
+      "tests/test_m03_broker_integration.py::test_rw_027_a_command_from_a_replaced_leader_is_refused_at_entry",
+      "tests/test_m03_broker_integration.py::test_rw_028_a_client_leaving_and_a_broker_restart_settle_the_same_job",
+      "tests/test_m04_policy_paths.py::test_rw_029_sibling_root_is_rejected",
+      "tests/test_m04_policy_paths.py::test_rw_030_fixture_ref_escape_is_refused_before_any_read",
+      "tests/test_m04_policy_paths.py::test_rw_031_tampered_fixture_bytes_refuse_resolution_and_grant",
+      "tests/test_m04_policy_paths.py::test_rw_032_empty_or_incomplete_manifest_is_never_resolved",
+      "tests/test_m04_policy_paths.py::test_rw_033_empty_allow_lists_stay_deny_all",
+      "tests/test_m04_policy_paths.py::test_rw_034_protected_state_key_db_and_config_are_refused_unchanged",
+      "tests/test_m05_fixture_clients.py::test_rw_035_bvh_channel_count_matches_declared_layout",
+      "tests/test_m05_fixture_clients.py::test_rw_036_bvh_reopens_with_an_independent_reader",
+      "tests/test_m05_fixture_clients.py::test_rw_036_the_same_bvh_reopens_in_blender_background"
+    ],
+    "command": "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe -m pytest tests/test_m02_v4_contract.py::test_rw_018_a_terminal_backlog_cannot_starve_a_pending_command tests/test_m02_v4_contract.py::test_rw_019_the_wakeup_consumes_part_of_one_timeout_budget tests/test_m02_v4_contract.py::test_rw_020_an_async_return_is_not_promoted_to_a_completion tests/test_m03_broker_integration.py::test_rw_021_a_clean_store_records_leadership_without_promoting_trust tests/test_m03_broker_integration.py::test_rw_022_a_v4_only_command_appears_in_the_recovery_inventory tests/test_m03_broker_integration.py::test_rw_023_a_broker_granted_own_checkpoint_can_be_restored tests/test_m03_broker_integration.py::test_rw_024_a_restore_outside_the_grant_scope_never_reaches_native tests/test_m03_broker_integration.py::test_rw_025_a_mutation_claim_without_evidence_is_not_a_completion tests/test_m03_broker_integration.py::test_rw_026_a_cancel_request_is_not_a_finished_cancellation tests/test_m03_broker_integration.py::test_rw_027_a_command_from_a_replaced_leader_is_refused_at_entry tests/test_m03_broker_integration.py::test_rw_028_a_client_leaving_and_a_broker_restart_settle_the_same_job tests/test_m04_policy_paths.py::test_rw_029_sibling_root_is_rejected tests/test_m04_policy_paths.py::test_rw_030_fixture_ref_escape_is_refused_before_any_read tests/test_m04_policy_paths.py::test_rw_031_tampered_fixture_bytes_refuse_resolution_and_grant tests/test_m04_policy_paths.py::test_rw_032_empty_or_incomplete_manifest_is_never_resolved tests/test_m04_policy_paths.py::test_rw_033_empty_allow_lists_stay_deny_all tests/test_m04_policy_paths.py::test_rw_034_protected_state_key_db_and_config_are_refused_unchanged tests/test_m05_fixture_clients.py::test_rw_035_bvh_channel_count_matches_declared_layout tests/test_m05_fixture_clients.py::test_rw_036_bvh_reopens_with_an_independent_reader tests/test_m05_fixture_clients.py::test_rw_036_the_same_bvh_reopens_in_blender_background -q --no-header -p no:cacheprovider --junit-xml=D:\\MarvD-work-order-20260921\\.pytest_cache\\junit-run-20260923T123500-all-1.xml",
+    "executed": true,
+    "finished_at": "2026-09-23T12:13:47.735945+00:00",
+    "layer": "offline",
+    "note": "batch 2/3; requested=20 collected=20",
+    "origin": "pytest_suite",
+    "reason_code": null,
+    "returncode": 0,
+    "run_id": "run-20260923T123500-all",
+    "selection_complete": true,
+    "started_at": "2026-09-23T12:13:43.458531+00:00",
+    "status": "passed",
+    "suite_only": false,
+    "unverified_case_ids": [
+      "tests/test_m02_v4_contract.py::test_rw_018_a_terminal_backlog_cannot_starve_a_pending_command",
+      "tests/test_m02_v4_contract.py::test_rw_019_the_wakeup_consumes_part_of_one_timeout_budget",
+      "tests/test_m02_v4_contract.py::test_rw_020_an_async_return_is_not_promoted_to_a_completion",
+      "tests/test_m03_broker_integration.py::test_rw_021_a_clean_store_records_leadership_without_promoting_trust",
+      "tests/test_m03_broker_integration.py::test_rw_022_a_v4_only_command_appears_in_the_recovery_inventory",
+      "tests/test_m03_broker_integration.py::test_rw_023_a_broker_granted_own_checkpoint_can_be_restored",
+      "tests/test_m03_broker_integration.py::test_rw_024_a_restore_outside_the_grant_scope_never_reaches_native",
+      "tests/test_m03_broker_integration.py::test_rw_025_a_mutation_claim_without_evidence_is_not_a_completion",
+      "tests/test_m03_broker_integration.py::test_rw_026_a_cancel_request_is_not_a_finished_cancellation",
+      "tests/test_m03_broker_integration.py::test_rw_027_a_command_from_a_replaced_leader_is_refused_at_entry",
+      "tests/test_m03_broker_integration.py::test_rw_028_a_client_leaving_and_a_broker_restart_settle_the_same_job",
+      "tests/test_m04_policy_paths.py::test_rw_029_sibling_root_is_rejected",
+      "tests/test_m04_policy_paths.py::test_rw_030_fixture_ref_escape_is_refused_before_any_read",
+      "tests/test_m04_policy_paths.py::test_rw_031_tampered_fixture_bytes_refuse_resolution_and_grant",
+      "tests/test_m04_policy_paths.py::test_rw_032_empty_or_incomplete_manifest_is_never_resolved",
+      "tests/test_m04_policy_paths.py::test_rw_033_empty_allow_lists_stay_deny_all",
+      "tests/test_m04_policy_paths.py::test_rw_034_protected_state_key_db_and_config_are_refused_unchanged",
+      "tests/test_m05_fixture_clients.py::test_rw_035_bvh_channel_count_matches_declared_layout",
+      "tests/test_m05_fixture_clients.py::test_rw_036_bvh_reopens_with_an_independent_reader",
+      "tests/test_m05_fixture_clients.py::test_rw_036_the_same_bvh_reopens_in_blender_background"
+    ]
+  },
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "recorded_at": "2026-09-23T12:13:58.677202+00:00",
+  "run_id": "run-20260923T123500-all",
+  "schema_version": 2
+}

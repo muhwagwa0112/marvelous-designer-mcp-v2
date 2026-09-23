@@ -1,0 +1,148 @@
+{
+  "evidence": {
+    "assertion_count": 12,
+    "assertions": [
+      {
+        "actual": null,
+        "case_id": "RW-037",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m05_fixture_clients.py::test_rw_037_the_usd_cache_reopens_with_openusd_without_errors",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-038",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m05_fixture_clients.py::test_rw_038_time_axis_and_units_match_the_motion_fixture",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-039",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m05_fixture_clients.py::test_rw_039_discovery_stops_at_the_declared_budget",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-040",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m05_fixture_clients.py::test_rw_040_installed_consumers_are_probed_with_real_receipts",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-041",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-055",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_delivery_package.py::test_rw_055_corruption_is_detected",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-055",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_delivery_package.py::test_rw_055_the_patch_zip_and_manifest_all_verify",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-056",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_delivery_package.py::test_rw_056_the_receipt_states_implementation_and_unrun_layers_apart",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-057",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_delivery_package.py::test_rw_057_the_case_ledger_covers_every_task_and_case",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-058",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_delivery_package.py::test_rw_058_a_packaging_only_commit_is_recognised",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-059",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_delivery_package.py::test_rw_059_residual_rows_use_real_keys_and_no_question_language",
+        "passed": true
+      },
+      {
+        "actual": null,
+        "case_id": "RW-060",
+        "detail": null,
+        "expected": null,
+        "name": "tests/test_delivery_package.py::test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched",
+        "passed": true
+      }
+    ],
+    "case_ids": [
+      "tests/test_m05_fixture_clients.py::test_rw_037_the_usd_cache_reopens_with_openusd_without_errors",
+      "tests/test_m05_fixture_clients.py::test_rw_038_time_axis_and_units_match_the_motion_fixture",
+      "tests/test_m05_fixture_clients.py::test_rw_039_discovery_stops_at_the_declared_budget",
+      "tests/test_m05_fixture_clients.py::test_rw_040_installed_consumers_are_probed_with_real_receipts",
+      "tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success",
+      "tests/test_delivery_package.py::test_rw_055_corruption_is_detected",
+      "tests/test_delivery_package.py::test_rw_055_the_patch_zip_and_manifest_all_verify",
+      "tests/test_delivery_package.py::test_rw_056_the_receipt_states_implementation_and_unrun_layers_apart",
+      "tests/test_delivery_package.py::test_rw_057_the_case_ledger_covers_every_task_and_case",
+      "tests/test_delivery_package.py::test_rw_058_a_packaging_only_commit_is_recognised",
+      "tests/test_delivery_package.py::test_rw_059_residual_rows_use_real_keys_and_no_question_language",
+      "tests/test_delivery_package.py::test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched"
+    ],
+    "command": "D:\\MarvD-work-order-20260921\\.venv\\Scripts\\python.exe -m pytest tests/test_m05_fixture_clients.py::test_rw_037_the_usd_cache_reopens_with_openusd_without_errors tests/test_m05_fixture_clients.py::test_rw_038_time_axis_and_units_match_the_motion_fixture tests/test_m05_fixture_clients.py::test_rw_039_discovery_stops_at_the_declared_budget tests/test_m05_fixture_clients.py::test_rw_040_installed_consumers_are_probed_with_real_receipts tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success tests/test_delivery_package.py::test_rw_055_corruption_is_detected tests/test_delivery_package.py::test_rw_055_the_patch_zip_and_manifest_all_verify tests/test_delivery_package.py::test_rw_056_the_receipt_states_implementation_and_unrun_layers_apart tests/test_delivery_package.py::test_rw_057_the_case_ledger_covers_every_task_and_case tests/test_delivery_package.py::test_rw_058_a_packaging_only_commit_is_recognised tests/test_delivery_package.py::test_rw_059_residual_rows_use_real_keys_and_no_question_language tests/test_delivery_package.py::test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched -q --no-header -p no:cacheprovider --junit-xml=D:\\MarvD-work-order-20260921\\.pytest_cache\\junit-run-20260923T130500-all-2.xml",
+    "executed": true,
+    "finished_at": "2026-09-23T12:16:23.686394+00:00",
+    "layer": "offline",
+    "note": "batch 3/3; requested=12 collected=12",
+    "origin": "pytest_suite",
+    "reason_code": null,
+    "returncode": 0,
+    "run_id": "run-20260923T130500-all",
+    "selection_complete": true,
+    "started_at": "2026-09-23T12:16:12.636438+00:00",
+    "status": "passed",
+    "suite_only": false,
+    "unverified_case_ids": [
+      "tests/test_m05_fixture_clients.py::test_rw_037_the_usd_cache_reopens_with_openusd_without_errors",
+      "tests/test_m05_fixture_clients.py::test_rw_038_time_axis_and_units_match_the_motion_fixture",
+      "tests/test_m05_fixture_clients.py::test_rw_039_discovery_stops_at_the_declared_budget",
+      "tests/test_m05_fixture_clients.py::test_rw_040_installed_consumers_are_probed_with_real_receipts",
+      "tests/test_m05_fixture_clients.py::test_rw_041_a_generated_obj_is_never_a_native_pattern_success",
+      "tests/test_delivery_package.py::test_rw_055_corruption_is_detected",
+      "tests/test_delivery_package.py::test_rw_055_the_patch_zip_and_manifest_all_verify",
+      "tests/test_delivery_package.py::test_rw_056_the_receipt_states_implementation_and_unrun_layers_apart",
+      "tests/test_delivery_package.py::test_rw_057_the_case_ledger_covers_every_task_and_case",
+      "tests/test_delivery_package.py::test_rw_058_a_packaging_only_commit_is_recognised",
+      "tests/test_delivery_package.py::test_rw_059_residual_rows_use_real_keys_and_no_question_language",
+      "tests/test_delivery_package.py::test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched"
+    ]
+  },
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "recorded_at": "2026-09-23T12:16:23.703394+00:00",
+  "run_id": "run-20260923T130500-all",
+  "schema_version": 2
+}

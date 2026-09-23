@@ -1,0 +1,86 @@
+{
+  "evidence": {
+    "assertion_count": 5,
+    "assertions": [
+      {
+        "actual": {},
+        "case_id": "RW-042",
+        "detail": null,
+        "expected": {},
+        "name": "user processes untouched",
+        "passed": true
+      },
+      {
+        "actual": {
+          "reason_code": "MD_NOT_RUNNING",
+          "receipt": null,
+          "status": "NOT_RUN_PROTECTED_STATE"
+        },
+        "case_id": "RW-043",
+        "detail": null,
+        "expected": "ownership requires a launch receipt",
+        "name": "ownership never granted without a matching receipt",
+        "passed": true
+      },
+      {
+        "actual": 0,
+        "case_id": "RW-045",
+        "detail": null,
+        "expected": 0,
+        "name": "acquisition never redirects to a user process",
+        "passed": true
+      },
+      {
+        "actual": "host_phase",
+        "case_id": "RW-048",
+        "detail": null,
+        "expected": "no native work in plan phase",
+        "name": "dry-run performed no process or native work",
+        "passed": true
+      },
+      {
+        "actual": {
+          "overwritten": 0,
+          "removed": [
+            "C:\\Users\\lufth\\AppData\\Local\\Temp\\marvd-shadow-75w9jh_e\\state\\candidate-deployment.json"
+          ],
+          "third_party_survives": true
+        },
+        "case_id": "RW-046",
+        "detail": null,
+        "expected": {
+          "overwritten": 0,
+          "third_party_survives": true
+        },
+        "name": "shadow teardown preserves third-party changes",
+        "passed": true
+      }
+    ],
+    "case_ids": [
+      "RW-044",
+      "RW-046",
+      "RW-047"
+    ],
+    "command": "host_runner:guard_assertions",
+    "executed": true,
+    "finished_at": null,
+    "layer": "host",
+    "note": "{\"native_cases\": [\"RW-044\", \"RW-046\", \"RW-047\"], \"selection\": {\"instances_observed\": 0, \"reason_code\": \"MD_NOT_RUNNING\", \"status\": \"NOT_RUN_PROTECTED_STATE\", \"user_instances_touched\": 0}}",
+    "origin": "host_runner",
+    "reason_code": "NATIVE_CASES_NOT_RUN:MD_NOT_RUNNING",
+    "returncode": 0,
+    "run_id": "run-20260923T124500-all",
+    "selection_complete": true,
+    "started_at": null,
+    "status": "passed",
+    "suite_only": false,
+    "unverified_case_ids": [
+      "RW-044",
+      "RW-047"
+    ]
+  },
+  "package_id": "MD-MCP-REMAINING-20260923-r1",
+  "recorded_at": "2026-09-23T12:15:04.614730+00:00",
+  "run_id": "run-20260923T124500-all",
+  "schema_version": 2
+}
