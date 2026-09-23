@@ -3,9 +3,9 @@
 - 기준 commit(작업지시): 14c5c53e6cbe55e3c996a4678812e6d604b505b0
 - tested_source_tree: eec0d2374d13f7bc9a6ea1e5027b3ce1d8cc9499 (dirty=False)
 - test_run_commit: eec0d2374d13f7bc9a6ea1e5027b3ce1d8cc9499 (run_id=run-20260923T130500-all)
-- delivery_commit: eec0d2374d13f7bc9a6ea1e5027b3ce1d8cc9499 (dirty=True)
-- packaging_only_difference: True (paths=0)
-- 변경 파일: 82개
+- delivery_commit: c7b3facd58bfe2ff3a1e6ac047c0d5b656babfb2 (dirty=False)
+- packaging_only_difference: True (paths=37)
+- 변경 파일: 84개
 - 검증 gate: code=passed, consumer=passed, host=passed, offline=passed
 - required cases: 60, passed=55, failed=0, scoped=0, not_run=5
 - qualification_complete: False
