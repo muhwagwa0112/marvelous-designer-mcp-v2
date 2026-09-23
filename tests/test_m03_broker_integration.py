@@ -126,6 +126,14 @@ def _session_with_grant(tmp_path, checkpoint, *, generation=3, instance_key=None
     session = object.__new__(NativeSession)
     session.instance = InstanceIdentity(4242, "2030-01-01T00:00:00+00:00", "a" * 64, str(uuid4()))
     checkpoint["instance"] = session.instance.to_dict()      # the checkpoint belongs to it
+    # The attributes a real session carries: authorize_restore observes the document when it was
+    # never bound, and this unit case exercises the grant checks themselves.
+    session.document_bound = True
+    session.document_session = None
+    session.topology_epoch = 0
+    session._fabric_catalog = {}
+    session._fabric_epochs = {}
+    session._document_registry_cache = None
     session.document_id = str(checkpoint["document_id"])
     session.document_generation = generation
     grant = issue_restore_grant(
