@@ -61,12 +61,22 @@ def mutation_evidence_gaps(result: Mapping[str, Any]) -> list[str]:
     phase = str(result.get("phase") or "")
     steps = [row for row in (result.get("results") or result.get("steps") or [])
              if isinstance(row, Mapping)]
+    # A verified rollback is its own completion carrier: the plan record only reaches
+    # status=rolled_back with restore_phase=verified after the restore returned valid AND the
+    # restored document matched the pre-edit snapshot under the observed fabric index map. Without
+    # this, a correct rollback settled unknown for a missing flat evidence axis (measured
+    # 2026-09-24: restore_phase=verified, comparison matches, job state unknown).
+    rolled_back_verified = (status == "rolled_back"
+                            and str(result.get("restore_phase") or "") == "verified")
     entered = (result.get("native_started") is True or bool(result.get("completed_steps"))
-               or bool(steps) or int(result.get("mutations") or 0) > 0 or status == "completed")
+               or bool(steps) or int(result.get("mutations") or 0) > 0 or status == "completed"
+               or rolled_back_verified)
     postcondition = (result.get("postcondition_state") in {"passed", "not_applicable"}
                      or status == "completed" or phase in VERIFIED_PHASES
-                     or any(str(row.get("status")) in {"ok", "verified"} for row in steps))
-    effect = (result.get("effect_state") in {"applied", "none"} or status == "completed")
+                     or any(str(row.get("status")) in {"ok", "verified"} for row in steps)
+                     or rolled_back_verified)
+    effect = (result.get("effect_state") in {"applied", "none"} or status == "completed"
+              or rolled_back_verified)
     gaps: list[str] = []
     if not entered:
         gaps.append("native_entry")
