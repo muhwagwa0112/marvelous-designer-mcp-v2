@@ -244,5 +244,17 @@ def build_domain_factories(bridge):
         from .advanced_runtime import build_advanced_handler
         return build_advanced_handler(session, profile_id, configuration('advanced', profile_id))
 
+    def qualification_factory(session, profile_id):
+        """Owned-fixture preparation and reopen readback (M07): the fixture is built natively.
+
+        This is the one domain that creates the work-order-owned fixture instead of consuming it;
+        its authority is still the broker job grant it runs under (the staging root the grant names
+        is the only place it may write), and the declared fixture comes from the installed profile
+        record rather than from the caller.
+        """
+        from .workflows.fixture import FixtureRunner
+        return FixtureRunner(session, configuration('qualification', profile_id)).handler()
+
     return {"export": export_factory, "recipe": recipe_factory, "simulation": simulation_factory,
-            "animation": animation_factory, "advanced": advanced_factory}
+            "animation": animation_factory, "advanced": advanced_factory,
+            "qualification": qualification_factory}

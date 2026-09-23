@@ -18,6 +18,7 @@ LEGACY_PROFILE_VERSION = 3
 CANDIDATE_PROFILE_VERSION = 4
 CANDIDATE_PROFILE_TITLE = "MarvD MCP Candidate CDWO"
 CANDIDATE_ACCEPTED_VERSIONS = (CANDIDATE_PROFILE_VERSION,)
+LEGACY_PLUGIN_TITLE = "MarvD MCP Dispatcher v3"
 PROFILE_FIELDS = frozenset({"version", "accepted_command_versions", "authority_root", "title"})
 
 
@@ -64,8 +65,13 @@ def bootstrap_trigger_path(sidecar_path: str | Path, pid: int) -> Path:
 
 
 def verify_registered_wrapper(registration_path: str | Path, wrapper_path: str | Path,
-                              expected_sha256: str) -> None:
-    """Read the host registry; never refresh or rewrite MD settings."""
+                              expected_sha256: str, plugin_title: str | None = None) -> None:
+    """Read the host registry; never refresh or rewrite MD settings.
+
+    The entry title is the one the wrapper's own bundle declares - the verified profile record of
+    the candidate bundle, or the legacy title for a bundle without a profile record - so a candidate
+    install is registered and checked under its own title instead of a hardcoded one.
+    """
     with absolute_path(str(registration_path)).open("rb") as stream:
         raw = stream.read(1024 * 1024 + 1)
     if len(raw) > 1024 * 1024:
@@ -73,13 +79,32 @@ def verify_registered_wrapper(registration_path: str | Path, wrapper_path: str |
     # MD's own settings can carry a UTF-8 BOM.
     registry = loads(raw.decode("utf-8-sig"))
     entries = registry.get("plugins", []) if isinstance(registry, dict) else []
+    title = plugin_title or bundle_title(Path(absolute_path(str(wrapper_path))).parent)
     matches = [entry for entry in entries if isinstance(entry, dict)
-               and entry.get("m_PlugInTitle") == "MarvD MCP Dispatcher v3"]
+               and entry.get("m_PlugInTitle") == title]
     wrapper = absolute_path(str(wrapper_path))
     if len(matches) != 1 or absolute_path(matches[0].get("m_SourcePath")) != wrapper:
         raise BootstrapMismatch("REGISTERED_WRAPPER_MISMATCH")
     if matches[0].get("m_SourceType") != "script" or file_digest(wrapper) != expected_sha256:
         raise BootstrapMismatch("REGISTERED_WRAPPER_HASH_MISMATCH")
+
+
+def bundle_title(bundle_root: str | Path) -> str:
+    """The registered entry title one bundle declares: its profile record, else the legacy title.
+
+    ``verify_bundle`` authenticates that manifest digest separately before this is used for a
+    decision; a bundle without a readable manifest is treated as the legacy host, never as a
+    candidate that failed to declare itself.
+    """
+    manifest_path = Path(bundle_root) / "manifest.json"
+    try:
+        manifest = loads(manifest_path.read_bytes())
+    except (OSError, ValueError):
+        return LEGACY_PLUGIN_TITLE
+    try:
+        return bundled_profile(manifest).get("title") or LEGACY_PLUGIN_TITLE
+    except BootstrapMismatch:
+        return LEGACY_PLUGIN_TITLE
 
 
 def prepare_bootstrap_trigger(sidecar_path: str | Path, *, process: dict[str, Any],

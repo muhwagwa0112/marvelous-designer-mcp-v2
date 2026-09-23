@@ -41,7 +41,8 @@ def test_rw_042_the_host_layer_never_touches_a_user_process(tmp_path, monkeypatc
 
     monkeypatch.setattr(host_runner, "discover_host", fake_discover)
     evidence = host_runner.run_host_layer(run_id="run-rw-042", case_ids=["RW-044"],
-                                          options={"shadow_root": tmp_path / "shadow"})
+                                          options={"shadow_root": tmp_path / "shadow",
+                                                   "native_run_path": tmp_path / "absent.json"})
     assert evidence.executed is True and evidence.status == "passed"
     measured = {item.case_id: item for item in evidence.assertions}
     assert measured["RW-042"].passed is True
@@ -62,7 +63,8 @@ def test_rw_043_a_claim_without_a_receipt_is_never_ownership(tmp_path, monkeypat
                         lambda **kwargs: {"instances": [_observed(owned=True)],
                                           "launch_receipts": []})
     evidence = host_runner.run_host_layer(run_id="run-rw-043", case_ids=["RW-044"],
-                                          options={"shadow_root": tmp_path / "shadow"})
+                                          options={"shadow_root": tmp_path / "shadow",
+                                                   "native_run_path": tmp_path / "absent.json"})
     measured = {item.case_id: item for item in evidence.assertions}
     assert measured["RW-043"].passed is True
     selection = json.loads(evidence.note)["selection"]
@@ -88,7 +90,8 @@ def test_rw_044_an_owned_host_runs_the_case_runner_instead_of_a_constant(tmp_pat
 
     evidence = host_runner.run_host_layer(run_id="run-rw-044", case_ids=["RW-044"],
                                           options={"native_case_runner": case_runner,
-                                                   "shadow_root": tmp_path / "shadow"})
+                                                   "shadow_root": tmp_path / "shadow",
+                                                   "native_run_path": tmp_path / "absent.json"})
     assert ran == ["RW-044"]
     assert evidence.status == "passed" and evidence.reason_code is None
     assert {item.case_id for item in evidence.assertions} == {"RW-042", "RW-043", "RW-044",

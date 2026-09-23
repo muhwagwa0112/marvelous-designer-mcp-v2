@@ -25,7 +25,7 @@ from .shared.protocol import InstanceIdentity, iso_time, signed
 from .state.coordinator import InstanceCoordinator
 from .state.db import InstanceBusy, StateDatabase
 from .state.prepared import PreparedActionStore
-from .ui_worker import UIWorkerClient
+from .ui_worker import UIWorkerClient, plugin_title_for_profile
 
 
 class NativeBridge:
@@ -140,7 +140,8 @@ class NativeBridge:
                 if any(owner["identity"]["pid"] == pid for owner in owners):
                     raise ValueError("BOOTSTRAP_REFRESH_BLOCKED_BY_WRITER") from error
             from .config import PUBLIC_PLUGIN_SETTINGS
-            bootstrap_ui = UIWorkerClient(pid)
+            bootstrap_ui = UIWorkerClient(pid, plugin_title=plugin_title_for_profile(
+                self.profile.get("title")))
             triggered = bootstrap_ui.bootstrap_dispatcher(
                 sidecar_path=self.deployment["sidecar_path"], wrapper_path=self.deployment["wrapper_path"],
                 bundle_id=self.deployment["bundle_id"],
@@ -239,7 +240,10 @@ class NativeSession:
         self._fabric_catalog = {}
         self._fabric_epochs = {}
         self._runtime_snapshot = None
-        self.ui = UIWorkerClient(instance=instance.to_dict())
+        # The reviewed menu entry this session may click is the one its own verified profile
+        # declares, so a candidate session clicks the candidate title and nothing else (04.A).
+        self.ui = UIWorkerClient(instance=instance.to_dict(), plugin_title=plugin_title_for_profile(
+            bridge.profile.get("title")))
 
     def _document_registry(self):
         """Broker-issued document sessions exist for the candidate profile only (N07)."""
@@ -444,6 +448,24 @@ class NativeSession:
 
     def reconcile(self, request_id: str) -> dict[str, Any]:
         """Observe authenticated late receipts; never trigger or clear quarantine here."""
+        if self.bridge.profile_version == CANDIDATE_PROFILE_VERSION:
+            # A candidate instance keeps its receipts on the v4 wire, which the legacy reconciler
+            # cannot see; observation stays observation - it never publishes, wakes or calls native.
+            from .ipc_v4 import CommandPaths, DispatcherClientV4
+            from .state.execution import ExecutionStore
+
+            context = self.bridge.job_context or {}
+            client = DispatcherClientV4(
+                CommandPaths(self.bridge.root / "queue", self.instance),
+                ExecutionStore(self.bridge.database), secret=self.bridge.secret,
+                broker_id=str(context.get("broker_instance_id") or "reconcile-observation"),
+                authority_root=str(self.bridge.verify_authority_root()),
+                epoch=int(context.get("broker_epoch") or 0),
+                trigger=lambda *_: (_ for _ in ()).throw(
+                    RuntimeError("RECOVERY_MUST_NOT_TRIGGER")),
+                clock=time.time, monotonic=time.monotonic, sleep=time.sleep,
+                accepted_versions=self.bridge.accepted_command_versions)
+            return client.observe(request_id)
         client = DispatcherClientV3(QueuePaths(self.bridge.root / "queue", self.instance),
             self.coordinator, secret=self.bridge.secret,
             trigger=lambda *_: (_ for _ in ()).throw(RuntimeError("RECOVERY_MUST_NOT_TRIGGER")),

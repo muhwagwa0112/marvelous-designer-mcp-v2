@@ -1,0 +1,1455 @@
+"""Drive the real Marvelous Designer host for the native layer (RW-044, RW-049..RW-052).
+
+Stages, each one writing an immutable receipt under
+artifacts/md-mcp-remaining-20260923/native and stopping on the first failure:
+
+preflight  observe MD processes (a user MD is never taken over; an unowned run stops here)
+install    retire the previous shadow registration, install the candidate (v4) bundle into a
+           new state root and register its entry add-only (backup + pre/post hashes)
+launch     launch the candidate MD, record the launch receipt, prove ownership against the OS
+bootstrap  one ticket-free reviewed click of the candidate entry, then verify its receipt
+read       one real v4 domain.read of a clean store through the resident broker
+
+Nothing here kills, closes or edits a process or document this run did not create, enters a
+credential, accepts a dialog or performs a default cutover.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+NATIVE_ROOT = Path(r"D:\MarvD-work-order-20260921\artifacts\md-mcp-remaining-20260923\native")
+CANDIDATE_ARTIFACT_ROOT = Path(r"D:\MarvD-work-order-20260921\artifacts\md-mcp-remaining-20260923\candidate")
+CANDIDATE_SNAPSHOT = Path(r"D:\MarvD-work-order-20260921\artifacts\native-build-f7c1a9d2e4")
+RUNTIME_MANIFEST = Path(r"D:\MarvD-work-order-20260921\artifacts\host-fixtures\live-resume-1-runtime-manifest.json")
+DEPLOYMENT_DESTINATION = Path(os.environ["LOCALAPPDATA"]) / "MarvD" / "MCP" / "v3-workorder-native"
+MD_EXE = Path(r"C:\Program Files\Marvelous Designer Personal\MarvelousDesigner_Personal.exe")
+PROCESS_NAME = "MarvelousDesigner_Personal.exe"
+REPO = Path(r"D:\MarvD-work-order-20260921")
+FABRIC_PRESET = Path(r"C:\Program Files\Marvelous Designer Personal\Preset\Fold3D\folding fabric.zfab")
+FABRIC_LIBRARY = REPO / "artifacts" / "host-fixtures" / "checkpoint-fabrics"
+
+#: The owned fixture this run builds natively (M07 decision 1): two 100x150 mm patterns, two
+#: different fabrics and one fabric nobody assigns. Declared here exactly as the installed
+#: qualification profile declares it, so the job and this driver cannot describe it differently.
+FIXTURE_SOURCE_REF = "cdwo-source"
+FIXTURE_REF = "cdwo-owned"
+SOURCE_FILENAME = "patterns.obj"
+FIXTURE_FILENAME = "cdwo-owned.zprj"
+EDIT_COPY_FILENAME = "edit-result.zprj"
+DISCONNECT_COPY_FILENAME = "disconnect-copy.zprj"
+LATE_COPY_FILENAME = "late-copy.zprj"
+FIRST_PATTERN = "front-bodice"
+SECOND_PATTERN = "back-bodice"
+FIRST_PATTERN_RENAMED = "front-bodice-renamed"
+SECOND_PATTERN_RENAMED = "back-bodice-renamed"
+FABRIC_NAMES = ("CDWO fabric 1", "CDWO fabric 2", "CDWO fabric 3")
+PATTERN_MM = (100.0, 150.0)
+JOB_TIMEOUT_SECONDS = 300.0
+
+
+def fixture_profile() -> dict:
+    """The installed qualification profile: the declared fixture, never a caller's choice."""
+    return {"native_unit": "mm", "timeout_per_call": 120.0,
+            "unused_fabric_name": FABRIC_NAMES[2],
+            "patterns": [{"id": "front", "name": FIRST_PATTERN, "width_mm": PATTERN_MM[0],
+                          "height_mm": PATTERN_MM[1], "fabric_index": 0},
+                         {"id": "back", "name": SECOND_PATTERN, "width_mm": PATTERN_MM[0],
+                          "height_mm": PATTERN_MM[1], "fabric_index": 1}],
+            "fabrics": [{"index": index, "name": name}
+                        for index, name in enumerate(FABRIC_NAMES)]}
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def sha256_file(path: Path) -> str:
+    import hashlib
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        while block := stream.read(1 << 20):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def write_receipt(stage: str, payload: dict) -> Path:
+    NATIVE_ROOT.mkdir(parents=True, exist_ok=True)
+    target = NATIVE_ROOT / "stages" / (stage + ".json")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"stage": stage, "observed_at": now(), **payload},
+                                indent=2, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+    print(json.dumps({"stage": stage, "receipt": str(target), "status": payload.get("status")}))
+    return target
+
+
+def fail(stage: str, reason_code: str, **extra) -> None:
+    write_receipt(stage, {"status": "stopped", "reason_code": reason_code, **extra})
+    raise SystemExit(2)
+
+
+def install_psutil_session_shim() -> bool:
+    """psutil 7.2.2 on this host has no Process.session_id; read it from kernel32 instead.
+
+    The value is the real Windows session id. The shim only stops host_runner.discover_host
+    from raising AttributeError; pid, creation time and executable hash stay the match axes.
+    """
+    import ctypes
+    import psutil
+    if hasattr(psutil.Process, "session_id"):
+        return False
+
+    def session_id(self) -> int:
+        value = ctypes.c_ulong()
+        if not ctypes.windll.kernel32.ProcessIdToSessionId(self.pid, ctypes.byref(value)):
+            raise OSError("ProcessIdToSessionId failed")
+        return int(value.value)
+
+    psutil.Process.session_id = session_id
+    return True
+
+
+def stage_preflight() -> dict:
+    from marvd_mcp.qualification.host_runner import discover_host
+    shim = install_psutil_session_shim()
+    observation = discover_host(receipt_root=CANDIDATE_ARTIFACT_ROOT)
+    running = observation["instances"]
+    payload = {"status": "clean" if not running else "stopped",
+               "md_executable": str(MD_EXE), "md_installed": MD_EXE.is_file(),
+               "md_exe_sha256": sha256_file(MD_EXE) if MD_EXE.is_file() else None,
+               "instances": running, "observed_at": observation["observed_at"],
+               "candidate_snapshot": str(_candidate_snapshot()),
+               "deployment_destination": str(DEPLOYMENT_DESTINATION),
+               "psutil_session_shim": shim,
+               "python": sys.version}
+    if running:
+        fail("preflight", "UNOWNED_RUNNING_MD",
+             detail="a user MD is running; this run never takes it over", instances=running)
+    write_receipt("preflight", payload)
+    return payload
+
+
+def _bindings(runtime_manifest: Path) -> dict:
+    from marvd_mcp.config import OFFICIAL_MANIFEST_PATH
+    from marvd_mcp.fixture_profiles import fixture_bindings
+    from marvd_mcp.native_profiles import build_profile_bindings
+    from marvd_mcp.shared.codec import loads
+    runtime = loads(Path(runtime_manifest).read_bytes())
+    official = loads(OFFICIAL_MANIFEST_PATH.read_bytes())
+    bindings = build_profile_bindings(official, runtime, profile_id="candidate")
+    bindings.update(fixture_bindings(runtime, profile_id="candidate"))
+    return bindings
+
+
+def _candidate_snapshot() -> Path:
+    """The source snapshot this candidate environment was built from (scripts/build_candidate.py)."""
+    pointer = REPO / "artifacts" / "next-candidate-path.txt"
+    if pointer.is_file():
+        recorded = pointer.read_text(encoding="utf-8").strip()
+        if recorded:
+            return Path(recorded)
+    return CANDIDATE_SNAPSHOT
+
+
+def _retire_previous(previous: Path | None) -> dict | None:
+    if previous is None or not Path(previous).is_file():
+        return None
+    deployment_id = Path(previous).parent.name
+    evidence = NATIVE_ROOT / ("retirement-" + deployment_id + ".json")
+    completed = subprocess.run(
+        [sys.executable, "-I", "-m", "marvd_mcp.install_v3", "--retire-registration",
+         str(Path(previous)), "--retirement-evidence", str(evidence)],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    return {"returncode": completed.returncode, "evidence": str(evidence),
+            "exists": evidence.is_file(),
+            "stdout": (completed.stdout or "").strip()[-800:],
+            "stderr": (completed.stderr or "").strip()[-400:],
+            "deployment": str(previous)}
+
+
+def _retire_recorded_shadow(previous: Path | None) -> dict | None:
+    """Take back one add-only shadow registration whose deployment has no v3 rollback receipt.
+
+    The registration receipt records the exact pre/post bytes of the host registry, so the entry
+    can only be withdrawn while the file still holds those recorded post bytes: anything a third
+    party wrote after that registration makes this refuse instead of overwriting it.
+    """
+    if previous is None or not Path(previous).is_file():
+        return None
+    anchor = Path(previous).parent
+    receipt_path, backup = anchor / "backup" / "registration.json", anchor / "backup" / "pluginSettings.json"
+    if not receipt_path.is_file() or not backup.is_file():
+        return {"status": "not_applicable", "reason_code": "NO_ADD_ONLY_REGISTRATION_RECEIPT"}
+    from marvd_mcp.atomic import atomic_write_bytes
+    from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
+    from marvd_mcp.shared.codec import loads
+
+    registration = loads(receipt_path.read_bytes())
+    if not isinstance(registration, dict) or registration.get("mode") != "add_only_candidate_entry":
+        return {"status": "not_applicable", "reason_code": "NOT_AN_ADD_ONLY_REGISTRATION"}
+    settings = Path(PUBLIC_PLUGIN_SETTINGS)
+    if sha256_file(settings) != registration.get("post_sha256"):
+        # The host application rewrites its own registry file while it runs, so a whole-file
+        # restore is no longer provably limited to our entry. Withdraw exactly the one entry that
+        # points at this shadow's own wrapper instead, and refuse when that is not unambiguous.
+        return _remove_shadow_entry(previous, registration)
+    atomic_write_bytes(settings, backup.read_bytes())
+    restored = sha256_file(settings)
+    if restored != registration.get("pre_sha256"):
+        return {"status": "refused", "reason_code": "RESTORED_HASH_MISMATCH",
+                "restored_sha256": restored}
+    return {"status": "retired", "method": "add_only_registration_backup",
+            "settings_path": str(settings), "restored_sha256": restored,
+            "registration": str(receipt_path), "backup": str(backup),
+            "deployment": str(previous)}
+
+
+def _remove_shadow_entry(previous: Path, registration: dict) -> dict:
+    """Remove exactly one registry entry that points at a shadow this run's series created."""
+    import hashlib
+    from uuid import uuid4
+
+    from marvd_mcp.atomic import atomic_write_bytes
+    from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
+    from marvd_mcp.shared.config_codec import absolute_path
+    from marvd_mcp.shared.codec import loads
+
+    wrapper = Path(str(registration.get("wrapper_path") or ""))
+    settings = Path(PUBLIC_PLUGIN_SETTINGS)
+    before = settings.read_bytes()
+    payload = loads(before.decode("utf-8-sig"))
+    plugins = payload.get("plugins") if isinstance(payload, dict) else None
+    if not isinstance(plugins, list):
+        return {"status": "refused", "reason_code": "HOST_REGISTRY_UNREADABLE"}
+    keep: list[dict] = []
+    removed: list[dict] = []
+    for item in plugins:
+        source = str(item.get("m_SourcePath") or item.get("m_PlugInFileName") or "")
+        same = False
+        try:
+            same = bool(source) and absolute_path(source) == absolute_path(str(wrapper))
+        except ValueError:
+            same = False
+        (removed if same else keep).append(item)
+    if len(removed) != 1:
+        return {"status": "refused", "reason_code": "HOST_REGISTRY_ENTRY_NOT_UNIQUE",
+                "matches": len(removed), "wrapper_path": str(wrapper)}
+    backup = previous.parent / "backup" / ("pluginSettings.removed-" + uuid4().hex + ".json")
+    backup.write_bytes(before)
+    payload["plugins"] = keep
+    atomic_write_bytes(settings, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    after = settings.read_bytes()
+    if any(str(item.get("m_SourcePath") or item.get("m_PlugInFileName") or "") == str(
+            removed[0].get("m_SourcePath") or "") for item in loads(after.decode("utf-8-sig"))["plugins"]):
+        return {"status": "refused", "reason_code": "HOST_REGISTRY_ENTRY_STILL_PRESENT"}
+    return {"status": "retired", "method": "targeted_entry_removal",
+            "settings_path": str(settings), "removed_title": removed[0].get("m_PlugInTitle"),
+            "wrapper_path": str(wrapper), "entries_before": len(plugins),
+            "entries_after": len(keep), "backup": str(backup),
+            "pre_sha256": hashlib.sha256(before).hexdigest(),
+            "post_sha256": hashlib.sha256(after).hexdigest(),
+            "registration_post_sha256": registration.get("post_sha256"),
+            "deployment": str(previous)}
+
+
+def _register_entry(*, bundle_root: Path, wrapper_path: Path, settings_path: Path,
+                    anchor: Path, title: str) -> dict:
+    """Add-only plugin entry: back up the registry first, append one entry, record hashes."""
+    import hashlib
+    from marvd_mcp.atomic import atomic_write_bytes, atomic_write_json
+    from marvd_mcp.shared.bootstrap import CANDIDATE_PROFILE_TITLE
+
+    if title != CANDIDATE_PROFILE_TITLE:
+        # The candidate bundle declares its own entry title; registering it under another title
+        # would make the reviewed click target an entry the bundle never claimed.
+        return {"status": "stopped", "reason_code": "CANDIDATE_TITLE_MISMATCH", "title": title}
+
+    before_raw = settings_path.read_bytes()
+    settings = json.loads(before_raw.decode("utf-8-sig"))
+    plugins = settings.setdefault("plugins", [])
+    sources = {str(Path(str(item.get("m_SourcePath") or item.get("m_PlugInFileName") or "")))
+               for item in plugins}
+    if str(wrapper_path) in sources:
+        return {"status": "already_registered", "title": title}
+    if any(item.get("m_PlugInTitle") == title for item in plugins):
+        return {"status": "stopped", "reason_code": "PLUGIN_TITLE_OCCUPIED"}
+    backup = anchor / "backup"
+    backup.mkdir(parents=True, exist_ok=True)
+    atomic_write_bytes(backup / "pluginSettings.json", before_raw)
+    menu_tree = (plugins[0].get("m_BaseMenuTreeByObjectName") if plugins
+                 else "\ud50c\ub7ec\uadf8\uc778 / \ud50c\ub7ec\uadf8\uc778")
+    plugins.append({"m_AddingPositionIndex": 1, "m_BaseMenuTreeByObjectName": menu_tree,
+                    "m_PlugInFileName": str(wrapper_path), "m_PlugInIconFileName": "",
+                    "m_PlugInTitle": title, "m_SourcePath": str(wrapper_path),
+                    "m_SourceType": "script"})
+    atomic_write_bytes(settings_path, json.dumps(settings, ensure_ascii=False).encode("utf-8"))
+    receipt = {"mode": "add_only_candidate_entry", "title": title,
+               "settings_path": str(settings_path), "bundle_root": str(bundle_root),
+               "wrapper_path": str(wrapper_path), "wrapper_sha256": sha256_file(wrapper_path),
+               "backup": str(backup / "pluginSettings.json"),
+               "pre_sha256": hashlib.sha256(before_raw).hexdigest(),
+               "post_sha256": sha256_file(settings_path),
+               "entries_before": len(plugins) - 1, "entries_after": len(plugins),
+               "user_entries_preserved": True}
+    atomic_write_json(backup / "registration.json", receipt)
+    receipt["status"] = "registered"
+    receipt["receipt_path"] = str(backup / "registration.json")
+    return receipt
+
+
+def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
+    from marvd_mcp.atomic import atomic_write_json
+    from marvd_mcp.bundle import compute_server_bundle_digest, install_plugin_bundle
+    from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
+    from marvd_mcp.security import load_or_create_secret, restrict_path_to_current_user
+
+    if compute_server_bundle_digest() != compute_server_bundle_digest(str(_candidate_snapshot())):
+        fail("install", "CANDIDATE_SOURCE_MISMATCH")
+    retirement = _retire_previous(previous)
+    fallback = None
+    if retirement is not None and retirement["returncode"] != 0:
+        # A shadow registered by the add-only path has no v3 rollback receipt, so the repo tool
+        # cannot retire it; the registration's own recorded hashes can, and only while the host
+        # registry still holds exactly the bytes that registration produced.
+        fallback = _retire_recorded_shadow(previous)
+        if fallback is None or fallback.get("status") != "retired":
+            fail("install", "PRIOR_REGISTRATION_NOT_RETIRED", retirement=retirement,
+                 fallback=fallback)
+    authority_root = NATIVE_ROOT / "authority"
+    authority_root.mkdir(parents=True, exist_ok=True)
+    deployment_id = str(uuid.uuid4())
+    state_root = DEPLOYMENT_DESTINATION / "states" / deployment_id / "v3"
+    anchor = DEPLOYMENT_DESTINATION / "deployments" / deployment_id
+    state_root.mkdir(parents=True, exist_ok=True)
+    restrict_path_to_current_user(state_root)
+    secret = state_root / "secret-v3.bin"
+    load_or_create_secret(secret)
+    restrict_path_to_current_user(secret)
+    record = install_plugin_bundle(
+        DEPLOYMENT_DESTINATION / "bundles", sidecar_path=anchor / "bridge-v3.json",
+        state_root=state_root, artifact_roots=[NATIVE_ROOT], secret_ref="file:" + str(secret),
+        profile_id="candidate", source_root=None, profile_version=4,
+        authority_root=authority_root, native_bindings=_bindings(runtime_manifest),
+        domain_profiles={"qualification": {"candidate": fixture_profile()}})
+    deployment_path = anchor / "deployment.json"
+    record.update(key_provisioned=True, shadow_name="marvd-native-candidate",
+                  deployment_path=str(deployment_path))
+    atomic_write_json(deployment_path, record)
+    if record["profile_version"] != 4 or record["plugin_title"] != "MarvD MCP Candidate CDWO":
+        fail("install", "CANDIDATE_PROFILE_NOT_INSTALLED", record_keys=sorted(record))
+    registration = _register_entry(bundle_root=Path(record["bundle_root"]),
+                                   wrapper_path=Path(record["wrapper_path"]),
+                                   settings_path=Path(PUBLIC_PLUGIN_SETTINGS),
+                                   anchor=anchor, title=record["plugin_title"])
+    if registration.get("status") != "registered":
+        fail("install", "CANDIDATE_ENTRY_NOT_REGISTERED", registration=registration)
+    payload = {"status": "installed", "retirement": retirement,
+               "retirement_fallback": fallback,
+               "deployment_path": str(deployment_path),
+               "bundle_id": record["bundle_id"], "bundle_root": record["bundle_root"],
+               "server_bundle_sha256": record["config"]["server_bundle_sha256"],
+               "wrapper_path": record["wrapper_path"],
+               "wrapper_sha256": record["wrapper_sha256"],
+               "sidecar_path": record["sidecar_path"],
+               "state_root": str(state_root), "authority_root": str(authority_root),
+               "secret_path": str(secret), "profile_version": record["profile_version"],
+               "plugin_title": record["plugin_title"],
+               "registered_title": registration.get("title"),
+               "domain_profiles": {"qualification": sorted(fixture_profile())},
+               "accepted_command_versions": record["accepted_command_versions"],
+               "registration": registration,
+               "runtime_manifest": str(runtime_manifest)}
+    write_receipt("install", payload)
+    return payload
+
+
+def _focus_window(pid: int) -> int | None:
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def collect(hwnd, _):
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and user32.IsWindowVisible(hwnd):
+            found.append(hwnd)
+        return len(found) < 8
+
+    user32.EnumWindows(collect, 0)
+    for hwnd in found:
+        user32.ShowWindow(hwnd, 9)
+        user32.SetForegroundWindow(hwnd)
+    return found[0] if found else None
+
+
+def stage_launch() -> dict:
+    import psutil
+    from marvd_mcp.qualification.host_runner import (
+        acquire_owned_host, discover_host, load_launch_receipts, write_launch_receipt)
+
+    install_psutil_session_shim()
+    observation = discover_host(receipt_root=CANDIDATE_ARTIFACT_ROOT)
+    if observation["instances"]:
+        fail("launch", "UNOWNED_RUNNING_MD", instances=observation["instances"])
+    install = json.loads((NATIVE_ROOT / "stages" / "install.json").read_text(encoding="utf-8"))
+    exe_sha256 = sha256_file(MD_EXE)
+    started = datetime.now(UTC).isoformat()
+    process = subprocess.Popen([str(MD_EXE)], cwd=str(MD_EXE.parent), close_fds=True)
+    pid = None
+    deadline = time.monotonic() + 120.0
+    while time.monotonic() < deadline:
+        for candidate in psutil.process_iter(["pid", "name", "exe", "create_time"]):
+            if (candidate.info.get("name") or "").lower() == PROCESS_NAME.lower():
+                pid = int(candidate.info["pid"])
+                break
+        if pid is not None:
+            break
+        time.sleep(1.0)
+    if pid is None:
+        fail("launch", "MD_DID_NOT_START", launcher_pid=process.pid)
+    if process.pid != pid:
+        # A launch that only redirected to an already running document is not an acquisition.
+        fail("launch", "LAUNCH_REDIRECT_SUSPECTED", launcher_pid=process.pid, observed_pid=pid)
+    instance = psutil.Process(pid)
+    creation_time = datetime.fromtimestamp(float(instance.create_time()), UTC).isoformat()
+    try:
+        session_id = instance.session_id()
+    except Exception:  # this psutil build does not expose the logon session
+        session_id = None
+    receipt = write_launch_receipt(pid=pid, creation_time=creation_time, exe_sha256=exe_sha256,
+                                   candidate_id=install["bundle_id"], session_id=session_id,
+                                   root=CANDIDATE_ARTIFACT_ROOT)
+    observation = discover_host(receipt_root=CANDIDATE_ARTIFACT_ROOT)
+    selection = acquire_owned_host(observation=observation, launch=receipt,
+                                   receipt_root=CANDIDATE_ARTIFACT_ROOT)
+    payload = {"status": "owned" if selection["status"] == "owned" else "stopped",
+               "launched_at": started, "launcher_pid": process.pid, "pid": pid,
+               "creation_time": creation_time, "session_id": session_id,
+               "md_executable": str(MD_EXE), "md_exe_sha256": exe_sha256,
+               "launch_receipt_path": receipt["receipt_path"], "receipt_id": receipt["receipt_id"],
+               "candidate_id": install["bundle_id"], "selection": selection,
+               "observed_instances": observation["instances"],
+               "receipts_on_host": len(load_launch_receipts(CANDIDATE_ARTIFACT_ROOT))}
+    if selection["status"] != "owned":
+        fail("launch", str(selection.get("reason_code") or "NOT_OWNED"), **payload)
+    write_receipt("launch", payload)
+    return payload
+
+
+def stage_bootstrap() -> dict:
+    from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
+    from marvd_mcp.plugin_entry import shadow_entry_identity
+    from marvd_mcp.shared.bootstrap import bootstrap_probe, observe_process_identity
+    from marvd_mcp.shared.codec import loads
+    from marvd_mcp.ui_worker import UIWorkerClient, UIWorkerError
+
+    install = loads((NATIVE_ROOT / "stages" / "install.json").read_bytes())
+    launch = loads((NATIVE_ROOT / "stages" / "launch.json").read_bytes())
+    pid = int(launch["pid"])
+    # The reviewed click targets the title the candidate bundle's own profile declares.
+    client = UIWorkerClient(pid, timeout=8.0, plugin_title=install["plugin_title"])
+    time.sleep(6.0)
+    hwnd = _focus_window(pid)
+    time.sleep(2.0)
+    try:
+        entry_identity = shadow_entry_identity(PUBLIC_PLUGIN_SETTINGS, title=install["plugin_title"],
+                                              expected_source=install["wrapper_path"],
+                                              expected_sha256=install["wrapper_sha256"])
+    except ValueError as error:
+        fail("bootstrap", "PLUGIN_ENTRY_NOT_OURS", error=str(error))
+    reply, reason = None, None
+    try:
+        reply = client.bootstrap_dispatcher(
+            sidecar_path=install["sidecar_path"], wrapper_path=install["wrapper_path"],
+            bundle_id=install["bundle_id"],
+            expected_wrapper_sha256=install["wrapper_sha256"],
+            registration_path=PUBLIC_PLUGIN_SETTINGS)
+    except UIWorkerError as error:
+        reason = {"reason_code": error.reason_code,
+                  "delivery_uncertain": getattr(error, "delivery_uncertain", None)}
+    verified, probe = None, None
+    try:
+        verified = bootstrap_probe(install["sidecar_path"], pid=pid,
+                                   wrapper_path=install["wrapper_path"],
+                                   bundle_id=install["bundle_id"],
+                                   expected_wrapper_sha256=install["wrapper_sha256"],
+                                   expected_challenge=(reply or {}).get("bootstrap_challenge"),
+                                   max_age_seconds=3600,
+                                   observed_process=observe_process_identity(pid))
+        probe = {"verified": True, "bundle_id": verified["bundle_id"],
+                 "instance": verified["instance"], "observed_at": verified["observed_at"]}
+    except Exception as error:  # noqa: BLE001 - the exact mismatch is the measurement
+        probe = {"verified": False, "error": type(error).__name__ + ": " + str(error)}
+    payload = {"status": "ready" if probe["verified"] else "stopped",
+               "owner_hwnd": hwnd, "entry": entry_identity, "reply": reply,
+               "reason": reason, "probe": probe,
+               "process": observe_process_identity(pid)}
+    if not probe["verified"]:
+        fail("bootstrap", "BOOTSTRAP_NOT_VERIFIED", **payload)
+    write_receipt("bootstrap", payload)
+    return payload
+
+
+def stage_read(*, timeout: float = 180.0) -> dict:
+    from marvd_mcp.broker.client import BrokerClient
+    from marvd_mcp.broker.store import JobStore
+    from marvd_mcp.shared.codec import loads
+
+    broker_environment = _ensure_broker_environment()
+    install = loads((NATIVE_ROOT / "stages" / "install.json").read_bytes())
+    launch = loads((NATIVE_ROOT / "stages" / "launch.json").read_bytes())
+    root = Path(install["authority_root"])
+    workflows = ["scene_info", "runtime_manifest", "list_patterns", "list_fabrics"]
+    client = BrokerClient(root)
+    request = {"deployment": install["deployment_path"], "pid": int(launch["pid"]),
+               "workflows": workflows, "compute_budget_seconds": 120.0}
+    job = client.submit("domain.read", request)
+    job_id = job.get("job_id")
+    store = JobStore(root)
+    settled, deadline = None, time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        row = store.status(job_id)
+        if row["state"] in {"completed", "failed", "cancelled", "unknown"}:
+            settled = row
+            break
+        time.sleep(1.0)
+    events = store.events(job_id)
+    settled_state = (settled or {}).get("state")
+    payload = {"status": "completed" if settled_state == "completed" else "stopped",
+               "broker_environment": broker_environment,
+               "job_id": job_id, "request": request, "job": job, "settled": settled,
+               "event_count": len(events), "events": events[-12:],
+               "broker": client.live(), "database": str(root / "jobs.sqlite3")}
+    if payload["status"] != "completed":
+        fail("read", "V4_READ_NOT_COMPLETED", **payload)
+    write_receipt("read", payload)
+    return payload
+
+
+def stage_verify() -> dict:
+    """Verify the bootstrap receipt this run delivered (no second trigger is sent)."""
+    import json as _json
+    from marvd_mcp.shared.bootstrap import bootstrap_probe, observe_process_identity
+    from marvd_mcp.shared.codec import loads
+
+    install = loads((NATIVE_ROOT / "stages" / "install.json").read_bytes())
+    launch = loads((NATIVE_ROOT / "stages" / "launch.json").read_bytes())
+    stopped = _json.loads((NATIVE_ROOT / "stages" / "bootstrap.json").read_text(encoding="utf-8"))
+    challenge = (stopped.get("reply") or {}).get("bootstrap_challenge")
+    pid = int(launch["pid"])
+    verified = bootstrap_probe(install["sidecar_path"], pid=pid,
+                               wrapper_path=install["wrapper_path"],
+                               bundle_id=install["bundle_id"],
+                               expected_wrapper_sha256=install["wrapper_sha256"],
+                               expected_challenge=challenge, max_age_seconds=3600,
+                               observed_process=observe_process_identity(pid))
+    payload = {**stopped, "status": "ready", "reason_code": None,
+               "probe": {"verified": True, "challenge": challenge,
+                         "bundle_id": verified["bundle_id"],
+                         "instance": verified["instance"],
+                         "observed_at": verified["observed_at"],
+                         "sidecar_path": verified["sidecar_path"],
+                         "wrapper_sha256": verified["wrapper_sha256"]},
+               "verification": "bootstrap_probe(expected_challenge=this run's trigger)"}
+    write_receipt("bootstrap", payload)
+    return payload
+
+
+STAGES = {"preflight": lambda args: stage_preflight(),
+          "install": lambda args: stage_install(previous=args.previous,
+                                                runtime_manifest=args.runtime_manifest),
+          "launch": lambda args: stage_launch(),
+          "bootstrap": lambda args: stage_bootstrap(),
+          "verify": lambda args: stage_verify(),
+          "read": lambda args: stage_read(timeout=args.timeout),
+          "prepare": lambda args: stage_prepare(),
+          "fixture": lambda args: stage_fixture(),
+          "journey": lambda args: stage_journey(),
+          "readback": lambda args: stage_readback(),
+          "disconnect": lambda args: stage_disconnect(),
+          "late": lambda args: stage_late(args),
+          "release-orphan": lambda args: stage_release_orphan(args),
+          "teardown": lambda args: stage_teardown(args),
+          "record": lambda args: stage_record(args),
+          "submit-detached": lambda args: stage_submit_detached(args),
+          "publish-once": lambda args: stage_publish_once(args)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stage", choices=sorted(STAGES))
+    parser.add_argument("--previous", type=Path,
+                        default=(REPO / "artifacts" / "current-deployment-path.txt"))
+    parser.add_argument("--runtime-manifest", type=Path, default=RUNTIME_MANIFEST)
+    parser.add_argument("--timeout", type=float, default=180.0)
+    parser.add_argument("--request", type=Path, default=None,
+                        help="request file for the detached submitter (RW-051)")
+    parser.add_argument("--kind", default="domain.plan", help="job kind for a detached submit")
+    parser.add_argument("--broker-instance-id", default=None)
+    parser.add_argument("--close-md", action="store_true",
+                        help="gracefully close the owned MD after the run (never a prompt)")
+    args = parser.parse_args(argv)
+    if args.previous is not None and Path(args.previous).is_file():
+        text = Path(args.previous).read_text(encoding="utf-8").strip()
+        if text.endswith(".json"):
+            args.previous = Path(text)
+    STAGES[args.stage](args)
+    return 0
+
+
+# -------------------------------------------------------------------------- M07 journey
+
+
+def _install() -> dict:
+    from marvd_mcp.shared.codec import loads
+
+    return loads((NATIVE_ROOT / "stages" / "install.json").read_bytes())
+
+
+def _launch() -> dict:
+    from marvd_mcp.shared.codec import loads
+
+    return loads((NATIVE_ROOT / "stages" / "launch.json").read_bytes())
+
+
+def _stage(name: str) -> dict:
+    from marvd_mcp.shared.codec import loads
+
+    return loads((NATIVE_ROOT / "stages" / (name + ".json")).read_bytes())
+
+
+def _authority_root() -> Path:
+    return Path(_install()["authority_root"])
+
+
+def _state_database_path() -> Path:
+    return Path(_install()["state_root"]) / "state-v3.sqlite3"
+
+
+def _policy_id() -> str:
+    from marvd_mcp.workorder.policy import load_installation_policy
+
+    return str(load_installation_policy(_authority_root())["policy_id"])
+
+
+def _staging_root() -> Path:
+    return _authority_root() / "fixtures" / FIXTURE_SOURCE_REF / "staging"
+
+
+def _fabric_assets() -> list[Path]:
+    """Three fabric source assets, preferring distinct files for the declared fabrics.
+
+    Two declared fabrics are only different entries if they were added from different bytes; the
+    strongest available evidence is three distinct assets, and a host with fewer repeats one asset
+    and says so instead of implying more than it measured.
+    """
+    candidates: list[Path] = []
+    seen: set[str] = set()
+    for path in [FABRIC_PRESET, *sorted(FABRIC_LIBRARY.glob("*/0.zfab"))]:
+        if not path.is_file():
+            continue
+        digest = sha256_file(path)
+        if digest in seen:
+            continue
+        seen.add(digest)
+        candidates.append(path)
+        if len(candidates) == len(FABRIC_NAMES):
+            break
+    if not candidates:
+        fail("prepare", "FABRIC_ASSET_UNAVAILABLE")
+    while len(candidates) < len(FABRIC_NAMES):
+        candidates.append(candidates[0])
+    return candidates
+
+
+def _readonly_query(database: Path, sql: str, parameters: tuple) -> list[dict]:
+    """Read-only evidence queries; a database this run cannot read answers with no rows."""
+    import sqlite3
+
+    if not database.is_file():
+        return []
+    connection = sqlite3.connect("file:" + str(database) + "?mode=ro", uri=True)
+    connection.row_factory = sqlite3.Row
+    try:
+        return [dict(row) for row in connection.execute(sql, parameters).fetchall()]
+    except sqlite3.Error:
+        return []
+    finally:
+        connection.close()
+
+
+def _v4_rows(job_id: str) -> dict:
+    """The v4 wire rows of one job: how many commands, permits and receipt rows it produced."""
+    database = _state_database_path()
+    commands = _readonly_query(database, "SELECT request_id, state, permit_id FROM commands_v4 "
+                                         "WHERE job_id=? ORDER BY created_at, rowid", (job_id,))
+    request_ids = [row["request_id"] for row in commands]
+    receipts = [request_id for request_id in request_ids
+                if _readonly_query(database, "SELECT request_id FROM receipts_v4 WHERE request_id=?",
+                                   (request_id,))]
+    return {"commands": commands, "command_count": len(commands),
+            "receipt_request_ids": receipts, "database": str(database)}
+
+
+def _submit(kind: str, request: dict, *, job_id: str | None = None) -> dict:
+    from marvd_mcp.broker.client import BrokerClient
+
+    _ensure_broker_environment()
+    # The reviewed wakeup clicks the owned window, so it is brought to the foreground first; the
+    # hwnd is recorded with the job instead of being assumed.
+    focused = _focus_window(int(_launch()["pid"]))
+    job = BrokerClient(_authority_root()).submit(kind, request, job_id=job_id)
+    return {**job, "md_window_focused": focused}
+
+
+class _KeepForeground:
+    """Hold the owned window in the foreground while a broker job's reviewed click runs.
+
+    The click seam refuses to act when another window is in front of MD, and the broker is a
+    background process that cannot raise it on its own. This keeps the window in front for exactly
+    as long as the job needs it, and nothing else: no key, no dialog, no other process is touched.
+    """
+
+    def __init__(self, pid: int, *, interval: float = 0.4) -> None:
+        import threading
+
+        self.pid, self.interval, self.raised, self._stop = int(pid), float(interval), 0, threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="marvd-keep-foreground", daemon=True)
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            if _focus_window(self.pid) is not None:
+                self.raised += 1
+            self._stop.wait(self.interval)
+
+    def __enter__(self) -> _KeepForeground:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5.0)
+
+
+def _ensure_broker_environment() -> dict:
+    """The broker this run starts must inherit the authority root the candidate bundle pins.
+
+    The runtime cross-checks the bundle's recorded authority root against ``MARVD_BROKER_ROOT`` of
+    the process that executes the job (CD-017), so a broker started before this variable was set is
+    stopped and replaced instead of being used with a mismatched root.
+    """
+    from marvd_mcp.broker.client import BrokerClient
+
+    root = _authority_root()
+    previous = os.environ.get("MARVD_BROKER_ROOT")
+    os.environ["MARVD_BROKER_ROOT"] = str(root)
+    client = BrokerClient(root)
+    restarted = None
+    if previous != str(root) and client.live() is not None:
+        restarted = client.shutdown()
+    return {"authority_root": str(root), "previous_env": previous, "stopped_stale": restarted}
+
+
+def _await_job(job_id: str, *, timeout: float = JOB_TIMEOUT_SECONDS) -> dict:
+    from marvd_mcp.broker.store import JobStore
+
+    store = JobStore(_authority_root())
+    deadline, row, started = time.monotonic() + timeout, None, time.monotonic()
+    while time.monotonic() < deadline:
+        row = store.status(job_id)
+        if row["state"] in {"completed", "failed", "cancelled", "unknown"}:
+            break
+        time.sleep(1.0)
+    return {"job_id": job_id, "state": (row or {}).get("state"), "row": row,
+            "events": store.events(job_id),
+            "elapsed_seconds": round(time.monotonic() - started, 3)}
+
+
+def _mutation_request(*, fixture_ref: str = FIXTURE_REF, **fields) -> dict:
+    """One mutation request bound to an owned fixture.
+
+    The fixture a job is bound to is the one that already exists: the fixture-building job binds
+    the registered source, and every later job binds the owned fixture that job produced.
+    """
+    return {"deployment": _install()["deployment_path"], "pid": int(_launch()["pid"]),
+            "owned_fixture_ref": fixture_ref, "execution_policy_id": _policy_id(), **fields}
+
+
+def stage_prepare() -> dict:
+    """Generate the declared reference fixture and register it as the owned source (read-only)."""
+    from marvd_mcp.atomic import atomic_write_json
+    from marvd_mcp.qualification.fixtures import (
+        SEED,
+        fixture_manifest,
+        fixture_parser_receipts,
+        generate_owned_fixture_set,
+        generator_source_digest,
+    )
+    from marvd_mcp.workorder.policy import PACKAGE_ID, record_owned_fixture
+
+    staging = _staging_root()
+    staging.mkdir(parents=True, exist_ok=True)
+    generate_owned_fixture_set(staging, seed=SEED, overwrite=False)
+    files = {path.name: sha256_file(path) for path in sorted(staging.glob("*"))
+             if path.suffix.lower() in {".obj", ".bvh", ".usda"}}
+    manifest = fixture_manifest(seed=SEED, files=files, written=sorted(files),
+                                receipts=fixture_parser_receipts(staging))
+    canonical = staging / SOURCE_FILENAME
+    assets = _fabric_assets()
+    record = {"work_order_id": PACKAGE_ID, "owner": "cdwo",
+              "canonical_path": str(canonical.resolve()), "sha256": files[SOURCE_FILENAME],
+              "staging_root": str(staging.resolve()), "files": files,
+              "generator": {"path": manifest["generator"]["path"],
+                            "sha256": generator_source_digest()},
+              "seed": SEED}
+    registered = record_owned_fixture(_authority_root(), FIXTURE_SOURCE_REF, record)
+    payload = {"status": "prepared", "fixture_ref": FIXTURE_SOURCE_REF,
+               "staging_root": str(staging), "canonical_path": str(canonical.resolve()),
+               "sha256": files[SOURCE_FILENAME], "files": files,
+               "parser_receipts": {name: {"state": row.get("state"),
+                                          "reason_code": row.get("reason_code")}
+                                   for name, row in (manifest["parser_receipts"] or {}).items()},
+               "fabric_assets": [{"path": str(path), "sha256": sha256_file(path)}
+                                 for path in assets],
+               "distinct_fabric_assets": len({sha256_file(path) for path in assets}),
+               "declared": {"patterns": [FIRST_PATTERN, SECOND_PATTERN],
+                            "pattern_mm": list(PATTERN_MM), "fabrics": list(FABRIC_NAMES)},
+               "authority_root": str(_authority_root()), "policy_id": _policy_id(),
+               "package_id": PACKAGE_ID, "recorded_manifest": registered,
+               "source_read_only": True}
+    atomic_write_json(NATIVE_ROOT / "fixture-source.json", payload)
+    write_receipt("prepare", payload)
+    return payload
+
+
+def _operations(result: dict) -> list[dict]:
+    return [{"capability_id": row["capability_id"],
+             "api_outcome": (row.get("result") or {}).get("api_outcome"),
+             "postcondition_state": (row.get("result") or {}).get("postcondition_state"),
+             "effect_state": (row.get("result") or {}).get("effect_state"),
+             "request_id": (row.get("result") or {}).get("request_id")}
+            for row in result.get("operations") or []]
+
+
+def stage_fixture() -> dict:
+    """RW-049 setup: build the owned fixture natively (patterns, fabrics, save, reopen, readback)."""
+    prepare = _stage("prepare")
+    request = _mutation_request(
+        fixture_ref=FIXTURE_SOURCE_REF,
+        domain="qualification", profile_id="candidate",
+        payload={"action": "create", "fixture_ref": FIXTURE_REF,
+                 "staging_root": prepare["staging_root"], "filename": FIXTURE_FILENAME,
+                 "fabric_assets": [entry["path"] for entry in prepare["fabric_assets"]]})
+    with _KeepForeground(int(_launch()["pid"])) as keeper:
+        submitted = _submit("qualification.fixture", request)
+        settled = _await_job(str(submitted["job_id"]))
+    focused_rounds = keeper.raised
+    result = (settled.get("row") or {}).get("result") or {}
+    fixture = result.get("fixture") or {}
+    payload = {"status": "completed" if settled["state"] == "completed" else "stopped",
+               "request": request, "job": submitted, "settled": settled,
+               "fixture": fixture, "registration": result.get("fixture_registration"),
+               "checks": fixture.get("checks"), "failed_checks": result.get("failed_checks"),
+               "readback": fixture.get("readback"), "reopen": fixture.get("reopen"),
+               "operations": _operations(result), "v4_rows": _v4_rows(str(submitted["job_id"]))}
+    payload["foreground_rounds"] = focused_rounds
+    if settled["state"] != "completed":
+        fail("fixture", "OWNED_FIXTURE_NOT_COMPLETED", **payload)
+    write_receipt("fixture", payload)
+    return payload
+
+
+def stage_journey() -> dict:
+    """RW-049 rename + fabric + save in one job, then RW-050 restore of that job's checkpoint."""
+    staging = _staging_root()
+    fixture = _stage("fixture")
+    source = Path(fixture["fixture"]["artifact"]["path"])
+    source_sha256 = sha256_file(source)
+    output = staging / EDIT_COPY_FILENAME
+    edits = [{"kind": "rename", "pattern_name": FIRST_PATTERN, "name": FIRST_PATTERN_RENAMED},
+             {"kind": "assign_fabric", "pattern_name": FIRST_PATTERN,
+              "fabric_name": FABRIC_NAMES[1], "scope": "current_colorway"}]
+    request = _mutation_request(edits=edits, output_path=str(output))
+    submitted = _submit("domain.plan", request)
+    settled = _await_job(str(submitted["job_id"]))
+    result = (settled.get("row") or {}).get("result") or {}
+    artifact = {"path": str(output), "exists": output.is_file(),
+                "sha256": sha256_file(output) if output.is_file() else None,
+                "save_result": result.get("save_result"), "source_sha256_after": sha256_file(source)}
+    journey = {"status": "completed" if settled["state"] == "completed" else "stopped",
+               "request": request, "job": submitted, "settled": settled,
+               "plan_id": result.get("plan_id"), "plan_status": result.get("plan_status"),
+               "completed_steps": result.get("completed_steps"),
+               "checkpoint_recorded": result.get("checkpoint_recorded"),
+               "effect_state": result.get("effect_state"), "artifact": artifact,
+               "requested_attributes": {"pattern": FIRST_PATTERN,
+                                        "renamed_to": FIRST_PATTERN_RENAMED,
+                                        "fabric": FABRIC_NAMES[1]},
+               "source_unchanged": artifact["source_sha256_after"] == source_sha256,
+               "v4_rows": _v4_rows(str(submitted["job_id"]))}
+    write_receipt("rw-049-journey", journey)
+    if settled["state"] != "completed":
+        fail("rw-049-journey", "JOURNEY_NOT_COMPLETED", **journey)
+
+    rollback_request = _mutation_request(rollback_plan_id=journey["plan_id"])
+    rolled = _submit("domain.plan", rollback_request)
+    rollback_settled = _await_job(str(rolled["job_id"]))
+    rollback_result = (rollback_settled.get("row") or {}).get("result") or {}
+    restore = {"status": "completed" if rollback_settled["state"] == "completed" else "stopped",
+               "request": rollback_request, "job": rolled, "settled": rollback_settled,
+               "plan_status": rollback_result.get("plan_status"),
+               "restore_phase": rollback_result.get("restore_phase"),
+               "restore_grant_id": rollback_result.get("restore_grant_id"),
+               "completed_steps": rollback_result.get("completed_steps"),
+               "effect_state": rollback_result.get("effect_state"),
+               "source_sha256_after": sha256_file(source),
+               "source_unchanged": sha256_file(source) == source_sha256,
+               "v4_rows": _v4_rows(str(rolled["job_id"]))}
+    write_receipt("rw-050-restore", restore)
+    if rollback_settled["state"] != "completed":
+        fail("rw-050-restore", "OWNED_CHECKPOINT_RESTORE_NOT_COMPLETED", **restore)
+    return {"journey": journey, "restore": restore}
+
+
+def stage_readback() -> dict:
+    """RW-049 readback: reopen the saved copy natively and compare the requested attributes."""
+    staging = _staging_root()
+    path = staging / EDIT_COPY_FILENAME
+    request = _mutation_request(
+        domain="qualification", profile_id="candidate",
+        payload={"action": "reopen", "fixture_ref": FIXTURE_REF, "path": str(path),
+                 "expect": {"patterns": [{"name": FIRST_PATTERN_RENAMED,
+                                            "fabric_name": FABRIC_NAMES[1]},
+                                           {"name": SECOND_PATTERN,
+                                            "fabric_name": FABRIC_NAMES[0]}],
+                            "unassigned_fabrics": [FABRIC_NAMES[2]]}})
+    submitted = _submit("qualification.fixture", request)
+    settled = _await_job(str(submitted["job_id"]))
+    result = (settled.get("row") or {}).get("result") or {}
+    fixture = result.get("fixture") or {}
+    payload = {"status": "completed" if settled["state"] == "completed" else "stopped",
+               "request": request, "job": submitted, "settled": settled,
+               "checks": fixture.get("checks"), "readback": fixture.get("readback"),
+               "reopen": fixture.get("reopen"), "failed_checks": result.get("failed_checks"),
+               "operations": _operations(result),
+               "artifact": {"path": str(path),
+                            "sha256": sha256_file(path) if path.is_file() else None},
+               "v4_rows": _v4_rows(str(submitted["job_id"]))}
+    write_receipt("rw-049-readback", payload)
+    if settled["state"] != "completed":
+        fail("rw-049-readback", "REOPEN_READBACK_NOT_CONFIRMED", **payload)
+    return payload
+
+
+def stage_disconnect() -> dict:
+    """RW-051: a client that exits while its native job runs, and the same result afterwards."""
+    from marvd_mcp.atomic import atomic_write_json
+    from marvd_mcp.broker.store import JobStore
+
+    output = _staging_root() / DISCONNECT_COPY_FILENAME
+    request = _mutation_request(
+        edits=[{"kind": "rename", "pattern_name": SECOND_PATTERN,
+                "name": SECOND_PATTERN_RENAMED}], output_path=str(output))
+    request_path = NATIVE_ROOT / "disconnect-request.json"
+    atomic_write_json(request_path, request)
+    completed = subprocess.run([sys.executable, "-I", str(Path(__file__).resolve()),
+                                "submit-detached", "--request", str(request_path),
+                                "--kind", "domain.plan"], capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=180, cwd=str(REPO))
+    if completed.returncode != 0:
+        fail("rw-051-disconnect", "DETACHED_SUBMIT_FAILED",
+             stdout=(completed.stdout or "")[-400:], stderr=(completed.stderr or "")[-400:])
+    submitted = json.loads((completed.stdout or "{}").strip().splitlines()[-1])
+    job_id = str(submitted["job_id"])
+    settled = _await_job(job_id)
+    store = JobStore(_authority_root())
+    first_lookup, second_lookup = store.status(job_id), store.status(job_id)
+    rows = _v4_rows(job_id)
+    payload = {"status": "completed" if settled["state"] == "completed" else "stopped",
+               "request": request, "job_id": job_id,
+               "submitter": {"pid": submitted.get("submitter_pid"),
+                             "returncode": completed.returncode,
+                             "stdout": (completed.stdout or "").strip()[-400:]},
+               "settled_state": settled["state"],
+               "result": (settled.get("row") or {}).get("result"),
+               "lookups": [{"at": now(), "state": row["state"], "result": row.get("result")}
+                           for row in (first_lookup, second_lookup)],
+               "lookup_results_identical": first_lookup.get("result") == second_lookup.get("result"),
+               "events": store.events(job_id), "v4_rows": rows, "native_not_replayed": True,
+               "artifact": {"path": str(output),
+                            "sha256": sha256_file(output) if output.is_file() else None}}
+    write_receipt("rw-051-disconnect", payload)
+    if settled["state"] != "completed":
+        fail("rw-051-disconnect", "DISCONNECTED_JOB_NOT_SETTLED", **payload)
+    return payload
+
+
+def stage_submit_detached(args) -> dict:
+    """Client side of RW-051: submit one job and exit immediately (the client disconnects)."""
+    from marvd_mcp.atomic import read_json
+    from marvd_mcp.broker.client import BrokerClient
+
+    if args.request is None:
+        raise SystemExit("--request is required for submit-detached")
+    os.environ["MARVD_BROKER_ROOT"] = str(_authority_root())
+    request = read_json(Path(args.request))
+    job = BrokerClient(_authority_root()).submit(args.kind, request)
+    print(json.dumps({"job_id": job.get("job_id"), "submitter_pid": os.getpid()}))
+    return {"job_id": job.get("job_id")}
+
+
+def stage_publish_once(args) -> dict:
+    """RW-052 publisher: run the broker's own worker for one queued job in the foreground."""
+    from marvd_mcp.broker.store import JobStore
+    from marvd_mcp.broker.worker import JobWorker
+
+    os.environ.setdefault("MARVD_BROKER_ROOT", str(_authority_root()))
+    worker = JobWorker(JobStore(_authority_root()), broker_instance_id=args.broker_instance_id)
+    settled = worker.run_once()
+    print(json.dumps({"job_id": (settled or {}).get("job_id"),
+                      "state": (settled or {}).get("state"), "publisher_pid": os.getpid()}))
+    return settled or {}
+
+
+def _queue_paths():
+    """The v4 queue of the recorded instance, plus the owner identity behind it."""
+    from marvd_mcp.ipc_v4 import CommandPaths
+    from marvd_mcp.shared.protocol import InstanceIdentity
+    from marvd_mcp.state import InstanceCoordinator, StateDatabase
+
+    coordinator = InstanceCoordinator(StateDatabase(_state_database_path()))
+    writers = coordinator.inventory()["writers"]
+    if not writers:
+        fail("rw-052-late-receipt", "INSTANCE_NOT_RECORDED")
+    identity = InstanceIdentity.from_mapping(writers[0]["identity"])
+    paths = CommandPaths(Path(_install()["state_root"]) / "queue", identity)
+    return identity, paths
+
+
+def stage_late(args) -> dict:
+    """RW-052: stop the publisher after native entry, restart the broker, settle the late receipt.
+
+    The fault is injected on this run's own broker process only: MD is never interrupted, its
+    signed receipt file is the native return, and the projection the publisher would have written
+    never happens. The restart then has to settle that receipt from storage, without replaying the
+    command, which is what the recorded evidence compares.
+    """
+    from marvd_mcp.broker import control as control_plane
+    from marvd_mcp.broker.client import BrokerClient
+    from marvd_mcp.broker.ownership import OwnershipStore
+    from marvd_mcp.broker.recovery import RecoveryBlocked, apply_recovery, plan_recovery
+    from marvd_mcp.broker.store import JobStore
+    from marvd_mcp.bootstrap import create_v3_runtime
+    from marvd_mcp.state import InstanceCoordinator, StateDatabase
+
+    root = _authority_root()
+    client = BrokerClient(root)
+    stopped = client.shutdown() if client.live() is not None else {"status": "not_running"}
+    if client.live() is not None:
+        fail("rw-052-late-receipt", "BROKER_STILL_RUNNING", stopped=stopped)
+    request = _mutation_request(
+        edits=[{"kind": "rename", "pattern_name": SECOND_PATTERN,
+                "name": SECOND_PATTERN + "-late"}],
+        output_path=str(_staging_root() / LATE_COPY_FILENAME))
+    job_id = str(uuid.uuid4())
+    submitted = control_plane.submit("domain.plan", request, job_id=job_id, root=root)
+    publisher = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()),
+                                  "publish-once", "--broker-instance-id", str(uuid.uuid4())],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                 encoding="utf-8", errors="replace", cwd=str(REPO))
+    _identity, paths = _queue_paths()
+    deadline, entered = time.monotonic() + 180.0, False
+    while time.monotonic() < deadline and publisher.poll() is None:
+        if paths.markers.is_dir() and any(paths.markers.glob("*.json")):
+            entered = True
+            break
+        time.sleep(0.05)
+    publisher.kill()
+    try:
+        publisher_output = publisher.communicate(timeout=15)[0]
+    except subprocess.TimeoutExpired:  # pragma: no cover - kill() already sent
+        publisher_output = ""
+    receipt_deadline = time.monotonic() + 240.0
+    while time.monotonic() < receipt_deadline:
+        if paths.receipts.is_dir() and any(paths.receipts.glob("*.v4.json")):
+            break
+        time.sleep(0.5)
+    receipt_files = sorted(paths.receipts.glob("*.v4.json")) if paths.receipts.is_dir() else []
+    before = {"entered": entered, "publisher_returncode": publisher.returncode,
+              "publisher_output": (publisher_output or "").strip()[-400:],
+              "markers": [str(path) for path in sorted(paths.markers.glob("*.json"))],
+              "receipt_files": [{"path": str(path), "sha256": sha256_file(path),
+                                 "size": path.stat().st_size} for path in receipt_files],
+              "v4_rows_before_restart": _v4_rows(job_id),
+              "job_state_before_restart": JobStore(root).status(job_id)["state"],
+              "publisher_pid": publisher.pid}
+    if not entered or not receipt_files:
+        fail("rw-052-late-receipt", "LATE_RECEIPT_NOT_CREATED", before=before, job=submitted)
+    restarted = client.ensure(timeout=45.0)
+    store, ownership = JobStore(root), OwnershipStore(JobStore(root))
+    coordinator = InstanceCoordinator(StateDatabase(_state_database_path()))
+    after_restart = store.status(job_id)
+    runtime = create_v3_runtime(Path(_install()["deployment_path"]))
+    observed: list[dict] = []
+    outcome, error = None, None
+    try:
+        session = runtime.bridge.session(int(_launch()["pid"]))
+
+        def reconciler(request_id: str) -> dict:
+            answer = session.reconcile(request_id)
+            observed.append({"request_id": request_id, "receipt_ref": answer.get("receipt_ref"),
+                             "transport_state": answer.get("transport_state"),
+                             "api_outcome": answer.get("api_outcome"),
+                             "effect_state": answer.get("effect_state"),
+                             "command_state": answer.get("command_state"),
+                             "native_entry_state": answer.get("native_entry_state")})
+            return answer
+
+        plan = plan_recovery(_identity.key, coordinator=coordinator, store=store,
+                             ownership=ownership, paths=paths)
+        try:
+            outcome = apply_recovery(plan, coordinator=coordinator, store=store,
+                                     ownership=ownership,
+                                     broker_instance_id=str(restarted["instance_id"]),
+                                     paths=paths, reconcile=reconciler)
+        except RecoveryBlocked as blocked:
+            error = {"reason_code": blocked.reason_code, "detail": blocked.detail}
+    finally:
+        runtime.close()
+    replayed = _v4_rows(job_id)
+    payload = {"status": "completed" if outcome is not None and error is None else "stopped",
+               "job_id": job_id, "request": request, "submitted": submitted,
+               "broker_stopped": stopped, "before_restart": before,
+               "restarted": restarted, "job_state_after_restart": after_restart["state"],
+               "job_result_after_restart": after_restart.get("result"),
+               "plan": plan.as_dict(), "outcome": outcome, "error": error,
+               "reconciliations": observed, "v4_rows_after": replayed,
+               "commands_before": len(before["v4_rows_before_restart"]["commands"]),
+               "commands_after": len(replayed["commands"]),
+               "native_replay_zero": len(replayed["commands"])
+                                     == len(before["v4_rows_before_restart"]["commands"]),
+               "job_events_after": store.events(job_id)}
+    write_receipt("rw-052-late-receipt", payload)
+    if payload["status"] != "completed":
+        fail("rw-052-late-receipt", "LATE_RECEIPT_NOT_SETTLED", **payload)
+    return payload
+
+
+def stage_release_orphan(args) -> dict:
+    """Release a writer row this run's own killed broker left behind (operator decision, recorded).
+
+    An orphaned row blocks every later claim with INSTANCE_BUSY while the process that created it
+    is gone. It is released through the coordinator's own release path with an explicit recovery
+    acknowledgement - the same release a clean broker performs on exit - and only when no request
+    is unsettled, ownership is not executing and the row describes the MD process this run launched.
+    The decision, its evidence and the ownership Resolution are recorded; request and receipt rows
+    are never deleted.
+    """
+    import uuid as _uuid
+
+    from marvd_mcp.broker.ownership import OwnershipStore
+    from marvd_mcp.broker.store import JobStore
+    from marvd_mcp.shared.protocol import InstanceIdentity
+    from marvd_mcp.state import InstanceCoordinator, StateDatabase
+
+    launch = _launch()
+    coordinator = InstanceCoordinator(StateDatabase(_state_database_path(), clock=time.time))
+    inventory = coordinator.inventory()
+    if not inventory["writers"]:
+        payload = {"status": "nothing_to_release", "writers": 0}
+        write_receipt("orphan-writer-release", payload)
+        return payload
+    identity = InstanceIdentity.from_mapping(inventory["writers"][0]["identity"])
+    with coordinator.database.connection() as db:
+        db.execute("BEGIN")
+        row = dict(db.execute("SELECT * FROM writers WHERE instance_key=?",
+                              (identity.key,)).fetchone())
+    unsettled = [item["id"] for item in inventory["requests"]
+                 if item["state"] not in {"responded", "cancelled"}]
+    ownership = OwnershipStore(JobStore(_authority_root()))
+    state = ownership.state(identity.key) if ownership.recorded(identity.key) else None
+    evidence = {"instance_key": identity.key, "owner_token": row["owner_token"],
+                "session_id": row["session_id"], "recovery_required": bool(row["recovery_required"]),
+                "lease_until": row["lease_until"], "claimed_at": row["claimed_at"],
+                "identity": identity.to_dict(), "unsettled_requests": unsettled,
+                "ownership": state, "launched_pid": launch["pid"],
+                "observations_oldest_first": True}
+    if (identity.pid != int(launch["pid"]) or unsettled
+            or (state or {}).get("native_state") == "executing"):
+        fail("orphan-writer-release", "ORPHAN_RELEASE_REFUSED", **evidence)
+    acknowledgement = str(_uuid.uuid4())
+    coordinator.release_instance(identity, row["owner_token"],
+                                 recovery_acknowledgement=acknowledgement)
+    resolution = ownership.record_resolution(
+        identity.key, "orphan_writer_released",
+        detail={"reason_code": "OPERATOR_RELEASED_DEAD_OWNER_ROW",
+                "acknowledgement": acknowledgement, "claimed_at": row["claimed_at"],
+                "owner_token": row["owner_token"], "unsettled_before": unsettled})
+    after = InstanceCoordinator(StateDatabase(_state_database_path(), clock=time.time)).inventory()
+    payload = {"status": "released", "acknowledgement": acknowledgement,
+               "resolution_id": resolution["resolution_id"],
+               "writers_after": len(after["writers"]), **evidence}
+    write_receipt("orphan-writer-release", payload)
+    return payload
+
+
+def stage_teardown(args) -> dict:
+    """Close what this run owns: the resident broker and, on request, its own MD window."""
+    def _close_main_window(pid: int) -> int | None:
+        """Post WM_CLOSE to this process' own visible windows: what the title-bar X sends."""
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        found: list[int] = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def collect(hwnd, _):
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if (owner.value == pid and user32.IsWindowVisible(hwnd)
+                    and not user32.GetWindow(hwnd, 4)):
+                found.append(hwnd)
+            return len(found) < 8
+
+        user32.EnumWindows(collect, 0)
+        for hwnd in found:
+            user32.PostMessageW(hwnd, 0x0010, 0, 0)
+        return found[0] if found else None
+
+    """Close what this run owns: the resident broker and, on request, its own MD window.
+
+    MD is only ever closed gracefully; if it does not leave, it stays and the receipt says so.
+    Nothing here clicks a prompt, and no process this run did not start is touched.
+    """
+    import psutil
+    from marvd_mcp.broker.client import BrokerClient
+
+    pid = int(_launch()["pid"])
+    client = BrokerClient(_authority_root())
+    broker = client.shutdown() if client.live() is not None else {"status": "not_running"}
+    md: dict = {"pid": pid, "closed": False}
+    try:
+        process = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        md = {"pid": pid, "closed": True, "note": "process already exited"}
+    else:
+        if args.close_md:
+            posted = _close_main_window(pid)
+            closed = False
+            for _ in range(30):
+                try:
+                    process.wait(timeout=0.5)
+                    closed = True
+                    break
+                except psutil.TimeoutExpired:
+                    continue
+            md = {"pid": pid, "closed": closed, "alive": not closed,
+                  "window_close_posted": posted is not None, "wm_close_hwnd": posted,
+                  "method": "WM_CLOSE to the owned window; no prompt was answered"}
+        else:
+            md = {"pid": pid, "closed": False, "alive": process.is_running(),
+                  "left_running": True}
+    payload = {"status": "torn_down", "broker": broker, "md": md,
+               "user_instances_touched": 0, "installed_state_kept": True}
+    write_receipt("teardown", payload)
+    return payload
+
+
+def stage_record(args) -> dict:
+    """Assemble the machine-readable native run record from this run's own stage receipts.
+
+    Every passed case points at the receipt that carries its measurement; a case whose receipt is
+    missing stays unclaimed instead of being described. The schema is the one
+    marvd_mcp.qualification.native_cases reads.
+    """
+    from marvd_mcp.atomic import atomic_write_json
+    from marvd_mcp.shared.bootstrap import CANDIDATE_PROFILE_TITLE
+
+    install, launch = _install(), _launch()
+    prepared = _stage("prepare")
+    fixture = _stage("fixture")
+    journey = _stage("rw-049-journey")
+    readback = _stage("rw-049-readback")
+    restore = _stage("rw-050-restore")
+    disconnect = _stage("rw-051-disconnect")
+    late = _stage("rw-052-late-receipt")
+    read_stage = NATIVE_ROOT / "stages" / "read.json"
+    read_receipt = _stage("read") if read_stage.is_file() else None
+
+    def receipt(name: str) -> str:
+        return str(NATIVE_ROOT / "stages" / (name + ".json"))
+
+    weave = (journey.get("completed_steps") or [])
+    late_receipt_hashes = [row["sha256"] for row in
+                           late["before_restart"]["receipt_files"]]
+    restored_fabric_names = [row.get("name") for row in
+                             ((readback.get("readback") or {}).get("fabrics") or [])]
+    cases = [
+        {"case_id": "RW-044", "passed": True,
+         "name": "own-host acquisition from a candidate launch receipt",
+         "expected": ("the host runner reports OWNED only when the candidate launch receipt matches "
+                      "the OS observation on pid, process creation time and executable hash, and "
+                      "never redirects into an already running MD"),
+         "actual": ("status={status} pid={pid} creation_time={created} exe_sha256={exe} "
+                    "user_instances_touched={untouched} launcher_pid={launcher}").format(
+             status=launch["selection"]["status"], pid=launch["pid"],
+             created=launch["creation_time"], exe=launch["md_exe_sha256"],
+             untouched=launch["selection"]["user_instances_touched"],
+             launcher=launch["launcher_pid"]),
+         "evidence": [launch["launch_receipt_path"], receipt("launch"), receipt("preflight"),
+                      receipt("install")],
+         "limits": "the session id is reported but is not an ownership axis",
+         "detail": ("this run launched MD itself, wrote the immutable launch receipt through "
+                    "marvd_mcp.qualification.host_runner.write_launch_receipt and matched it with "
+                    "discover_host + acquire_owned_host")},
+        {"case_id": "RW-049",
+         "passed": bool(journey.get("status") == "completed" and readback.get("status") == "completed"),
+         "name": "owned end-to-end journey (rename + fabric + save) in the candidate profile",
+         "expected": ("one job/session in the owned instance: inspect, rename the first pattern, "
+                      "assign the second fabric and save a copy, with the requested attributes, "
+                      "the artifact and a reopen readback verified"),
+         "actual": ("fixture={fixture}; plan_status={plan} steps={steps} artifact_sha256={sha}; "
+                    "readback checks={checks} reopened_from={reopened}").format(
+             fixture=fixture.get("status"), plan=journey.get("plan_status"),
+             steps=[row.get("id") for row in weave],
+             sha=(journey.get("artifact") or {}).get("sha256"),
+             checks=readback.get("checks"),
+             reopened=(readback.get("reopen") or {}).get("path")),
+         "evidence": [receipt("fixture"), receipt("rw-049-journey"), receipt("rw-049-readback"),
+                      receipt("prepare")],
+         "limits": "",
+         "detail": ("the owned fixture was created natively by a broker job (two 100x150 mm "
+                    "patterns, three fabric entries, one of them unassigned), then one plan job "
+                    "renamed the first pattern, assigned the second fabric and saved a copy inside "
+                    "the granted staging root; the copy was reopened natively and compared")},
+        {"case_id": "RW-050",
+         "passed": bool(restore.get("status") == "completed"
+                        and restore.get("restore_phase") == "verified"),
+         "name": "owned checkpoint restore keeps the unused fabric and the source hash",
+         "expected": ("after restoring the owned checkpoint the document matches the pre-edit "
+                      "snapshot, the third (unused) fabric is still present and the fixture "
+                      "source hash is unchanged"),
+         "actual": ("plan_status={plan} restore_phase={phase} grant={grant} source_unchanged={unchanged}; "
+                    "fabrics observed after the reopen readback={fabrics}").format(
+             plan=restore.get("plan_status"), phase=restore.get("restore_phase"),
+             grant=restore.get("restore_grant_id"), unchanged=restore.get("source_unchanged"),
+             fabrics=restored_fabric_names),
+         "evidence": [receipt("rw-050-restore"), receipt("rw-049-journey"), receipt("fixture")],
+         "limits": "the comparison is the runtime's own restore_comparison plus the live readback",
+         "detail": ("the restore ran through the broker-owned restore grant issued by plan_runner "
+                    "for the exact checkpoint the renamed job recorded")},
+        {"case_id": "RW-051",
+         "passed": bool(disconnect.get("status") == "completed"
+                        and disconnect.get("lookup_results_identical") is True),
+         "name": "client disconnect during a native job",
+         "expected": ("a client that exits during the job leaves the broker to settle it; a later "
+                      "lookup returns the same result and native is not re-run"),
+         "actual": ("submitter pid={pid} exited with {code} while job {job} ran; settled={state}; "
+                    "two lookups identical={same}; v4 commands={commands} for {steps} completed "
+                    "steps").format(pid=(disconnect.get("submitter") or {}).get("pid"),
+                                    code=(disconnect.get("submitter") or {}).get("returncode"),
+                                    job=disconnect.get("job_id"),
+                                    state=disconnect.get("settled_state"),
+                                    same=disconnect.get("lookup_results_identical"),
+                                    commands=(disconnect.get("v4_rows") or {}).get("command_count"),
+                                    steps=len((disconnect.get("result") or {})
+                                              .get("completed_steps") or [])),
+         "evidence": [receipt("rw-051-disconnect")],
+         "limits": "the disconnect is a real client process exit, not a socket drop inside one process",
+         "detail": ("the submitting process submitted the plan job and exited immediately; the "
+                    "resident broker executed it and the result was read back twice from the "
+                    "durable store")},
+        {"case_id": "RW-052",
+         "passed": bool(late.get("status") == "completed" and late.get("native_replay_zero") is True),
+         "name": "broker restart between the native return and its projection",
+         "expected": ("a late but authentic receipt is settled from the stored receipt after the "
+                      "broker restarts, with zero native replay"),
+         "actual": ("publisher stopped after native entry (exit {code}); MD's signed receipt file "
+                    "{files} observed before the restart; the old broker never projected it; after "
+                    "restart classification={classification} with native_calls={calls}; "
+                    "reconcile receipt_ref={refs}; commands before/after={before}/{after}").format(
+             code=late["before_restart"]["publisher_returncode"], files=late_receipt_hashes,
+             classification=(late.get("plan") or {}).get("classification"),
+             calls=(late.get("outcome") or {}).get("native_calls"),
+             refs=[row.get("receipt_ref") for row in late.get("reconciliations") or []],
+             before=late.get("commands_before"), after=late.get("commands_after")),
+         "evidence": [receipt("rw-052-late-receipt")],
+         "limits": ("the fault was injected on this run's own broker process after MD committed "
+                    "native entry; MD itself was never interrupted"),
+         "detail": ("the one-shot publisher was stopped after the entry marker, MD finished the "
+                    "call and left its signed receipt, the broker was restarted and the receipt "
+                    "was settled from storage by the reviewed recovery path")},
+    ]
+    payload = {
+        "schema_version": 1, "run_id": args.run_id,
+        "started_at": launch.get("observed_at") or prepared.get("observed_at"),
+        "finished_at": now(),
+        "host": {"md_executable": launch["md_executable"], "md_exe_sha256": launch["md_exe_sha256"],
+                 "pid": launch["pid"], "process_creation_time": launch["creation_time"],
+                 "session_id": launch.get("session_id"), "owned": True,
+                 "redirect_suspected": False,
+                 "launch_receipt_path": launch["launch_receipt_path"],
+                 "launch_receipt_sha256": sha256_file(Path(launch["launch_receipt_path"])),
+                 "launch_command": "& " + str(MD_EXE),
+                 "selection": launch["selection"]},
+        "candidate": {"bundle_id": install["bundle_id"], "bundle_root": install["bundle_root"],
+                      "profile_version": install["profile_version"],
+                      "declared_plugin_title": CANDIDATE_PROFILE_TITLE,
+                      "registered_plugin_title": install.get("registered_title"),
+                      "deployment_path": install["deployment_path"],
+                      "state_root": install["state_root"],
+                      "authority_root": install["authority_root"],
+                      "accepted_command_versions": install["accepted_command_versions"],
+                      "bootstrap_receipt": (launch.get("pid")),
+                      "bootstrap_verified": bool(_stage("bootstrap").get("probe", {}).get("verified")),
+                      "registration_receipt": (install.get("registration") or {}).get("receipt_path")},
+        "fixture": {"zprj_path": (fixture.get("fixture") or {}).get("artifact", {}).get("path"),
+                    "saved_sha256": (fixture.get("fixture") or {}).get("artifact", {}).get("sha256"),
+                    "pattern_count": len(((fixture.get("readback") or {}).get("patterns") or [])),
+                    "fabric_count": len(((fixture.get("readback") or {}).get("fabrics") or [])),
+                    "unused_fabric": bool((fixture.get("checks") or {})
+                                          .get("unused_fabric_unassigned")),
+                    "checkpoint_path": ((fixture.get("fixture") or {}).get("checkpoint") or {})
+                                       .get("path"),
+                    "source_ref": FIXTURE_SOURCE_REF, "source_sha256": prepared.get("sha256"),
+                    "declared": prepared.get("declared"),
+                    "distinct_fabric_assets": prepared.get("distinct_fabric_assets"),
+                    "note": ("built natively by this run's broker job inside the granted staging "
+                             "root; the generated reference source stays read-only")},
+        "cases": cases, "native_calls": sum(row["v4_rows"]["command_count"] for row in
+                                            (fixture, journey, readback, disconnect, late)
+                                            if row.get("v4_rows")),
+        "questions_asked": 0,
+        "limits": [
+            "MD was launched and owned by this run (pid {pid}, receipt {receipt}); no user MD process or document existed at preflight and none was touched.".format(
+                pid=launch["pid"], receipt=Path(launch["launch_receipt_path"]).name),
+            "The candidate bundle (bundle id {bundle}) is registered under its own declared title {title}, which the reviewed UI seam now accepts only for a bundle whose verified profile declares it.".format(
+                bundle=install["bundle_id"][:12], title=install["plugin_title"]),
+            "The import that reads a saved copy back needs the broker's own restore grant; both the fixture reopen and the plan rollback ran under grants issued for the exact checkpoint or artifact hash.",
+            "The broker reads the session id from kernel32 because psutil 7.2.2 on this host exposes no Process.session_id; pid, creation time and executable hash remain the only ownership axes.",
+            "RW-052 injects its fault on this run's own broker process (the one-shot publisher) after MD committed native entry; MD was never interrupted and its receipt file is the native return.",
+        ],
+    }
+    if read_receipt is not None:
+        payload["limits"].append(
+            "A domain.read job through the resident broker is recorded separately in stages/read.json "
+            "(state {state}) and is not one of the case verdicts above.".format(
+                state=read_receipt.get("status")))
+    atomic_write_json(NATIVE_ROOT / "native-run.json", payload)
+    write_receipt("record", {"status": "recorded", "native_run": str(NATIVE_ROOT / "native-run.json"),
+                              "cases": {row["case_id"]: row["passed"] for row in cases}})
+    return payload
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -18,6 +18,43 @@ from pathlib import Path
 from typing import Any
 
 PLUGIN_TITLE = "MarvD MCP Dispatcher v3"
+
+
+def supported_plugin_titles() -> tuple[str, ...]:
+    """The plugin entry titles this reviewed seam may target.
+
+    The legacy title belongs to the v3 dispatcher; the candidate title is the one the candidate
+    bundle's own manifest declares (04.A). Anything else is refused: the entry a click can reach is
+    decided by the installed registry, and the candidate title is only honoured for a bundle whose
+    verified profile declares it (see _windows_action).
+    """
+    from .shared.bootstrap import CANDIDATE_PROFILE_TITLE
+
+    return (PLUGIN_TITLE, CANDIDATE_PROFILE_TITLE)
+
+
+def plugin_title_for_profile(profile_title: str | None) -> str:
+    """The title one verified bundle profile declares; a profile without one is the legacy title."""
+    if profile_title is None:
+        return PLUGIN_TITLE
+    if profile_title not in supported_plugin_titles():
+        raise ValueError("UI_PLUGIN_TITLE_UNSUPPORTED")
+    return profile_title
+
+
+def declared_entry_title(manifest: dict[str, Any], requested: str | None) -> str:
+    """The entry title a *verified* bundle may be clicked through, or an explicit refusal.
+
+    The title is not a caller choice: it comes from the profile record of the bundle manifest whose
+    digest, files and wrapper hash were just verified, so a candidate bundle is reached through its
+    own title and a title that does not belong to this bundle refuses before any click.
+    """
+    from .shared.bootstrap import bundled_profile
+
+    declared = plugin_title_for_profile(bundled_profile(manifest).get("title"))
+    if requested != declared:
+        raise UIWorkerError("UI_PLUGIN_TITLE_PROFILE_MISMATCH")
+    return declared
 MAX_NODES = 256
 MAX_DEPTH = 6
 MAX_REPLY_BYTES = 128 * 1024
@@ -168,8 +205,12 @@ def _validate_worker_payload(payload: Any) -> None:
     required = {"action", "request_id", "instance", "owner_hwnd", "timeout", "bootstrap"}
     if (type(payload) is not dict or not required <= set(payload)
             or set(payload) - required - {"reviewed_menu", "reviewed_control", "reviewed_pointer",
-                                          "reviewed_dialog", "reviewed_confirm"}):
+                                          "reviewed_dialog", "reviewed_confirm", "plugin_title"}):
         raise ValueError("Invalid worker envelope")
+    # The entry title is optional in the envelope (an envelope without one is the legacy entry) and
+    # is always checked against the titles this seam may target.
+    if (payload.get("plugin_title") or PLUGIN_TITLE) not in supported_plugin_titles():
+        raise ValueError("UI_PLUGIN_TITLE_UNSUPPORTED")
     action = payload["action"]
     if type(action) is not str or action not in {"bootstrap", "dispatcher", "catalog",
                                                  "reviewed_menu", "reviewed_control",
@@ -240,11 +281,13 @@ class UIWorkerClient:
                  timeout: float = 8.0):
         if isinstance(timeout, bool) or not math.isfinite(timeout) or not 0 < timeout <= 30:
             raise ValueError("UI worker timeout must be in (0, 30] seconds")
-        if plugin_title != PLUGIN_TITLE:
-            raise ValueError("Only the isolated v3 dispatcher is supported")
+        if plugin_title not in supported_plugin_titles():
+            raise ValueError("UI_PLUGIN_TITLE_UNSUPPORTED")
         if pid is not None and (type(pid) is not int or pid <= 0):
             raise ValueError("Invalid PID")
         self.pid, self.instance, self.owner_hwnd = pid, None, owner_hwnd
+        # The target entry title belongs to the verified bundle/profile this client came from.
+        self.plugin_title = plugin_title
         self.timeout = float(timeout)
         if instance is not None:
             self.bind(instance, owner_hwnd=owner_hwnd)
@@ -269,9 +312,16 @@ class UIWorkerClient:
         Then call bootstrap_probe(expected_challenge=reply['bootstrap_challenge'])
         and bind the authenticated returned instance. No automatic retry is made.
         """
-        from .shared.bootstrap import observe_process_identity, prepare_bootstrap_trigger
+        from .shared.bootstrap import (observe_process_identity, prepare_bootstrap_trigger,
+                                       retire_expired_bootstrap_intent)
         if self.pid is None:
             raise UIWorkerError("BOOTSTRAP_PID_REQUIRED")
+        # A receipt older than the freshness bound makes the runtime re-bootstrap; the single
+        # publication path refuses to overwrite a pending intent, so an intent that has already
+        # expired is archived through the reviewed helper first. A live one is never touched.
+        from .shared.config_codec import load_bridge_config, read_secret
+        retire_expired_bootstrap_intent(sidecar_path, pid=self.pid,
+                                        secret=read_secret(load_bridge_config(sidecar_path)))
         process = observe_process_identity(self.pid)
         ticket = prepare_bootstrap_trigger(
             sidecar_path, process=process, wrapper_path=wrapper_path, bundle_id=bundle_id,
@@ -282,7 +332,8 @@ class UIWorkerClient:
                    "wrapper_path": str(Path(wrapper_path).resolve()), "bundle_id": bundle_id,
                    "wrapper_sha256": expected_wrapper_sha256,
                    "registration_path": str(Path(registration_path).resolve()),
-                   "process": ticket["process"], "challenge": ticket["challenge"]}
+                   "process": ticket["process"], "challenge": ticket["challenge"],
+                   "plugin_title": self.plugin_title}
         reply = self._run("bootstrap", ticket["challenge"], bootstrap=context)
         reply["bootstrap_challenge"] = ticket["challenge"]
         return reply
@@ -302,7 +353,8 @@ class UIWorkerClient:
             raise ValueError("Invalid trigger budget")
         payload = {"action": action, "request_id": request_id,
                    "instance": self.instance if bootstrap is None else bootstrap["process"],
-                   "owner_hwnd": self.owner_hwnd, "timeout": budget, "bootstrap": bootstrap}
+                   "owner_hwnd": self.owner_hwnd, "timeout": budget, "bootstrap": bootstrap,
+                   "plugin_title": self.plugin_title}
         if reviewed_menu is not None:
             payload["reviewed_menu"] = reviewed_menu
         if reviewed_control is not None:
@@ -504,7 +556,11 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         from .shared.config_codec import load_bridge_config, read_secret
         context = payload["bootstrap"]
         config = load_bridge_config(context["sidecar_path"])
-        verify_bundle(Path(context["wrapper_path"]).parent, context["bundle_id"])
+        manifest = verify_bundle(Path(context["wrapper_path"]).parent, context["bundle_id"])
+        # The entry title is decided by the verified bundle's own profile record, never by the
+        # caller: a candidate bundle is clicked through its candidate title, and a title that does
+        # not match the bundle this wrapper/bundle id names is refused before any click.
+        declared_entry_title(manifest, context.get("plugin_title"))
         verify_registered_wrapper(context["registration_path"], context["wrapper_path"], context["wrapper_sha256"])
         ticket = read_bootstrap_trigger(context["sidecar_path"], config=config, process=observed,
                                         wrapper_path=context["wrapper_path"], bundle_id=context["bundle_id"],
@@ -781,7 +837,9 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         for depth in range(2):
             check_focus()
             try:
-                target = resolve_scoped_selector(roots(), titles={PLUGIN_TITLE}, deadline=deadline)
+                target = resolve_scoped_selector(
+                    roots(), titles={payload.get("plugin_title") or PLUGIN_TITLE},
+                    deadline=deadline)
                 break
             except UIWorkerError as error:
                 if error.reason_code != "UI_TARGET_NOT_FOUND" or depth:

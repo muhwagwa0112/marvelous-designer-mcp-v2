@@ -176,6 +176,77 @@ def read_failure_reason(error: BaseException) -> tuple[str, bool]:
 SELFTEST_KIND = "broker.selftest"
 PLAN_KIND = "domain.plan"
 READ_KIND = "domain.read"
+FIXTURE_KIND = "qualification.fixture"
+
+
+def record_created_fixture(*, kind: str, request: dict, result: Any, root: Path,
+                           policy: Mapping[str, Any] | None = None) -> dict[str, Any] | None:
+    """Register the artifact a successful fixture job produced, from bytes the broker hashed.
+
+    The job's own report is not the record: the manifest the policy resolver re-reads is built here
+    from the file on disk, inside the staging root this job's grant named, and only when the grant
+    really allowed that root. A failed job, a missing artifact or a path outside the grant registers
+    nothing - the fixture simply stays unowned, which the next mutation job will refuse.
+    """
+    if kind != FIXTURE_KIND or not isinstance(result, Mapping):
+        return None
+    fixture = result.get("fixture")
+    if not isinstance(fixture, Mapping) or fixture.get("action") != "create":
+        return None
+    if result.get("status") != "ok":
+        return {"status": "not_registered", "reason_code": "FIXTURE_JOB_NOT_SUCCESSFUL"}
+    from ..policy.fixture_refs import manifest_digest, validate_fixture_ref
+    from ..workorder.policy import PACKAGE_ID, load_fixture_manifest, record_owned_fixture
+
+    try:
+        ref = validate_fixture_ref(fixture.get("fixture_ref"))
+    except ValueError as error:
+        return {"status": "not_registered", "reason_code": "FIXTURE_REF_INVALID:" + str(error)}
+    staging = fixture.get("staging_root")
+    target = fixture.get("target")
+    granted = tuple(str(item) for item in ((policy or {}).get("allowed_output_roots") or ()))
+    if not isinstance(staging, str) or not staging or not isinstance(target, str) or not target:
+        return {"status": "not_registered", "reason_code": "FIXTURE_STAGING_UNOBSERVED"}
+    resolved_target = Path(target).resolve()
+    if not granted or not any(resolved_target == Path(item).resolve()
+                              or resolved_target.is_relative_to(Path(item).resolve())
+                              for item in granted):
+        # The artifact a job reports must be inside the output roots its own grant allowed.
+        return {"status": "not_registered", "reason_code": "FIXTURE_ARTIFACT_OUTSIDE_GRANT"}
+    if not resolved_target.is_file() or resolved_target.stat().st_size == 0:
+        return {"status": "not_registered", "reason_code": "FIXTURE_ARTIFACT_MISSING"}
+    existing = load_fixture_manifest(Path(root), ref)
+    if existing is not None:
+        # Never re-record a fixture over an existing manifest: the recorded hash is what a grant
+        # binds, so a second registration under one ref would silently stale every grant of it.
+        return {"status": "not_registered", "reason_code": "FIXTURE_REF_ALREADY_RECORDED",
+                "manifest_sha256": manifest_digest(existing)}
+    sha256 = sha256_file(resolved_target)
+    manifest = {"work_order_id": PACKAGE_ID, "owner": "cdwo",
+                "canonical_path": str(resolved_target), "sha256": sha256,
+                "staging_root": str(Path(staging).resolve()), "generation": 1,
+                "files": {resolved_target.name: sha256},
+                "declared": {"patterns": fixture.get("patterns") or [],
+                             "fabrics": fixture.get("fabrics") or [],
+                             "unused_fabric": fixture.get("unused_fabric")},
+                "native": {"created_by_job": None}}
+    try:
+        recorded = record_owned_fixture(Path(root), ref, manifest)
+    except ValueError as error:
+        return {"status": "not_registered", "reason_code": "FIXTURE_RECORD_REFUSED:" + str(error)}
+    return {"status": "registered", "fixture_ref": ref, "canonical_path": str(resolved_target),
+            "sha256": sha256, "manifest_sha256": manifest_digest(recorded),
+            "staging_root": manifest["staging_root"]}
+
+
+def sha256_file(path: Path) -> str:
+    import hashlib
+
+    digest_ = hashlib.sha256()
+    with Path(path).open("rb") as stream:
+        while block := stream.read(1 << 20):
+            digest_.update(block)
+    return digest_.hexdigest()
 
 
 def selftest_runner(job: dict) -> dict:
@@ -238,7 +309,7 @@ def _open_runtime(request: dict, job: dict | None = None, *, restore_grant: dict
                              allow_local_restore=False, restore_grant=restore_grant)
 
 
-def _issue_restore_grant(record: dict, *, job: dict, bridge) -> dict:
+def issue_job_restore_grant(record: dict, *, binding: Mapping[str, Any], bridge) -> dict:
     """Broker-issued grant for the exact checkpoint and generation this plan recorded (M03 D-M03.4).
 
     The grant is bound to the physical instance, the document generation the plan observed, the
@@ -248,8 +319,6 @@ def _issue_restore_grant(record: dict, *, job: dict, bridge) -> dict:
     from ..shared.codec import digest
     from .restore_grant import DEFAULT_GRANT_TTL_SECONDS, issue_restore_grant
 
-    context = job.get("context")
-    binding = context.as_binding() if isinstance(context, JobExecutionContext) else {}
     policy = binding.get("policy_grant") or {}
     snapshot = record.get("snapshot") or {}
     observation = snapshot.get("document_observation") or {}
@@ -294,7 +363,8 @@ def plan_runner(job: dict) -> dict:
                 # The broker issues the own-checkpoint grant; the runtime cannot restore without
                 # it, and the plan record supplies the exact checkpoint it is bound to.
                 record = runner.get(str(rollback_plan_id))
-                bridge.restore_grant = _issue_restore_grant(record, job=job, bridge=bridge)
+                bridge.restore_grant = issue_job_restore_grant(record, binding=job_binding(job),
+                                                               bridge=bridge)
                 rolled_back = runner.request_rollback(str(rollback_plan_id))
                 return {**_plan_outcome(rolled_back, job["job_id"],
                                         plan_id=str(rollback_plan_id)),
@@ -328,6 +398,9 @@ def _plan_outcome(record: dict, job_id: str, *, plan_id: str | None = None) -> d
     plan_status = record.get("status")
     completed_steps = [row["id"] for row in record.get("completed_steps") or []]
     return {"status": ("ok" if plan_status == "completed"
+                       # A verified restore of the plan's own checkpoint is a completed outcome,
+                       # not a failure: the record says rolled_back only after the postcondition.
+                       else "ok" if plan_status == "rolled_back"
                        else "unknown" if plan_status == "unknown_outcome"
                        else "cancelled" if plan_status == "cancelled" else "failed"),
             "job_id": job_id, "plan_id": plan_id or record.get("plan_id"),
@@ -336,6 +409,7 @@ def _plan_outcome(record: dict, job_id: str, *, plan_id: str | None = None) -> d
             # A cancelled plan keeps the effects of the steps that already landed (CD-042).
             "partial": plan_status == "cancelled" and bool(completed_steps),
             "checkpoint_recorded": bool(record.get("checkpoint")),
+            "restore_phase": record.get("restore_phase"),
             "save_result": record.get("save_result")}
 
 
@@ -384,10 +458,7 @@ def read_runner(job: dict) -> dict:
     the per-step results survive. A workflow that cannot be read is recorded as a step detail and
     the batch continues - only a genuinely empty batch is reported as a failed job.
     """
-    import time
-
-    from .batches import BatchPlan, BatchRunner
-    from .snapshots import DEFAULT_READ_PLAN, MAX_READ_CALLS, read_one
+    from .snapshots import DEFAULT_READ_PLAN, MAX_READ_CALLS
 
     request = job["request"]
     workflows = tuple(dict.fromkeys(request.get("workflows") or DEFAULT_READ_PLAN))
@@ -396,70 +467,85 @@ def read_runner(job: dict) -> dict:
                 "values": {}, "field_errors": {}}
     runtime = _open_runtime(request, job)
     try:
-        session = runtime.bridge.session(request.get("pid"))
-        values: dict[str, object] = {}
-        errors: dict[str, dict[str, str]] = {}
-        attempted: list[str] = []
-        stopped: dict[str, bool] = {"transport": False}
-
-        def execute(step, context):
-            workflow = str(step["id"])
-            attempted.append(workflow)
-            try:
-                values[workflow] = read_one(session, workflow)
-            except Exception as error:  # noqa: BLE001 - classified below, never swallowed
-                reason, must_stop = read_failure_reason(error)
-                # A cause is a reason code plus its class, never the class name alone (06.2).
-                errors[workflow] = {"reason_code": reason, "error_type": type(error).__name__,
-                                    "must_stop": must_stop}
-                if must_stop:
-                    # transport uncertain / authority mismatch / recovery required: end the batch
-                    stopped["transport"] = True
-                    raise
-                return {"status": "ok", "detail": {"workflow": workflow, "error": reason,
-                                                   "error_type": type(error).__name__}}
-            return {"status": "ok", "effect_state": "observed", "detail": {"workflow": workflow}}
-
-        plan = BatchPlan(name=f"read:{job['job_id']}",
-                         steps=[{"id": workflow} for workflow in workflows],
-                         max_steps=MAX_READ_CALLS,
-                         compute_budget_seconds=float(request.get("compute_budget_seconds")
-                                                      or 120.0))
-        report = BatchRunner(execute, clock=job.get("clock") or time.monotonic,
-                             cancel=job.get("cancel") or (lambda: False)).run(plan)
-        not_attempted = [workflow for workflow in workflows if workflow not in attempted]
-        counts = {"requested": len(workflows), "completed": len(values),
-                  "failed": len(errors), "not_attempted": len(not_attempted)}
-        if report["status"] == "cancelled":
-            return {"status": "cancelled", "reason_code": "CANCEL_AT_BOUNDARY",
-                    "job_id": job["job_id"], "steps": report["steps"],
-                    "values": values, "field_errors": errors, "calls": len(report["steps"]),
-                    "counts": counts, "not_attempted_after_transport_failure": not_attempted,
-                    "partial": bool(values)}
-        if stopped["transport"]:
-            # A transport-uncertain or authority failure ends the batch: the remaining reads are
-            # reported as not attempted instead of being fired at a quarantined instance.
-            return {"status": "unknown", "reason_code": "READ_STOPPED_AFTER_TRANSPORT_FAILURE",
-                    "job_id": job["job_id"], "calls": len(attempted), "steps": report["steps"],
-                    "values": dict(values), "field_errors": dict(errors), "counts": counts,
-                    "not_attempted_after_transport_failure": not_attempted,
-                    "partial": bool(values)}
-        # A batch where nothing could be read is a failed job, not a quiet success; a partly read
-        # batch is reported as partial with the per-workflow errors kept.
-        if values:
-            reason = None
-        else:
-            reason = "READ_BUDGET_EXCEEDED" if report["budget_exceeded"] else "READ_BATCH_FAILED"
-        partial = bool(values) and (bool(errors) or bool(not_attempted))
-        return {"status": "partial" if partial else ("ok" if values else "failed"),
-                "reason_code": reason, "partial": partial,
-                "job_id": job["job_id"], "calls": len(report["steps"]),
-                "budget_exceeded": report["budget_exceeded"],
-                "duration_ms": report["duration_ms"], "steps": report["steps"],
-                "field_errors": dict(errors), "values": dict(values), "counts": counts,
-                "not_attempted_after_transport_failure": not_attempted}
+        # The broker binds the job exactly like default_runner and plan_runner do. A candidate
+        # profile refuses every call - a read included - without the broker-owned job id and its
+        # grant, so an unbound session fails with JOB_CONTEXT_REQUIRED before the wire (04.F).
+        with runtime.bridge.job(job_binding(job)):
+            return _read_batch(job, runtime, workflows, max_calls=MAX_READ_CALLS)
     finally:
         _close_runtime(runtime)
+
+
+def _read_batch(job: dict, runtime, workflows: tuple[str, ...], *, max_calls: int) -> dict:
+    """Read every requested workflow once, inside the job context ``read_runner`` bound."""
+    import time
+
+    from .batches import BatchPlan, BatchRunner
+    from .snapshots import read_one
+
+    request = job["request"]
+    session = runtime.bridge.session(request.get("pid"))
+    values: dict[str, object] = {}
+    errors: dict[str, dict[str, str]] = {}
+    attempted: list[str] = []
+    stopped: dict[str, bool] = {"transport": False}
+
+    def execute(step, context):
+        workflow = str(step["id"])
+        attempted.append(workflow)
+        try:
+            values[workflow] = read_one(session, workflow)
+        except Exception as error:  # noqa: BLE001 - classified below, never swallowed
+            reason, must_stop = read_failure_reason(error)
+            # A cause is a reason code plus its class, never the class name alone (06.2).
+            errors[workflow] = {"reason_code": reason, "error_type": type(error).__name__,
+                                "must_stop": must_stop}
+            if must_stop:
+                # transport uncertain / authority mismatch / recovery required: end the batch
+                stopped["transport"] = True
+                raise
+            return {"status": "ok", "detail": {"workflow": workflow, "error": reason,
+                                               "error_type": type(error).__name__}}
+        return {"status": "ok", "effect_state": "observed", "detail": {"workflow": workflow}}
+
+    plan = BatchPlan(name=f"read:{job['job_id']}",
+                     steps=[{"id": workflow} for workflow in workflows],
+                     max_steps=max_calls,
+                     compute_budget_seconds=float(request.get("compute_budget_seconds")
+                                                  or 120.0))
+    report = BatchRunner(execute, clock=job.get("clock") or time.monotonic,
+                         cancel=job.get("cancel") or (lambda: False)).run(plan)
+    not_attempted = [workflow for workflow in workflows if workflow not in attempted]
+    counts = {"requested": len(workflows), "completed": len(values),
+              "failed": len(errors), "not_attempted": len(not_attempted)}
+    if report["status"] == "cancelled":
+        return {"status": "cancelled", "reason_code": "CANCEL_AT_BOUNDARY",
+                "job_id": job["job_id"], "steps": report["steps"],
+                "values": values, "field_errors": errors, "calls": len(report["steps"]),
+                "counts": counts, "not_attempted_after_transport_failure": not_attempted,
+                "partial": bool(values)}
+    if stopped["transport"]:
+        # A transport-uncertain or authority failure ends the batch: the remaining reads are
+        # reported as not attempted instead of being fired at a quarantined instance.
+        return {"status": "unknown", "reason_code": "READ_STOPPED_AFTER_TRANSPORT_FAILURE",
+                "job_id": job["job_id"], "calls": len(attempted), "steps": report["steps"],
+                "values": dict(values), "field_errors": dict(errors), "counts": counts,
+                "not_attempted_after_transport_failure": not_attempted,
+                "partial": bool(values)}
+    # A batch where nothing could be read is a failed job, not a quiet success; a partly read
+    # batch is reported as partial with the per-workflow errors kept.
+    if values:
+        reason = None
+    else:
+        reason = "READ_BUDGET_EXCEEDED" if report["budget_exceeded"] else "READ_BATCH_FAILED"
+    partial = bool(values) and (bool(errors) or bool(not_attempted))
+    return {"status": "partial" if partial else ("ok" if values else "failed"),
+            "reason_code": reason, "partial": partial,
+            "job_id": job["job_id"], "calls": len(report["steps"]),
+            "budget_exceeded": report["budget_exceeded"],
+            "duration_ms": report["duration_ms"], "steps": report["steps"],
+            "field_errors": dict(errors), "values": dict(values), "counts": counts,
+            "not_attempted_after_transport_failure": not_attempted}
 
 
 class JobWorker:
@@ -525,6 +611,14 @@ class JobWorker:
                         "effect_state": outcome["effect_state"]},
                 detail={"phase": "runner", "classification": outcome["classification"]})
         outcome = classify_job_result(result, mutation=bool(policy.mutation))
+        if outcome["state"] == "completed":
+            # The broker - not the job - records what a fixture job produced, and only from the
+            # bytes it can hash itself inside the roots the job's own grant allowed (M07).
+            registration = record_created_fixture(kind=str(claimed["kind"]),
+                                                  request=job["request"], result=result,
+                                                  root=self.store.root, policy=job["policy"])
+            if registration is not None and isinstance(result, dict):
+                result = {**result, "fixture_registration": registration}
         after = self.store.status(job_id)
         detail = {"cancel_requested_during_run": bool(after["cancel_requested"]),
                   "classification": outcome["classification"],

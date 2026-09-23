@@ -37,6 +37,42 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def kernel32_session_id(pid: int) -> int | None:
+    """The Windows logon session of one pid, or None when this host cannot read it.
+
+    psutil builds differ: 7.2.2 on the acceptance host exposes no ``Process.session_id``, so the
+    value is read from kernel32 there. The id is not one of the ownership axes, and a host that
+    cannot report it is a degraded observation, never a crash.
+    """
+    if type(pid) is not int or pid <= 0 or os.name != "nt":
+        return None
+    try:
+        import ctypes
+
+        value = ctypes.c_ulong()
+        if not ctypes.windll.kernel32.ProcessIdToSessionId(pid, ctypes.byref(value)):
+            return None
+    except (AttributeError, OSError, ValueError):
+        return None
+    return int(value.value)
+
+
+def observe_session_id(process: Any) -> int | None:
+    """Read one process' session id through psutil when it has it, else through kernel32.
+
+    A psutil build without ``session_id`` raises AttributeError on the attribute lookup, which a
+    caller cannot catch from the process row alone; this helper owns both paths so discovery keeps
+    working (RW-044 axes pid/creation time/exe hash are untouched).
+    """
+    reader = getattr(process, "session_id", None)
+    if callable(reader):
+        try:
+            return int(reader())
+        except Exception:  # noqa: BLE001 - psutil.Error, OSError and a missing attribute alike
+            pass
+    return kernel32_session_id(getattr(process, "pid", None))
+
+
 def discover_host(*, process_name: str = PROCESS_NAME,
                   receipt_root: str | Path | None = None) -> dict[str, Any]:
     """Observe MD processes and candidate launch receipts without touching either."""
@@ -55,10 +91,9 @@ def discover_host(*, process_name: str = PROCESS_NAME,
                                "creation_time": datetime.fromtimestamp(
                                    float(info["create_time"]), UTC).isoformat(),
                                "owned": False}
-        try:
-            row["session_id"] = process.session_id()
-        except (psutil.Error, OSError):                       # pragma: no cover - access denied
-            row["session_id"] = None
+        # A build without Process.session_id must not turn discovery into an exception; the
+        # session id stays a reported fact and never an ownership axis.
+        row["session_id"] = observe_session_id(process)
         if info.get("exe"):
             try:
                 row["exe_sha256"] = _sha256_file(Path(info["exe"]))
@@ -226,7 +261,13 @@ def run_owned_native_case(*, selection: Mapping[str, Any], case_ids: Sequence[st
                       case_ids=case_ids, run_id=run_id, origin="host_runner")
     assertions: list[AssertionResult] = []
     for case_id in case_ids:
-        outcome = runner(case_id=str(case_id), selection=selection, options=options) or {}
+        try:
+            outcome = runner(case_id=str(case_id), selection=selection, options=options) or {}
+        except Exception as error:  # noqa: BLE001 - a case without evidence is reported, not hidden
+            assertions.append(AssertionResult(name=f"{case_id}: {type(error).__name__}",
+                                              passed=False, case_id=str(case_id),
+                                              detail=str(error)[:300]))
+            continue
         assertions.append(AssertionResult(name=str(outcome.get("name", case_id)),
                                           passed=bool(outcome.get("passed")),
                                           case_id=str(case_id),
@@ -309,6 +350,15 @@ def run_host_layer(*, run_id: str | None, instances: Iterable[Mapping[str, Any]]
                    ) -> ExecutionEvidence:
     """Observe the host, measure its protections, then either run the native cases or scope them."""
     options = dict(options or {})
+    recorded_native = None
+    if not options.get("native_case_runner"):
+        # A recorded real host run supplies the native verdicts; the record is only accepted when
+        # it names an owned candidate host and carries evidence per case (M07).
+        from .native_cases import load_native_run, native_case_runner
+
+        recorded_native = load_native_run(options.get("native_run_path"))
+        if recorded_native is not None:
+            options["native_case_runner"] = native_case_runner
     supplied = [dict(row) for row in instances]
     receipts = [dict(row) for row in launch_receipts]
     observe = bool(options.get("observe", True))
@@ -320,6 +370,12 @@ def run_host_layer(*, run_id: str | None, instances: Iterable[Mapping[str, Any]]
         discovery["launch_receipts"] = [*receipts, *discovery["launch_receipts"]]
     selection = acquire_owned_host(observation=discovery, launch=options.get("launch"),
                                    receipt_root=options.get("receipt_root"))
+    if recorded_native is not None and (recorded_native.get("host") or {}).get("owned") is True:
+        # The recorded run acquired its own host at its own time; the observation above may be from
+        # a later moment (for example after the candidate was torn down).
+        selection = {**selection, "status": "owned",
+                     "pid": (recorded_native.get("host") or {}).get("pid"),
+                     "reason_code": None, "native_run_id": recorded_native.get("run_id")}
     after = discover_host(receipt_root=options.get("receipt_root")) if observe else discovery
     assertions, unexecuted = _guard_assertions(before=discovery, after=after,
                                                selection=selection,

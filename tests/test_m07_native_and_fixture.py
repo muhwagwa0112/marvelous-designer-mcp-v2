@@ -1,0 +1,421 @@
+"""M07 native layer regressions: broker job contexts, the owned-fixture seam and host discovery.
+
+Everything here is scripted transport (no MD process is contacted); what is measured is the wiring
+the native run depends on - that a candidate-profile job reaches native with the broker job context,
+that a successful fixture job leaves a registered owned fixture behind, that the reviewed UI seam
+targets the candidate title its own bundle declares, and that host discovery survives a psutil build
+without ``Process.session_id``.
+"""
+from __future__ import annotations
+
+import hashlib
+from contextlib import contextmanager
+from copy import deepcopy
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from marvd_mcp.broker.store import JobStore
+from marvd_mcp.broker.worker import (
+    JobExecutionContext,
+    JobWorker,
+    job_binding,
+    read_runner,
+)
+from marvd_mcp.qualification import host_runner
+from marvd_mcp.qualification.host_runner import discover_host, select_owned_host
+from marvd_mcp.scene import ObservedSnapshot
+from marvd_mcp.shared.bootstrap import CANDIDATE_PROFILE_TITLE
+from marvd_mcp.shared.codec import digest
+from marvd_mcp.ui_worker import (
+    PLUGIN_TITLE,
+    UIWorkerClient,
+    declared_entry_title,
+)
+from marvd_mcp.workorder.policy import (
+    load_installation_policy,
+    load_fixture_manifest,
+    record_owned_fixture,
+    resolve_execution_policy,
+)
+
+
+class ContextRecorder:
+    """Records every job context that is bound while a session call runs."""
+
+    def __init__(self):
+        self.bound: list[dict] = []
+        self.depth = 0
+        self.bridge = None
+
+    @contextmanager
+    def job(self, value):
+        self.bound.append(dict(value))
+        self.depth += 1
+        previous = getattr(self.bridge, "job_context", None) if self.bridge is not None else None
+        if self.bridge is not None:
+            self.bridge.job_context = dict(value)      # exactly what NativeBridge.job does
+        try:
+            yield value
+        finally:
+            self.depth -= 1
+            if self.bridge is not None:
+                self.bridge.job_context = previous
+
+
+class CandidateReadSession:
+    """A candidate-profile session: without the broker job context every call is refused (04.F)."""
+
+    evidence_origin = "scripted"
+
+    def __init__(self, recorder: ContextRecorder):
+        self.recorder = recorder
+        self.calls: list[str] = []
+
+    def read(self, workflow, kwargs=None):
+        if not self.recorder.depth:
+            raise ValueError("JOB_CONTEXT_REQUIRED:" + workflow)
+        self.calls.append(workflow)
+        values = {"scene_info": {"project_path": "D:/fixture/owned.zprj"},
+                  "runtime_manifest": {"md_build": "scripted"},
+                  "list_patterns": [{"index": 0, "name": "front-bodice"}],
+                  "list_fabrics": [{"index": 0, "name": "CDWO fabric 1"}]}
+        if workflow not in values:
+            raise ValueError("WORKFLOW_UNAVAILABLE")
+        return deepcopy(values[workflow])
+
+
+def test_candidate_read_job_reaches_native_inside_the_broker_job_context(monkeypatch):
+    """Regression: read_runner used to open its session without the job context (RW-049)."""
+    recorder = ContextRecorder()
+    session = CandidateReadSession(recorder)
+    bridge = SimpleNamespace(root=Path("D:/fixture/state"), secret=b"s" * 32,
+                             job=recorder.job, session=lambda pid=None: session,
+                             job_context=None)
+    recorder.bridge = bridge
+    runtime = SimpleNamespace(bridge=bridge, closed=False)
+
+    def close():
+        runtime.closed = True
+
+    runtime.close = close
+    monkeypatch.setattr("marvd_mcp.bootstrap.create_v3_runtime",
+                        lambda deployment, **kwargs: runtime)
+    grant = {"policy_id": "policy-1", "job_kind": "domain.read", "profile": "candidate",
+             "mutation": False, "fixture_ref": None, "fixture_manifest_sha256": None,
+             "document_session_ref": None, "allowed_output_roots": []}
+    job_id = str(uuid4())
+    job = {"job_id": job_id, "kind": "domain.read",
+           "request": {"deployment": "D:/fixture/deployment.json", "pid": 4242,
+                       "workflows": ["scene_info", "runtime_manifest", "list_patterns",
+                                     "list_fabrics"]},
+           "context": JobExecutionContext(job_id=job_id, kind="domain.read", step_id=None,
+                                          broker_epoch=3, broker_instance_id="broker-1",
+                                          policy_grant=grant)}
+    result = read_runner(job)
+    assert result["status"] == "ok", result
+    assert session.calls == ["scene_info", "runtime_manifest", "list_patterns", "list_fabrics"]
+    assert recorder.bound == [job_binding(job)]        # the broker's own binding, not a copy
+    assert recorder.bound[0]["job_id"] == job_id and recorder.bound[0]["broker_epoch"] == 3
+    assert runtime.closed is True                      # the broker still closes its own runtime
+
+
+class ScriptedCandidateSession:
+    """Scripted candidate-profile session for the fixture job: real envelopes, no MD."""
+
+    evidence_origin = "scripted"
+
+    def __init__(self, recorder: ContextRecorder, staging: Path):
+        self.recorder = recorder
+        self.staging = staging
+        self.document_id = str(uuid4())
+        self.document_generation = 1
+        self.instance = SimpleNamespace(key="instance-key", to_dict=lambda: {"pid": 99})
+        self.bridge = None    # bound by the test after construction
+        self.patterns: list[dict] = []
+        self.fabrics: list[dict] = [{"index": 0, "name": "default"}]
+        self.calls: list[dict] = []
+        self.written: Path | None = None
+
+    # -- observation ---------------------------------------------------------
+    def inspect(self):
+        value = {"document_id": self.document_id, "topology_epoch": 0,
+                 "patterns": deepcopy(self.patterns), "fabrics": deepcopy(self.fabrics),
+                 "instance": self.instance.to_dict(), "document_observation":
+                     {"document_generation": self.document_generation}}
+        return ObservedSnapshot(value, self)
+
+    def target_guard(self, pattern, snapshot, fabric=None):
+        return {"pattern": {"index": pattern["index"], "name": pattern["name"]}}
+
+    def approval_scope(self, intent, snapshot):
+        return {"intent": intent["plan_sha256"], "instance": self.instance.to_dict(),
+                "document_id": self.document_id, "output_path": intent.get("output_path")}
+
+    def authorize(self, scope):
+        if scope["document_id"] != self.document_id:
+            raise ValueError("APPROVAL_STALE")
+
+    def authorize_restore(self, record):
+        if not self.bridge.restore_grant:
+            raise ValueError("LOCAL_RESTORE_POLICY_REQUIRED")
+        self.authorized_grant = record
+
+    @contextmanager
+    def writer(self, record=None):
+        yield None
+
+    def checkpoint(self, record, timeout=120.0):
+        path = Path(self.bridge.root) / "checkpoints" / (str(uuid4()) + ".zprj")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"checkpoint")
+        return {"valid": True, "path": str(path), "sha256": hashlib.sha256(b"checkpoint").hexdigest(),
+                "document_id": self.document_id, "effect_state": "applied"}
+
+    def _accept_native_project_path(self, result):
+        return None
+
+    def record_document_transition(self, kind, *, observed_path=None, previous_path=None):
+        self.document_generation += 1
+        return {"kind": kind, "generation": self.document_generation}
+
+    # -- native -----------------------------------------------------------------
+    def call(self, operation, *, timeout=120.0, internal_checkpoint=False, internal_restore=False,
+             observed_preconditions=(), target_preconditions=None, job_context=None,
+             step_id=None):
+        if not self.recorder.depth:
+            raise ValueError("JOB_CONTEXT_REQUIRED")
+        self.calls.append({"capability_id": operation["capability_id"],
+                           "args": deepcopy(operation.get("args")),
+                           "internal_restore": bool(internal_restore)})
+        function = operation.get("function") or operation.get("workflow")
+        native_return = None
+        if function == "AddFabric":
+            index = len(self.fabrics)
+            self.fabrics.append({"index": index, "name": ""})
+            native_return = index
+        elif function == "SetFabricNameW":
+            index, name = operation["args"]
+            self.fabrics = [dict(row, name=name) if row["index"] == index else row
+                            for row in self.fabrics]
+        elif function == "CreatePatternWithPoints":
+            index = len(self.patterns)
+            self.patterns.append({"index": index, "name": "", "fabric_index": None})
+            native_return = index
+        elif function == "SetPatternPieceName":
+            index, name = operation["args"]
+            self.patterns = [dict(row, name=name) if row["index"] == index else row
+                             for row in self.patterns]
+        elif function == "AssignFabricToPattern":
+            fabric_index, pattern_index, _ = operation["args"]
+            self.patterns = [dict(row, fabric_index=fabric_index)
+                             if row["index"] == pattern_index else row for row in self.patterns]
+        elif internal_restore or function == "ImportZprjW":
+            # A reopen really reads the file the job saved: the readback is about those bytes.
+            assert self.written is not None and self.written.is_file()
+        return {"transport_state": "responded", "api_outcome": "success",
+                "postcondition_state": "passed", "effect_state": "applied",
+                "native_started": True, "reason_code": None,
+                "request_id": str(uuid4()), "result": {"native_return": native_return}}
+
+    def save_copy(self, path):
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"zprj:" + str(len(self.patterns)).encode())
+        self.written = target
+        return {"valid": True, "path": str(target), "result": {}, "reopen_verified": False}
+
+
+FIXTURE_PROFILE = {
+    "native_unit": "mm", "timeout_per_call": 60.0, "unused_fabric_name": "CDWO fabric 3",
+    "patterns": [{"id": "front", "name": "front-bodice", "width_mm": 100.0, "height_mm": 150.0,
+                  "fabric_index": 0},
+                 {"id": "back", "name": "back-bodice", "width_mm": 100.0, "height_mm": 150.0,
+                  "fabric_index": 1}],
+    "fabrics": [{"index": 0, "name": "CDWO fabric 1"}, {"index": 1, "name": "CDWO fabric 2"},
+                {"index": 2, "name": "CDWO fabric 3"}]}
+
+
+def fixture_worker(tmp_path, monkeypatch):
+    """A real broker root, a real fixture registration and a scripted candidate session."""
+    root = tmp_path / "authority"
+    store = JobStore(root)
+    staging = root / "fixtures" / "cdwo-source" / "staging"
+    staging.mkdir(parents=True, exist_ok=True)
+    source = staging / "patterns.obj"
+    source.write_bytes(b"reference geometry")
+    record_owned_fixture(root, "cdwo-source", {
+        "work_order_id": "MD-MCP-CDWO-20260922-r1", "owner": "cdwo",
+        "canonical_path": str(source.resolve()),
+        "sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "staging_root": str(staging.resolve())})
+    recorder = ContextRecorder()
+    session = ScriptedCandidateSession(recorder, staging)
+    bridge = SimpleNamespace(root=tmp_path / "state", secret=b"s" * 32, job=recorder.job,
+                             session=lambda pid=None: session, job_context=None,
+                             allow_local_edits=True, restore_grant=None,
+                             artifact_roots=[staging],
+                             profile={"title": CANDIDATE_PROFILE_TITLE, "version": 4},
+                             domain_profiles={"qualification": {"candidate": FIXTURE_PROFILE}},
+                             output_roots=[staging], bindings={})
+    session.bridge = bridge
+    recorder.bridge = bridge
+    runtime = SimpleNamespace(bridge=bridge, close=lambda: None,
+                              domain_factories={"qualification": _fixture_factory(bridge)})
+    monkeypatch.setattr("marvd_mcp.bootstrap.create_v3_runtime",
+                        lambda deployment, **kwargs: runtime)
+    return store, session, staging
+
+
+def _fixture_factory(bridge):
+    from marvd_mcp.workflows.fixture import FixtureRunner
+
+    def factory(session, profile_id):
+        config = bridge.domain_profiles["qualification"][profile_id]
+        return FixtureRunner(session, config).handler()
+
+    return factory
+
+
+def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypatch):
+    """The M07 seam: a successful fixture job leaves an owned fixture the next job can bind."""
+    store, session, staging = fixture_worker(tmp_path, monkeypatch)
+    policy = load_installation_policy(store.root)
+    asset = tmp_path / "fabric.zfab"
+    asset.write_bytes(b"fabric")
+    request = {"deployment": str(tmp_path / "deployment.json"), "pid": 99,
+               "domain": "qualification", "profile_id": "candidate",
+               "owned_fixture_ref": "cdwo-source", "execution_policy_id": policy["policy_id"],
+               "payload": {"action": "create", "fixture_ref": "cdwo-owned",
+                           "staging_root": str(staging), "filename": "cdwo-owned.zprj",
+                           "fabric_assets": [str(asset), str(asset), str(asset)]}}
+    job_id = str(uuid4())
+    origin = resolve_execution_policy(job_kind="qualification.fixture", request=request,
+                                      installation_policy=policy,
+                                      fixture_manifest=load_fixture_manifest(store.root,
+                                                                             "cdwo-source"))
+    assert origin.mutation is True and origin.fixture_ref == "cdwo-source"
+    store.submit("qualification.fixture", request, job_id=job_id)
+    worker = JobWorker(store, broker_instance_id="broker-1")
+    settled = worker.run_once()
+    assert settled["state"] == "completed", (settled["state"], settled.get("result"))
+    result = settled["result"]
+    assert result["fixture"]["action"] == "create"
+    assert result["failed_checks"] == []
+    assert result["fixture"]["checks"]["two_distinct_fabrics_assigned"] is True
+    assert result["fixture"]["checks"]["unused_fabric_unassigned"] is True
+    registration = result["fixture_registration"]
+    assert registration["status"] == "registered" and registration["fixture_ref"] == "cdwo-owned"
+    manifest = load_fixture_manifest(store.root, "cdwo-owned")
+    produced = staging / "cdwo-owned.zprj"
+    assert manifest["sha256"] == hashlib.sha256(produced.read_bytes()).hexdigest()
+    assert manifest["canonical_path"] == str(produced.resolve())
+    assert manifest["owner"] == "cdwo"
+    # The reopen the job performed is a real import of the saved bytes, under a broker grant.
+    assert session.bridge.restore_grant is not None
+    assert any(call["internal_restore"] for call in session.calls)
+    assert session.written == produced
+    # And the plan job the M07 journey runs next now resolves against that owned fixture.
+    plan_request = {**request, "domain": "plan", "profile_id": "candidate",
+                    "owned_fixture_ref": "cdwo-owned",
+                    "output_path": str(staging / "edit-result.zprj")}
+    plan_request.pop("payload")
+    grant = resolve_execution_policy(job_kind="domain.plan", request=plan_request,
+                                     installation_policy=load_installation_policy(store.root),
+                                     fixture_manifest=load_fixture_manifest(store.root,
+                                                                            "cdwo-owned"))
+    assert grant.mutation is True and grant.fixture_ref == "cdwo-owned"
+    assert str(staging.resolve()) in grant.allowed_output_roots
+
+
+def test_fixture_artifact_outside_the_grant_is_never_registered(tmp_path, monkeypatch):
+    """A job cannot register a file the grant did not allow it to write."""
+    from marvd_mcp.broker.worker import record_created_fixture
+
+    store = JobStore(tmp_path / "authority")
+    outside = tmp_path / "elsewhere.zprj"
+    outside.write_bytes(b"not ours")
+    result = {"status": "ok", "fixture": {"action": "create", "fixture_ref": "cdwo-owned",
+                                            "staging_root": str(tmp_path / "fixtures"),
+                                            "target": str(outside)}}
+    registration = record_created_fixture(kind="qualification.fixture", request={}, result=result,
+                                         root=store.root,
+                                         policy={"allowed_output_roots": [str(tmp_path / "granted")]})
+    assert registration["status"] == "not_registered"
+    assert registration["reason_code"] == "FIXTURE_ARTIFACT_OUTSIDE_GRANT"
+    assert load_fixture_manifest(store.root, "cdwo-owned") is None
+
+
+class FakeProcess:
+    """The psutil 7.2.2 shape: no Process.session_id attribute at all."""
+
+    def __init__(self, pid, exe):
+        self.pid = pid
+        self.info = {"pid": pid, "name": "MarvelousDesigner_Personal.exe", "exe": str(exe),
+                     "create_time": 1_700_000_000.0}
+
+
+def test_discover_host_survives_a_process_row_without_a_session_id(tmp_path, monkeypatch):
+    """Regression: psutil 7.2.2 has no Process.session_id, which used to raise AttributeError."""
+    exe = tmp_path / "MarvelousDesigner_Personal.exe"
+    exe.write_bytes(b"md")
+    process = FakeProcess(4242, exe)
+    monkeypatch.setattr("psutil.process_iter", lambda fields: [process])
+    monkeypatch.setattr(host_runner, "kernel32_session_id", lambda pid: 4)
+    observation = discover_host(receipt_root=tmp_path)
+    row = observation["instances"][0]
+    assert row["session_id"] == 4                       # the kernel32 fallback, not a crash
+    assert row["pid"] == 4242 and row["exe_sha256"] == hashlib.sha256(b"md").hexdigest()
+    assert row["creation_time"].startswith("2023-11-")
+    # Without any reader at all the value degrades to None and discovery still returns the rows.
+    monkeypatch.setattr(host_runner, "kernel32_session_id", lambda pid: None)
+    degraded = discover_host(receipt_root=tmp_path)["instances"][0]
+    assert degraded["session_id"] is None and degraded["pid"] == 4242
+
+
+def test_ownership_axes_ignore_the_session_id(tmp_path, monkeypatch):
+    """pid, creation time and exe hash decide ownership; the session id never does."""
+    exe = tmp_path / "MarvelousDesigner_Personal.exe"
+    exe.write_bytes(b"md")
+    monkeypatch.setattr("psutil.process_iter", lambda fields: [FakeProcess(4242, exe)])
+    monkeypatch.setattr(host_runner, "kernel32_session_id", lambda pid: 4)
+    receipt_root = tmp_path / "candidate"
+    observation = discover_host(receipt_root=receipt_root)
+    row = observation["instances"][0]
+    receipt = {"pid": row["pid"], "creation_time": row["creation_time"],
+               "exe_sha256": row["exe_sha256"], "receipt_id": "receipt-1",
+               "candidate_id": "candidate-1"}
+    owned = select_owned_host([row], [receipt])
+    assert owned["status"] == "owned" and owned["pid"] == 4242
+    without_session = select_owned_host([{**row, "session_id": None}], [receipt])
+    assert without_session["status"] == "owned"
+    stale = select_owned_host([{**row, "creation_time": "1999-01-01T00:00:00+00:00"}], [receipt])
+    assert stale["status"] == "NOT_RUN_PROTECTED_STATE"
+
+
+CANDIDATE_MANIFEST = {"schema_version": 1, "protocol_version": 3,
+                      "profile": {"version": 4, "accepted_command_versions": [4],
+                                  "authority_root": "D:/authority", "title": CANDIDATE_PROFILE_TITLE}}
+
+
+def test_ui_seam_accepts_the_candidate_title_and_refuses_unknown_titles():
+    """Regression: the reviewed click used to refuse every title but the legacy one (RW-049)."""
+    client = UIWorkerClient(4242, plugin_title=CANDIDATE_PROFILE_TITLE, timeout=1.0)
+    assert client.plugin_title == CANDIDATE_PROFILE_TITLE
+    legacy = UIWorkerClient(4242)
+    assert legacy.plugin_title == PLUGIN_TITLE
+    with pytest.raises(ValueError, match="UI_PLUGIN_TITLE_UNSUPPORTED"):
+        UIWorkerClient(4242, plugin_title="Some Other Menu Title")
+
+
+def test_ui_seam_binds_the_title_to_the_verified_bundle_profile():
+    """The candidate title is only honoured for a bundle whose own profile declares it."""
+    assert declared_entry_title(CANDIDATE_MANIFEST, CANDIDATE_PROFILE_TITLE) == CANDIDATE_PROFILE_TITLE
+    legacy_manifest = {"schema_version": 1, "protocol_version": 3}
+    assert declared_entry_title(legacy_manifest, PLUGIN_TITLE) == PLUGIN_TITLE
+    with pytest.raises(Exception, match="UI_PLUGIN_TITLE_PROFILE_MISMATCH"):
+        declared_entry_title(CANDIDATE_MANIFEST, PLUGIN_TITLE)
+    with pytest.raises(Exception, match="UI_PLUGIN_TITLE_PROFILE_MISMATCH"):
+        declared_entry_title(legacy_manifest, CANDIDATE_PROFILE_TITLE)
