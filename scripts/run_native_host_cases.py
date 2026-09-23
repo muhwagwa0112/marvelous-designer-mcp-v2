@@ -1396,6 +1396,10 @@ def stage_disconnect() -> dict:
     rows_at_settle = _v4_rows(job_id)
     first_lookup, second_lookup = store.status(job_id), store.status(job_id)
     rows_after_lookups = _v4_rows(job_id)
+    # The submitter stamped its exit as ISO, the command row carries an epoch: compare epochs of
+    # the same clock instead of two spellings that can never be ordered as strings.
+    exited_epoch = datetime.fromisoformat(submitter_exited_at).timestamp()
+    first_command_epoch = rows_at_settle.get("first_command_at")
     try:
         import psutil
 
@@ -1418,8 +1422,8 @@ def stage_disconnect() -> dict:
                "events": store.events(job_id), "v4_rows": rows_at_settle,
                "v4_rows_after_lookups": rows_after_lookups,
                "submitter_exited_before_first_command": (
-                   bool(rows_at_settle["first_command_at"])
-                   and submitter_exited_at < str(rows_at_settle["first_command_at"])),
+                   first_command_epoch is not None
+                   and exited_epoch < float(first_command_epoch)),
                "native_not_replayed": (rows_after_lookups["command_count"]
                                        == rows_at_settle["command_count"]
                                        and rows_after_lookups["receipt_request_ids"]
