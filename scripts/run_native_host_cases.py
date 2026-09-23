@@ -1211,6 +1211,15 @@ def stage_edit() -> dict:
         fail("rw-049-journey", "FIXTURE_ARTIFACT_MISSING", path=str(source), staging_root=str(staging))
     source_sha256 = sha256_file(source)
     output = staging / EDIT_COPY_FILENAME
+    # The save refuses to overwrite an existing artifact (fail-closed), so a copy from an earlier
+    # attempt is archived with its hash instead of being deleted or silently reused.
+    archived_output = None
+    if output.is_file():
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        moved = output.with_name(output.name + ".previous-" + stamp)
+        archived_output = {"path": str(output), "sha256": sha256_file(output),
+                           "archived_path": str(moved)}
+        output.replace(moved)
     edits = [{"kind": "rename", "pattern_name": FIRST_PATTERN, "name": FIRST_PATTERN_RENAMED},
              {"kind": "assign_fabric", "pattern_name": FIRST_PATTERN,
               "fabric_name": FABRIC_NAMES[1], "scope": "current_colorway"}]
@@ -1233,6 +1242,7 @@ def stage_edit() -> dict:
                                         "assign_fabric": {FIRST_PATTERN: FABRIC_NAMES[1]},
                                         "output_path": str(output)},
                "source_unchanged": artifact["source_sha256_after"] == source_sha256,
+               "archived_previous_output": archived_output,
                "v4_rows": _v4_rows(str(submitted["job_id"]))}
     write_receipt("rw-049-journey", journey)
     if settled["state"] != "completed":
