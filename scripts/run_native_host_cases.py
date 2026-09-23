@@ -188,14 +188,27 @@ def stage_bindings() -> dict:
     if not isinstance(live, dict):
         fail("bindings", "LIVE_RUNTIME_MANIFEST_MISSING", read_receipt=str(NATIVE_ROOT / "stages" / "read.json"))
     recorded = loads(RUNTIME_MANIFEST.read_bytes())
+    installed_fingerprint = _install().get("bindings_fingerprint")
     payload = {"status": "captured", "source": "domain.read workflow.runtime_manifest",
                "live_manifest": str(LIVE_RUNTIME_MANIFEST),
                "live_fingerprint": runtime_fingerprint(live),
                "recorded_manifest": str(RUNTIME_MANIFEST),
                "recorded_fingerprint": runtime_fingerprint(recorded),
                "fingerprints_differ": runtime_fingerprint(live) != runtime_fingerprint(recorded),
+               "installed_fingerprint": installed_fingerprint,
+               "live_matches_installed_bindings": runtime_fingerprint(live) == installed_fingerprint,
                "md_build": live.get("md_build"), "plugin_hash": live.get("plugin_hash")}
     atomic_write_json(LIVE_RUNTIME_MANIFEST, live)
+    if installed_fingerprint is not None and payload["live_matches_installed_bindings"] is not True:
+        # Measured 2026-09-24: bindings built for a kernel other than the installed one let reads
+        # through and refuse every mutation with CONTRACT_RUNTIME_FINGERPRINT_MISMATCH, which looked
+        # like a fixture defect at the first edit. The live manifest always describes the installed
+        # kernel, so the install stage has to be the one that consumes it.
+        fail("bindings", "BINDINGS_FINGERPRINT_MISMATCH", **payload,
+             detail=("the reviewed bindings in the installed bundle describe kernel "
+                     + str(installed_fingerprint) + " while the live MD reports "
+                     + str(payload["live_fingerprint"])
+                     + "; re-run install after this stage so the bundle carries the live manifest"))
     write_receipt("bindings", payload)
     return payload
 
@@ -443,7 +456,9 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
     from marvd_mcp.atomic import atomic_write_json
     from marvd_mcp.bundle import compute_server_bundle_digest, install_plugin_bundle
     from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
+    from marvd_mcp.contracts import runtime_fingerprint
     from marvd_mcp.security import load_or_create_secret, restrict_path_to_current_user
+    from marvd_mcp.shared.codec import loads
 
     # The kernel fix this pass delivers only exists in a bundle that was rebuilt from these sources,
     # so the install stage owns that rebuild and refuses to install a stale snapshot (M07/K3).
@@ -454,6 +469,9 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
              detail=("this driver is not running inside the rebuilt snapshot environment; re-run "
                      "the stages with " + str(build.get("python"))),
              snapshot=str(snapshot), candidate_build=build)
+    # The manifest the reviewed bindings are built from: the live one this run observed, so the
+    # delivered fingerprints describe this kernel and these mutations can run at all.
+    bindings_manifest = _effective_runtime_manifest(runtime_manifest)
     retirement = _retire_previous(previous)
     fallback = None
     if retirement is not None and retirement["returncode"] != 0:
@@ -479,7 +497,7 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
         state_root=state_root, artifact_roots=[NATIVE_ROOT], secret_ref="file:" + str(secret),
         profile_id="candidate", source_root=None, profile_version=4,
         authority_root=authority_root, native_bindings=_bindings(
-            _effective_runtime_manifest(runtime_manifest)),
+            bindings_manifest),
         domain_profiles={"qualification": {"candidate": fixture_profile()}})
     deployment_path = anchor / "deployment.json"
     record.update(key_provisioned=True, shadow_name="marvd-native-candidate",
@@ -509,7 +527,12 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
                "domain_profiles": {"qualification": sorted(fixture_profile())},
                "accepted_command_versions": record["accepted_command_versions"],
                "registration": registration,
-               "runtime_manifest": str(_effective_runtime_manifest(runtime_manifest))}
+               "runtime_manifest": str(bindings_manifest),
+               "bindings_fingerprint": runtime_fingerprint(
+                   loads(bindings_manifest.read_bytes())),
+               "bindings_manifest_source": ("live_runtime_manifest"
+                                            if bindings_manifest == LIVE_RUNTIME_MANIFEST
+                                            else "recorded_default")}
     write_receipt("install", payload)
     return payload
 
