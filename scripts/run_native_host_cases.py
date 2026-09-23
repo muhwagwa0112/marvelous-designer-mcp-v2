@@ -1844,6 +1844,10 @@ def stage_record(args) -> dict:
     weave = (journey.get("completed_steps") or [])
     late_receipt_hashes = [row["sha256"] for row in
                            ((late.get("before_restart") or {}).get("receipt_files") or [])]
+    # The settled receipt of the staged request, as the restarted broker recorded it: the entry
+    # carries this broker own origin and the projection carries the outcome axes.
+    late_settled = late.get("stage_request_projection") or {}
+    late_projection = late_settled.get("projection") or {}
     readback_checks = readback.get("checks") or {}
     readback_checks_passed = bool(readback_checks) and all(
         value is True for value in readback_checks.values())
@@ -2006,15 +2010,15 @@ def stage_record(args) -> dict:
             reconciled=len(late.get("reconciliations") or []),
             settlement=(late.get("outcome") or {}).get("status"),
             calls=(late.get("outcome") or {}).get("native_calls"),
-            origin=(late.get("stage_request_projection") or {}).get("record_origin"),
-            projection_request=(late.get("stage_request_projection") or {}).get("request_id"),
-            projection_hash=(late.get("stage_request_projection") or {}).get("receipt_hash"),
-            api_outcome=(late.get("stage_request_projection") or {}).get("api_outcome"),
-            effect_state=(late.get("stage_request_projection") or {}).get("effect_state"),
-            postcondition_state=(late.get("stage_request_projection") or {}
-                                  ).get("postcondition_state"),
-            entry=(late.get("stage_request_projection") or {}).get("native_entry_state"),
-            projection_reason=(late.get("stage_request_projection") or {}).get("reason_code"),
+            origin=late_settled.get("origin"),
+            projection_request=(late_projection.get("request_id")
+                               or late_settled.get("request_id")),
+            projection_hash=late_projection.get("receipt_hash"),
+            api_outcome=late_projection.get("api_outcome"),
+            effect_state=late_projection.get("effect_state"),
+            postcondition_state=late_projection.get("postcondition_state"),
+            entry=late_projection.get("native_entry_state"),
+            projection_reason=late_projection.get("reason_code"),
             row_state=late.get("job_state_after_settlement"),
             before=late.get("commands_before"), after=late.get("commands_after")),
          "evidence": [receipt("rw-052-late-receipt")],
