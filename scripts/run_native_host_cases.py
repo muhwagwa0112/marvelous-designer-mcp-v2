@@ -235,10 +235,20 @@ def stage_build(*, force: bool, label: str) -> dict:
 
     recorded = _candidate_snapshot()
     if not force and _snapshot_matches_checkout(recorded):
+        previous = _stage_or_none("build")
+        # A stage that finds the snapshot current still reports the rebuild it was built by, when
+        # an earlier stage of this same series performed it: the install receipt then names both.
+        carried = ({"rebuild_performed": True, "rebuilt_snapshot": str(recorded),
+                    "rebuilt_at": previous.get("observed_at"),
+                    "rebuilt_python": previous.get("python"),
+                    "rebuilt_by_receipt": str(NATIVE_ROOT / "stages" / "build.json")}
+                   if previous.get("rebuild_performed") is True
+                   and previous.get("snapshot") == str(recorded) else
+                   {"rebuild_performed": False})
         payload = {"status": "current", "snapshot": str(recorded),
                    "reason_code": None,
                    "server_bundle_sha256": compute_server_bundle_digest(),
-                   "rebuild_performed": False}
+                   **carried}
         write_receipt("build", payload)
         return payload
     completed = subprocess.run(
