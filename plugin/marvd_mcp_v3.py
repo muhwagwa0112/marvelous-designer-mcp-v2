@@ -1330,6 +1330,45 @@ def dispatch_one_v4(*, config: dict[str, Any], instance: InstanceIdentity, secre
     return None
 
 
+def _pending_bootstrap_ticket(sidecar_path: str, *, config: dict[str, Any],
+                              process: dict[str, Any], wrapper_path: str, bundle_id: str,
+                              secret: bytes) -> dict[str, Any] | None:
+    """The pending signed intent, with an expired one archived instead of wedging this entry.
+
+    An intent past its expiry is refused by every reader forever (its expiry is monotonic), so it
+    can never be the delivery this invocation has to answer. Leaving it in place made
+    read_bootstrap_trigger raise before any dispatch, which wedged every later ticket-free call of
+    that instance (measured 2026-09-23: the broker archives its own expired intent before a wake,
+    but a click that never landed left one behind and the kernel refused everything afterwards).
+    Here the expired intent is archived with its bytes and the invocation continues ticket-free. A
+    live intent is never touched, and every other refusal still raises unchanged.
+    """
+    from .shared.bootstrap import BootstrapMismatch, retire_expired_bootstrap_intent
+
+    try:
+        return read_bootstrap_trigger(sidecar_path, config=config, process=process,
+                                      wrapper_path=wrapper_path, bundle_id=bundle_id,
+                                      secret=secret)
+    except BootstrapMismatch as refusal:
+        if getattr(refusal, "reason_code", None) != "BOOTSTRAP_INTENT_EXPIRED":
+            raise
+        detail = {"bootstrap_trigger_path": str(bootstrap_trigger_path(sidecar_path,
+                                                                       int(process["pid"])))}
+        try:
+            retired = retire_expired_bootstrap_intent(sidecar_path, pid=int(process["pid"]),
+                                                     secret=secret)
+        except Exception as error:  # noqa: BLE001 - bookkeeping never replaces the dispatch
+            record_kernel_fault(str(config["state_root"]), pid=int(process["pid"]),
+                                phase="expired_bootstrap_intent_archive_failed", error=error,
+                                detail=detail)
+            return None
+        detail["archived_path"] = (retired or {}).get("archived_path")
+        detail["archived_sha256"] = (retired or {}).get("sha256")
+        record_kernel_fault(str(config["state_root"]), pid=int(process["pid"]),
+                            phase="expired_bootstrap_intent_archived", error=refusal, detail=detail)
+        return None
+
+
 def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any] | None:
     _main_thread()
     root = Path(__file__).resolve().parent
@@ -1342,9 +1381,9 @@ def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any]
         raise ValueError("CONFIG_BUNDLE_MISMATCH")
     secret = read_secret(config)
     actual = observe_process_identity(os.getpid())
-    bootstrap_ticket = read_bootstrap_trigger(sidecar_path, config=config, process=actual,
-                                              wrapper_path=wrapper_path, bundle_id=bundle_id,
-                                              secret=secret)
+    bootstrap_ticket = _pending_bootstrap_ticket(sidecar_path, config=config, process=actual,
+                                                 wrapper_path=wrapper_path, bundle_id=bundle_id,
+                                                 secret=secret)
     key = str(Path(sidecar_path).resolve())
     configuration_digest = compute_config_digest(config)
     session = _SESSIONS.get(key)

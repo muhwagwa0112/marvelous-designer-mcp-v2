@@ -322,7 +322,8 @@ def test_bootstrap_ticket_has_no_session_nonce_and_main_skips_inbox(plugin, depl
         registration_path=registration,
     )
     assert "plugin_session_nonce" not in ticket["process"]
-    monkeypatch.setattr(plugin, "__file__", str(Path(deployment["bundle_root"]) / "marvd_mcp_v3.py"))
+    monkeypatch.setattr(plugin, "__file__",
+                        str(Path(deployment["bundle_root"]) / "marvd_mcp_v3.py"))
     monkeypatch.setattr(plugin, "observe_process_identity", lambda pid: identity)
     monkeypatch.setitem(sys.modules, "utility_api", types.SimpleNamespace(GetCLOVersion=lambda: "fixture-build"))
     def unexpected(**kwargs):
@@ -334,6 +335,56 @@ def test_bootstrap_ticket_has_no_session_nonce_and_main_skips_inbox(plugin, depl
     assert receipt["md_build"] == {"value": "fixture-build", "source": "utility_api.GetCLOVersion", "observed": True}
     assert not bootstrap_trigger_path(deployment["sidecar_path"], identity["pid"]).exists()
     assert not Path(receipt["state_database"]).exists()
+
+
+def test_expired_bootstrap_intent_is_archived_and_the_entry_still_runs(plugin, deployment, tmp_path,
+                                                                      monkeypatch):
+    """Regression: an expired intent wedged every ticket-free invocation of that instance.
+
+    A click that never landed leaves a signed intent behind; once its expiry passed, no reader may
+    consume it and read_bootstrap_trigger refuses it - which used to raise before any dispatch and
+    left every later invocation of that instance dead (measured 2026-09-23). The kernel archives
+    the expired intent and continues ticket-free; a live intent and every other refusal are
+    unchanged.
+    """
+    identity = _identity()
+    _write_receipt(deployment, identity)
+    registration = tmp_path / "registry.json"
+    registration.write_bytes(canonical_bytes({"plugins": [{
+        "m_PlugInTitle": "MarvD MCP Dispatcher v3", "m_SourceType": "script",
+        "m_SourcePath": deployment["wrapper_path"],
+    }]}))
+    prepare_bootstrap_trigger(
+        deployment["sidecar_path"], process=identity, wrapper_path=deployment["wrapper_path"],
+        bundle_id=deployment["bundle_id"], expected_wrapper_sha256=deployment["wrapper_sha256"],
+        registration_path=registration, lifetime_seconds=0.05)
+    trigger = bootstrap_trigger_path(deployment["sidecar_path"], identity["pid"])
+    assert trigger.is_file()
+    time.sleep(0.2)
+    monkeypatch.setattr(plugin, "__file__", str(Path(deployment["bundle_root"]) / "marvd_mcp_v3.py"))
+    monkeypatch.setattr(plugin, "observe_process_identity", lambda pid: identity)
+    monkeypatch.setitem(sys.modules, "utility_api",
+                        types.SimpleNamespace(GetCLOVersion=lambda: "fixture-build"))
+
+    def unexpected(**kwargs):
+        raise AssertionError("no state database exists, so nothing may be dispatched")
+
+    monkeypatch.setattr(plugin, "dispatch_one_v4", unexpected)
+    assert plugin.main(deployment["sidecar_path"], deployment["bundle_id"],
+                       deployment["wrapper_path"]) is None
+    assert not trigger.exists(), "the expired intent is archived, never left in place"
+    archived = sorted(trigger.parent.glob(trigger.stem + "*.expired-*.json"))
+    assert len(archived) == 1
+    fault_path = (Path(deployment["config"]["state_root"]) / "kernel-faults"
+                  / (str(identity["pid"]) + ".json"))
+    fault = loads(fault_path.read_bytes())
+    assert fault["phase"] == "expired_bootstrap_intent_archived"
+    assert fault["reason_code"] == "BOOTSTRAP_INTENT_EXPIRED"
+    assert fault["detail"]["archived_path"] == str(archived[0])
+    # The ticket-free invocation names no challenge: the expired intent was not used as one.
+    receipt_path = bootstrap_receipt_path(deployment["sidecar_path"], identity["pid"])
+    receipt = loads(receipt_path.read_bytes())
+    assert receipt["bootstrap_challenge"] is None
 
 
 @pytest.mark.parametrize("matched", [True, False])
