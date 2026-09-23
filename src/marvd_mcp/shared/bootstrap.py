@@ -147,7 +147,12 @@ def prepare_bootstrap_trigger(sidecar_path: str | Path, *, process: dict[str, An
             stream.write(canonical_bytes(ticket))
             stream.flush()
             os.fsync(stream.fileno())
-        os.link(temporary, path)  # Atomic exclusive publication; no stale overwrite.
+        try:
+            os.link(temporary, path)  # Atomic exclusive publication; no stale overwrite.
+        except FileExistsError as collision:
+            # The path belongs to a live intent: that is a pending delivery owned by MD, never a
+            # retry grant, and it is reported as the same refusal the other readers raise.
+            raise BootstrapMismatch("BOOTSTRAP_INTENT_STILL_PENDING") from collision
     finally:
         temporary.unlink(missing_ok=True)
     return ticket

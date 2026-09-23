@@ -7,6 +7,7 @@ into the store, so a client can disconnect without stopping the work.
 from __future__ import annotations
 
 import os
+import re
 import time
 import uuid
 from collections.abc import Callable, Mapping
@@ -18,6 +19,27 @@ from .store import JobStore
 
 JOB_STATES = ("completed", "failed", "cancelled", "unknown")
 EFFECT_STATES = ("none", "partial", "applied", "unknown")
+#: A refusal is only reported as a code when it is one: uppercase, underscore-separated, bounded.
+#: Prose stays the exception class name, so a reader never has to guess which vocabulary it holds.
+REASON_CODE_PATTERN = re.compile(r"[A-Z][A-Z0-9_]{2,63}")
+
+
+def exception_reason_code(exception: BaseException) -> str:
+    """The most precise reason a failed job can honestly report (CD-041).
+
+    Structured refusals in this codebase carry their own code (BootstrapMismatch, UIWorkerError,
+    PolicyDenied, the contract and geometry models), and a bare single-token message is that same
+    code written by the raiser. Reporting the class name for those threw away the only thing that
+    said *why* a native attempt stopped - every distinct delivery failure collapsed into one word -
+    so the code is used when it exists and the class name remains the fallback.
+    """
+    code = getattr(exception, "reason_code", None)
+    if isinstance(code, str) and REASON_CODE_PATTERN.fullmatch(code.strip()):
+        return code.strip()
+    message = str(exception).strip()
+    if REASON_CODE_PATTERN.fullmatch(message):
+        return message
+    return type(exception).__name__
 #: Phases a reviewed mutation runner reports once its targets were read back and verified.
 VERIFIED_PHASES = ("verified_targets", "completed", "step_confirmed")
 # Transport/authority failures end a read batch; a confirmed zero-effect value error does not.
@@ -103,7 +125,8 @@ def classify_job_result(result: Any, *, exception: BaseException | None = None,
                        else "failed_before_submission",
                        state="unknown" if submitted else "failed",
                        effect_state="unknown" if submitted else "none",
-                       reason_code=type(exception).__name__)
+                       reason_code=exception_reason_code(exception),
+                       error_type=type(exception).__name__)
         return outcome
     if not isinstance(result, Mapping):
         outcome.update(classification="result_not_an_object",

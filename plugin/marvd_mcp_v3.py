@@ -35,6 +35,10 @@ from .contracts.model import ArgumentValidator
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 MAX_QUEUE_SCAN = 128
 CANDIDATE_PROFILE_VERSION = 4
+#: How long the candidate kernel waits for the state database: the broker reads the same file
+#: while a v4 command is in flight, so an entry may meet a transient lock instead of a free
+#: database. The legacy profile keeps fail-fast SQLite (ipc_v3 requires busy_timeout=0 there).
+V4_DATABASE_BUSY_TIMEOUT_SECONDS = 5.0
 NATIVE_MODULES = frozenset({"export_api", "import_api", "pattern_api", "fabric_api", "utility_api", "rest_api"})
 SAFE_LEGACY_WORKFLOWS = frozenset({"scene_info", "list_patterns", "list_fabrics", "save_project", "checkpoint"})
 _REFUSAL_CODES = frozenset({
@@ -56,6 +60,29 @@ _SESSIONS: dict[str, dict[str, Any]] = {}
 def _main_thread() -> None:
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError("MD_NATIVE_MAIN_THREAD_REQUIRED")
+
+
+def record_kernel_fault(state_root: str, *, pid: int, phase: str, error: BaseException,
+                        detail: dict[str, Any] | None = None) -> None:
+    """Record why one kernel invocation stopped, inside the state root the broker reads.
+
+    The MD host swallows a script exception: the click is logged, the receipt may already be
+    written, and the broker only sees a command that never answered. The fault is therefore
+    written where the broker can read it (one record per pid, the newest wins) so a failed
+    invocation is a fact instead of a silence. Never raises: bookkeeping must not replace the
+    original failure.
+    """
+    try:
+        from datetime import UTC, datetime
+
+        from .shared.bootstrap import atomic_record
+        record = {"schema_version": 1, "phase": phase, "pid": int(pid),
+                  "error_type": type(error).__name__,
+                  "reason_code": str(getattr(error, "reason_code", None) or str(error))[:400],
+                  "detail": dict(detail or {}), "at": datetime.now(UTC).isoformat()}
+        atomic_record(Path(state_root) / "kernel-faults" / (str(int(pid)) + ".json"), record)
+    except Exception:  # noqa: BLE001 - never mask the failure this records
+        pass
 
 
 def bundle_profile(manifest: dict[str, Any]) -> dict[str, Any]:
@@ -1211,7 +1238,14 @@ def dispatch_one_v4(*, config: dict[str, Any], instance: InstanceIdentity, secre
                     and Path(entry.name).stem not in issued_ids):
                 orphans.append(Path(entry.path))
     for orphan in orphans:
-        quarantine(paths.quarantine, orphan)
+        try:
+            quarantine(paths.quarantine, orphan)
+        except OSError as error:
+            # Cleanup of a finished file must never abort the dispatch of a pending one: when the
+            # source is simply gone the goal is already met, and anything else is recorded.
+            record_kernel_fault(str(config["state_root"]), pid=os.getpid(),
+                                phase="orphan_quarantine", error=error,
+                                detail={"file": orphan.name})
     for request_id, source in candidates:
         if not source.is_file():
             # The database says this command was issued but its bytes are gone: record the refusal
@@ -1225,8 +1259,17 @@ def dispatch_one_v4(*, config: dict[str, Any], instance: InstanceIdentity, secre
                                    accepted_versions=accepted_versions)
             if parsed.request_id != request_id:
                 raise ValueError("COMMAND_ID_MISMATCH")
-        except (ValueError, OSError):
-            quarantine(paths.quarantine, source)
+        except (ValueError, OSError) as refused:
+            try:
+                quarantine(paths.quarantine, source)
+            except OSError as move_error:
+                record_kernel_fault(str(config["state_root"]), pid=os.getpid(),
+                                    phase="command_quarantine", error=move_error,
+                                    detail={"file": source.name})
+            record_kernel_fault(str(config["state_root"]), pid=os.getpid(),
+                                phase="dispatch_command_refused", error=refused,
+                                detail={"request_id": str(request_id),
+                                        "quarantined": source.name})
             continue
         request = dict(parsed.request_view)
         binding = bindings.get(request["operation"]["capability_id"])
@@ -1277,7 +1320,12 @@ def dispatch_one_v4(*, config: dict[str, Any], instance: InstanceIdentity, secre
                     entry_state = "entry_committed"
                 return port.write_receipt(claimed, result, native_entry_state=entry_state,
                                           return_kind=binding.get("return_kind", "synchronous"))
-        except ExecutionRefused:
+        except ExecutionRefused as refused:
+            # An entry refusal is a decision, not a silence: the command stays issued and the job
+            # waits for it, so the reason has to be readable without a debugger.
+            record_kernel_fault(str(config["state_root"]), pid=os.getpid(), phase="entry_refused",
+                                error=refused, detail={"request_id": request_id,
+                                                       **dict(refused.detail or {})})
             continue
     return None
 
@@ -1350,15 +1398,34 @@ def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any]
     database_path = Path(config["state_root"]) / "state-v3.sqlite3"
     if not database_path.is_file():
         return None  # Bootstrap-only invocation, with no queue/native mutation.
-    database = StateDatabase(database_path, clock=time.time, busy_timeout=0)
+    # The candidate kernel takes a bounded wait; the legacy v3 transport keeps fail-fast SQLite
+    # for its own outer budget, which ipc_v3 enforces. Opening this database is a write
+    # transaction (schema/version check), and the broker reads it while a v4 command is in
+    # flight, so a fail-fast open turned a transient lock into a silently skipped command: the
+    # entry raised before dispatch_one_v4, the command stayed issued, and the job settled
+    # REQUEST_UNCERTAIN with no marker, no quarantine and no receipt (measured 2026-09-23).
+    try:
+        database = StateDatabase(database_path, clock=time.time, busy_timeout=(
+            V4_DATABASE_BUSY_TIMEOUT_SECONDS if profile["version"] == CANDIDATE_PROFILE_VERSION
+            else 0))
+    except BaseException as error:  # noqa: BLE001 - the host swallows this otherwise
+        record_kernel_fault(str(config["state_root"]), pid=actual["pid"],
+                            phase="state_database_open", error=error,
+                            detail={"database_path": str(database_path)})
+        raise
     instance = InstanceIdentity.from_mapping(session["instance"])
     if profile["version"] == CANDIDATE_PROFILE_VERSION:
         # The candidate profile dispatches only the v4 wire (CD-016); the legacy v3 inbox is never
         # scanned here and the authority root comes from the installed profile record (CD-017).
-        return dispatch_one_v4(config=config, instance=instance, secret=secret, bindings=bindings,
-                               helpers=session["helpers"], database=database,
-                               authority_root=profile["authority_root"],
-                               accepted_versions=profile["accepted_versions"])
+        try:
+            return dispatch_one_v4(config=config, instance=instance, secret=secret,
+                                   bindings=bindings, helpers=session["helpers"],
+                                   database=database, authority_root=profile["authority_root"],
+                                   accepted_versions=profile["accepted_versions"])
+        except BaseException as error:  # noqa: BLE001 - the host swallows this otherwise
+            record_kernel_fault(str(config["state_root"]), pid=actual["pid"],
+                                phase="dispatch_one_v4", error=error)
+            raise
     return dispatch_one(config=config, instance=instance, secret=secret, bindings=bindings,
                         helpers=session["helpers"], coordinator=InstanceCoordinator(database),
                         plugin_session=session)

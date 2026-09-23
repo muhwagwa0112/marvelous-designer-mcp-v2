@@ -27,6 +27,24 @@ from .state.db import InstanceBusy, StateDatabase
 from .state.prepared import PreparedActionStore
 from .ui_worker import UIWorkerClient, plugin_title_for_profile
 
+#: One background wake is a reviewed click. A refusal that provably happened before any click is
+#: retried once after a bounded backoff (the window state may simply have moved on), and the live
+#: signed intent is re-delivered instead of being replaced. A click that may have landed is never
+#: repeated: the runtime waits for its receipt, which is the only thing that proves it arrived.
+BOOTSTRAP_DELIVERY_ATTEMPTS = 2
+BOOTSTRAP_DELIVERY_BACKOFF_SECONDS = 1.5
+BOOTSTRAP_UI_TIMEOUT_SECONDS = 12.0
+BOOTSTRAP_RECEIPT_WAIT_SECONDS = 15.0
+#: A wake is one ticket-free reviewed click. A refusal that provably happened before the click is
+#: retried once inside the caller's own budget; a click that may have landed is never repeated, and
+#: the refusal is recorded as transport evidence instead of being swallowed: a wake that never
+#: reached MD used to look exactly like a slow native call.
+WAKE_DELIVERY_ATTEMPTS = 2
+WAKE_RETRY_BACKOFF_SECONDS = 0.75
+WAKE_CLICK_BUDGET_SECONDS = 20.0
+#: How long the broker waits for the shared state database (the kernel uses the same bound).
+V4_DATABASE_BUSY_TIMEOUT_SECONDS = 5.0
+
 
 class NativeBridge:
     def __init__(self, deployment_path: Path, *, allow_local_edits: bool = False,
@@ -121,7 +139,16 @@ class NativeBridge:
     @property
     def database(self) -> StateDatabase:
         if self._database is None:
-            self._database = StateDatabase(self.root / "state-v3.sqlite3", clock=time.time)
+            # Both sides write this database: the broker records commands and receipts, the kernel
+            # records entry, markers and its own receipt. A fail-fast open turns that ordinary
+            # contention into a failed job (measured 2026-09-23: the fixture job died with
+            # sqlite3.OperationalError), so the candidate profile takes the bounded wait. The
+            # legacy v3 transport keeps fail-fast SQLite for its own outer budget, which ipc_v3
+            # enforces on the database it is handed.
+            self._database = StateDatabase(
+                self.root / "state-v3.sqlite3", clock=time.time,
+                busy_timeout=(V4_DATABASE_BUSY_TIMEOUT_SECONDS
+                              if self.profile_version == CANDIDATE_PROFILE_VERSION else 0.0))
         return self._database
 
     def session(self, pid: int | None) -> NativeSession:
@@ -141,17 +168,32 @@ class NativeBridge:
                     raise ValueError("BOOTSTRAP_REFRESH_BLOCKED_BY_WRITER") from error
             from .config import PUBLIC_PLUGIN_SETTINGS
             bootstrap_ui = UIWorkerClient(pid, plugin_title=plugin_title_for_profile(
-                self.profile.get("title")))
-            triggered = bootstrap_ui.bootstrap_dispatcher(
-                sidecar_path=self.deployment["sidecar_path"], wrapper_path=self.deployment["wrapper_path"],
-                bundle_id=self.deployment["bundle_id"],
-                expected_wrapper_sha256=self.deployment["wrapper_sha256"],
-                registration_path=PUBLIC_PLUGIN_SETTINGS)
-            if triggered.get("reason_code"):
-                raise BootstrapMismatch(triggered["reason_code"])
+                self.profile.get("title")), timeout=BOOTSTRAP_UI_TIMEOUT_SECONDS)
+            triggered: dict[str, Any] = {}
+            for attempt in range(1, BOOTSTRAP_DELIVERY_ATTEMPTS + 1):
+                # A live signed intent this deployment already published is re-delivered rather
+                # than replaced; reuse_pending re-reads it through the signed-field checks.
+                triggered = bootstrap_ui.bootstrap_dispatcher(
+                    sidecar_path=self.deployment["sidecar_path"],
+                    wrapper_path=self.deployment["wrapper_path"],
+                    bundle_id=self.deployment["bundle_id"],
+                    expected_wrapper_sha256=self.deployment["wrapper_sha256"],
+                    registration_path=PUBLIC_PLUGIN_SETTINGS, reuse_pending=True)
+                reason = triggered.get("reason_code")
+                if not reason or triggered.get("trigger_attempted"):
+                    break
+                if attempt < BOOTSTRAP_DELIVERY_ATTEMPTS:
+                    # The click was refused before it was attempted, so nothing reached MD: one
+                    # bounded backoff, then the same live intent is delivered again.
+                    time.sleep(BOOTSTRAP_DELIVERY_BACKOFF_SECONDS)
+            reason = triggered.get("reason_code")
+            if reason:
+                # Nothing possibly landed (or the caller has no budget left to re-deliver), so the
+                # refusal is reported with its own code instead of a generic uncertainty.
+                raise BootstrapMismatch(reason)
             # UI delivery returns before the MD script necessarily finishes imports.
             # Observe this one challenge; never submit another trigger on timeout.
-            deadline = time.monotonic() + 10.0
+            deadline = time.monotonic() + BOOTSTRAP_RECEIPT_WAIT_SECONDS
             while True:
                 try:
                     receipt = bootstrap_probe(self.deployment["sidecar_path"], pid=pid,
@@ -238,6 +280,8 @@ class NativeSession:
         self._path_observed = False
         self.original_path = None
         self._fabric_catalog = {}
+        #: The last ticket-free wake the broker delivered for this session, with its refusal.
+        self.wake_evidence: dict[str, Any] | None = None
         self._fabric_epochs = {}
         self._runtime_snapshot = None
         # The reviewed menu entry this session may click is the one its own verified profile
@@ -643,6 +687,7 @@ class NativeSession:
                 epoch=int(recorded["leadership_epoch"]), trigger=self._v4_trigger,
                 clock=time.time, monotonic=time.monotonic, sleep=time.sleep,
                 accepted_versions=self.bridge.accepted_command_versions)
+            published_at = time.time()
             result = client.publish(
                 request, fence_fields={"job_id": job_id, "step_id": step_id,
                                        "permit_id": permit_id,
@@ -652,6 +697,19 @@ class NativeSession:
                 instance_process_key=self.instance.key,
                 plugin_nonce=self.instance.plugin_session_nonce, job_id=job_id, step_id=step_id,
                 permit_id=permit_id, timeout=timeout)
+            if result.get("transport_state") != "responded":
+                # Why the wake did (or did not) reach MD, and what the kernel refused, are part of
+                # the transport evidence of a command that never answered: a swallowed refusal is
+                # not an explanation.
+                evidence: dict[str, Any] = {}
+                if self.wake_evidence is not None:
+                    evidence["wake"] = dict(self.wake_evidence)
+                fault = self._kernel_fault(since=published_at)
+                if fault is not None:
+                    evidence["kernel_fault"] = fault
+                if evidence:
+                    result = {**result, "transport_meta": {**(result.get("transport_meta") or {}),
+                                                           **evidence}}
             self._reconcile_v4(ownership, request, result, job_id=job_id, step_id=step_id,
                                permit_id=permit_id)
             self._advance_topology_epoch(binding, result)
@@ -660,9 +718,67 @@ class NativeSession:
             return result
 
     def _v4_trigger(self, request_id: str, budget: float) -> None:
-        """One ticket-free wakeup of the exact candidate entry."""
-        self.ui.timeout = min(8.0, budget)
-        self.ui.invoke_dispatcher(request_id)
+        """One ticket-free wakeup of the exact candidate entry, with its delivery recorded.
+
+        The receipt decides the outcome and never the trigger - but a trigger that refuses before
+        it clicks is reported (and re-delivered once, inside the caller's own budget) instead of
+        disappearing: a wake that never reached MD is not a slow native call.
+        """
+        deadline = time.monotonic() + max(0.0, float(budget))
+        evidence: dict[str, Any] = {"request_id": request_id, "attempts": 0}
+        # A stale intent left behind by a delivery that never landed makes the kernel refuse the
+        # whole invocation (read_bootstrap_trigger raises on an expired challenge before it
+        # dispatches), so an expired one is archived first. A live one is never touched: it is a
+        # pending delivery that this click may serve.
+        from .shared.bootstrap import BootstrapMismatch, retire_expired_bootstrap_intent
+        try:
+            retired = retire_expired_bootstrap_intent(
+                self.bridge.deployment["sidecar_path"], pid=int(self.instance.pid),
+                secret=self.bridge.secret)
+            if retired is not None:
+                evidence["archived_expired_intent"] = retired.get("archived_path")
+        except BootstrapMismatch:
+            evidence["pending_intent"] = "live"
+        except Exception as error:  # noqa: BLE001 - the receipt decides, never this bookkeeping
+            evidence["intent_bookkeeping"] = type(error).__name__
+        for attempt in range(1, WAKE_DELIVERY_ATTEMPTS + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                evidence.setdefault("reason_code", "WAKE_BUDGET_EXHAUSTED")
+                break
+            self.ui.timeout = min(WAKE_CLICK_BUDGET_SECONDS, max(1.0, remaining))
+            evidence["attempts"] = attempt
+            try:
+                reply = self.ui.invoke_dispatcher(request_id)
+            except Exception as error:  # noqa: BLE001 - the receipt decides, not the trigger
+                evidence["reason_code"] = type(error).__name__
+                break
+            evidence["reason_code"] = reply.get("reason_code")
+            evidence["trigger_attempted"] = reply.get("trigger_attempted")
+            evidence["window_evidence"] = reply.get("window_evidence")
+            if reply.get("observation") is not None:
+                evidence["observation"] = reply["observation"]
+            if reply.get("reason_code") is None or reply.get("trigger_attempted"):
+                break
+            if attempt < WAKE_DELIVERY_ATTEMPTS:
+                time.sleep(min(WAKE_RETRY_BACKOFF_SECONDS,
+                               max(0.0, deadline - time.monotonic())))
+        self.wake_evidence = evidence
+
+    def _kernel_fault(self, *, since: float) -> dict[str, Any] | None:
+        """The fault the kernel recorded for this MD process since this command was published.
+
+        The kernel writes one record per pid when an invocation stops before it can answer; a
+        record older than this command is not this command's reason.
+        """
+        path = self.bridge.root / "kernel-faults" / (str(int(self.instance.pid)) + ".json")
+        try:
+            if path.stat().st_mtime < since - 1.0:
+                return None
+            record = loads(path.read_bytes())
+        except (OSError, ValueError):
+            return None
+        return record if isinstance(record, dict) else None
 
     def ensure_leadership(self, *, ownership, job_store, job_context: Mapping[str, Any],
                           fallback_broker_id: str) -> dict[str, Any]:
@@ -822,10 +938,18 @@ class NativeSession:
 
     @staticmethod
     def target_guard(pattern: dict[str, Any], snapshot: dict[str, Any], fabric=None):
-        row = {key: pattern[key] for key in ("index", "name", "fabric_index") if key in pattern}
-        if "information" in pattern and pattern["information"] is not None:
-            row["information_sha256"] = digest(pattern["information"])
-        guard = {"pattern": row}
+        """The reviewed target capsule: the pattern row and, when given, the exact fabric row.
+
+        A call that only targets a fabric carries no pattern capsule at all: an empty pattern row
+        reads as an unresolved pattern target to the kernel, which is stricter than the call needs
+        to be and refused every fabric naming call (measured 2026-09-23).
+        """
+        guard: dict[str, Any] = {}
+        if pattern:
+            row = {key: pattern[key] for key in ("index", "name", "fabric_index") if key in pattern}
+            if "information" in pattern and pattern["information"] is not None:
+                row["information_sha256"] = digest(pattern["information"])
+            guard["pattern"] = row
         if fabric is not None:
             guard["fabric"] = {key: fabric[key] for key in ("index", "name")}
             guard["fabric_catalog_sha256"] = digest([

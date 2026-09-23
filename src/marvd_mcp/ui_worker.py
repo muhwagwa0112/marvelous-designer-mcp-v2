@@ -59,6 +59,11 @@ MAX_NODES = 256
 MAX_DEPTH = 6
 MAX_REPLY_BYTES = 128 * 1024
 MAX_MENU_TITLE = 256
+#: Foreground acquisition budget for one reviewed action: three verified rounds, each waiting
+#: ~0.8s, all of it inside the caller's own timeout. Bounded so a window that will not come
+#: forward is reported instead of retried forever.
+FOREGROUND_ROUNDS = 3
+FOREGROUND_ACQUIRE_SECONDS = 2.5
 
 # One per-user desktop input lock shared by every instance and config root. The disposable child
 # owns it, so a dead parent cannot leave an unlocked child injecting input; the holder is
@@ -306,37 +311,86 @@ class UIWorkerClient:
 
     def bootstrap_dispatcher(self, *, sidecar_path: str | Path, wrapper_path: str | Path,
                              bundle_id: str, expected_wrapper_sha256: str,
-                             registration_path: str | Path) -> dict[str, Any]:
+                             registration_path: str | Path,
+                             reuse_pending: bool = False) -> dict[str, Any]:
         """Explicit bootstrap-only trigger using kernel identity, without a session nonce.
 
         Then call bootstrap_probe(expected_challenge=reply['bootstrap_challenge'])
         and bind the authenticated returned instance. No automatic retry is made.
+
+        'reuse_pending' re-delivers the signed intent this caller already published when nothing
+        has consumed it (a click that was refused before it landed). It never publishes a second
+        intent and never replaces the live one, so the re-delivered click carries exactly the same
+        single-use challenge, still bounded by its original lifetime.
         """
-        from .shared.bootstrap import (observe_process_identity, prepare_bootstrap_trigger,
-                                       retire_expired_bootstrap_intent)
+        from .shared.bootstrap import observe_process_identity
         if self.pid is None:
             raise UIWorkerError("BOOTSTRAP_PID_REQUIRED")
-        # A receipt older than the freshness bound makes the runtime re-bootstrap; the single
-        # publication path refuses to overwrite a pending intent, so an intent that has already
-        # expired is archived through the reviewed helper first. A live one is never touched.
-        from .shared.config_codec import load_bridge_config, read_secret
-        retire_expired_bootstrap_intent(sidecar_path, pid=self.pid,
-                                        secret=read_secret(load_bridge_config(sidecar_path)))
         process = observe_process_identity(self.pid)
-        ticket = prepare_bootstrap_trigger(
-            sidecar_path, process=process, wrapper_path=wrapper_path, bundle_id=bundle_id,
-            expected_wrapper_sha256=expected_wrapper_sha256, registration_path=registration_path,
-            lifetime_seconds=min(60, self.timeout + 15),
-        )
+        challenge, reused = self._bootstrap_challenge(
+            sidecar_path=sidecar_path, process=process, wrapper_path=wrapper_path,
+            bundle_id=bundle_id, expected_wrapper_sha256=expected_wrapper_sha256,
+            registration_path=registration_path, reuse_pending=reuse_pending)
         context = {"sidecar_path": str(Path(sidecar_path).resolve()),
                    "wrapper_path": str(Path(wrapper_path).resolve()), "bundle_id": bundle_id,
                    "wrapper_sha256": expected_wrapper_sha256,
                    "registration_path": str(Path(registration_path).resolve()),
-                   "process": ticket["process"], "challenge": ticket["challenge"],
-                   "plugin_title": self.plugin_title}
-        reply = self._run("bootstrap", ticket["challenge"], bootstrap=context)
-        reply["bootstrap_challenge"] = ticket["challenge"]
+                   "process": {key: process[key]
+                               for key in ("pid", "process_created_at", "executable_identity")},
+                   "challenge": challenge, "plugin_title": self.plugin_title}
+        reply = self._run("bootstrap", challenge, bootstrap=context)
+        reply["bootstrap_challenge"] = challenge
+        reply["bootstrap_intent_reused"] = reused
         return reply
+
+    def _bootstrap_challenge(self, *, sidecar_path: str | Path, process: dict[str, Any],
+                             wrapper_path: str | Path, bundle_id: str,
+                             expected_wrapper_sha256: str, registration_path: str | Path,
+                             reuse_pending: bool) -> tuple[str, bool]:
+        """Publish one signed bootstrap challenge, or re-read the live one this caller published.
+
+        A receipt older than the freshness bound makes the runtime re-bootstrap; the single
+        publication path refuses to overwrite a pending intent, so an intent that has already
+        expired is archived through the reviewed helper first. A live one is never touched - when
+        the caller asks to re-deliver it, the same signed file is read back through
+        read_bootstrap_trigger, which re-checks the signature, the bundle, the config digest, the
+        wrapper bytes, the process identity and the intent's own expiry before the challenge is
+        reused. Nothing new is authorised by doing that.
+        """
+        from .shared.bootstrap import (BootstrapMismatch, prepare_bootstrap_trigger,
+                                       read_bootstrap_trigger, retire_expired_bootstrap_intent)
+        from .shared.config_codec import load_bridge_config, read_secret
+        config = load_bridge_config(sidecar_path)
+        secret = read_secret(config)
+
+        def pending_challenge() -> str | None:
+            ticket = read_bootstrap_trigger(sidecar_path, config=config, process=process,
+                                            wrapper_path=wrapper_path, bundle_id=bundle_id,
+                                            secret=secret)
+            return None if ticket is None else str(ticket["challenge"])
+
+        def reuse(error: BootstrapMismatch) -> tuple[str, bool]:
+            challenge = pending_challenge() if reuse_pending else None
+            if challenge is None:
+                raise error
+            return challenge, True
+
+        try:
+            retire_expired_bootstrap_intent(sidecar_path, pid=self.pid, secret=secret)
+        except BootstrapMismatch as error:
+            if error.reason_code != "BOOTSTRAP_INTENT_STILL_PENDING":
+                raise
+            return reuse(error)
+        try:
+            ticket = prepare_bootstrap_trigger(
+                sidecar_path, process=process, wrapper_path=wrapper_path, bundle_id=bundle_id,
+                expected_wrapper_sha256=expected_wrapper_sha256,
+                registration_path=registration_path, lifetime_seconds=min(60, self.timeout + 15))
+        except BootstrapMismatch as error:
+            if error.reason_code != "BOOTSTRAP_INTENT_STILL_PENDING":
+                raise
+            return reuse(error)
+        return str(ticket["challenge"]), False
 
     def _run(self, action: str, request_id: str, timeout: float | None = None,
              bootstrap: dict[str, Any] | None = None,
@@ -581,6 +635,22 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     enum_callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     user32.EnumWindows.argtypes = [enum_callback, wintypes.LPARAM]
     user32.EnumWindows.restype = wintypes.BOOL
+    # Raising the owned window is a thread-level operation: a background process cannot take the
+    # foreground by itself, so the call is made with input attached to the thread that currently
+    # owns the foreground (and to the target's own thread). Nothing is ever clicked on the strength
+    # of the request - every round is verified through GetForegroundWindow before the click.
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    user32.ShowWindow.restype = wintypes.BOOL
+    user32.IsIconic.argtypes = [wintypes.HWND]
+    user32.IsIconic.restype = wintypes.BOOL
+    user32.BringWindowToTop.argtypes = [wintypes.HWND]
+    user32.BringWindowToTop.restype = wintypes.BOOL
+    user32.SetActiveWindow.argtypes = [wintypes.HWND]
+    user32.SetActiveWindow.restype = wintypes.HWND
+    user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+    user32.AttachThreadInput.restype = wintypes.BOOL
 
     def pid_of(hwnd: int) -> int:
         value = wintypes.DWORD()
@@ -599,24 +669,76 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             raise UIWorkerError("UI_WINDOW_LIMIT")
         return found
 
-    owner = payload.get("owner_hwnd")
-    if owner is None:
-        candidates = [hwnd for hwnd in windows() if not user32.GetWindow(hwnd, 4)]
-        if len(candidates) != 1:
-            raise UIWorkerError("UI_OWNER_WINDOW_REQUIRED")
-        owner = candidates[0]
-    if not user32.IsWindow(owner) or pid_of(owner) != identity["pid"]:
-        raise UIWorkerError("UI_OWNER_MISMATCH")
     deadline = time.monotonic() + float(payload["timeout"])
     desktop = Desktop(backend="uia")
+
+    def menu_bar_host(hwnd: int) -> bool:
+        """Whether this top-level window is a host the reviewed click could actually walk."""
+        try:
+            window_probe = desktop.window(handle=hwnd).wrapper_object()
+            _menu_bars(window_probe, deadline=deadline)
+        except UIWorkerError:
+            return False
+        except Exception:  # noqa: BLE001 - an unreadable window is not a candidate host
+            return False
+        return True
+
+    owner = payload.get("owner_hwnd")
+    owner_evidence: dict[str, Any] | None = None
+    if owner is None:
+        candidates = [hwnd for hwnd in windows() if not user32.GetWindow(hwnd, 4)]
+        if not candidates:
+            raise UIWorkerError("UI_OWNER_WINDOW_REQUIRED")
+        if len(candidates) == 1:
+            owner = candidates[0]
+            owner_evidence = {"owner_candidates": candidates, "menu_bar_hosts": None,
+                              "selection": "single_top_level_window"}
+        else:
+            # Several visible top-level windows of this process: the decision is made from evidence
+            # (the window that carries the menu bar the reviewed click walks) instead of from the
+            # count of windows, and a tie is refused rather than guessed at.
+            hosts = [hwnd for hwnd in candidates if menu_bar_host(hwnd)]
+            owner_evidence = {"owner_candidates": candidates, "menu_bar_hosts": hosts,
+                              "selection": "unique_menu_bar_host" if len(hosts) == 1 else None}
+            if len(hosts) != 1:
+                refusal = UIWorkerError("UI_OWNER_WINDOW_AMBIGUOUS" if hosts
+                                        else "UI_OWNER_WINDOW_REQUIRED")
+                refusal.observation = owner_evidence
+                raise refusal
+            owner = hosts[0]
+    if not user32.IsWindow(owner) or pid_of(owner) != identity["pid"]:
+        raise UIWorkerError("UI_OWNER_MISMATCH")
     window = desktop.window(handle=owner).wrapper_object()
     generation = (owner, tuple(window.element_info.runtime_id or ()))
 
-    def check_focus() -> None:
+    def owned_menu_popup(hwnd: int) -> bool:
+        """Whether a window is *this* MD window's own menu popup, and not another application.
+
+        MD's menus are separate top-level Qt windows (a click on the menu bar opens one and it is
+        not rooted at the main window), so a reviewed click that opens a menu would otherwise find
+        its own menu in the foreground and refuse every following step. The popup is accepted only
+        when it belongs to the same process, sits under the owned window's own UIA identity and is
+        a menu element - a foreign window, a dialog or anything else still refuses.
+        """
+        if pid_of(hwnd) != identity["pid"]:
+            return False
+        try:
+            element = desktop.window(handle=hwnd).wrapper_object()
+            if element.element_info.control_type not in {"Menu", "MenuItem", "ToolTip"}:
+                return False
+            popup_id = str(element.element_info.automation_id or "")
+            owner_id = str(window.element_info.automation_id or "")
+        except Exception:  # noqa: BLE001 - an unreadable window is not an accepted popup
+            return False
+        return bool(owner_id) and popup_id.startswith(owner_id + ".")
+
+    def check_focus(*, allow_owned_popup: bool = False) -> None:
         if not user32.IsWindowEnabled(owner):
             raise UIWorkerError("USER_INPUT_REQUIRED")
         foreground = user32.GetForegroundWindow()
-        if pid_of(foreground) != identity["pid"] or user32.GetAncestor(foreground, 3) != owner:
+        rooted = (pid_of(foreground) == identity["pid"]
+                  and user32.GetAncestor(foreground, 3) == owner)
+        if not rooted and not (allow_owned_popup and owned_menu_popup(foreground)):
             error = UIWorkerError("UI_FOCUS_MISMATCH")
             error.observation = {"expected_owner": owner, "foreground_hwnd": foreground,
                                  "foreground_pid": pid_of(foreground),
@@ -645,6 +767,66 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                     result.append(popup)
         return result
 
+    def foreground_ready(*, allow_owned_popup: bool = False) -> bool:
+        foreground = user32.GetForegroundWindow()
+        if pid_of(foreground) == identity["pid"] and user32.GetAncestor(foreground, 3) == owner:
+            return True
+        return bool(allow_owned_popup) and owned_menu_popup(foreground)
+
+    def focus_evidence(rounds: int, attached: list[int]) -> dict[str, Any]:
+        foreground = user32.GetForegroundWindow()
+        return {"expected_owner": owner, "foreground_hwnd": foreground,
+                "foreground_pid": pid_of(foreground),
+                "foreground_root_owner": user32.GetAncestor(foreground, 3),
+                "raised_rounds": rounds, "attached_threads": list(attached),
+                "owner_iconic": bool(user32.IsIconic(owner)),
+                "owner_enabled": bool(user32.IsWindowEnabled(owner)),
+                "owner_candidates": (owner_evidence or {}).get("owner_candidates")}
+
+    def acquire_foreground(*, budget: float, rounds: int = 3,
+                           allow_owned_popup: bool = False) -> None:
+        """Raise exactly this owned window, verify it, and refuse with the measured state.
+
+        Windows gives the foreground to the foreground process; a broker-side worker is not it, so
+        the request is made with input attached to the thread that owns the foreground and to the
+        target's own thread. The window is restored if it is minimized, never activated blindly:
+        GetForegroundWindow decides, and a window that stays behind another one is a refusal - not
+        an uncertain delivery and never a click into whatever happens to be in front.
+        """
+        if user32.IsIconic(owner):
+            # SW_RESTORE only. No dialog, prompt or credential is ever answered here.
+            user32.ShowWindow(owner, 9)
+        attached: list[int] = []
+        stop = time.monotonic() + max(0.0, budget)
+        for attempt in range(1, max(1, rounds) + 1):
+            if foreground_ready(allow_owned_popup=allow_owned_popup):
+                return
+            current_thread = kernel32.GetCurrentThreadId()
+            threads = {user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None),
+                       user32.GetWindowThreadProcessId(owner, None)}
+            attached = []
+            for thread in sorted(threads):
+                if thread and thread != current_thread:
+                    if user32.AttachThreadInput(thread, current_thread, True):
+                        attached.append(int(thread))
+            try:
+                user32.BringWindowToTop(owner)
+                user32.SetForegroundWindow(owner)
+                user32.SetActiveWindow(owner)
+            finally:
+                for thread in attached:
+                    user32.AttachThreadInput(thread, current_thread, False)
+            round_deadline = min(stop, time.monotonic() + 0.8)
+            while time.monotonic() < round_deadline:
+                if foreground_ready(allow_owned_popup=allow_owned_popup):
+                    return
+                time.sleep(min(0.03, max(0.0, round_deadline - time.monotonic())))
+            if time.monotonic() >= stop:
+                break
+        refusal = UIWorkerError("UI_FOCUS_MISMATCH")
+        refusal.observation = focus_evidence(attempt, attached)
+        raise refusal
+
     if payload["action"] == "catalog":
         items = _bounded_controls(window, deadline=deadline)
         return {"request_id": payload["request_id"], "reason_code": None,
@@ -655,6 +837,10 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     if payload["action"] not in {"dispatcher", "bootstrap", "reviewed_menu", "reviewed_control",
                                  "reviewed_pointer"}:
         raise UIWorkerError("UI_ACTION_NOT_APPROVED")
+    # Only the reviewed menu paths may act while this MD window's own menu popup holds the
+    # foreground: they click exact-titled menu items resolved inside that popup. The control and
+    # pointer paths keep the strict rule that the main window itself is in front.
+    menu_action = payload["action"] in {"dispatcher", "bootstrap", "reviewed_menu"}
     with desktop_input_lock(payload["timeout"]):
         if payload["action"] in {"reviewed_menu", "reviewed_control", "reviewed_pointer"}:
             # Refuse modal interaction even before attempting foreground focus.
@@ -664,7 +850,10 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                 if hwnd != owner and user32.GetAncestor(hwnd, 3) == owner:
                     if desktop.window(handle=hwnd).wrapper_object().element_info.control_type == "Window":
                         raise UIWorkerError("USER_INPUT_REQUIRED")
-        window.set_focus()
+        try:
+            window.set_focus()
+        except Exception:  # noqa: BLE001 - the verified acquisition below is what gates the click
+            pass
         if payload["action"] == "reviewed_dialog":
             dialog_identity = payload["reviewed_dialog"]
             confirm_identity = payload["reviewed_confirm"]
@@ -718,14 +907,9 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                                            "dialog_title": dialog_identity["title"],
                                            "confirm": dict(confirm_identity)}
             return reply
-        user32.SetForegroundWindow(owner)
-        focus_deadline = min(deadline, time.monotonic() + 1.0)
-        while time.monotonic() < focus_deadline:
-            foreground = user32.GetForegroundWindow()
-            if pid_of(foreground) == identity["pid"] and user32.GetAncestor(foreground, 3) == owner:
-                break
-            time.sleep(min(0.03, max(0.0, focus_deadline - time.monotonic())))
-        check_focus()
+        acquire_foreground(budget=min(FOREGROUND_ACQUIRE_SECONDS, deadline - time.monotonic()),
+                           rounds=FOREGROUND_ROUNDS, allow_owned_popup=menu_action)
+        check_focus(allow_owned_popup=menu_action)
         if payload["action"] == "reviewed_pointer":
             gesture = payload["reviewed_pointer"]
             user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
@@ -827,40 +1011,107 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             except Exception as error:
                 raise UIWorkerError("UI_TRIGGER_UNCERTAIN", delivery_uncertain=attempted) from error
             return collect_action_evidence(payload["request_id"], None, attempted=True)
-        top_roots = _menu_bars(window, deadline=deadline)
-        top = resolve_scoped_selector(top_roots, titles={"Plugin", "Plugins", "플러그인"}, deadline=deadline)
-        check_focus()
-        top.click_input()
-        time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
-        # Reacquire every control; never reuse a pre-menu cached selector.
-        target = None
-        for depth in range(2):
-            check_focus()
-            try:
-                target = resolve_scoped_selector(
-                    roots(), titles={payload.get("plugin_title") or PLUGIN_TITLE},
-                    deadline=deadline)
-                break
-            except UIWorkerError as error:
-                if error.reason_code != "UI_TARGET_NOT_FOUND" or depth:
-                    raise
-                nested = resolve_scoped_selector(roots(), titles={"Plugin", "Plugins", "플러그인"},
-                    deadline=deadline, excluded_runtime_id=tuple(top.element_info.runtime_id or ()))
-                check_focus()
-                nested.click_input()
-                time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
-        check_focus()
-        # Revalidate kernel creation time immediately before the potentially
-        # mutating trigger; no automatic retry after this point.
-        fresh = observe_process_identity(identity["pid"])
-        if any(fresh[key] != identity[key] for key in ("pid", "process_created_at", "executable_identity")):
-            raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
-        check_focus()
+        # Once the top-level Plugin menu is open, the window is no longer in the pristine state
+        # this attempt started from: a later refusal inside this block is reported as an uncertain
+        # delivery, so a caller can never read it as "nothing happened, click again".
+        menu_opened = False
         try:
-            target.click_input()
+            top_roots = _menu_bars(window, deadline=deadline)
+            top = resolve_scoped_selector(top_roots, titles={"Plugin", "Plugins", "플러그인"},
+                                          deadline=deadline)
+            entry_titles = {payload.get("plugin_title") or PLUGIN_TITLE}
+            nested_titles = {"Plugin", "Plugins", "플러그인"}
+            top_identity = tuple(top.element_info.runtime_id or ())
+
+            def resolve_entry() -> Any:
+                # Reacquire every control from the live tree; no pre-menu selector is ever reused.
+                return resolve_scoped_selector(roots(), titles=entry_titles, deadline=deadline)
+
+            def resolve_nested() -> Any:
+                return resolve_scoped_selector(roots(), titles=nested_titles, deadline=deadline,
+                                               excluded_runtime_id=top_identity)
+
+            menu_opened = owned_menu_popup(user32.GetForegroundWindow())
+            target = None
+            if menu_opened:
+                # This window already has a menu open: the entry (or the entry's own submenu) is
+                # used as it is. Clicking the top-level title again would toggle the menu closed.
+                try:
+                    target = resolve_entry()
+                except UIWorkerError as missing:
+                    if missing.reason_code not in {"UI_TARGET_NOT_FOUND", "UI_TARGET_AMBIGUOUS"}:
+                        raise
+                if target is None:
+                    try:
+                        nested_open = resolve_nested()
+                    except UIWorkerError as missing:
+                        if missing.reason_code not in {"UI_TARGET_NOT_FOUND",
+                                                       "UI_TARGET_AMBIGUOUS"}:
+                            raise
+                        refusal = UIWorkerError("UI_MENU_STATE_UNEXPECTED")
+                        try:
+                            open_popup = desktop.window(
+                                handle=user32.GetForegroundWindow()).wrapper_object()
+                            refusal.observation = {
+                                "open_popup": str(open_popup.element_info.automation_id or ""),
+                                "open_popup_items": [child.window_text()[:120]
+                                                     for child in open_popup.children()[:16]]}
+                        except Exception:  # noqa: BLE001 - the refusal stands without it
+                            pass
+                        raise refusal
+                    check_focus(allow_owned_popup=True)
+                    nested_open.click_input()
+                    time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
+            if target is None:
+                check_focus(allow_owned_popup=True)
+                top.click_input()
+                menu_opened = True
+                time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
+                for depth in range(2):
+                    check_focus(allow_owned_popup=True)
+                    try:
+                        target = resolve_entry()
+                        break
+                    except UIWorkerError as error:
+                        if error.reason_code not in {"UI_TARGET_NOT_FOUND", "UI_TARGET_AMBIGUOUS"} \
+                                or depth:
+                            raise
+                        nested_open = resolve_nested()
+                        check_focus(allow_owned_popup=True)
+                        nested_open.click_input()
+                        time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
+                if target is None:
+                    raise UIWorkerError("UI_TARGET_NOT_FOUND")
+            check_focus(allow_owned_popup=True)
+            # Revalidate kernel creation time immediately before the potentially
+            # mutating trigger; no automatic retry after this point.
+            fresh = observe_process_identity(identity["pid"])
+            if any(fresh[key] != identity[key] for key in ("pid", "process_created_at", "executable_identity")):
+                raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
+            check_focus(allow_owned_popup=True)
+            try:
+                target.click_input()
+            except Exception as error:
+                raise UIWorkerError("UI_TRIGGER_UNCERTAIN", delivery_uncertain=True) from error
+        except UIWorkerError as error:
+            error.delivery_uncertain = error.delivery_uncertain or menu_opened
+            raise
         except Exception as error:
-            raise UIWorkerError("UI_TRIGGER_UNCERTAIN", delivery_uncertain=True) from error
-    return collect_action_evidence(payload["request_id"], None, attempted=True)
+            raise UIWorkerError("UI_TRIGGER_UNCERTAIN", delivery_uncertain=menu_opened) from error
+    reply = collect_action_evidence(payload["request_id"], None, attempted=True)
+    # Which window the reviewed click was delivered to, and where the foreground actually was.
+    # Recorded on the success path too: "the click landed on the owned window" is then a measured
+    # fact in the caller's receipt instead of an assumption about the environment.
+    reply["window_evidence"] = {
+        "owner_hwnd": owner,
+        "owner_selection": (owner_evidence or {}).get("selection"),
+        "owner_candidates": (owner_evidence or {}).get("owner_candidates"),
+        "menu_bar_hosts": (owner_evidence or {}).get("menu_bar_hosts"),
+        "foreground_hwnd": user32.GetForegroundWindow(),
+        "plugin_title": payload.get("plugin_title") or PLUGIN_TITLE,
+        "action": payload["action"],
+    }
+    return reply
 
 
 def invoke_bounded_action(payload: dict[str, Any]) -> dict[str, Any]:

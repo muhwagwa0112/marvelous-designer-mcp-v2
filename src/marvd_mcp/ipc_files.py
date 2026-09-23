@@ -122,7 +122,13 @@ def quarantine(root: Path, path: Path) -> Path:
     target = root / (path.name + "." + str(uuid4()) + ".rejected")
     target.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
-        os.link(path, target)
+        try:
+            os.link(path, target)
+        except FileNotFoundError:
+            # The source vanished between the check and the link: another invocation already moved
+            # it aside. The goal of this call (the file is out of its original area) is met, and a
+            # cleanup must not abort the work that was running.
+            return target
         path.unlink()
         sync_directory(target.parent)
     return target

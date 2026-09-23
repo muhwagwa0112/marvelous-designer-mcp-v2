@@ -26,6 +26,13 @@ class StateDatabase:
         self.busy_timeout = busy_timeout
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.migration_backup: Path | None = None
+        # Two processes share this file: the broker reads it while a v4 command is in flight and
+        # the kernel writes its entry. In rollback-journal mode every reader blocks that write,
+        # which is how a transient lock silently skipped commands (measured 2026-09-23). WAL is
+        # the mode the broker's own job store already uses; the setting is persistent in the file,
+        # so the kernel inherits it without a change of its own.
+        with self.connection() as db:
+            db.execute("PRAGMA journal_mode=WAL")
         with self.transaction() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 3, 4):

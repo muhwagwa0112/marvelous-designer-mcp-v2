@@ -168,8 +168,14 @@ class FixtureRunner:
             for asset, declared in zip(assets, self.fabrics):
                 index = self._call(self._api("fabric_api", "AddFabric", [str(asset.resolve())]),
                                    preconditions=("owned_fixture_checkpoint",))
+                # The kernel checks the exact fabric row (and the catalog digest it was read from)
+                # before it renames it: the call is a fabric target, so that is the capsule it gets.
+                snapshot = self.session.inspect().value
+                material = self._fabric_row(snapshot, index)
                 self._call(self._api("fabric_api", "SetFabricNameW", [index, declared["name"]]),
-                           preconditions=("target_resolved",))
+                           preconditions=("target_resolved",),
+                           guard=self.session.target_guard({}, snapshot, material),
+                           reason_code="FIXTURE_FABRIC_NOT_NAMED")
                 added.append({"declared_index": declared["index"], "native_index": index,
                               "name": declared["name"]})
             record["fabrics"] = added
@@ -268,13 +274,24 @@ class FixtureRunner:
         from ..adapters.project import compile_open_project
         from ..broker.worker import issue_job_restore_grant
 
+        # Observe once, then capture the document identity from that same observation: inspecting
+        # the scene can re-bind the document session (a saved copy is a new artifact), and a
+        # checkpoint built from the identity before the observation then no longer matches the
+        # observation the grant is bound to - which refused this reopen with
+        # RESTORE_GRANT_DOCUMENT_MISMATCH (measured 2026-09-23).
+        self.session.inspect()
+        document_id = self.session.document_id
+        document_generation = int(self.session.document_generation)
         checkpoint = {"path": str(path), "sha256": sha256_file(path),
-                      "document_id": self.session.document_id,
+                      "document_id": document_id,
                       "instance": self.session.instance.to_dict()}
         context = getattr(self.session.bridge, "job_context", None) or {}
         self.session.bridge.restore_grant = issue_job_restore_grant(
-            {"checkpoint": checkpoint, "snapshot": _snapshot_for_grant(self.session)}, binding=context,
-            bridge=self.session.bridge)
+            {"checkpoint": checkpoint,
+             "snapshot": {"document_id": document_id,
+                          "instance": self.session.instance.to_dict(),
+                          "document_observation": {"document_generation": document_generation}}},
+            binding=context, bridge=self.session.bridge)
         scope = self.session.approval_scope(
             {"plan_sha256": digest({"operation": operation_context, "path": str(path)}),
              "output_path": None}, self.session.inspect().value)

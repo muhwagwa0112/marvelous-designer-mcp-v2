@@ -234,6 +234,38 @@ def test_candidate_entry_runs_native_once_and_writes_one_receipt(plugin, candida
     assert calls == ["read"]
 
 
+def test_candidate_entry_waits_for_a_transient_database_lock(plugin, candidate, monkeypatch):
+    """Regression (measured 2026-09-23): the kernel used to open the state database fail-fast.
+
+    Opening it is a write transaction, and the broker reads the same file while a v4 command is in
+    flight, so busy_timeout=0 turned that transient lock into a silently skipped command: no
+    marker, no quarantine, no receipt, the command left issued and the job settled
+    REQUEST_UNCERTAIN. The candidate path waits; the legacy path keeps the fail-fast value ipc_v3
+    requires for its own outer budget.
+    """
+    config = candidate["config"]
+    database_path = Path(config["state_root"]) / "state-v3.sqlite3"
+    StateDatabase(database_path, clock=time.time)
+    key = Path(config["secret_ref"][5:])
+    key.parent.mkdir(parents=True, exist_ok=True)
+    key.write_bytes(SECRET)
+    seen = []
+    real = plugin.StateDatabase
+
+    def recording(path, *, clock, busy_timeout=0.0):
+        seen.append(busy_timeout)
+        return real(path, clock=clock, busy_timeout=busy_timeout)
+
+    monkeypatch.setattr(plugin, "StateDatabase", recording)
+    monkeypatch.setitem(sys.modules, "utility_api",
+                        types.SimpleNamespace(GetCLOVersion=lambda: "test"))
+    # main() resolves the bundle it runs from its own file location, as the installed kernel does.
+    monkeypatch.setattr(plugin, "__file__",
+                        str(Path(candidate["bundle_root"]) / "marvd_mcp_v3.py"))
+    plugin.main(candidate["sidecar_path"], candidate["bundle_id"], candidate["wrapper_path"])
+    assert seen == [plugin.V4_DATABASE_BUSY_TIMEOUT_SECONDS] == [5.0]
+
+
 def test_candidate_entry_refuses_a_legacy_v3_command_and_never_reads_the_v3_inbox(
         plugin, candidate, monkeypatch):
     config = candidate["config"]
