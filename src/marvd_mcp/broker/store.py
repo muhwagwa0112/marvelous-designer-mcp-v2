@@ -175,7 +175,8 @@ class JobStore:
                     "cancel_requested": bool(row["cancel_requested"]),
                     "created_at": row["created_at"], "updated_at": row["updated_at"],
                     "events": pending, "request": json.loads(row["request_json"]),
-                    "result": json.loads(row["result_json"]) if row["result_json"] else None}
+                    "result": json.loads(row["result_json"]) if row["result_json"] else None,
+                    "settled_receipts": self.settled_receipts(job_id, connection=connection)}
 
     def events(self, job_id: str, *, after: int = 0) -> list[dict]:
         self._validate(job_id)
@@ -208,6 +209,86 @@ class JobStore:
                 connection.execute("ROLLBACK")
                 raise
         return self.status(job_id)
+
+    # -- adopted late receipts ----------------------------------------------------
+    @staticmethod
+    def _settled_rows(connection, job_id: str) -> list[dict]:
+        """The raw receipt-settlement events of one job, in the order they were recorded."""
+        rows = connection.execute("SELECT detail_json FROM events WHERE job_id=? "
+                                  "AND kind='receipt_settled' ORDER BY seq", (job_id,)).fetchall()
+        observed = []
+        for row in rows:
+            if not row["detail_json"]:
+                continue
+            try:
+                detail = json.loads(row["detail_json"])
+            except ValueError:
+                continue
+            if isinstance(detail, dict):
+                observed.append(detail)
+        return observed
+
+    def settled_receipts(self, job_id: str, *, connection=None) -> list[dict]:
+        """The late receipts this store adopted for one job, as the broker reports them (CD-033).
+
+        Read-only aggregation of the append-only events: a receipt a restart settled is reported
+        by the job it belongs to. A row whose own broker never projected its result therefore
+        still answers with the settled outcome, without that verdict being rewritten.
+        """
+        self._validate(job_id)
+        if connection is not None:
+            self._row(connection, job_id)
+            return self._settled_rows(connection, job_id)
+        with self.connect() as opened:
+            self._row(opened, job_id)
+            return self._settled_rows(opened, job_id)
+
+    def record_receipt_outcome(self, job_id: str, *, request_id: str, projection: dict,
+                               origin: str, observed_by: str | None = None) -> dict:
+        """Record one adopted late receipt in the job record it belongs to (CD-033).
+
+        ``origin`` says whose record this is. For ``own_job_row`` - the command was issued by the
+        broker instance recording it - the projection is also kept in the row's result next to
+        everything the row already said. For ``observation_of_another_broker_instance`` the row
+        belongs to another broker, so the projection is recorded as this broker own observation of
+        it and the verdict that broker wrote is left exactly as it is. Either way one event carries
+        the projection, and the same receipt hash of the same request is recorded only once.
+        """
+        self._validate(job_id)
+        if origin not in {"own_job_row", "observation_of_another_broker_instance"}:
+            raise ValueError("ORIGIN_INVALID")
+        if not isinstance(projection, dict) or projection.get("request_id") != request_id:
+            raise ValueError("PROJECTION_INVALID")
+        detail = {"request_id": request_id, "origin": origin, "observed_by": observed_by,
+                  "projection": dict(projection)}
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._row(connection, job_id)
+                for recorded in self._settled_rows(connection, job_id):
+                    same = (recorded.get("request_id") == request_id
+                            and (recorded.get("projection") or {}).get("receipt_hash")
+                            == projection.get("receipt_hash"))
+                    if same:
+                        connection.execute("COMMIT")
+                        return {"recorded": True, "duplicate": True, "state": row["state"]}
+                if origin == "own_job_row":
+                    result = json.loads(row["result_json"]) if row["result_json"] else {}
+                    settled = [entry for entry in (result.get("settled_requests") or [])
+                               if isinstance(entry, dict)]
+                else:
+                    settled = None
+                if settled is not None:
+                    settled.append(dict(projection))
+                    result["settled_requests"] = settled
+                    connection.execute("UPDATE jobs SET result_json=?, updated_at=? WHERE id=?",
+                                       (json.dumps(result, sort_keys=True), self.clock(), job_id))
+                self._event(connection, job_id, "receipt_settled", detail)
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return {"recorded": True, "duplicate": False, "state": row["state"]}
 
     def claim_epoch(self) -> int:
         """Increment and return the broker leadership epoch (the R2 fence is built on this)."""

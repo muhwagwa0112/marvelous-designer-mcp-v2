@@ -17,7 +17,8 @@ Classifications (``RecoveryPlan.classification``):
     unsettled requests that never consumed a fenced permit: fenced evidence says native was not
     entered, so they are settled as ``cancelled`` with a Resolution (never as success).
 ``late_receipt``
-    a final receipt exists for an unsettled request: reconcile it with no native re-call.
+    a final receipt exists for a request whose projection was never adopted: reconcile it with no
+    native re-call, and record the settled outcome in the job record the receipt belongs to.
 ``effect_unresolved``
     native started (permit consumed) with no receipt: blocked until an MD-side observation resolves
     it; the document keeps ``recovery_required``.
@@ -105,6 +106,11 @@ class RequestEvidence:
     A past completed native call must never make a different unsettled request look started, and a
     permit of another request must never settle this one. Only evidence joined to the exact
     request_id (or the v4 permit row whose request_id is that request) is used.
+
+    ``v4_settled`` is the settlement verdict of the v4 tables for this exact request: the command
+    reached its terminal ``receipted`` state and its own final signed receipt is recorded for that
+    command hash, with no conflicting terminal. Those tables are the authority for v4 work - a
+    v4-only command has no v3 journal row at all, so the journal's silence says nothing about it.
     """
 
     request_id: str
@@ -117,19 +123,20 @@ class RequestEvidence:
     classification: str             # settled | no_effect | unknown_effect | reconciled
                                     # | legacy_unknown
     reason_code: str
+    v4_settled: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {"request_id": self.request_id, "state": self.state,
                 "native_started": self.native_started, "receipt": self.receipt,
                 "marker": self.marker, "v4_command": self.v4_command,
-                "v4_permit": self.v4_permit, "classification": self.classification,
-                "reason_code": self.reason_code}
+                "v4_permit": self.v4_permit, "v4_settled": self.v4_settled,
+                "classification": self.classification, "reason_code": self.reason_code}
 
 
 def classify_request_evidence(*, request_id: str, state: str, native_started: bool = False,
                               receipt: bool = False, conflicting_receipt: bool = False,
                               marker: bool = False, v4_command: str | None = None,
-                              v4_permit: str | None = None,
+                              v4_permit: str | None = None, v4_settled: bool = False,
                               settled_states: frozenset[str] | set[str] | None = None
                               ) -> RequestEvidence:
     """Classify exactly one request from evidence that belongs to that request alone.
@@ -142,47 +149,61 @@ def classify_request_evidence(*, request_id: str, state: str, native_started: bo
                      never happened, so a permit revoke under the same guard may settle it.
     legacy_unknown   no per-request entry evidence exists at all (unfenced legacy work): it stays
                      preserved and sealed; absence of a marker is not proof of non-execution.
+
+    ``v4_settled`` is carried through, never re-derived here: the caller read it from the v4
+    tables, and it is what keeps a receipted v4 command out of the unsettled set (CD-033).
     """
     settled = frozenset(settled_states if settled_states is not None else SETTLED_STATES)
+
+    def row(classification: str, reason_code: str,
+            receipt_state: str = "absent") -> RequestEvidence:
+        return RequestEvidence(request_id, state, native_started, receipt_state, marker,
+                               v4_command, v4_permit, classification, reason_code, v4_settled)
+
     if conflicting_receipt:
-        return RequestEvidence(request_id, state, native_started, "conflicting", marker, v4_command,
-                               v4_permit, "unknown_effect", "CONFLICTING_TERMINAL")
+        return row("unknown_effect", "CONFLICTING_TERMINAL", "conflicting")
     if receipt:
-        return RequestEvidence(request_id, state, native_started, "present", marker, v4_command,
-                               v4_permit, "reconciled", "FINAL_RECEIPT_PRESENT")
+        return row("reconciled", "FINAL_RECEIPT_PRESENT", "present")
     if state in settled:
-        return RequestEvidence(request_id, state, native_started, "absent", marker, v4_command,
-                               v4_permit, "settled", "ALREADY_SETTLED")
+        return row("settled", "ALREADY_SETTLED")
     if native_started or marker or v4_permit == "entered" or v4_command in {"entering", "unknown"}:
         reason = ("NATIVE_STARTED_WITHOUT_RECEIPT" if native_started or marker
                   else "V4_ENTRY_COMMITTED_WITHOUT_RECEIPT")
-        return RequestEvidence(request_id, state, native_started, "absent", marker, v4_command,
-                               v4_permit, "unknown_effect", reason)
+        return row("unknown_effect", reason)
     if v4_permit == "issued" and v4_command in {"issued", "unknown"}:
-        return RequestEvidence(request_id, state, native_started, "absent", marker, v4_command,
-                               v4_permit, "no_effect", "FENCED_PERMIT_UNCONSUMED")
+        return row("no_effect", "FENCED_PERMIT_UNCONSUMED")
     if v4_permit == "revoked" or v4_command == "revoked":
-        return RequestEvidence(request_id, state, native_started, "absent", marker, v4_command,
-                               v4_permit, "no_effect", "FENCED_PERMIT_REVOKED")
-    return RequestEvidence(request_id, state, native_started, "absent", marker, v4_command,
-                           v4_permit, "legacy_unknown", "UNFENCED_UNSETTLED_REQUESTS")
+        return row("no_effect", "FENCED_PERMIT_REVOKED")
+    return row("legacy_unknown", "UNFENCED_UNSETTLED_REQUESTS")
 
 
-def _v4_rows(database, request_id: str) -> tuple[str | None, str | None, bool, bool]:
-    """(command state, permit state, final receipt row, conflicting receipt) for one request."""
+def _v4_rows(database, request_id: str) -> dict[str, Any]:
+    """The v4 evidence of one request, plus its settlement verdict (CD-033).
+
+    A v4 command is settled work only when the authenticated evidence says so: the command is
+    ``receipted`` *and* the final receipt row of that exact command hash is recorded *and* nothing
+    about the terminal conflicts. ``receipted`` without its own receipt row is not a completion,
+    a conflicting terminal is not one either, and issued/entering/unknown/revoked are never read as
+    settled - those are exactly the shapes recovery has to keep unsettled.
+    """
     import sqlite3
 
     from ..state.execution import ExecutionStore
 
+    empty = {"command": None, "permit": None, "receipt": False, "conflicting": False,
+             "settled": False}
     execution = ExecutionStore(database)
     try:
         command = execution.command(request_id) or {}
         permit = execution.permit(request_id) or {}
         receipt = execution.receipt(request_id)
     except sqlite3.Error:
-        return None, None, False, False
-    return (command.get("state"), permit.get("state"), receipt is not None,
-            bool(receipt and receipt.get("conflicting")))
+        return empty
+    conflicting = bool(receipt and receipt.get("conflicting"))
+    settled = bool(command.get("state") == "receipted" and receipt is not None and not conflicting
+                   and receipt.get("command_sha256") == command.get("command_sha256"))
+    return {"command": command.get("state"), "permit": permit.get("state"),
+            "receipt": receipt is not None, "conflicting": conflicting, "settled": settled}
 
 
 def v4_request_ids(database, instance_key: str) -> list[str]:
@@ -245,6 +266,9 @@ def collect_request_evidence(*, coordinator, ownership: OwnershipStore, instance
     inventory is their union: a v4-only command with no v3 writer row still appears, and a request
     that both wires know is reported as a dual-wire conflict rather than being read from whichever
     side happens to look better (M03 D-M03.1, RW-022).
+
+    Each row also carries the v4 settlement verdict of that exact request (``v4_settled``): the
+    v3 journal is history, so it can neither settle nor unsettle work only the v4 tables know.
     """
     rows: list[RequestEvidence] = []
     journal = {str(row["id"]): row for row in coordinator.inventory()["requests"]
@@ -263,8 +287,8 @@ def collect_request_evidence(*, coordinator, ownership: OwnershipStore, instance
             detail = coordinator.get_request(request_id)
         except LookupError:
             detail = {}
-        command_state, permit_state, has_receipt, conflicting = _v4_rows(coordinator.database,
-                                                                        request_id)
+        v4 = _v4_rows(coordinator.database, request_id)
+        command_state, permit_state = v4["command"], v4["permit"]
         marker = _marker_present(paths, request_id)
         receipt_file = _receipt_file_present(paths, request_id)
         stored = detail.get("receipt") if isinstance(detail, dict) else None
@@ -274,12 +298,13 @@ def collect_request_evidence(*, coordinator, ownership: OwnershipStore, instance
             # right for it. Report the conflict; never pick the convenient side silently.
             rows.append(RequestEvidence(request_id, state, native_started, "conflicting", marker,
                                         command_state, permit_state, "unknown_effect",
-                                        "DUAL_WIRE_RECORD_CONFLICT"))
+                                        "DUAL_WIRE_RECORD_CONFLICT", v4["settled"]))
             continue
         rows.append(classify_request_evidence(
             request_id=request_id, state=state, native_started=native_started,
-            receipt=bool(has_receipt or receipt_file or stored), conflicting_receipt=conflicting,
-            marker=marker, v4_command=command_state, v4_permit=permit_state))
+            receipt=bool(v4["receipt"] or receipt_file or stored),
+            conflicting_receipt=v4["conflicting"], marker=marker, v4_command=command_state,
+            v4_permit=permit_state, v4_settled=v4["settled"]))
     return tuple(rows)
 
 
@@ -291,13 +316,28 @@ def plan_recovery(instance_key: str, *, coordinator, store: JobStore, ownership:
     writers = [row for row in inventory["writers"] if row["instance_key"] == instance_key]
     evidence = collect_request_evidence(coordinator=coordinator, ownership=ownership,
                                         instance_key=instance_key, paths=paths)
-    unsettled = tuple(row.request_id for row in evidence if row.state not in SETTLED_STATES)
+    # settled is the journal view, and only that: a terminal row is history and is never
+    # re-adopted. Work the v4 tables alone call settled is finished work whose projection is still
+    # pending, so it is reported through late_receipts rather than claimed as journal history.
     settled = tuple(row.request_id for row in evidence if row.state in SETTLED_STATES)
+    # Two questions, two sets (CD-033): is this request work whose outcome is established, and has
+    # that outcome been adopted yet? A request is settled work when its journal row is terminal or
+    # when the v4 tables say the command reached its own final receipt (``v4_settled``); a receipt
+    # that no projection has adopted yet is *not* unsettled work - it is the reconciliation job.
+    # Asking the v3 journal about a v4-only command was what made 629 receipted commands of one
+    # instance look unsettled (measured 2026-09-24, RW-052).
+    settled_evidence = {row.request_id for row in evidence
+                        if row.state in SETTLED_STATES or row.v4_settled}
+    unsettled = tuple(row.request_id for row in evidence
+                      if row.request_id not in settled_evidence)
     # started belongs to the unsettled intersection: history never re-opens a later request.
     started = tuple(row.request_id for row in evidence
                     if row.request_id in unsettled and row.classification == "unknown_effect")
+    # A receipt that no projection adopted yet is the reconciliation job, and it is named even
+    # when the v4 tables already call its command settled: the adoption is what is missing there.
     reconciled = tuple(row.request_id for row in evidence
-                       if row.request_id in unsettled and row.classification == "reconciled")
+                       if row.state not in SETTLED_STATES
+                       and row.classification == "reconciled")
     legacy = tuple(row.request_id for row in evidence
                    if row.request_id in unsettled and row.classification == "legacy_unknown")
     no_effect = tuple(row.request_id for row in evidence
@@ -319,6 +359,9 @@ def plan_recovery(instance_key: str, *, coordinator, store: JobStore, ownership:
     reasons: list[str] = []
     actions: list[str] = []
     stale_executing = False
+    # late_receipts names every request whose final receipt still has to be adopted into its job
+    # record. It is not the unsettled set: those receipts are authenticated evidence of finished
+    # native work, and the projection (not the outcome) is what is missing.
     late_receipts = reconciled
     if recorded is not None and recorded["native_state"] == "executing":
         if not guard_free:
@@ -335,6 +378,7 @@ def plan_recovery(instance_key: str, *, coordinator, store: JobStore, ownership:
                     classification = "late_receipt"
                     reasons.append("OLD_PROCESS_ENDED_WITH_FINAL_RECEIPT")
                     late = tuple(dict.fromkeys((*reconciled, stale_receipt)))
+                    late_receipts = late
                     actions.extend("reconcile:" + identifier for identifier in late)
                 else:
                     classification = "effect_unresolved"
@@ -432,6 +476,76 @@ class RecoveryBlocked(RuntimeError):
         self.detail = detail or {}
 
 
+def receipt_projection(*, request_id: str, outcome: dict | None, reason_code: str,
+                       observed_by: str | None = None, issued_by: str | None = None
+                       ) -> dict[str, Any]:
+    """The outcome axes of one authenticated receipt, as its publisher would have projected them.
+
+    The reconciler answer is the same projection the publisher would have written for the request
+    it published (``DispatcherClientV4.outcome``): the request id, the receipt hash and where it is
+    stored, the transport/entry/effect/postcondition axes and the receipt own reason code where it
+    carries one. The recovery own reason code is only used when the receipt has none - so nothing
+    here invents a value the receipt did not state.
+    """
+    answer = outcome if isinstance(outcome, dict) else {}
+    reference = answer.get("receipt_ref") if isinstance(answer.get("receipt_ref"), dict) else {}
+    return {"request_id": request_id,
+            "receipt_hash": reference.get("receipt_hash"),
+            "receipt_stored": reference.get("stored"),
+            "transport_state": answer.get("transport_state"),
+            "native_entry_state": answer.get("native_entry_state"),
+            "native_started": answer.get("native_started"),
+            "api_outcome": answer.get("api_outcome"),
+            "postcondition_state": answer.get("postcondition_state"),
+            "effect_state": answer.get("effect_state"),
+            "command_state": answer.get("command_state"),
+            "reason_code": answer.get("reason_code") or reason_code,
+            "classification": "late_receipt",
+            "observed_by": observed_by, "issued_by": issued_by}
+
+
+def project_adopted_receipts(*, coordinator, store: JobStore, observed, broker_instance_id: str,
+                             reason_code: str = "LATE_RECEIPT_SETTLED") -> list[dict[str, Any]]:
+    """Record the adopted outcome of each reconciled request in its own job record (CD-033).
+
+    The publisher that would have projected these results is gone, so the restart projects them -
+    but only from the outcome the reconciliation authenticated, and only once per receipt hash.
+    A job row that another broker instance issued (its v4 command names that broker) is never
+    overwritten: the projection is recorded as this broker own observation of it, and the job row
+    keeps the verdict its own broker wrote. Nothing here changes a command, permit or receipt row.
+    """
+    from ..state.execution import ExecutionStore
+
+    execution = ExecutionStore(coordinator.database)
+    projections: list[dict[str, Any]] = []
+    for request_id, outcome in observed:
+        command = execution.command(request_id) or {}
+        issued_by = command.get("broker_id")
+        projection = receipt_projection(request_id=request_id, outcome=outcome,
+                                        reason_code=reason_code, observed_by=broker_instance_id,
+                                        issued_by=issued_by)
+        job_id = command.get("job_id")
+        if not isinstance(job_id, str) or not job_id:
+            projections.append({**projection, "job_id": None, "recorded": False,
+                                "record_reason": "JOB_ID_UNRECORDED_FOR_REQUEST"})
+            continue
+        origin = ("own_job_row" if str(issued_by or "") == str(broker_instance_id)
+                  else "observation_of_another_broker_instance")
+        try:
+            recorded = store.record_receipt_outcome(job_id, request_id=request_id,
+                                                    projection=projection, origin=origin,
+                                                    observed_by=broker_instance_id)
+        except LookupError:
+            projections.append({**projection, "job_id": job_id, "recorded": False,
+                                "record_reason": "JOB_NOT_RECORDED"})
+            continue
+        projections.append({**projection, "job_id": job_id, "recorded": True,
+                            "record_origin": origin,
+                            "duplicate": bool(recorded.get("duplicate")),
+                            "job_state": recorded.get("state")})
+    return projections
+
+
 def apply_recovery(plan: RecoveryPlan, *, coordinator, store: JobStore, ownership: OwnershipStore,
                    broker_instance_id: str, paths=None,
                    reconcile: Callable[[str], dict] | None = None,
@@ -457,6 +571,9 @@ def apply_recovery(plan: RecoveryPlan, *, coordinator, store: JobStore, ownershi
         raise RecoveryBlocked("NATIVE_IN_PROGRESS", {"plan": plan_dict,
                                                      "reason_code": result.reason_code})
     try:
+        # What this adoption projected into the job records; empty unless a late receipt was
+        # authenticated and admitted here.
+        projections: list[dict[str, Any]] = []
         if plan.classification == "late_receipt":
             if reconcile is None:
                 raise RecoveryBlocked("RECONCILER_MISSING", {"plan": plan_dict})
@@ -467,6 +584,13 @@ def apply_recovery(plan: RecoveryPlan, *, coordinator, store: JobStore, ownershi
             if fresh.unsettled:
                 raise RecoveryBlocked("UNSETTLED_AFTER_RECONCILE",
                                       {"plan": fresh.as_dict(), "reconciled": reconciled})
+            # Authenticated and admitted: the settled outcome now belongs in the job record the
+            # receipt was published for. The projection never re-calls native and never reopens a
+            # terminal row - it records what the reconciliation actually observed.
+            projections = project_adopted_receipts(
+                coordinator=coordinator, store=store,
+                observed=tuple(zip(plan.late_receipts, reconciled, strict=True)),
+                broker_instance_id=broker_instance_id)
             plan = fresh
         else:
             # The plan is observation only: under the guard the surviving evidence is re-read so a
@@ -566,6 +690,7 @@ def apply_recovery(plan: RecoveryPlan, *, coordinator, store: JobStore, ownershi
                 "resolution_id": resolution["resolution_id"], "epoch": epoch,
                 "settled_without_effect": settled_here, "retirement": retirement,
                 "document_trust": state["document_trust"], "leadership": leadership,
+                "projections": projections,
                 "guard_abandoned": result.abandoned, "native_calls": 0, "plan": plan.as_dict()}
     finally:
         guard.release()
