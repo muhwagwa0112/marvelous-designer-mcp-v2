@@ -154,9 +154,13 @@ def recover_registered_fixture_checkpoint(*,session,client,ownership,registratio
              'observed_before_restore':current,'before_information_receipt':info,'before_scene':current_scene},client.secret)
         session.authorize_restore(record)
         restored=session.restore(proof['checkpoint']) # complete catalog, no raw-only fallback
+        return_ref=persist_envelope(ownership.store.root/'registered-recovery','registered_restore_return',
+            {'job_id':job_id,'authority_ref':authority_ref,'restore':restored},client.secret)
+        require(restored.get('valid') is True and restored.get('fabric_catalog',{}).get('status')=='completed',
+            'REGISTERED_RESTORE_FAILED_NO_FURTHER_READS')
         after=session.inspect().value;scene=session.read('scene_info')
         evidence_ref=persist_envelope(ownership.store.root/'registered-recovery','registered_restore_observation',
-            {'job_id':job_id,'authority_ref':authority_ref,'restore':restored,'after':after,'scene':scene},client.secret)
+            {'job_id':job_id,'authority_ref':authority_ref,'return_ref':return_ref,'restore':restored,'after':after,'scene':scene},client.secret)
         history=authenticated_history(client)
         verified=_verify_restore_receipts(session,client,proof,job_id,restored,after,scene,history)
         require(hashlib.sha256(Path(proof['checkpoint']['path']).read_bytes()).hexdigest()==proof['checkpoint']['sha256'],
@@ -188,6 +192,8 @@ def verify_registered_restoration(*,session,client,ownership,verification_ref):
     value=read_registered_ref(verification_ref,client.secret,root,'registered_restoration_verified')['value']
     auth=read_registered_ref(value['authority_ref'],client.secret,root,'registered_restore_authority')['value']
     obs=read_registered_ref(value['observation_ref'],client.secret,root,'registered_restore_observation')['value']
+    raw_return=read_registered_ref(obs['return_ref'],client.secret,root,'registered_restore_return')['value']
+    require(raw_return['job_id']==auth['job_id'] and raw_return['restore']==obs['restore'],'REGISTERED_RESTORE_RETURN_CHANGED')
     require(obs['job_id']==auth['job_id'] and obs['authority_ref']==value['authority_ref'],'REGISTERED_VERIFICATION_LINK_CHANGED')
     job=ownership.store.status(auth['job_id'])
     require(job['state']=='completed' and job['result']['verification_ref']==verification_ref,'REGISTERED_VERIFIED_JOB_CHANGED')

@@ -116,7 +116,7 @@ def test_registered_scope_refuses_tamper_drift_and_foreign_work(registered,bad,r
     assert (s.h.store.status(s.h.job_id),s.h.ownership.state(s.h.identity.key))==before
 
 
-def exercise_restore(s,missing=False):
+def exercise_restore(s,missing=False,invalid=False):
     h=s.h;old=h.store.status(h.job_id);calls=[]
     s.bridge._owner=ContextVar('owner',default=None);s.bridge.transactions=SimpleNamespace(owner=lambda i:None)
     s.session.recovery_required=False;s.session.wake_evidence=None
@@ -124,7 +124,9 @@ def exercise_restore(s,missing=False):
         return s.send(cap,value,args_,kwargs=kwargs,job_id=s.bridge.job_context['job_id'],generation=s.session.document_generation,
             effect=effect,post=post)
     runtime={'md_build':'test','python_abi':'test','plugin_hash':'test','modules':{},'option_types':[]}
+    inspections=[]
     def inspect():
+        inspections.append(True)
         send('workflow.runtime_manifest',runtime);send('workflow.scene_info',s.scene())
         send('workflow.list_patterns',s.current_patterns,kwargs={'details':True});send('workflow.list_fabrics',s.current_fabrics)
         value=collect_snapshot(document_id=s.session.document_id,instance=s.h.identity.to_dict(),runtime_fingerprint=runtime_fingerprint(runtime),
@@ -153,6 +155,14 @@ def exercise_restore(s,missing=False):
         s.session.document_generation+=1
         with h.store.connect() as db:db.execute('UPDATE document_sessions SET generation=?',(s.session.document_generation,))
     s.session.record_document_transition=transition
+    if invalid:
+        s.session.restore=lambda cp:{'valid':False,'result':{'reason_code':'SCRIPTED_RESTORE_UNCERTAIN'}}
+        with pytest.raises(ValueError,match='REGISTERED_RESTORE_FAILED_NO_FURTHER_READS'):
+            recovery.recover_registered_fixture_checkpoint(**args(s))
+        assert len(inspections)==1 and h.store.status(h.job_id)==old
+        records=[json.loads(p.read_bytes()) for p in (h.store.root/'registered-recovery').glob('*.json')]
+        assert any(r['kind']=='registered_restore_return' for r in records)
+        return
     result=recovery.recover_registered_fixture_checkpoint(**args(s))
     assert result['status']=='restored_registered_checkpoint' and result['comparison']['matches']
     assert result['raw_reopen_catalog']==([] if missing else s.fabrics) and calls.count('api.import_api.ImportZprjW')==1
@@ -191,3 +201,7 @@ def test_executing_slot_cannot_be_settled(registered):
     with s.h.store.connect() as db:db.execute("UPDATE ownership SET native_state='executing'")
     with pytest.raises(ValueError,match='REGISTERED_OWNER_UNSETTLED'):
         recovery.prepare_registered_fixture_recovery(**args(s))
+
+
+def test_invalid_restore_is_preserved_without_followup_native_reads(registered):
+    exercise_restore(registered,invalid=True)
