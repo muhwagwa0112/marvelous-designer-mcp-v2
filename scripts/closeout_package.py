@@ -30,6 +30,7 @@ from scripts.closeout_common import (
     read,
     write,
 )
+from scripts.closeout_sealed_inputs import sealed_input_sources, require_public_fixture_sources
 
 
 def suite_report_fields(root, history, fc, rw):
@@ -432,7 +433,8 @@ def package(args):
             if file_reference(source, root) != ref:
                 raise ValueError("RUNTIME_COMPONENT_CHANGED:" + name)
             evidence_sources[ref["path"]] = source
-    for base in (root / "execution-inputs", root / "lock-stress"):
+    evidence_sources.update(sealed_input_sources(root))
+    for base in (root / "lock-stress",):
         if base.exists():
             evidence_sources.update(
                 {p.relative_to(root).as_posix(): p for p in base.rglob("*") if p.is_file()}
@@ -451,6 +453,7 @@ def package(args):
                 path = root / "installation" / label / name
                 if path.is_file():
                     evidence_sources[path.relative_to(root).as_posix()] = path
+    require_public_fixture_sources(evidence_sources)
     index = export_evidence(
         sources=evidence_sources,
         dependencies=native_dependencies,

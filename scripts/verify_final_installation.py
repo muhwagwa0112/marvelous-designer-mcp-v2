@@ -240,12 +240,13 @@ def installed_worker(request):
         fingerprint=runtime_fingerprint(runtime)
         bindings, domain_profiles = read_sealed_policy(request)
         if not fingerprint:raise ValueError('RUNTIME_FINGERPRINT_MISSING')
-        artifact_root = Path(request.get('artifact_root') or base/'exports').resolve()
-        if artifact_root == base or base.is_relative_to(artifact_root):
-            raise ValueError('ARTIFACT_ROOT_CONTAINS_PRIVATE_INSTALLATION')
+        from marvd_mcp.qualification.fixture_layout import artifact_only_install_layout, provision_fixture_authority
+        local_layout = artifact_only_install_layout(base)
+        provision_fixture_authority(local_layout)
+        artifact_root = Path(local_layout['artifact_root'])
         record=shadow_install(destination=base/'candidate',artifact_root=artifact_root,
             native_bindings=bindings,domain_profiles=domain_profiles,profile_id='final-candidate',profile_version=4,
-            authority_root=base/'authority',register=False)
+            authority_root=Path(local_layout['authority_root']),register=False)
         if record.get('registration_performed'):raise ValueError('REGISTRATION_FORBIDDEN')
         deployed=Path(record['deployment_path'])
         bundle=Path(record['bundle_root'])
@@ -260,7 +261,9 @@ def installed_worker(request):
         write_new(base/'installed-stdio-smoke.json',smoke)
         rollback=rollback_sandbox(base/'rollback-sandbox')
         write_new(base/'rollback.json',rollback)
-        report.update(status='passed',module_path=str(module),module_sha256=sha(module),environment=str(environment),
+        report.update(status='passed',installation_layout=local_layout,
+            sealed_artifact_root=request.get('artifact_root'),
+            module_path=str(module),module_sha256=sha(module),environment=str(environment),
             server_bundle_sha256=server_digest,runtime_fingerprint=fingerprint,
             runtime_observation='provided_existing_manifest_not_live_MD',
             bindings_sha256=request['bindings_sha256'],domain_profiles_sha256=request['domain_profiles_sha256'],

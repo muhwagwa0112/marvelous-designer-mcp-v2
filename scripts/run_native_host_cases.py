@@ -444,6 +444,9 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
     authority_root = (Path(sealed_policy["fixture_layout"]["authority_root"]) if sealed_policy
                       else DEPLOYMENT_DESTINATION / "authority")
     authority_root.mkdir(parents=True, exist_ok=True)
+    if sealed_policy:
+        from marvd_mcp.qualification.fixture_layout import provision_fixture_authority
+        provision_fixture_authority(sealed_policy["fixture_layout"])
     deployment_id = str(uuid.uuid4())
     state_root = DEPLOYMENT_DESTINATION / "states" / deployment_id / "v3"
     anchor = DEPLOYMENT_DESTINATION / "deployments" / deployment_id

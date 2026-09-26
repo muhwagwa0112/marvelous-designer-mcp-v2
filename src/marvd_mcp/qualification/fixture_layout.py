@@ -59,3 +59,26 @@ def admit_fixture_layout(inputs_root, declaration, private_root):
     expected = declaration["generated_fixture_manifest"]["files"]
     verify_source_files(outputs / "fixtures", expected)
     return layout, dict(expected)
+
+
+def artifact_only_install_layout(destination):
+    """Fresh F08/delivered install scope, never a relocation of sealed native grants."""
+    authority = Path(destination).absolute() / "authority"
+    return {"authority_root": str(authority), "artifact_root": str(authority / "outputs"),
+            "native_job_compatible": False,
+            "native_job_reason": "FRESH_NATIVE_POLICY_SEAL_AND_QUALIFICATION_REQUIRED"}
+
+
+def provision_fixture_authority(layout):
+    """Installer-only ACL/readback on the explicit root, before any broker state exists."""
+    from ..install_v3 import _protect_state
+    authority = require_plain_path(layout["authority_root"])
+    outputs = require_plain_path(layout["artifact_root"])
+    if outputs != authority / "outputs":
+        raise ValueError("FINAL_FIXTURE_LAYOUT_MISMATCH")
+    if authority.exists() and any(child.name != "outputs" for child in authority.iterdir()):
+        raise ValueError("FIXTURE_AUTHORITY_ALREADY_ACTIVE")
+    authority.mkdir(parents=True, exist_ok=True)
+    if not _protect_state(authority):
+        raise ValueError("FIXTURE_AUTHORITY_ACL_NOT_CONFIRMED")
+    return authority

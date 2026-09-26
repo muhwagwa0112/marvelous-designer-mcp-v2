@@ -14,6 +14,10 @@ from marvd_mcp.qualification.source_identity import (
 )
 from scripts.closeout_common import REPO, read, write
 from scripts.closeout_execution_history import observe_execution_history, render_execution_history
+from scripts.closeout_sealed_inputs import (
+    sealed_input_sources, declared_fixture_authority, is_fixture_control,
+    require_public_fixture_sources,
+)
 
 
 def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extra_public_history=None):
@@ -127,12 +131,10 @@ def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extr
         copy(origin / name, name)
         add(origin / name, name, read(origin / "SOURCE_MANIFEST.json")["source_commit"], origin.name,
             runtime["candidate_id"] if origin == active else read(current / "RUNTIME_MANIFEST.json")["candidate_id"])
-    for folder in ("execution-inputs", "surface-inventory"):
-        for path in (active / folder).rglob("*"):
-            if path.is_file():
-                name = path.relative_to(active).as_posix()
-                copy(path, name)
-                add(path, name, runtime["source_commit"], active.name, runtime["candidate_id"])
+    selected_inputs = sealed_input_sources(active)
+    for name, path in selected_inputs.items():
+        copy(path, name)
+        add(path, name, runtime["source_commit"], active.name, runtime["candidate_id"])
     for component in ("wheel", "bundle", "deployment"):
         ref = runtime[component]
         path = active / ref["path"]
@@ -192,8 +194,7 @@ def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extr
     actual_by_name = {r["path"]: r for r in source["files"]}
     changed = sorted(n for n in original_by_name.keys() | actual_by_name.keys()
                      if original_by_name.get(n) != actual_by_name.get(n))
-    external = [file_reference(root / "surface-inventory/SURFACE_MATRIX.json", root)]
-    external += [file_reference(p, root) for p in sorted((root / "execution-inputs").glob("*.json"))]
+    external = [file_reference(root / name, root) for name in sorted(selected_inputs)]
     if candidate_root:
         # Keep the actual seal, including all generated fixture and policy inputs.
         for ref in inputs["files"]:
@@ -278,8 +279,11 @@ def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extr
         signed_native_case_packets_exported=0,
         authenticity_reverified_on_original_host=False))
     excluded = []
-    for run in (prior, native, current):
+    for run in dict.fromkeys((prior, native, current, active)):
         private_roots = [run / "native/private"]
+        authority = declared_fixture_authority(run)
+        if authority is not None:
+            private_roots.append(authority)
         for label in ("clean", "relocated path"):
             private_roots += [run / "installation" / label / name
                              for name in ("authority", "candidate/states", "rollback-sandbox")]
@@ -287,11 +291,13 @@ def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extr
         for private_root in private_roots:
             if private_root.is_dir():
                 for path in private_root.rglob("*"):
-                    if path.is_file() and (path.suffix.lower() in {".bin", ".db", ".sqlite", ".key", ".pem"}
+                    if path.is_file() and (is_fixture_control(path)
+                                          or path.suffix.lower() in {".bin", ".db", ".sqlite", ".sqlite3", ".key", ".pem"}
                                           or "backup" in path.parts or "rollback-sandbox" in path.parts):
                         excluded.append(dict(original_path=str(path),
                             **{k: v for k, v in file_reference(path, private_root).items() if k != "path"},
                             reason="private state or configuration backup; never exported"))
+    require_public_fixture_sources(sources)
     write(root / "EXCLUDED_PRIVATE_FILES.json", dict(files=excluded, raw_bytes_exported=False))
     install = root / "portable-install"
     install.mkdir()
@@ -305,7 +311,8 @@ def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extr
     write(install / "INSTALL_IDENTITY.json", dict(runtime_source_commit=runtime["source_commit"],
         candidate_id=runtime["candidate_id"], wheel=runtime["wheel"],
         files=[file_reference(p, install) for p in sorted(install.iterdir())],
-        relocation_requires_new_deployment=True, register=False, native_verified=False))
+        relocation_requires_new_deployment=True, register=False, native_verified=False,
+        native_job_compatible=False, native_job_reason="FRESH_NATIVE_POLICY_SEAL_AND_QUALIFICATION_REQUIRED"))
     instructions = """# Local installation recipe (not an MD/native execution result)
 
 From the extracted delivery folder, with Python 3.12 and uv available:
@@ -323,6 +330,9 @@ No MD launch, plugin registration, default change or native call occurs in the r
 The bundled plugin ZIP is the measured original, for integrity and code inspection;
 do not use its historical authority paths as a live deployment. The new deployment
 is a distinct unqualified tuple. Local secrets remain solely in the new destination.
+Each destination owns a separate authority/output subtree. Sealed policy bytes are retained
+unchanged, including their original paths; native jobs require fresh policy preparation/sealing
+for the destination and are not qualified by this artifact-only installation recipe.
 
 Existing successful clean/relocated install, stdio and sandbox rollback evidence is
 under evidence/installation, bound to the runtime source in INSTALL_IDENTITY.json.
