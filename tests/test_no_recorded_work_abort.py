@@ -54,6 +54,14 @@ def owned(tmp_path, monkeypatch, request):
                      "required_postconditions": [], "runtime_fingerprint": "synthetic"}
             value["contract_sha256"] = digest(value)
             bindings["workflow." + name] = value
+    if mode.get("inspection"):
+        value = {"profile_id": "final-candidate", "kind": "api", "module": "fabric_api", "function": "GetFabricInfo",
+            "workflow": None, "signature": "GetFabricInfo(arg0: int) -> str", "return_rule": "GetterValue",
+            "effects": ["scene_read"], "paths": [], "runtime_fingerprint": "synthetic", "preconditions": [],
+            "required_postconditions": [], "source": "https://developer.marvelousdesigner.com/list.html",
+            "scope": "fixture preparation and native observation; not sewing qualification"}
+        value["contract_sha256"] = digest(value)
+        bindings["api.fabric_api.GetFabricInfo"] = value
     record = install_plugin_bundle(private / "bundles", sidecar_path=private / "deployments/test/bridge-v3.json",
         state_root=state, artifact_roots=[root / "outputs"], secret_ref="file:" + str(state / "secret-v3.bin"),
         source_root=Path(__file__).resolve().parents[1], profile_id="final-candidate", profile_version=4,
@@ -76,6 +84,7 @@ def owned(tmp_path, monkeypatch, request):
         session = object.__new__(NativeSession)
         session.instance, session.bridge = instance, SimpleNamespace(database=h.database)
         for capability, binding in bindings.items():
+            if binding["kind"] != "workflow": continue
             name = binding["workflow"]
             command = signed({**h.request(), "operation": {"kind": "workflow", "module": None, "function": None,
                 "workflow": name, "capability_id": capability, "args": [],
@@ -91,6 +100,24 @@ def owned(tmp_path, monkeypatch, request):
         for _ in range(4): h.reject(old_projection=True)
         h.fail_job()
         h.repair()  # Original narrow settlement: idle, but document trust stays recovery_required.
+    if mode.get("inspection"):
+        fixture_job = h.store.submit("qualification.fixture", {"action": "create"})["job_id"]
+        h.store.claim_next()
+        sequence = ["workflow." + name for name in ("runtime_manifest", "scene_info", "list_patterns", "list_fabrics",
+                    "scene_info", "list_patterns", "list_fabrics")] + ["api.fabric_api.GetFabricInfo"]
+        for capability in sequence:
+            binding = bindings[capability]
+            operation = {key: binding[key] for key in ("kind", "module", "function", "workflow")}
+            operation.update(capability_id=capability, args=[0] if binding["kind"] == "api" else [],
+                             kwargs={"details": True} if binding["workflow"] == "list_patterns" else {})
+            command = signed({**h.request(), "operation": operation, "contract_sha256": binding["contract_sha256"]}, secret)
+            h.port.contract_sha256 = binding["contract_sha256"]
+            fields = {"job_id": fixture_job, "step_id": capability, "permit_id": str(uuid4())}
+            result = h.publish(command, fence_fields=fields)
+            h.results[command["request_id"]] = result
+            session._reconcile_v4(h.ownership, command, result, dispatcher=h.client, **fields)
+        h.store.transition(fixture_job, "unknown", result={"reason_code": "CONTRACT_RUNTIME_FINGERPRINT_MISMATCH"})
+        h.fixture_job = fixture_job
     settings = tmp_path / "pluginSettings.json"
     settings.write_text(json.dumps({"plugins": [{"m_PlugInTitle": "MarvD MCP Candidate CDWO", "m_SourcePath": "old.py"}]}))
     registration = driver._register_entry(bundle_root=Path(record["bundle_root"]), wrapper_path=Path(record["wrapper_path"]),

@@ -78,6 +78,10 @@ def _read_only_startup_receipt(command, receipt, bindings, read_job_id):
 
 class _StartupReadScope(cleanup._AbortScope):
     additional_code_paths = (__file__,)
+    abort_stage = "abort-readonly-startup"
+    aborted_status = "aborted_readonly_startup"
+    corroboration_kind = "startup_read_launch_identity_corroboration"
+    corroboration_stage = "startup-read-identity-corroboration"
 
     def __init__(self, *args, exited=False):
         super().__init__(*args)
@@ -90,8 +94,8 @@ class _StartupReadScope(cleanup._AbortScope):
 
     def _load_corroboration(self):
         from marvd_mcp.shared.codec import loads, verify
-        previous = loads(latest_attempt(Path(self.run_root), self.run_id, "abort-readonly-startup").read_bytes())
-        cleanup._abort_require(previous.get("status") == "aborted_readonly_startup", "STARTUP_NORMAL_EXIT_RECEIPT_REQUIRED")
+        previous = loads(latest_attempt(Path(self.run_root), self.run_id, self.abort_stage).read_bytes())
+        cleanup._abort_require(previous.get("status") == self.aborted_status, "STARTUP_NORMAL_EXIT_RECEIPT_REQUIRED")
         ref = previous["proof"]["identity_corroboration_ref"]
         path = Path(self.run_root) / ref["path"]
         cleanup._abort_require(path.resolve().is_relative_to(Path(self.run_root).resolve()) and not path.is_symlink(),
@@ -101,7 +105,7 @@ class _StartupReadScope(cleanup._AbortScope):
                                "STARTUP_CORROBORATION_HASH_MISMATCH")
         envelope = loads(raw)["identity_envelope"]
         cleanup._abort_require(verify(envelope, self.dispatcher.secret)
-            and envelope.get("kind") == "startup_read_launch_identity_corroboration",
+            and envelope.get("kind") == self.corroboration_kind,
             "STARTUP_CORROBORATION_SIGNATURE_INVALID")
         value = envelope["context"]
         cleanup._abort_require(value["run_id"] == self.run_id and value["launch_stage_sha256"] == self._launch_hash()
@@ -150,9 +154,9 @@ class _StartupReadScope(cleanup._AbortScope):
             "original_config_sha256": proof["original_config_sha256"], "identity": self.identity_observation}
         if self.identity_ref is None:
             cleanup._abort_require(not exited, "STARTUP_LIVE_CORROBORATION_REQUIRED")
-            envelope = {"kind": "startup_read_launch_identity_corroboration", "context": context}
+            envelope = {"kind": self.corroboration_kind, "context": context}
             envelope["signature"] = sign(envelope, self.dispatcher.secret)
-            path = write_attempt(Path(self.run_root), self.run_id, "startup-read-identity-corroboration",
+            path = write_attempt(Path(self.run_root), self.run_id, self.corroboration_stage,
                                  {"identity_envelope": envelope, "original_receipts_modified": False})
             self.identity_ref = {"path": path.relative_to(self.run_root).as_posix(), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
                                  "size": path.stat().st_size}
