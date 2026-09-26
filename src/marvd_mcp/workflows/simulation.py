@@ -72,6 +72,9 @@ def run_step_chunks(session: Any, bindings: NativeBindingMap, profile: Simulatio
             if observed.source is not session or observed.request_id != request_id:
                 raise SimulationError("SIMULATION_GEOMETRY_SAMPLE_SCOPE_MISMATCH")
             report["geometry_samples"].append(deepcopy(observed.evidence))
+            calibration = getattr(geometry_observer, "calibration", None)
+            if calibration is not None:
+                report["export_coordinate_calibration"] = deepcopy(calibration)
         return observed
     def observation_failure(error):
         exports = deepcopy(getattr(geometry_observer, "records", []))

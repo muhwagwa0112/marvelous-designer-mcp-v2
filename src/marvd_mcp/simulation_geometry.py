@@ -46,14 +46,18 @@ class NativeObjGeometryObserver:
     produce GeometryObservation until units AND correspondence have a validated
     production contract. No caller-provided verified flag is supported.
     """
-    def __init__(self, session, export, *, profile_config, limits=InspectionLimits()):
+    def __init__(self, session, export, *, profile_config, limits=InspectionLimits(),
+                 target_kind="garment", calibration_reference=None):
         self.session, self.export, self.limits = session, export, limits
+        require(target_kind in {"garment", "avatar"}, "SIMULATION_GEOMETRY_TARGET_KIND_INVALID")
+        self.target_kind, self.calibration_reference = target_kind, calibration_reference
+        self.calibration = None
         self.config = deepcopy(profile_config)
         self.profile = profile_from_mapping(self.config["profile"])
         require(self.profile.format == "obj" and self.profile.required_level != "presence",
                 "SIMULATION_GEOMETRY_STRUCTURED_OBJ_REQUIRED")
-        require(self.profile.options.get("bExportGarment") is True
-                and self.profile.options.get("bExportAvatar") is False,
+        require(self.profile.options.get("bExportGarment") is (target_kind == "garment")
+                and self.profile.options.get("bExportAvatar") is (target_kind == "avatar"),
                 "SIMULATION_GEOMETRY_GARMENT_SCOPE_REQUIRED")
         values = dict(self.config["binding"])
         for key in ("inactive_fields", "unavailable_fields"):
@@ -105,7 +109,55 @@ class NativeObjGeometryObserver:
             "receipt": file_record(receipt_path, self.limits), "receipt_hash": digest(receipt),
             "command_sha256": command.command_sha256}
 
+    def calibrate(self, reference):
+        """Acquire two exports under one writer; no caller-supplied calibration data.
+
+        The reference is another installed-profile observer for the SAME session
+        and garment/avatar scope. It is not a reference meter or physical ID source.
+        """
+        from .export_geometry_calibration import compare_export_frames
+        require(isinstance(reference, NativeObjGeometryObserver) and reference is not self
+                and reference.session is self.session and reference.target_kind == self.target_kind,
+                "EXPORT_CALIBRATION_SESSION_OR_TARGET_MISMATCH")
+        with self.session.writer():
+            try:
+                before = reference._sample(None)
+            finally:
+                self.records.extend(deepcopy(reference.records[-1:]))
+            after = self._sample(None)
+            require(before.evidence["scope"] == after.evidence["scope"], "EXPORT_CALIBRATION_SCENE_CHANGED")
+            # Reauthenticate the first signed acquisition after the second export,
+            # so edits to its bytes during acquisition cannot become calibration.
+            for owner, sample in ((reference,before),(self,after)):
+                evidence = sample.evidence
+                _,receipt,_ = owner._authenticated(evidence["export_request"]["request_id"],
+                    "api.export_api.ExportOBJW", evidence["scope"])
+                mesh = evidence["mesh"]
+                path = Path(mesh["artifact"]["path"])
+                require(read_obj_geometry(path, limits=owner.limits) == mesh
+                        and digest(receipt) == evidence["export_request"]["receipt_hash"],
+                        "EXPORT_CALIBRATION_ACQUISITION_CHANGED")
+            measured = compare_export_frames(before.evidence["mesh"], after.evidence["mesh"],
+                reference.options[0]["fields"], self.options[0]["fields"])
+            self.calibration = {**measured, "scope":after.evidence["scope"], "target_kind":self.target_kind,
+                "reference":before.evidence["export_request"], "target":after.evidence["export_request"],
+                "reference_artifact":before.evidence["mesh"]["artifact"],
+                "target_artifact":after.evidence["mesh"]["artifact"],
+                "reference_profile_sha256":digest(reference.config), "target_profile_sha256":digest(self.config),
+                "evidence_origin":after.evidence["evidence_origin"],
+                "loaded_avatar_pose_verified":False,
+                "remaining":[*REMAINING, "AVATAR_LOADED_POSE_IDENTITY_UNOBSERVED"],
+                "native_xyz_reference_scope":"GetClothPositions receipt retains count/digest/head only; not used as full XYZ"}
+            self.calibration["evidence_id"] = digest(self.calibration)
+            return after
+
     def __call__(self, request_id):
+        if self.calibration_reference is not None and self.calibration is None:
+            require(request_id is None, "EXPORT_CALIBRATION_BASELINE_REQUIRED")
+            return self.calibrate(self.calibration_reference)
+        return self._sample(request_id)
+
+    def _sample(self, request_id):
         s = self.session
         with s.writer():
             require(len(self.records) < 16, "SIMULATION_GEOMETRY_SAMPLE_LIMIT")
@@ -140,7 +192,7 @@ class NativeObjGeometryObserver:
             require(self._scope() == scope, "SIMULATION_GEOMETRY_DOCUMENT_CHANGED")
             evidence = {"scope": scope, "simulation_request": simulation_ref, "export_request": export_ref,
                 "evidence_origin": receipt["operation_result"].get("evidence_origin"),
-                "mesh": mesh, "declared_coordinates": self.config["profile"]["coordinates"],
+                "mesh": mesh, "target_kind":self.target_kind, "declared_coordinates": self.config["profile"]["coordinates"],
                 "export_profile_sha256": digest(self.config), "remaining": list(REMAINING),
                 "physical_units_verified": False, "physical_vertex_identity_verified": False,
                 "collisions_clear": None, "settled": None}

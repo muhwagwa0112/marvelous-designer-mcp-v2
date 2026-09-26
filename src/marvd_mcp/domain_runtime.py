@@ -155,12 +155,17 @@ def build_domain_factories(bridge):
                                               "settings": tuple(config["runtime"].get("settings", []))})
         geometry_config = config.get("geometry_observer")
         if isinstance(geometry_config, dict):
-            if set(geometry_config) != {"kind", "export_profile_id"} or geometry_config["kind"] != "native_obj_export":
+            if (not {"kind", "export_profile_id"} <= set(geometry_config)
+                    or set(geometry_config) - {"kind", "export_profile_id", "calibration_export_profile_id"}
+                    or geometry_config["kind"] != "native_obj_export"):
                 raise ValueError("SIMULATION_GEOMETRY_OBSERVER_CONFIG_INVALID")
             from .simulation_geometry import NativeObjGeometryObserver
             export_id = geometry_config["export_profile_id"]
+            reference_id = geometry_config.get("calibration_export_profile_id")
+            reference = (NativeObjGeometryObserver(session, export_factory(session, reference_id),
+                profile_config=configuration("export", reference_id)) if reference_id is not None else None)
             geometry_observer = NativeObjGeometryObserver(session, export_factory(session, export_id),
-                profile_config=configuration("export", export_id))
+                profile_config=configuration("export", export_id), calibration_reference=reference)
         else:
             geometry_observer = bridge.observation_adapters.get(geometry_config)
         runner = SimulationRunner(session, roles, runtime,
