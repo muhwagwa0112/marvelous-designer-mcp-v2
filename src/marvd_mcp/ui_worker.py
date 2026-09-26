@@ -24,7 +24,7 @@ MAX_DIAGNOSTIC_STDERR_BYTES = 16384
 MAX_DIAGNOSTIC_FRAMES = 32
 _DIAGNOSTIC_STAGES = frozenset({"trace_armed", "trace_unavailable", "dependency_import",
     "identity_verification", "owner_resolution", "owner_wrapper", "input_lock", "focus",
-    "menu_roots", "plugin_selector", "entry_selector", "plugin_menu_input", "entry_input"})
+    "menu_roots", "plugin_selector", "entry_selector", "nested_selector", "plugin_menu_input", "entry_input"})
 _diagnostic_active = False
 _diagnostic_stage_count = 0
 
@@ -631,17 +631,74 @@ def _bounded_controls(root: Any, *, deadline: float, max_depth: int = MAX_DEPTH,
     return controls
 
 
+MENU_PUBLICATION_WAIT_SECONDS = 0.6
+MENU_PUBLICATION_POLL_SECONDS = 0.03
+
+
+def sanitize_selector_observation(value):
+    if type(value) is not dict or value.get("kind") != "unsigned_owned_menu_selector":
+        return None
+    allowed = {"Plugin", "Plugins", "플러그인", *supported_plugin_titles()}
+    rows = value.get("candidates")
+    result = []
+    for row in rows[:16] if type(rows) is list else []:
+        if type(row) is not dict:
+            continue
+        result.append({"label": row.get("label") if row.get("label") in allowed else "<other_menu_label>",
+            "control_type": "MenuItem",
+            "visible": row.get("visible") if type(row.get("visible")) is bool else None,
+            "enabled": row.get("enabled") if type(row.get("enabled")) is bool else None})
+    return {"kind":"unsigned_owned_menu_selector", "authoritative":False,
+            "candidates":result, "truncated":value.get("truncated") is True,
+            "selector_phase":value.get("selector_phase") if value.get("selector_phase") in {"entry", "nested"} else None,
+            "input_delivery":"unknown", "sdk_entry":"unknown"}
+
+
+def _passive_menu_selector(resolve, check_scope, *, deadline):
+    """Re-read only the existing owned scope; missing is the only retryable result."""
+    stop = min(deadline, time.monotonic() + MENU_PUBLICATION_WAIT_SECONDS)
+    last = None
+    for _ in range(32):
+        if time.monotonic() >= deadline:
+            raise UIWorkerError("UI_SEARCH_TIMEOUT")
+        check_scope()
+        try:
+            target = resolve()
+        except UIWorkerError as error:
+            if error.reason_code != "UI_TARGET_NOT_FOUND":
+                raise
+            last = error
+        else:
+            if time.monotonic() >= deadline:
+                raise UIWorkerError("UI_SEARCH_TIMEOUT")
+            return target
+        remaining = stop - time.monotonic()
+        if remaining <= 0:
+            if time.monotonic() >= deadline:
+                raise UIWorkerError("UI_SEARCH_TIMEOUT")
+            raise last
+        time.sleep(min(MENU_PUBLICATION_POLL_SECONDS, remaining))
+    raise last or UIWorkerError("UI_TARGET_NOT_FOUND")
+
+
 def resolve_scoped_selector(roots: list[Any], *, titles: set[str], deadline: float,
                             excluded_runtime_id: tuple | None = None,
-                            exact_titles: bool = False) -> Any:
+                            exact_titles: bool = False, diagnostic: str | None = None) -> Any:
     """Internal menu-only selector. No global Desktop descendants or caller overrides."""
-    matches = []
+    matches, candidates = [], []
     seen = set()
+    truncated = False
     for root in roots:
         for item in _bounded_controls(root, deadline=deadline):
             if item.element_info.control_type != "MenuItem":
                 continue
             title = item.window_text()
+            if diagnostic:
+                if len(candidates) < 16:
+                    candidates.append({"label":title.strip(), "control_type":"MenuItem",
+                                       "visible":item.is_visible(), "enabled":item.is_enabled()})
+                else:
+                    truncated = True
             if (title if exact_titles else title.strip()) in titles:
                 if item.is_visible() and item.is_enabled():
                     identity = tuple(item.element_info.runtime_id or ())
@@ -651,7 +708,11 @@ def resolve_scoped_selector(roots: list[Any], *, titles: set[str], deadline: flo
                         seen.add(identity)
                     matches.append(item)
     if len(matches) != 1:
-        raise UIWorkerError("UI_TARGET_AMBIGUOUS" if matches else "UI_TARGET_NOT_FOUND")
+        error = UIWorkerError("UI_TARGET_AMBIGUOUS" if matches else "UI_TARGET_NOT_FOUND")
+        if diagnostic:
+            error.observation = sanitize_selector_observation({"kind":"unsigned_owned_menu_selector",
+                "candidates":candidates, "truncated":truncated, "selector_phase":diagnostic})
+        raise error
     return matches[0]
 
 
@@ -1147,12 +1208,26 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
 
             def resolve_entry() -> Any:
                 # Reacquire every control from the live tree; no pre-menu selector is ever reused.
-                _diagnostic_stage("entry_selector")
-                return resolve_scoped_selector(roots(), titles=entry_titles, deadline=deadline)
+                return resolve_scoped_selector(roots(), titles=entry_titles, deadline=deadline, diagnostic="entry")
 
             def resolve_nested() -> Any:
+                _diagnostic_stage("nested_selector")
                 return resolve_scoped_selector(roots(), titles=nested_titles, deadline=deadline,
-                                               excluded_runtime_id=top_identity)
+                                               excluded_runtime_id=top_identity, diagnostic="nested")
+
+            def check_menu_scope():
+                if time.monotonic() >= deadline:
+                    raise UIWorkerError("UI_SEARCH_TIMEOUT")
+                check_focus(allow_owned_popup=True)
+                fresh = observe_process_identity(identity["pid"])
+                if any(fresh[key] != identity[key] for key in ("pid", "process_created_at", "executable_identity")):
+                    raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
+                if time.monotonic() >= deadline:
+                    raise UIWorkerError("UI_SEARCH_TIMEOUT")
+
+            def acquire_entry():
+                _diagnostic_stage("entry_selector")
+                return _passive_menu_selector(resolve_entry, check_menu_scope, deadline=deadline)
 
             menu_opened = owned_menu_popup(user32.GetForegroundWindow())
             target = None
@@ -1160,61 +1235,51 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                 # This window already has a menu open: the entry (or the entry's own submenu) is
                 # used as it is. Clicking the top-level title again would toggle the menu closed.
                 try:
-                    target = resolve_entry()
+                    target = acquire_entry()
                 except UIWorkerError as missing:
-                    if missing.reason_code not in {"UI_TARGET_NOT_FOUND", "UI_TARGET_AMBIGUOUS"}:
+                    if missing.reason_code != "UI_TARGET_NOT_FOUND":
                         raise
                 if target is None:
                     try:
                         nested_open = resolve_nested()
                     except UIWorkerError as missing:
-                        if missing.reason_code not in {"UI_TARGET_NOT_FOUND",
-                                                       "UI_TARGET_AMBIGUOUS"}:
+                        if missing.reason_code != "UI_TARGET_NOT_FOUND":
                             raise
                         refusal = UIWorkerError("UI_MENU_STATE_UNEXPECTED")
-                        try:
-                            open_popup = desktop.window(
-                                handle=user32.GetForegroundWindow()).wrapper_object()
-                            refusal.observation = {
-                                "open_popup": str(open_popup.element_info.automation_id or ""),
-                                "open_popup_items": [child.window_text()[:120]
-                                                     for child in open_popup.children()[:16]]}
-                        except Exception:  # noqa: BLE001 - the refusal stands without it
-                            pass
+                        if hasattr(missing, "observation"):
+                            refusal.observation = missing.observation
                         raise refusal
-                    check_focus(allow_owned_popup=True)
+                    check_menu_scope()
                     nested_open.click_input()
-                    time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
-                    check_focus(allow_owned_popup=True)
-                    target = resolve_entry()  # live submenu leaf, or refuse without toggling top
+                    check_menu_scope()
+                    target = acquire_entry()  # live submenu leaf, or refuse without toggling top
             if target is None:
-                check_focus(allow_owned_popup=True)
+                check_menu_scope()
                 _diagnostic_stage("plugin_menu_input")
                 top.click_input()
                 menu_opened = True
-                time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
                 for depth in range(2):
-                    check_focus(allow_owned_popup=True)
+                    check_menu_scope()
                     try:
-                        target = resolve_entry()
+                        target = acquire_entry()
                         break
                     except UIWorkerError as error:
-                        if error.reason_code not in {"UI_TARGET_NOT_FOUND", "UI_TARGET_AMBIGUOUS"} \
-                                or depth:
+                        if error.reason_code != "UI_TARGET_NOT_FOUND" or depth:
                             raise
                         nested_open = resolve_nested()
-                        check_focus(allow_owned_popup=True)
+                        check_menu_scope()
                         nested_open.click_input()
-                        time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
                 if target is None:
                     raise UIWorkerError("UI_TARGET_NOT_FOUND")
-            check_focus(allow_owned_popup=True)
+            check_menu_scope()
             # Revalidate kernel creation time immediately before the potentially
             # mutating trigger; no automatic retry after this point.
             fresh = observe_process_identity(identity["pid"])
             if any(fresh[key] != identity[key] for key in ("pid", "process_created_at", "executable_identity")):
                 raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
             check_focus(allow_owned_popup=True)
+            if time.monotonic() >= deadline:
+                raise UIWorkerError("UI_SEARCH_TIMEOUT", delivery_uncertain=menu_opened)
             try:
                 _diagnostic_stage("entry_input")
                 target.click_input()

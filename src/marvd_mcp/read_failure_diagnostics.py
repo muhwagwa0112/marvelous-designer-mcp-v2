@@ -2,7 +2,7 @@
 import re
 from uuid import UUID
 
-from .ui_worker import _stderr_diagnostic
+from .ui_worker import _stderr_diagnostic, sanitize_selector_observation
 
 
 def _code(value):
@@ -19,6 +19,9 @@ def worker_reply(reply, attempt=None):
         return {}
     value = {'attempt':_count(attempt), 'reason_code':_code(reply.get('reason_code')),
              'trigger_attempted':reply.get('trigger_attempted') if type(reply.get('trigger_attempted')) is bool else None}
+    selector = sanitize_selector_observation(reply.get('selector_observation') or reply.get('observation'))
+    if selector is not None:
+        value['selector_observation'] = selector
     raw = reply.get('ui_worker_diagnostic')
     if type(raw) is dict:
         lines = ['Timeout (0:00:00)!']
