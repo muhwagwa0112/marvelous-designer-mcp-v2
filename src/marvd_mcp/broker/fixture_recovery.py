@@ -21,6 +21,52 @@ FILES = {'workflow.checkpoint', 'api.fabric_api.ExportZFabW'}
 REPLACE = 'api.fabric_api.ReplaceFabric'
 
 
+def _cold_start_prefix(history, checkpoint, job_id):
+    """Admit only the authenticated runtime_manifest -> scene_info gen0 prebinding pair.
+
+    The runtime catalog contributes process capabilities only. Document expectations
+    come from subsequent checkpoint-bound reads, correlated with the prefix scene read.
+    """
+    own = [r for r in history if r['receipt']['job_id'] == job_id]
+    bound = (checkpoint['receipt']['document_id'], checkpoint['receipt']['document_generation'])
+    scope = lambda row: (row['receipt']['document_id'], row['receipt']['document_generation'])
+    if all(scope(row) == bound for row in own):
+        return None
+    require(len(own) >= 3 and bound[1] == 1, 'RECOVERY_COLD_PREFIX_SHAPE_INVALID')
+    prefix = own[:2]
+    ephemeral = scope(prefix[0])
+    require(ephemeral[0] != bound[0] and type(ephemeral[1]) is int and ephemeral[1] == 0
+        and scope(prefix[1]) == ephemeral and all(scope(row) == bound for row in own[2:]),
+        'RECOVERY_COLD_PREFIX_DOCUMENT_SEQUENCE_INVALID')
+    expected = ('workflow.runtime_manifest','workflow.scene_info')
+    publisher = lambda row: (row['receipt']['broker_id'],row['receipt']['epoch'],row['command']['session_id'])
+    require(all(publisher(row) == publisher(checkpoint) for row in own), 'RECOVERY_COLD_PREFIX_PUBLISHER_CHANGED')
+    for row, capability in zip(prefix, expected, strict=True):
+        op = row['command']['operation']; r = row['receipt']
+        require(op == {'kind':'workflow','capability_id':capability,'module':None,'function':None,
+                       'workflow':capability.removeprefix('workflow.'),'args':[],'kwargs':{}},
+                'RECOVERY_COLD_PREFIX_OPERATION_INVALID')
+        require(r['native_entry_state'] == 'returned' and r['return_kind'] == 'synchronous'
+            and r['transport_state'] == 'responded' and r['api_outcome'] == 'success'
+            and r['effect_state'] == 'none' and r['postcondition_state'] == 'not_applicable'
+            and r['operation_result']['native_started'] is True
+            and r['artifacts'] == [] and r['operation_result']['artifacts'] == [],
+            'RECOVERY_COLD_PREFIX_NOT_READ_ONLY_RETURN')
+    subsequent = own[2:own.index(checkpoint)]
+    scene = next((row for row in subsequent if row['command']['operation']['capability_id']=='workflow.scene_info'), None)
+    require(scene is not None and all(row['command']['operation']['capability_id'] in READS
+        for row in subsequent[:subsequent.index(scene)+1]), 'RECOVERY_COLD_PREFIX_BOUND_SCENE_REQUIRED')
+    # Exact native scene fields, including path/counts, not path-only or metadata correlation.
+    first_scene = returned(prefix[1]['receipt']['operation_result'])
+    bound_scene = returned(scene['receipt']['operation_result'])
+    require(isinstance(first_scene,dict) and first_scene and digest(first_scene) == digest(bound_scene),
+            'RECOVERY_COLD_PREFIX_SCENE_MISMATCH')
+    return {'kind':'authenticated_cold_start_read_prefix','ephemeral_document_id':ephemeral[0],
+        'ephemeral_generation':0,'bound_document_id':bound[0],'bound_generation':bound[1],
+        'receipts':[pin(row) for row in prefix], 'bound_scene_ref':pin(scene),
+        'scene_sha256':digest(bound_scene), 'runtime_manifest_scope':'process_catalog_only'}
+
+
 def _prepare_fixture_recovery(*, session, client, ownership, original_job_id, checkpoint_request_id,
                              catalog_path=None, registration=None, raw_checkpoint_only=False):
     """Read/authenticate only. Caller holds InstanceGuard before any later state transition."""
@@ -43,6 +89,8 @@ def _prepare_fixture_recovery(*, session, client, ownership, original_job_id, ch
     cp, path, sha = checkpoint_row(history, checkpoint_request_id)
     require(path.parent == (bridge.root/'checkpoints').resolve() and cp['receipt']['job_id'] == original_job_id,
             'RECOVERY_CHECKPOINT_SCOPE_MISMATCH')
+    cold_prefix = _cold_start_prefix(history, cp, original_job_id)
+    cold_ids = {r['request_id'] for r in cold_prefix['receipts']} if cold_prefix else set()
     original = ownership.store.status(original_job_id)
     require(original['kind'] == 'qualification.fixture' and original['state'] in {'unknown','failed'}, 'RECOVERY_ORIGINAL_JOB_INVALID')
     policy = JobWorker(ownership.store)._resolve_policy(original_job_id, original['kind'], original['request'])
@@ -69,8 +117,9 @@ def _prepare_fixture_recovery(*, session, client, ownership, original_job_id, ch
             and r['transport_state'] == 'responded' and r['api_outcome'] == 'success'
             and r['operation_result']['native_started'] is True, 'RECOVERY_NATIVE_ENTRY_NOT_FINISHED')
         if r['job_id'] == original_job_id:
-            require(row['policy_hash'] == grant_hash and r['document_id'] == cp['receipt']['document_id']
-                and r['document_generation'] == cp['receipt']['document_generation'], 'RECOVERY_ORIGINAL_SCOPE_CHANGED')
+            require(row['policy_hash'] == grant_hash and (r['request_id'] in cold_ids or
+                r['document_id'] == cp['receipt']['document_id'] and r['document_generation'] == cp['receipt']['document_generation']),
+                'RECOVERY_ORIGINAL_SCOPE_CHANGED')
         if cap == REPLACE:
             require(binding.get('signature') == 'ReplaceFabric(arg0: int, arg1: str) -> bool'
                 and binding.get('return_rule') == 'BooleanSuccess' and binding.get('effects') == ['scene_write']
@@ -109,9 +158,13 @@ def _prepare_fixture_recovery(*, session, client, ownership, original_job_id, ch
             require(durable['checkpoint']['fabric_catalog'] == catalog, 'RECOVERY_CATALOG_CHANGED')
         validate_catalog(catalog, history, cp, durable=durable is not None)
         FabricCatalogCheckpoint(session).validate(catalog)
-    prior = history[:history.index(cp)]
-    read = lambda name: returned(next(r['receipt']['operation_result'] for r in reversed(prior)
-        if r['command']['operation']['capability_id'] == 'workflow.'+name))
+    own_prior = [r for r in history[:history.index(cp)] if r['receipt']['job_id'] == original_job_id]
+    prior = [r for r in own_prior if r['receipt']['request_id'] not in cold_ids]
+    def read(name):
+        # Only runtime process metadata may come from an ephemeral prefix.
+        source = own_prior if name == 'runtime_manifest' else prior
+        return returned(next(r['receipt']['operation_result'] for r in reversed(source)
+            if r['command']['operation']['capability_id'] == 'workflow.'+name))
     require(read('list_patterns') == [], 'RECOVERY_ONLY_EMPTY_FIXTURE_SUPPORTED')
     from ..scene import collect_snapshot
     from ..contracts import runtime_fingerprint
@@ -136,6 +189,7 @@ def _prepare_fixture_recovery(*, session, client, ownership, original_job_id, ch
         'document_id': cp['receipt']['document_id'], 'snapshot': snapshot, 'fabric_catalog': catalog, 'fixture_ref': policy['fixture_ref']}
     return {'checkpoint': checkpoint, 'policy': policy, 'generation': cp['receipt']['document_generation'],
             'original_job_id': original_job_id, 'receipts': [pin(r) for r in history], 'last_request_id': last['request_id'],
+            **({'cold_start_prefix':cold_prefix} if cold_prefix else {}),
             **({'raw_checkpoint_only':expected_raw} if raw_checkpoint_only else {})}
 
 

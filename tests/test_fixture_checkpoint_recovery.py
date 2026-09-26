@@ -65,10 +65,10 @@ def sample(tmp_path, monkeypatch, request):
     runtime={'md_build':'test','python_abi':'test','plugin_hash':'test','modules':{},'option_types':[]}
     info={'rollWidth':44.0,'styleChipList':[]}; fabrics=[{'index':0,'name':'FABRIC 1'}]
     results={}
-    def send(cap, value, args=None, kwargs=None, effect='none', post='not_applicable', artifacts=None, job_id=None):
+    def send(cap, value, args=None, kwargs=None, effect='none', post='not_applicable', artifacts=None, job_id=None, document_id=None, generation=1):
         b=bindings[cap]; op={k:b[k] for k in ('kind','module','function','workflow')}
         op.update(capability_id=cap,args=args or [],kwargs=kwargs or {})
-        req=signed({**h.request(),'session_id':session_id,'document_id':doc,'config_sha256':bridge.config_sha256,
+        req=signed({**h.request(),'session_id':session_id,'document_id':document_id or doc,'config_sha256':bridge.config_sha256,
                     'contract_sha256':b['contract_sha256'],'operation':op},secret)
         def trigger(rid,budget):
             with h.port.claim(rid) as claimed:
@@ -77,12 +77,29 @@ def sample(tmp_path, monkeypatch, request):
                     'result':NativeCodec().encode(value),'evidence_origin':'md_native','artifacts':artifacts or []})
         h.port.contract_sha256=b['contract_sha256']; h.client.trigger=trigger
         jid=job_id or h.job_id; permit=str(uuid4())
-        result=h.client.publish(req,fence_fields={'job_id':jid,'step_id':cap,'permit_id':permit,'document_generation':1},
-            policy_hash=gh,document_id=doc,document_generation=1,instance_process_key=h.identity.key,
+        result=h.client.publish(req,fence_fields={'job_id':jid,'step_id':cap,'permit_id':permit,'document_generation':generation},
+            policy_hash=gh,document_id=document_id or doc,document_generation=generation,instance_process_key=h.identity.key,
             plugin_nonce=h.identity.plugin_session_nonce,job_id=jid,step_id=cap,permit_id=permit,timeout=5)
         results[req['request_id']]=result
         return result
-    send('workflow.runtime_manifest',runtime); send('workflow.list_patterns',[]); send('workflow.list_fabrics',fabrics)
+    mode=getattr(request,'param',{})
+    scene={'project_path':None,'pattern_count':0,'fabric_count':1}
+    if mode.get('cold'):
+        bad=mode.get('bad'); ephemeral=str(uuid4())
+        cold_doc={'document_id':ephemeral,'generation':0}
+        if bad=='order':
+            send('workflow.scene_info',scene,**cold_doc);send('workflow.runtime_manifest',runtime,**cold_doc)
+        elif bad=='write_prefix':
+            send('api.fabric_api.AddFabric',1,['x.zfab'],effect='applied',post='passed',**cold_doc)
+            send('workflow.scene_info',scene,**cold_doc)
+        else:
+            send('workflow.runtime_manifest',runtime,**cold_doc)
+            second={**cold_doc,'document_id':str(uuid4())} if bad=='mixed_ephemeral' else cold_doc
+            send('workflow.scene_info',scene,**second)
+        send('workflow.list_patterns',[]);send('workflow.list_fabrics',fabrics)
+        send('workflow.scene_info',{**scene,'pattern_count':1} if bad=='different_scene' else scene)
+    else:
+        send('workflow.runtime_manifest',runtime);send('workflow.list_patterns',[]);send('workflow.list_fabrics',fabrics)
     ir=send('api.fabric_api.GetFabricInfo',info,[0])
     er=send('api.fabric_api.ExportZFabW',str(fabric),[str(fabric),0],effect='applied',post='passed',
         artifacts=[{'path':str(fabric),'sha256':hashlib.sha256(fabric.read_bytes()).hexdigest(),'verification_level':'presence'}])
@@ -99,6 +116,10 @@ def sample(tmp_path, monkeypatch, request):
         'document_id':doc,'snapshot':snapshot,'fabric_catalog':catalog,'result':cr,'effect_state':'applied'}
     monkeypatch.setattr(authority,'dispatcher_for',lambda session:h.client)
     def mutate():
+        if mode.get('cold'):
+            for i in range(9):
+                scope={'document_id':ephemeral,'generation':0} if mode.get('bad')=='reentry' and i==0 else {}
+                send('workflow.scene_info',scene,**scope)
         mr=send(recovery.REPLACE,True,[0,str(tmp_path/'new.zfab')],effect='unknown')
         h.ownership.mark_native_unknown(h.identity.key,reason_code='NATIVE_OUTCOME_UNKNOWN',evidence={'request_id':mr['request_id']})
         h.store.transition(h.job_id,'unknown',result={'reason_code':'NATIVE_OUTCOME_UNKNOWN'})
