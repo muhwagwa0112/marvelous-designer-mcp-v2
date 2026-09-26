@@ -208,6 +208,7 @@ def _recover_fixture_checkpoint(*, session, client, ownership, original_job_id, 
     guard = InstanceGuard.for_instance(session.instance.to_dict(), timeout_ms=0)
     require(guard.acquire().acquired, 'RECOVERY_NATIVE_GUARD_BUSY')
     stack = ExitStack(); job_id = None; previous_grant = session.bridge.restore_grant
+    started_at = time.time()
     try:
         proof = _prepare_fixture_recovery(session=session, client=client, ownership=ownership,
             original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id,
@@ -301,7 +302,15 @@ def _recover_fixture_checkpoint(*, session, client, ownership, original_job_id, 
         return result
     except Exception as error:
         if job_id is not None:
-            ownership.store.transition(job_id,'unknown',result={'reason_code':str(error),'original_job_preserved':original_job_id})
+            diagnostic = {}
+            try:
+                diagnostic['failure_diagnostic_ref'] = record_recovery_failure_diagnostic(
+                    session=session, client=client, ownership=ownership, recovery_job_id=job_id,
+                    error=error, started_at=started_at)
+            except Exception as diagnostic_error:
+                diagnostic['failure_diagnostic_error'] = type(diagnostic_error).__name__
+            ownership.store.transition(job_id,'unknown',result={'reason_code':str(error),
+                'original_job_preserved':original_job_id, **diagnostic})
         raise
     finally:
         if guard.held: guard.release()
@@ -334,3 +343,141 @@ def recover_raw_fixture_checkpoint(*, session, client, ownership, original_job_i
     """Import only the signed ZPRJ. Missing/different fabric after reopen is failure, never repair."""
     return _recover_fixture_checkpoint(session=session, client=client, ownership=ownership,
         original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id, raw_checkpoint_only=True)
+
+
+def record_recovery_failure_diagnostic(*, session, client, ownership, recovery_job_id, error, started_at):
+    """Capture available failure context, never native-work or cancellation authority."""
+    with session.bridge.database.connection() as db:
+        row = db.execute('SELECT request_id,created_at,state,command_sha256,permit_id FROM commands_v4 '
+                         'WHERE job_id=? ORDER BY rowid DESC LIMIT 1',(recovery_job_id,)).fetchone()
+        command = dict(row) if row is not None else None
+    since = command['created_at'] if command else started_at
+    wake = getattr(session, 'wake_evidence', None)
+    value = {'authoritative':False, 'evidence_origin':'host_failure_diagnostic',
+        'not_native_receipt':True, 'not_no_entry_proof':True, 'not_retry_authority':True,
+        'recovery_job_id':recovery_job_id, 'error_type':type(error).__name__, 'reason_code':str(error),
+        'last_command':command, 'wake_evidence':wake,
+        'wake_matches_last_request':bool(command and isinstance(wake,dict) and wake.get('request_id')==command['request_id']),
+        'kernel_fault':session._kernel_fault(since=since),
+        'transport_meta':getattr(error,'transport_meta',None),
+        'transport_meta_limit':'Returned operation result is unavailable after NativeSession.read raises; no reconstruction.',
+        'original_jobs_and_receipts_unchanged':True}
+    return persist_envelope(ownership.store.root/'fixture-recovery', 'nonauthoritative_recovery_failure',value,client.secret)
+
+
+def cancel_expired_recovery_read(*, session, client, ownership, recovery_job_id, request_id):
+    """One host cancellation, not a receipt or recovery retry. No automatic resume.
+
+    The kernel's SAME InstanceGuard plus exact signed command/permit and an issued->revoked
+    CAS exclude entry; absence of a marker alone never establishes no-entry.
+    """
+    from ..shared.fence import InstanceGuard
+    from ..shared.command_v4 import parse_command
+    from ..shared.protocol import timestamp
+    from ..shared.bootstrap import observe_process_identity, verify_bundle
+    from ..shared.config_codec import load_bridge_config, read_secret, compute_config_digest
+    from .no_entry_settlement import _authenticated_stored
+    import sqlite3
+    instance = session.instance; bridge = session.bridge
+    require(client.paths.instance == instance and Path(client.execution.database.path).resolve() ==
+        (bridge.root/'state-v3.sqlite3').resolve() and Path(client.authority_root).resolve() == ownership.store.root.resolve(),
+        'CANCEL_RECOVERY_ROOT_MISMATCH')
+    config = load_bridge_config(bridge.deployment['sidecar_path'])
+    require(read_secret(config) == client.secret == bridge.secret and compute_config_digest(config)==bridge.config_sha256,
+            'CANCEL_ORIGINAL_CONFIG_REQUIRED')
+    verify_bundle(bridge.bundle_root,bridge.deployment['bundle_id'])
+    require(loads((bridge.bundle_root/'native_bindings.json').read_bytes())==bridge.bindings,'CANCEL_BINDINGS_CHANGED')
+    guard = InstanceGuard.for_instance(instance.to_dict(),timeout_ms=0)
+    acquired = guard.acquire()
+    require(acquired.acquired,'CANCEL_NATIVE_GUARD_BUSY')
+    try:
+        require(not acquired.abandoned,'CANCEL_ABANDONED_GUARD')
+        observed=observe_process_identity(instance.pid)
+        require(all(observed[k]==instance.to_dict()[k] for k in ('pid','process_created_at','executable_identity')),
+                'CANCEL_PROCESS_CHANGED')
+        owner=ownership.state(instance.key)
+        require(owner['native_state']=='idle' and owner['workflow_job_id'] is None
+            and owner['broker_instance_id']==client.broker_id and owner['leadership_epoch']==client.epoch,
+            'CANCEL_CURRENT_OWNER_UNSETTLED')
+        job=ownership.store.status(recovery_job_id)
+        require(job['kind']=='recovery.fixture_checkpoint' and job['state']=='unknown','CANCEL_RECOVERY_JOB_REQUIRED')
+        original_job=job['request']['original_job_id']
+        with ownership.store.connect() as jobs:
+            require(jobs.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]==0,
+                    'CANCEL_OTHER_JOB_ACTIVE')
+        with sqlite3.connect(Path(client.execution.database.path).resolve().as_uri()+'?mode=ro',uri=True) as db:
+            db.row_factory=sqlite3.Row
+            db.execute('BEGIN')
+            for table in ('requests','actions','journal','writers'):
+                require(db.execute('SELECT COUNT(*) FROM '+table).fetchone()[0]==0,'CANCEL_LEGACY_OR_WRITER_PRESENT')
+            commands=db.execute('SELECT * FROM commands_v4 ORDER BY rowid').fetchall()
+            targets=[r for r in commands if r['job_id']==recovery_job_id]
+            require(len(targets)==1 and targets[0]['request_id']==request_id,'CANCEL_NOT_SINGLE_INITIAL_READ')
+            row=targets[0]
+            wire=loads(bytes(row['raw_bytes']))
+            parsed=parse_command(wire,client.secret,instance=instance,authority_root=client.authority_root,
+                                 authorize_entry=False,accepted_versions=client.accepted_versions)
+            fence=parsed.fence
+            require(wire['operation']=={'kind':'workflow','capability_id':'workflow.runtime_manifest',
+                'module':None,'function':None,'workflow':'runtime_manifest','args':[],'kwargs':{}},'CANCEL_NOT_INITIAL_RECOVERY_READ')
+            binding=bridge.bindings['workflow.runtime_manifest']
+            require(binding['effects']==['scene_read'] and binding.get('paths')==[]
+                and wire['contract_sha256']==binding['contract_sha256'] and wire['config_sha256']==bridge.config_sha256,
+                'CANCEL_READ_CONTRACT_MISMATCH')
+            expected={'request_id':request_id,'command_sha256':parsed.command_sha256,'permit_id':fence.permit_id,
+                'instance_process_key':instance.key,'plugin_nonce':instance.plugin_session_nonce,
+                'broker_id':client.broker_id,'epoch':client.epoch,'job_id':recovery_job_id,'step_id':fence.step_id,
+                'document_id':wire['document_id'],'document_generation':fence.document_generation,
+                'policy_hash':fence.policy_grant_sha256}
+            require(fence.broker_instance_id==client.broker_id and fence.epoch==client.epoch and fence.job_id==recovery_job_id
+                and fence.request_id==request_id and fence.step_id=='workflow.runtime_manifest'
+                and all(row[k]==v for k,v in expected.items()),'CANCEL_COMMAND_SCOPE_MISMATCH')
+            permit=db.execute('SELECT * FROM permits_v4 WHERE request_id=?',(request_id,)).fetchone()
+            expected_permit={k:v for k,v in expected.items() if k in {'request_id','command_sha256','permit_id','broker_id','epoch','job_id','step_id','document_generation'}}
+            expected_permit.update(physical_instance_key=instance.key,grant_hash=fence.policy_grant_sha256)
+            require(permit is not None and all(permit[k]==v for k,v in expected_permit.items()),'CANCEL_PERMIT_SCOPE_MISMATCH')
+            require(row['state']=='issued' and row['native_return_kind'] is None and row['receipt_hash'] is None
+                and permit['state']=='issued' and permit['entered_at'] is None,'CANCEL_ALREADY_ENTERED_OR_SETTLED')
+            require(permit['expires_at']==timestamp(wire['deadline_at']) and permit['expires_at']<=time.time(),'CANCEL_NOT_EXPIRED')
+            require(db.execute('SELECT COUNT(*) FROM receipts_v4 WHERE request_id=?',(request_id,)).fetchone()[0]==0
+                and not client.paths.file('receipts',request_id).exists() and not client.paths.file('markers',request_id).exists(),
+                'CANCEL_RECEIPT_OR_ENTRY_PRESENT')
+            require(all(r['kind'] in {'issued','unknown'} for r in db.execute('SELECT kind FROM execution_events_v4 WHERE request_id=?',(request_id,))),
+                    'CANCEL_ENTRY_HISTORY_PRESENT')
+            prior=[]
+            for other in commands:
+                if other['request_id']==request_id: continue
+                require(other['instance_process_key']==instance.key and other['plugin_nonce']==instance.plugin_session_nonce,
+                        'CANCEL_OTHER_INSTANCE_HISTORY')
+                receipt,sha=_authenticated_stored(db,client,other)
+                require(client.paths.file('commands',other['request_id']).read_bytes()==bytes(other['raw_bytes']) and
+                    hashlib.sha256(client.paths.file('receipts',other['request_id']).read_bytes()).hexdigest()==sha,
+                    'CANCEL_ORIGINAL_QUEUE_CHANGED')
+                prior.append({'request_id':receipt['request_id'],'command_sha256':receipt['command_sha256'],'receipt_sha256':sha})
+            require(client.paths.file('commands',request_id).read_bytes()==bytes(row['raw_bytes']),'CANCEL_COMMAND_BYTES_CHANGED')
+            ids={r['request_id'] for r in commands}
+            require({p.stem for p in client.paths.commands.glob('*.json')}==ids,'CANCEL_UNBOUND_QUEUE')
+            require({p.name.removesuffix('.v4.json') for p in client.paths.receipts.glob('*.v4.json')}==ids-{request_id},'CANCEL_UNBOUND_RECEIPT')
+            for table in ('permits_v4','execution_events_v4'):
+                require({r[0] for r in db.execute('SELECT request_id FROM '+table)}==ids,'CANCEL_UNBOUND_EXECUTION')
+            require({r[0] for r in db.execute('SELECT request_id FROM receipts_v4')}==ids-{request_id},'CANCEL_UNBOUND_RECEIPT')
+        admissions=[e for e in ownership.events(instance.key) if e['kind']=='synchronous_entry_completed_for_checkpoint_restore'
+            and (e.get('detail') or {}).get('original_job_id')==original_job]
+        require(admissions and admissions[-1]['detail']['receipts']==prior,'CANCEL_ORIGINAL_ADMISSION_MISMATCH')
+        admission=admissions[-1]['detail']
+        cp=admission['checkpoint']
+        require(wire['document_id']==cp['document_id'] and fence.document_generation==admission['generation'],
+                'CANCEL_RECOVERY_DOCUMENT_MISMATCH')
+        require(ownership.store.status(original_job)['state']=='unknown','CANCEL_ORIGINAL_JOB_CHANGED')
+        # Public cancellation performs the issued permit CAS, while the kernel's OS guard excludes entry.
+        cancelled=client.cancel_queued(request_id,reason_code='EXPIRED_INITIAL_RECOVERY_READ_HOST_CANCEL')
+        require(cancelled.get('revoked') is True and client.execution.command(request_id)['state']=='revoked'
+            and client.execution.permit(request_id)['state']=='revoked','CANCEL_CAS_NOT_CONFIRMED')
+        value={'kind':'host_control_cancellation','request_id':request_id,'recovery_job_id':recovery_job_id,
+            'command_sha256':parsed.command_sha256,'permit_id':fence.permit_id,'original_receipts':prior,
+            'no_native_receipt_created':True,'jobs_and_document_trust_unchanged':True,'automatic_resume':False}
+        ref=persist_envelope(ownership.store.root/'fixture-recovery','expired_recovery_read_cancelled',value,client.secret)
+        ownership.record_resolution(instance.key,'expired_recovery_read_cancelled',request_id=request_id,detail={**value,'evidence_ref':ref})
+        return {**value,'status':'cancelled','evidence_ref':ref}
+    finally:
+        guard.release()
