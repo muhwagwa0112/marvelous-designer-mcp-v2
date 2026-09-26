@@ -419,6 +419,9 @@ def _prepare_postcondition(operation: dict[str, Any], binding: dict[str, Any], c
         adapter = required[0]
     if adapter is None:
         return None
+    if adapter == 'pattern_point_absolute_moved':
+        from .shared.pattern_dimension import prepare_point_move
+        return prepare_point_move(operation, execution_guard, importlib.import_module)
     from .shared.advanced_primitives import ADAPTERS, prepare_advanced_readback
     if adapter in ADAPTERS:
         return prepare_advanced_readback(operation, adapter, importlib.import_module)
@@ -948,7 +951,7 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
             or Path(actual_path).resolve() != Path(expected_path).resolve()):
         raise ValueError("DOCUMENT_TARGET_STALE")
     operation = request["operation"]
-    if operation["capability_id"] in {"api.pattern_api.SetPatternPieceName", "api.fabric_api.AssignFabricToPattern", "api.pattern_api.CreateInternalShapeWithPoints", "api.pattern_api.SetArrangement"}:
+    if operation["capability_id"] in {"api.pattern_api.SetPatternPieceName", "api.fabric_api.AssignFabricToPattern", "api.pattern_api.CreateInternalShapeWithPoints", "api.pattern_api.SetArrangement", "api.pattern_api.MovePatternPoint"}:
         if not isinstance(guard.get("pattern"), dict):
             raise ValueError("TARGET_PRECONDITION_REQUIRED")
         position = 1 if operation["function"] == "AssignFabricToPattern" else 0
@@ -971,13 +974,14 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
         if "information_sha256" in expected and (
                 actual.get("information") is None or digest(actual["information"]) != expected["information_sha256"]):
             raise ValueError("TARGET_STALE")
-    if operation['capability_id'] == 'api.pattern_api.CreateInternalShapeWithPoints':
+    if operation['capability_id'] in {'api.pattern_api.CreateInternalShapeWithPoints', 'api.pattern_api.MovePatternPoint'}:
         expected_hash = guard.get('pattern_input_sha256')
+        geometry_scope = 'DIMENSION' if operation['function'] == 'MovePatternPoint' else 'INTERNAL_SHAPE'
         if type(expected_hash) is not str or len(expected_hash) != 64:
-            raise ValueError('INTERNAL_SHAPE_GEOMETRY_GUARD_REQUIRED')
+            raise ValueError(geometry_scope + '_GEOMETRY_GUARD_REQUIRED')
         current = importlib.import_module('pattern_api').GetPatternInputInformation(guard['pattern']['index'])
         if digest(current) != expected_hash:
-            raise ValueError('INTERNAL_SHAPE_GEOMETRY_STALE')
+            raise ValueError(geometry_scope + '_GEOMETRY_STALE')
     if operation['capability_id'] == 'api.pattern_api.SetArrangement':
         from .shared.arrangement import select_arrangement
         selected = guard.get('arrangement')

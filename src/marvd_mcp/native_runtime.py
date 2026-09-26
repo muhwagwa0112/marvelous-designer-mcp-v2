@@ -406,13 +406,15 @@ class NativeSession:
         function = operation.get('function')
         if (operation.get('module') != 'pattern_api' or function not in {
                 'CreatePatternWithPoints', 'SetPatternPieceName', 'CreateInternalShapeWithPoints',
-                'AddSeamlinePairGroup'}):
+                'AddSeamlinePairGroup', 'MovePatternPoint'}):
             raise ValueError('RECIPE_NATIVE_OPERATION_UNQUALIFIED')
         path = Path(checkpoint.get('path', '')).resolve()
         if (checkpoint.get('valid') is not True or checkpoint.get('instance') != self.instance.to_dict()
                 or not path.is_relative_to((self.bridge.root / 'checkpoints').resolve())
                 or not path.is_file() or sha256_file(path) != checkpoint.get('sha256')):
             raise ValueError('RECIPE_CHECKPOINT_STALE')
+        if function == 'MovePatternPoint' and checkpoint.get('document_id') != self.document_id:
+            raise ValueError('DIMENSION_CHECKPOINT_DOCUMENT_MISMATCH')
         with self.writer():
             guard = None
             if function == 'AddSeamlinePairGroup':
@@ -424,7 +426,7 @@ class NativeSession:
                 if len(rows) != 1:
                     raise ValueError('RECIPE_TARGET_UNRESOLVED')
                 guard = self.target_guard(rows[0], snapshot)
-                if function == 'CreateInternalShapeWithPoints':
+                if function in {'CreateInternalShapeWithPoints', 'MovePatternPoint'}:
                     receipt = self.call({'kind': 'api', 'capability_id': 'api.pattern_api.GetPatternInputInformation',
                         'module': 'pattern_api', 'function': 'GetPatternInputInformation', 'workflow': None,
                         'args': [index], 'kwargs': {}}, timeout=timeout,

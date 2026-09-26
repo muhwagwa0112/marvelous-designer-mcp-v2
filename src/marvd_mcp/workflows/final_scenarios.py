@@ -240,16 +240,27 @@ class FinalScenarioRunner:
             elif profile == "final.recipe":
                 self.report["recipe"] = self.domain("recipe", payload["recipe_profile"], {"recipe":payload["recipe"]}, cancel)
             elif profile == "final.integrated":
-                self.report["recipe"] = self.domain("recipe", payload["recipe_profile"], {"recipe":payload["recipe"]}, cancel)
-                before = self.observe("before_edit", payload["recipe_profile"])
+                from ..pattern_dimension import dimension_fixture_recipe, edit_owned_dimensions, CAPABILITY
+                self.require(CAPABILITY)
+                initial_recipe, dimensions = dimension_fixture_recipe(payload["recipe"])
+                self.report["recipe"] = self.domain("recipe", payload["recipe_profile"], {"recipe":initial_recipe}, cancel)
+                before = self.observe("created", payload["recipe_profile"])
                 for assignment in payload["assignments"]:
                     _fields(assignment, {"pattern_name","fabric_index"})
                     matches = [p for p in before["panels"] if p["name"] == assignment["pattern_name"]]
                     if len(matches) != 1 or type(assignment["fabric_index"]) is not int:
                         raise ValueError("FINAL_FABRIC_TARGET_INVALID")
                     self.call("fabric_api", "AssignFabricToPattern", [assignment["fabric_index"], matches[0]["index"], 0], ("target_resolved",))
-                # No reviewed native dimension-edit binding exists in the current adapter set.
-                self.report["unavailable_contracts"].append("PATTERN_DIMENSION_EDIT_REVIEWED_BINDING_AND_READBACK")
+                before = self.observe("before_edit", payload["recipe_profile"])
+                self.report["dimension_edit"] = edit_owned_dimensions(self.session, self.report["recipe"]["created"],
+                    dimensions, checkpoint, cancel=cancel)
+                after_edit = self.observe("after_edit", payload["recipe_profile"])
+                old = {p["id"]:p for p in before["panels"]}
+                if (set(old) != {p["id"] for p in after_edit["panels"]}
+                    or any(p["fabric_index"] != old[p["id"]]["fabric_index"] or p["name"] != old[p["id"]]["name"]
+                           or abs(p["width_mm"]-100)>0.1 or abs(p["height_mm"]-150)>0.1 for p in after_edit["panels"])
+                    or "seams" not in before or before["seams"] != after_edit.get("seams")):
+                    raise ValueError("FINAL_DIMENSION_RELATION_OR_SIZE_MISMATCH")
             if payload.get("avatar_source"):
                 self.import_avatar(payload["avatar_source"])
             if profile in {"final.arrangement", "final.integrated"}:
@@ -386,7 +397,27 @@ arrangements, seam endpoints and completed steps are never copied from its summa
     observed = report.get("observations",{})
     actual = observation(observed["final"]) if "final" in observed else {}
     if "before_edit" in observed:
+        moves = report.get("dimension_edit",{}).get("moves",[])
+        if not moves:
+            raise ValueError("FINAL_DIMENSION_MOVE_EVIDENCE_MISSING")
+        moved = set()
+        for move in moves:
+            rid = move["request_id"]
+            operation = commands[rid].request_view["operation"]
+            value = native(rid,"api.pattern_api.MovePatternPoint")
+            outcome = receipts[rid]["operation_result"]
+            post = codec.decode(outcome["result"])["postcondition"]
+            if (value is not None or outcome["postcondition_state"] != "passed" or outcome["effect_state"] != "applied"
+                or post.get("adapter") != "pattern_point_absolute_moved" or post.get("invariants_preserved") is not True
+                or [post["pattern_index"],post["point_index"],*post["requested"]] != operation["args"]):
+                raise ValueError("FINAL_DIMENSION_MOVE_READBACK_MISMATCH")
+            moved.add(str(post["pattern_index"]))
         before = {p["id"]:p for p in observation(observed["before_edit"])["panels"]}
+        after_edit = observation(observed["after_edit"])
+        if (moved != set(before) or "seams" not in after_edit
+            or observation(observed["before_edit"]).get("seams") != after_edit["seams"]
+            or any(p["fabric_index"] != before[p["id"]]["fabric_index"] for p in after_edit["panels"])):
+            raise ValueError("FINAL_DIMENSION_RELATION_EVIDENCE_MISMATCH")
         for panel in actual["panels"]:
             if panel["id"] in before:
                 panel.update(before_width_mm=before[panel["id"]]["width_mm"],before_height_mm=before[panel["id"]]["height_mm"])

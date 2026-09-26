@@ -289,6 +289,9 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
             capability: getattr(builders, name)(runtime, profile_id="final")[0]})
     attempt("arrangement_binding", "arrangement", lambda: {"api.pattern_api.SetArrangement":
         builders.arrangement_binding(runtime, profile_id="final")})
+    from marvd_mcp.pattern_dimension import pattern_dimension_bindings
+    attempt("pattern_dimension_bindings", "pattern", lambda:
+        pattern_dimension_bindings(official, runtime, profile_id="final"))
     simulation = attempt("bounded_simulation_binding", "simulation", lambda:
         builders.bounded_simulation_binding(official, runtime, profile_id="final", max_call_steps=16),
         shape="simulation")
