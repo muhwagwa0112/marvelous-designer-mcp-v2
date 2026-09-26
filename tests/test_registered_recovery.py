@@ -46,10 +46,10 @@ def registered(tmp_path,monkeypatch,request):
     monkeypatch.setattr(bundle,'install_plugin_bundle',install_bindings)
     s=sample.__wrapped__(tmp_path,monkeypatch,SimpleNamespace(param={'raw':True,'saved_alias':True}))
     s.cp['snapshot']['document_observation']={'document_generation':1}
-    payload={'action':'create','fixture_ref':'F-A','staging_root':str(tmp_path/'staging'),'filename':'source.zprj',
+    payload={'action':'create','fixture_ref':'cdwo-owned','staging_root':s.bridge.job_context['policy_grant']['allowed_output_roots'][0],'filename':'cdwo-owned.zprj',
         'fabric_assets':[str(source),str(tmp_path/'unused1.zfab'),str(tmp_path/'unused2.zfab')]}
     with s.h.store.connect() as db:db.execute('UPDATE jobs SET request_json=? WHERE id=?',
-        (json.dumps({'domain':'qualification','profile_id':'candidate','payload':payload}),s.h.job_id))
+        (json.dumps({'domain':'qualification','profile_id':'candidate','owned_fixture_ref':'F-A','payload':payload}),s.h.job_id))
     s.registration=authority.register_fixture_checkpoint(s.session,s.cp)
     s.current_patterns=[];s.current_fabrics=deepcopy(s.fabrics)
     from marvd_mcp.workflows.fixture import FixtureRunner
@@ -205,3 +205,27 @@ def test_executing_slot_cannot_be_settled(registered):
 
 def test_invalid_restore_is_preserved_without_followup_native_reads(registered):
     exercise_restore(registered,invalid=True)
+
+
+@pytest.mark.parametrize('bad,reason',[('source','REGISTERED_SOURCE_AUTHORITY_MISMATCH'),
+    ('output','REGISTERED_UNDECLARED_OUTPUT'),('filename','REGISTERED_UNDECLARED_OUTPUT'),('staging','REGISTERED_FOREIGN_STAGING')])
+def test_creation_source_and_declared_output_cannot_be_substituted(registered,bad,reason):
+    s=registered;request=s.h.store.status(s.h.job_id)['request']
+    if bad=='source':request['owned_fixture_ref']='another-source'
+    elif bad=='output':request['payload']['fixture_ref']='undeclared-output'
+    elif bad=='filename':request['payload']['filename']='another.zprj'
+    else:request['payload']['staging_root']=str(s.source.parent/'foreign')
+    with s.h.store.connect() as db:db.execute('UPDATE jobs SET request_json=? WHERE id=?',(json.dumps(request),s.h.job_id))
+    with pytest.raises(ValueError,match=reason):recovery.prepare_registered_fixture_recovery(**args(s))
+
+
+def test_actual_source_output_identity_shape(tmp_path):
+    from marvd_mcp.broker.registered_recovery_evidence import _creation_identities
+    staging=tmp_path/'outputs'/'fixtures'/'cdwo-source'/'staging'
+    policy={'fixture_ref':'cdwo-source','allowed_output_roots':[str(staging)]}
+    request={'domain':'qualification','profile_id':'candidate','owned_fixture_ref':'cdwo-source',
+        'payload':{'action':'create','fixture_ref':'cdwo-owned','filename':'cdwo-owned.zprj',
+                   'staging_root':str(staging),'fabric_assets':[str(tmp_path/'source.zfab')]}}
+    value=_creation_identities(request,policy)
+    assert value['source_fixture_ref']=='cdwo-source' and value['output_fixture_ref']=='cdwo-owned'
+    assert value['target']==str(staging/'cdwo-owned.zprj')

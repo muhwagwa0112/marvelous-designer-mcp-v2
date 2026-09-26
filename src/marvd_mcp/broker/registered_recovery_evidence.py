@@ -101,6 +101,35 @@ def _compiled_prefix(session,config,request,tail,checkpoint):
     return failed,source,created
 
 
+def _creation_identities(request,policy):
+    """Source authority and the compiled final driver's output declaration are distinct.
+
+    run_native_host_cases.stage_fixture declares cdwo-owned/cdwo-owned.zprj under
+    its prepared source staging root. resolve_execution_policy puts that source
+    manifest's staging root first in allowed_output_roots. No output is substituted
+    by this recovery API, and a different compiled producer is not implicitly admitted.
+    """
+    from ..policy.fixture_refs import validate_fixture_ref
+    from ..qualification.fixture_layout import require_plain_path
+    require(request.get('domain')=='qualification' and request.get('profile_id')=='candidate',
+            'REGISTERED_COMPILED_JOB_REQUIRED')
+    source=validate_fixture_ref(request.get('owned_fixture_ref'))
+    require(source==policy['fixture_ref'],'REGISTERED_SOURCE_AUTHORITY_MISMATCH')
+    payload=request.get('payload') or {}
+    require(set(payload)=={'action','fixture_ref','staging_root','filename','fabric_assets'} and payload['action']=='create',
+            'REGISTERED_CREATION_PAYLOAD_INVALID')
+    output=validate_fixture_ref(payload['fixture_ref'])
+    require(output=='cdwo-owned' and payload['filename']=='cdwo-owned.zprj','REGISTERED_UNDECLARED_OUTPUT')
+    staging=require_plain_path(payload['staging_root']).resolve()
+    roots=policy.get('allowed_output_roots') or []
+    require(roots and staging==require_plain_path(roots[0]).resolve(),'REGISTERED_FOREIGN_STAGING')
+    target=require_plain_path(staging/payload['filename']).resolve()
+    require(target.parent==staging,'REGISTERED_OUTPUT_TARGET_ESCAPE')
+    require(isinstance(payload['fabric_assets'],list) and payload['fabric_assets'],'REGISTERED_CREATION_ASSETS_REQUIRED')
+    return {'source_fixture_ref':source,'output_fixture_ref':output,'staging_root':str(staging),
+            'filename':payload['filename'],'target':str(target)}
+
+
 def authenticate_registered_checkpoint(*,session,client,ownership,registration_ref):
     from ..shared.bootstrap import verify_bundle,observe_process_identity
     from ..shared.config_codec import load_bridge_config,compute_config_digest,read_secret
@@ -134,9 +163,8 @@ def authenticate_registered_checkpoint(*,session,client,ownership,registration_r
         'REGISTERED_BROKER_EVENT_MISSING')
     job=ownership.store.status(job_id)
     require(job['kind']=='qualification.fixture' and job['state']=='unknown','REGISTERED_ORIGINAL_JOB_REQUIRED')
-    request=job['request'];payload=request.get('payload') or {}
-    require(request.get('domain')=='qualification' and payload.get('action')=='create'
-        and payload.get('fixture_ref')==ctx['policy_grant']['fixture_ref'],'REGISTERED_COMPILED_JOB_REQUIRED')
+    request=job['request']
+    creation=_creation_identities(request,ctx['policy_grant'])
     policy=JobWorker(ownership.store)._resolve_policy(job_id,job['kind'],request)
     if isinstance(policy,Exception):raise policy
     policy=policy.as_dict();require(policy==ctx['policy_grant'],'REGISTERED_POLICY_CHANGED')
@@ -222,4 +250,4 @@ def authenticate_registered_checkpoint(*,session,client,ownership,registration_r
         'stop_after_properties':post['after'],'stop_after_catalog_sha256':post['catalog_sha256_after'],
         'replace_source_ref':{'path':str(source),'sha256':source_sha},'created_patterns':created,
         'compiled_prefix':'patterns_named_default_assigned_then_replace' if created else 'replace_first',
-        'registration_recorded_at':envelope['recorded_at']}
+        'registration_recorded_at':envelope['recorded_at'],'creation_identity':creation}
