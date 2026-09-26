@@ -106,9 +106,24 @@ class AnimationUIObservation:
 def observe_animation_ui(session, snapshot=None):
     """Production acquisition component. Never creates RecordingState from configuration."""
     from .shared.bootstrap import observe_process_identity
-    from .scene.snapshots import snapshot_hash
+    from .scene.snapshots import ObservedSnapshot, snapshot_hash
     expected = session.instance.to_dict()
+    def snapshot_scope():
+        if snapshot is None:
+            return
+        _require(isinstance(snapshot, ObservedSnapshot) and snapshot.source is session,
+                 'ANIMATION_UI_SNAPSHOT_SOURCE_MISMATCH')
+        value = snapshot.value
+        _require(value.get('instance') == expected and value.get('document_id') == session.document_id,
+                 'ANIMATION_UI_SNAPSHOT_SCOPE_MISMATCH')
+        if 'document_observation' in value:
+            document = value['document_observation']
+            _require(isinstance(document, dict) and document.get('document_id') == session.document_id
+                     and type(document.get('document_generation')) is int
+                     and document['document_generation'] == session.document_generation,
+                     'ANIMATION_UI_SNAPSHOT_DOCUMENT_MISMATCH')
     def identity():
+        snapshot_scope()
         actual = observe_process_identity(session.instance.pid)
         _require(all(actual[k] == expected[k] for k in ('pid', 'process_created_at', 'executable_identity')),
                  'ANIMATION_UI_PROCESS_CHANGED')

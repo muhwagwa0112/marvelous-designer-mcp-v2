@@ -97,3 +97,29 @@ def test_reviewed_toggle_postcondition_uses_exact_actual_control(ui_case):
     with pytest.raises(ValueError,match='SELECTOR_OBSERVATION_MISMATCH'):advanced.animation_record_observed(s.session,contract,{},'request',{})
     contract.route='sdk'
     with pytest.raises(ValueError,match='REVIEWED_RECORD_SELECTOR'):advanced.animation_record_preconditions(s.session,contract,{})
+
+
+def test_foreign_snapshot_refused_before_ui_read(ui_case,monkeypatch):
+    from marvd_mcp.scene.snapshots import ObservedSnapshot
+    s=ui_case;s.session.document_id='owned-document';s.session.document_generation=2
+    value={'instance':s.identity,'document_id':s.session.document_id,
+           'document_observation':{'document_id':s.session.document_id,'document_generation':2}}
+    monkeypatch.setattr(observer,'_ui',lambda pid:pytest.fail('invalid snapshot reached UI reader'))
+    invalid=[ObservedSnapshot(value,object()),SimpleNamespace(value=value,source=s.session),
+        ObservedSnapshot({**value,'instance':{**s.identity,'pid':456}},s.session),
+        ObservedSnapshot({**value,'document_id':'foreign-document'},s.session),
+        ObservedSnapshot({**value,'document_observation':{'document_id':s.session.document_id,'document_generation':1}},s.session)]
+    for snapshot in invalid:
+        with pytest.raises(ValueError,match='ANIMATION_UI_SNAPSHOT_'):
+            observer.observe_animation_ui(s.session,snapshot)
+
+
+def test_own_observed_snapshot_accepted(ui_case):
+    from marvd_mcp.scene.snapshots import collect_snapshot,snapshot_hash
+    s=ui_case;s.session.document_id='b936ebd4-cdb2-4534-a1bf-077dcbbd2eb7';s.session.document_generation=2
+    snapshot=collect_snapshot(document_id=s.session.document_id,instance=s.identity,runtime_fingerprint='a'*64,
+        read=lambda name:[],observed_at='original-observation',source=s.session)
+    snapshot.value['document_observation']={'document_id':s.session.document_id,'document_generation':2}
+    result=observer.observe_animation_ui(s.session,snapshot)
+    assert result.source is s.session and result.snapshot_sha256==snapshot_hash(snapshot.value)
+    assert observer.observe_animation_ui(s.session,None).snapshot_sha256 is None
