@@ -243,6 +243,11 @@ def test_candidate_entry_waits_for_a_transient_database_lock(plugin, candidate, 
     REQUEST_UNCERTAIN. The candidate path waits; the legacy path keeps the fail-fast value ipc_v3
     requires for its own outer budget.
     """
+    # This is an installed entry with a test-owned sidecar, not a development
+    # override session. The outer suite may isolate legacy state with these
+    # variables; production correctly refuses them without explicit opt-in.
+    monkeypatch.delenv("MARVD_MCP_STATE", raising=False)
+    monkeypatch.delenv("MARVD_MCP_V3_STATE", raising=False)
     config = candidate["config"]
     database_path = Path(config["state_root"]) / "state-v3.sqlite3"
     StateDatabase(database_path, clock=time.time)
