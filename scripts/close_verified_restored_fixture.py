@@ -118,7 +118,13 @@ def _admit(*,run_root,run_id,session,client,ownership,verification_ref,verificat
     else:
         current=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,**verification_inputs)
     registered=current.get('restoration_kind')=='registered_fixture_checkpoint'
-    if registered:
+    saved=current.get('baseline_kind')=='owned_saved_artifact'
+    if saved:
+        require(terminal is not None and current['status']=='verified_owned_saved_artifact'
+            and verification_inputs=={'saved_artifact_ref':verification_ref}
+            and current['saved_artifact_ref']==verification_ref
+            and baseline.get('kind')=='owned_saved_artifact_baseline','CLOSE_SAVED_BASELINE_REQUIRED')
+    elif registered:
         require(terminal is not None and current['status']=='verified_registered_restoration'
             and verification_inputs=={'registered_verification_ref':verification_ref}
             and current['verification_ref']==verification_ref,'CLOSE_REGISTERED_VERIFICATION_REQUIRED')
@@ -127,7 +133,7 @@ def _admit(*,run_root,run_id,session,client,ownership,verification_ref,verificat
     else:
         require(current['status']=='verified_observed_restoration','CLOSE_RESTORATION_NOT_VERIFIED')
     # The earlier report is only a pinned freshness boundary. All authority is recomputed above.
-    for key in (() if registered else ('native_receipts','host_revoked_controls','readback_ref','authority_ref','current_instance')):
+    for key in (() if registered or saved else ('native_receipts','host_revoked_controls','readback_ref','authority_ref','current_instance')):
         observed=current[key]
         if terminal is not None and key=='native_receipts':observed=observed[:-5*len(terminal.history_context.job_ids)]
         require(observed==baseline[key],'CLOSE_HISTORY_CHANGED_SINCE_VERIFICATION:'+key)
@@ -141,12 +147,13 @@ def _close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,
     import psutil
     guard=InstanceGuard.for_instance(session.instance.to_dict(),timeout_ms=0)
     acquired=guard.acquire();require(acquired.acquired,'CLOSE_INSTANCE_GUARD_BUSY')
-    posted=False;broker=None;durations={};total_started=time.perf_counter()
+    posted=False;broker=None;durations={};total_started=time.perf_counter();purpose=PURPOSE
     try:
         require(not acquired.abandoned,'CLOSE_ABANDONED_GUARD')
         with _timed(durations,'first_admit'):
             admission=_admit(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
                 verification_ref=verification_ref,verification_inputs=verification_inputs,terminal_ref=_terminal_ref)
+        if admission.restoration.get('baseline_kind')=='owned_saved_artifact':purpose='close verified task-owned saved artifact'
         if _terminal_ref is not None:
             _consume_terminal_close_attempt(ownership,client,_terminal_ref,run_id)
         with _timed(durations,'first_ui'):
@@ -177,7 +184,7 @@ def _close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,
         # Reauthenticate every native receipt and both controls once more after normal exit.
         with _timed(durations,'post_exit_history'):
             _recheck_history(client,ownership,fresh.restoration,session=session,terminal_ref=_terminal_ref)
-        value={'purpose':PURPOSE,'status':'closed_normally','run_root':str(Path(run_root).resolve()),'run_id':run_id,
+        value={'purpose':purpose,'status':'closed_normally','run_root':str(Path(run_root).resolve()),'run_id':run_id,
             'instance':session.instance.to_dict(),'launch':fresh.launch,'installation':fresh.install,'anchors':fresh.anchors,
             'state_fingerprint':fresh.state,'restoration':fresh.restoration,'verification_ref':verification_ref,
             'verification_inputs':verification_inputs,'terminal_ref':_terminal_ref,'window_before_close':window,'broker':broker,
@@ -185,15 +192,23 @@ def _close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,
             'host_phase_seconds':dict(durations),'timing_is_native_evidence':False,
             'source_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
         ref=persist_envelope(ownership.store.root/'fixture-recovery','verified_disposable_fixture_closed',value,client.secret)
-        return {'status':'closed_normally','close_ref':ref,'registration_retained':True,'purpose':PURPOSE,'host_phase_seconds':dict(durations),'host_total_seconds':time.perf_counter()-total_started}
+        return {'status':'closed_normally','close_ref':ref,'registration_retained':True,'purpose':purpose,'host_phase_seconds':dict(durations),'host_total_seconds':time.perf_counter()-total_started}
     except Exception as error:
         return {'status':'residual','reason_code':str(error),'normal_close_posted':posted,'broker':broker,
-            'registration_retained':True,'document_trust_unchanged':True,'purpose':PURPOSE,
+            'registration_retained':True,'document_trust_unchanged':True,'purpose':purpose,
             'host_phase_seconds':dict(durations),'host_total_seconds':time.perf_counter()-total_started,'timing_is_native_evidence':False}
     finally:guard.release()
 
 
 def _recheck_history(client,ownership,restoration,*,session=None,terminal_ref=None):
+    if restoration.get('baseline_kind')=='owned_saved_artifact':
+        from marvd_mcp.broker.terminal_inspection import terminal_history_context
+        from marvd_mcp.broker.saved_artifact_close import verify_saved_artifact
+        hc,_,_=terminal_history_context(session=session,client=client,ownership=ownership,terminal_ref=terminal_ref,require_fresh=False)
+        current=verify_saved_artifact(session=session,client=client,ownership=ownership,
+            saved_artifact_ref=restoration['saved_artifact_ref'],_terminal_context=hc)
+        require(current==restoration,'CLOSE_SAVED_HISTORY_CHANGED')
+        return
     if restoration.get('restoration_kind')=='registered_fixture_checkpoint':
         from marvd_mcp.broker.terminal_inspection import terminal_history_context
         from marvd_mcp.broker.checkpoint_authority import authenticated_history,pin
@@ -240,7 +255,8 @@ def rollback_closed_verified_fixture(*,run_root,run_id,session,client,ownership,
         envelope=_ref_value(close_ref)
         require(verify(envelope,client.secret) and envelope['kind']=='verified_disposable_fixture_closed','CLOSE_SIGNED_EXIT_REQUIRED')
         value=envelope['value']
-        require(value['purpose']==PURPOSE and value['status']=='closed_normally' and value['normal_close_posts']==1
+        purpose=('close verified task-owned saved artifact' if value['restoration'].get('baseline_kind')=='owned_saved_artifact' else PURPOSE)
+        require(value['purpose']==purpose and value['status']=='closed_normally' and value['normal_close_posts']==1
             and value['run_root']==str(Path(run_root).resolve()) and value['run_id']==run_id
             and value['instance']==session.instance.to_dict(),'CLOSE_EXIT_SCOPE_MISMATCH')
         require(not psutil.pid_exists(session.instance.pid),'CLOSE_PID_STILL_PRESENT_OR_REUSED')
@@ -291,6 +307,7 @@ def _consume_terminal_close_attempt(ownership,client,terminal_ref,run_id):
 
 
 def _checkpoint_path(restoration):
+    if restoration.get('baseline_kind')=='owned_saved_artifact':return restoration['artifact']['path']
     if restoration.get('restoration_kind')=='registered_fixture_checkpoint':return restoration['checkpoint']['path']
     return restoration['saved_alias_expectation']['checkpoint_path']
 
@@ -300,3 +317,8 @@ def close_after_registered_terminal_inspection(*,run_root,run_id,session,client,
     return close_after_terminal_inspection(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
         verification_ref=registered_verification_ref,verification_inputs={'registered_verification_ref':registered_verification_ref},
         terminal_ref=terminal_ref)
+
+
+def close_after_saved_artifact_inspection(*,run_root,run_id,session,client,ownership,saved_artifact_ref,terminal_ref):
+    return close_after_terminal_inspection(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
+        verification_ref=saved_artifact_ref,verification_inputs={'saved_artifact_ref':saved_artifact_ref},terminal_ref=terminal_ref)

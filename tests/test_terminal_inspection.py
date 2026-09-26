@@ -106,11 +106,14 @@ def exercise_terminal_close(s,terminal_result,monkeypatch):
     import psutil
     from scripts import close_verified_restored_fixture as close
     h=s.h
+    trust_before=h.ownership.state(h.identity.key)['document_trust']
     with pytest.raises(ValueError,match='CLOSE_TERMINAL_REFERENCE_REQUIRED'):
         close.close_after_terminal_inspection(run_root=h.store.root,run_id='owned',session=s.session,client=h.client,
             ownership=h.ownership,verification_ref={},verification_inputs=s.verification_inputs,terminal_ref=None)
     states={'alive':True,'broker':False};posts=[]
-    if 'registered_verification_ref' in s.verification_inputs:
+    if 'saved_artifact_ref' in s.verification_inputs:
+        vref=s.verification_inputs['saved_artifact_ref']
+    elif 'registered_verification_ref' in s.verification_inputs:
         vref=s.verification_inputs['registered_verification_ref']
     else:
         baseline=h.store.root/'original-verification.json';baseline.write_text(json.dumps(s.verification_result))
@@ -148,7 +151,7 @@ def exercise_terminal_close(s,terminal_result,monkeypatch):
     rollback=close.rollback_closed_verified_fixture(run_root=h.store.root,run_id='owned',session=s.session,client=h.client,
         ownership=h.ownership,close_ref=result['close_ref'],private_root=h.store.root,settings_path=h.store.root/'unused.json')
     assert rollback['status']=='rolled_back',rollback
-    assert h.ownership.state(h.identity.key)['document_trust']=='recovery_required'
+    assert h.ownership.state(h.identity.key)['document_trust']==trust_before
 
 
 def test_terminal_proof_connects_normal_close_and_postexit_history_recheck(ready,monkeypatch):

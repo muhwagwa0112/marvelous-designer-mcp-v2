@@ -69,6 +69,10 @@ def _registered_source(inputs):
 
 
 def _verify_source(session,client,ownership,inputs,hc=None):
+    if set(inputs)=={'saved_artifact_ref'}:
+        from .saved_artifact_close import verify_saved_artifact
+        return verify_saved_artifact(session=session,client=client,ownership=ownership,
+            saved_artifact_ref=inputs['saved_artifact_ref'],_terminal_context=hc)
     if _registered_source(inputs):
         from .registered_recovery import verify_registered_restoration
         result=verify_registered_restoration(session=session,client=client,ownership=ownership,
@@ -82,11 +86,15 @@ def _verify_source(session,client,ownership,inputs,hc=None):
 
 
 def _verified_status(restoration):
+    if restoration.get('baseline_kind')=='owned_saved_artifact':return restoration.get('status')=='verified_owned_saved_artifact'
     return restoration.get('status')==('verified_registered_restoration' if
         restoration.get('restoration_kind')=='registered_fixture_checkpoint' else 'verified_observed_restoration')
 
 
 def _compare(values,restoration,expected_snapshot,instance,document_id):
+    if restoration.get('baseline_kind')=='owned_saved_artifact':
+        from .saved_artifact_close import compare_saved_artifact
+        return compare_saved_artifact(values,restoration,instance,document_id)
     from ..scene import collect_snapshot
     from ..scene.restoration import compare_restored_snapshot
     from ..contracts import runtime_fingerprint
@@ -130,7 +138,9 @@ def _produce_terminal_inspection(*,session,client,ownership,verification_inputs,
         else:
             restoration=_verify_source(session,client,ownership,verification_inputs)
         require(_verified_status(restoration),'TERMINAL_RESTORATION_NOT_VERIFIED')
-        if _registered_source(verification_inputs):
+        if set(verification_inputs)=={'saved_artifact_ref'}:
+            expected_snapshot=restoration['snapshot']
+        elif _registered_source(verification_inputs):
             expected_snapshot=restoration['restored_snapshot']
         else:
             expected_snapshot=_signed_host(verification_inputs['readback_ref'],client.secret,'fixture_restore_readback',ownership.store.root/'fixture-recovery')['after']
@@ -197,7 +207,10 @@ def _produce_terminal_inspection(*,session,client,ownership,verification_inputs,
 
 def _terminal_rows(client,ownership,admission,hc,session=None):
     inputs=admission['verification_inputs']
-    if _registered_source(inputs):
+    if set(inputs)=={'saved_artifact_ref'}:
+        from .saved_artifact_close import saved_artifact_history
+        history=saved_artifact_history(session=session,client=client,ownership=ownership,saved_artifact_ref=inputs['saved_artifact_ref'],hc=hc)
+    elif _registered_source(inputs):
         from .checkpoint_authority import authenticated_history
         history=authenticated_history(client)
     else:
@@ -316,3 +329,9 @@ def inspect_registered_restoration_for_close(*,session,client,ownership,register
     """Registered-success baseline; no synthetic legacy cancellation/final-phase fields."""
     return _produce_terminal_inspection(session=session,client=client,ownership=ownership,
         verification_inputs={'registered_verification_ref':registered_verification_ref},previous_terminal_ref=previous_terminal_ref)
+
+
+def inspect_saved_artifact_for_close(*,session,client,ownership,saved_artifact_ref,previous_terminal_ref=None):
+    """Fresh exact-five observation of an authenticated saved/raw-imported owned artifact."""
+    return _produce_terminal_inspection(session=session,client=client,ownership=ownership,
+        verification_inputs={'saved_artifact_ref':saved_artifact_ref},previous_terminal_ref=previous_terminal_ref)
