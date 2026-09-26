@@ -40,7 +40,7 @@ def build(label: str, environment_root: Path, extras=()):
         shutil.copy2(path, target)
     (snapshot / 'input-inventory.json').write_text(json.dumps(inventory, indent=2), encoding='utf-8')
     extra_options = [argument for extra in extras for argument in ('--extra', extra)]
-    commands = [(['uv', 'build', '--frozen'], 'build.log'),
+    commands = [(['uv', 'build'], 'build.log'),
                 (['uv', 'export', '--frozen', '--no-dev', '--no-emit-project', '--no-hashes',
                   '--output-file', 'constraints.txt', *extra_options], 'constraints.log'),
                 (['uv', 'venv', '--python', sys.executable, str(environment)], 'environment.log')]
