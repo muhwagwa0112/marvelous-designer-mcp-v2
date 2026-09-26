@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime, UTC
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -21,7 +22,7 @@ NORMAL_CLOSE = driver._abort_close_owned_main_window
 
 
 @pytest.fixture
-def owned(tmp_path, monkeypatch):
+def owned(tmp_path, monkeypatch, request):
     import test_ipc_v4
     import test_no_entry_settlement
     from marvd_mcp.bundle import install_plugin_bundle
@@ -33,36 +34,74 @@ def owned(tmp_path, monkeypatch):
     secret = b"no-recorded-work-test-secret-32bytes"
     monkeypatch.setattr(test_ipc_v4, "SECRET", secret)
     monkeypatch.setattr(test_no_entry_settlement, "SECRET", secret)
-    instance = InstanceIdentity(4242, iso_time(time.time() - 5), "a"*64, str(uuid4()))
+    mode = getattr(request, "param", {})
+    startup = mode.get("startup", False)
+    kernel_time = "2026-09-26T12:19:01.661385+00:00" if mode.get("legacy") else iso_time(time.time() - 5)
+    launch_time = "2026-09-26T12:19:01.661386+00:00" if mode.get("legacy") else kernel_time
+    instance = InstanceIdentity(4242, kernel_time, "a"*64, str(uuid4()))
     monkeypatch.setattr(test_ipc_v4, "InstanceIdentity", lambda *a: instance)
     run_id = "owned-abort"
     driver.configure(driver.DriverConfig(Path(__file__).resolve().parents[1], tmp_path / "native", run_id))
     root, private = driver.NATIVE_ROOT, driver.DEPLOYMENT_DESTINATION
     state = private / "states/test/v3"
     h = RefusalHarness(state)
+    bindings = {}
+    if startup:
+        from marvd_mcp.shared.codec import digest
+        for name in ("scene_info", "runtime_manifest", "list_patterns", "list_fabrics"):
+            value = {"profile_id": "final-candidate", "kind": "workflow", "module": None, "function": None,
+                     "workflow": name, "effects": ["scene_read"], "return_rule": "GetterValue", "paths": [],
+                     "required_postconditions": [], "runtime_fingerprint": "synthetic"}
+            value["contract_sha256"] = digest(value)
+            bindings["workflow." + name] = value
     record = install_plugin_bundle(private / "bundles", sidecar_path=private / "deployments/test/bridge-v3.json",
         state_root=state, artifact_roots=[root / "outputs"], secret_ref="file:" + str(state / "secret-v3.bin"),
         source_root=Path(__file__).resolve().parents[1], profile_id="final-candidate", profile_version=4,
-        authority_root=h.authority)
+        authority_root=h.authority, native_bindings=bindings)
     (state / "secret-v3.bin").write_bytes(secret)
     h.port.config_sha256 = record["config_sha256"]
     session_id = str(uuid4())
-    request = h.request
-    h.request = lambda **kw: signed({**request(**kw), "session_id": session_id,
+    make_request = h.request
+    h.request = lambda **kw: signed({**make_request(**kw), "session_id": session_id,
                                      "config_sha256": record["config_sha256"]}, secret)
-    for _ in range(4): h.reject(old_projection=True)
-    h.fail_job()
-    h.repair()  # Original narrow settlement: idle, but document trust stays recovery_required.
+    if startup:
+        from test_ipc_v4 import scripted_result
+        from marvd_mcp.native_runtime import NativeSession
+        def read_only(request_id, budget):
+            with h.port.claim(request_id) as claimed:
+                value = {**scripted_result(request_id), "effect_state": "none",
+                         "postcondition_state": "not_applicable", "evidence_origin": "md_native"}
+                h.port.write_receipt(claimed, value)
+        h.client.trigger = read_only
+        session = object.__new__(NativeSession)
+        session.instance, session.bridge = instance, SimpleNamespace(database=h.database)
+        for capability, binding in bindings.items():
+            name = binding["workflow"]
+            command = signed({**h.request(), "operation": {"kind": "workflow", "module": None, "function": None,
+                "workflow": name, "capability_id": capability, "args": [],
+                "kwargs": {"details": True} if name == "list_patterns" else {}},
+                "contract_sha256": binding["contract_sha256"]}, secret)
+            h.port.contract_sha256 = binding["contract_sha256"]
+            fields = {"job_id": h.job_id, "step_id": capability, "permit_id": str(uuid4())}
+            result = h.publish(command, fence_fields=fields)
+            h.results[command["request_id"]] = result
+            session._reconcile_v4(h.ownership, command, result, dispatcher=h.client, **fields)
+        h.store.transition(h.job_id, "completed", result={"status": "ok", "reads": list(h.results.values())})
+    else:
+        for _ in range(4): h.reject(old_projection=True)
+        h.fail_job()
+        h.repair()  # Original narrow settlement: idle, but document trust stays recovery_required.
     settings = tmp_path / "pluginSettings.json"
     settings.write_text(json.dumps({"plugins": [{"m_PlugInTitle": "MarvD MCP Candidate CDWO", "m_SourcePath": "old.py"}]}))
     registration = driver._register_entry(bundle_root=Path(record["bundle_root"]), wrapper_path=Path(record["wrapper_path"]),
         settings_path=settings, anchor=private / "deployments/test", title=record["plugin_title"], record=record)
     install = {**record, "state_root": str(state), "authority_root": h.authority, "registration": registration,
                "deployment_path": str(private / "deployments/test/deployment.json")}
-    launch_receipt = write_launch_receipt(pid=instance.pid, creation_time=instance.process_created_at,
-        exe_sha256=instance.executable_identity, candidate_id="original-candidate", root=root / "candidate")
+    identity_source = {"creation_time_source": "kernel32_GetProcessTimes"} if startup and not mode.get("legacy") else {}
+    launch_receipt = write_launch_receipt(pid=instance.pid, creation_time=launch_time,
+        exe_sha256=instance.executable_identity, candidate_id="original-candidate", root=root / "candidate", **identity_source)
     launch = {"status": "owned", "pid": instance.pid, "launcher_pid": instance.pid,
-        "creation_time": instance.process_created_at, "md_exe_sha256": instance.executable_identity,
+        "creation_time": launch_time, "md_exe_sha256": instance.executable_identity, **identity_source,
         "candidate_id": "original-candidate", "receipt_id": launch_receipt["receipt_id"],
         "launch_receipt_path": launch_receipt["receipt_path"]}
     write_attempt(root, run_id, "preflight", {"status": "clean", "instances": []})
@@ -75,7 +114,7 @@ def owned(tmp_path, monkeypatch):
     bootstrap.write_bootstrap_receipt(install["sidecar_path"], config=record["config"], instance=instance.to_dict(),
         wrapper_path=record["wrapper_path"], bundle_id=record["bundle_id"], md_build="synthetic", secret=secret)
     broker = {"pid": 4343, "instance_id": h.broker_id, "epoch": 1, "root": h.authority, "nonce": "test-nonce"}
-    write_attempt(root, run_id, "read", {"status": "stopped", "broker": broker})
+    write_attempt(root, run_id, "read", {"status": "completed" if startup else "stopped", "broker": broker, "job_id": h.job_id})
     states = {"md_alive": True, "broker_alive": True, "prompt": False}
     calls, guards = [], []
     original_guard = InstanceGuard.for_instance
@@ -97,6 +136,9 @@ def owned(tmp_path, monkeypatch):
     monkeypatch.setattr(BrokerClient, "request", control)
     class Process:
         def __init__(self, pid): assert pid == instance.pid
+        def create_time(self):
+            # Exact float captured in the readonly real-host diagnosis, not a tolerated delta.
+            return float.fromhex("0x1.aadee0d6a5424p+30") if mode.get("legacy") else datetime.fromisoformat(launch_time).timestamp()
         def wait(self, timeout):
             assert guards[-1].held
             if states["prompt"]: raise psutil.TimeoutExpired(timeout, instance.pid)

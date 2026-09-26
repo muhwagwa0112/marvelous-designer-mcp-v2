@@ -74,32 +74,42 @@ def observe_session_id(process: Any) -> int | None:
     return kernel32_session_id(getattr(process, "pid", None))
 
 
+KERNEL_CREATION_TIME_SOURCE = "kernel32_GetProcessTimes"
+
+
+def canonical_process_identity(pid: int) -> dict[str, Any]:
+    """Use the same integer-FILETIME conversion as signed native bootstrap, never a float."""
+    from ..shared.bootstrap import observe_process_identity
+    observed = observe_process_identity(pid)
+    if observed["pid"] != pid:
+        raise ValueError("KERNEL_PROCESS_IDENTITY_MISMATCH")
+    return {"pid": observed["pid"], "creation_time": observed["process_created_at"],
+            "exe_sha256": observed["executable_identity"], "exe": observed["executable_path"],
+            "creation_time_source": KERNEL_CREATION_TIME_SOURCE}
+
+
 def discover_host(*, process_name: str = PROCESS_NAME,
                   receipt_root: str | Path | None = None) -> dict[str, Any]:
     """Observe MD processes and candidate launch receipts without touching either."""
     import psutil
 
     instances: list[dict[str, Any]] = []
-    for process in psutil.process_iter(["pid", "name", "exe", "create_time"]):
+    for process in psutil.process_iter(["pid", "name", "exe"]):
         try:
             info = process.info
         except psutil.Error:                                  # pragma: no cover - race
             continue
         if (info.get("name") or "").lower() != process_name.lower():
             continue
-        row: dict[str, Any] = {"pid": int(info["pid"]), "name": info.get("name"),
-                               "exe": info.get("exe"),
-                               "creation_time": datetime.fromtimestamp(
-                                   float(info["create_time"]), UTC).isoformat(),
-                               "owned": False}
+        row: dict[str, Any] = {"pid": int(info["pid"]), "name": info.get("name"), "owned": False}
+        try:
+            row.update(canonical_process_identity(int(info["pid"])))
+        except (OSError, ValueError) as error:
+            row.update(exe=info.get("exe"), creation_time=None, exe_sha256=None,
+                       identity_error=str(error))
         # A build without Process.session_id must not turn discovery into an exception; the
         # session id stays a reported fact and never an ownership axis.
         row["session_id"] = observe_session_id(process)
-        if info.get("exe"):
-            try:
-                row["exe_sha256"] = _sha256_file(Path(info["exe"]))
-            except OSError:
-                row["exe_sha256"] = None
         instances.append(row)
     return {"process_name": process_name, "instances": instances,
             "launch_receipts": load_launch_receipts(receipt_root),
@@ -192,12 +202,17 @@ def launch_receipt_path(pid: int, *, root: str | Path | None = None) -> Path:
 
 def write_launch_receipt(*, pid: int, creation_time: str, exe_sha256: str,
                          candidate_id: str, session_id: int | None = None,
-                         root: str | Path | None = None) -> dict[str, Any]:
+                         root: str | Path | None = None,
+                         creation_time_source: str | None = None) -> dict[str, Any]:
     """Record the candidate's own launch immutably; this is the only ownership proof."""
     payload = {"schema_version": 1, "receipt_id": str(uuid4()), "pid": int(pid),
                "creation_time": str(creation_time), "exe_sha256": str(exe_sha256),
                "candidate_id": str(candidate_id), "session_id": session_id,
                "launched_at": datetime.now(UTC).isoformat()}
+    if creation_time_source is not None:
+        if creation_time_source != KERNEL_CREATION_TIME_SOURCE:
+            raise ValueError("LAUNCH_CREATION_TIME_SOURCE_UNSUPPORTED")
+        payload["creation_time_source"] = creation_time_source
     target = launch_receipt_path(int(pid), root=root)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("xb") as stream:

@@ -206,7 +206,7 @@ def validated_bootstrap_owner(record, install, instance):
     return owner
 
 
-def _abort_anchors(run_root, run_id, dispatcher, ownership):
+def _abort_anchors(run_root, run_id, dispatcher, ownership, *, _match_launch=require_process_match):
     """Re-read original owned-launch files and authenticate original bootstrap/config bytes.
 
     Bootstrap freshness is historical for this close-only path. Its signed observation must
@@ -239,7 +239,7 @@ def _abort_anchors(run_root, run_id, dispatcher, ownership):
     owner_hwnd = validated_bootstrap_owner(window_record, install, dispatcher.paths.instance.to_dict())
     launch = {**launch, "_abort_main_hwnd": owner_hwnd}
     instance = dispatcher.paths.instance
-    require_process_match(launch, instance.to_dict())
+    _match_launch(launch, instance.to_dict())
     config = load_bridge_config(install["sidecar_path"])
     _abort_require(read_secret(config) == dispatcher.secret, "ABORT_ORIGINAL_DEPLOYMENT_KEY_REQUIRED")
     state = Path(config["state_root"]).resolve()
@@ -283,7 +283,15 @@ def _abort_no_recorded_work(dispatcher, ownership):
     No known-return alternative, no legacy history, no other instance/session/owner, no
     orphan permit/receipt, and no queued/running jobs. This does not write either database.
     """
-    from marvd_mcp.broker.no_entry_settlement import _authenticated_stored, _no_sdk_entry
+    from marvd_mcp.broker.no_entry_settlement import _no_sdk_entry
+    return _authenticated_abort_history(dispatcher, ownership,
+        accept_receipt=lambda command, receipt: _no_sdk_entry(receipt),
+        proof_kind="authenticated_no_recorded_native_work")
+
+
+def _authenticated_abort_history(dispatcher, ownership, *, accept_receipt, proof_kind):
+    """Shared scope/correlation checks; public close paths choose fixed strict predicates."""
+    from marvd_mcp.broker.no_entry_settlement import _authenticated_stored
     from marvd_mcp.shared.codec import loads
     instance = dispatcher.paths.instance
     with sqlite3.connect(Path(dispatcher.execution.database.path).as_uri() + "?mode=ro", uri=True) as state, \
@@ -319,7 +327,7 @@ def _abort_no_recorded_work(dispatcher, ownership):
                 and command["broker_id"] == dispatcher.broker_id and command["epoch"] == dispatcher.epoch,
                 "ABORT_OTHER_COMMAND_SESSION")
             receipt, sha = _authenticated_stored(state, dispatcher, command)
-            _abort_require(_no_sdk_entry(receipt), "ABORT_RECORDED_SDK_OR_UNCERTAIN_WORK")
+            _abort_require(accept_receipt(command, receipt), "ABORT_RECORDED_SDK_OR_UNCERTAIN_WORK")
             session_ids.add(loads(bytes(command["raw_bytes"]))["session_id"])
             _abort_require(dispatcher.paths.file("commands", command["request_id"]).read_bytes() == bytes(command["raw_bytes"])
                 and hashlib.sha256(dispatcher.paths.file("receipts", command["request_id"]).read_bytes()).hexdigest() == sha,
@@ -347,7 +355,7 @@ def _abort_no_recorded_work(dispatcher, ownership):
             if row["kind"] == "native_unknown" or row["kind"] == "native_end" and detail.get("outcome") == "unknown":
                 _abort_require((detail.get("evidence") or {}).get("request_id") in request_ids,
                                "ABORT_UNKNOWN_WITHOUT_SIGNED_REQUEST")
-        return {"kind": "authenticated_no_recorded_native_work", "receipts": receipts,
+        return {"kind": proof_kind, "receipts": receipts,
                 "instance": instance.to_dict(), "broker_instance_id": dispatcher.broker_id,
                 "broker_epoch": dispatcher.epoch, "document_trust": owner["document_trust"],
                 "document_reason": owner["document_reason"], "job_outcomes_preserved": True}
@@ -358,22 +366,36 @@ class _AbortScope:
         self.run_root, self.run_id = run_root, run_id
         self.dispatcher, self.ownership, self.guard = dispatcher, ownership, guard
 
+    def anchors(self):
+        return _abort_anchors(self.run_root, self.run_id, self.dispatcher, self.ownership)
+
+    def work_proof(self):
+        return _abort_no_recorded_work(self.dispatcher, self.ownership)
+
+    def match_current_process(self, launch, observed):
+        require_process_match(launch, observed)
+
+    def close_target(self):
+        return self.launch
+
     def recheck(self, *, exited=False):
         import psutil
         from marvd_mcp.shared.bootstrap import observe_process_identity
         from marvd_mcp.broker import no_entry_settlement
         _abort_require(self.guard.held, "ABORT_GUARD_NOT_HELD")
-        launch, install, anchors = _abort_anchors(self.run_root, self.run_id, self.dispatcher, self.ownership)
+        launch, install, anchors = self.anchors()
+        self.launch, self.install = launch, install
         if exited:
             _abort_require(not psutil.pid_exists(launch["pid"]), "ABORT_PROCESS_STILL_PRESENT")
         else:
-            require_process_match(launch, observe_process_identity(launch["pid"]))
-        proof = _abort_no_recorded_work(self.dispatcher, self.ownership)
+            self.match_current_process(launch, observe_process_identity(launch["pid"]))
+        proof = self.work_proof()
         _abort_require(all(row["config_sha256"] == anchors["original_config_sha256"] for row in proof["receipts"]),
                        "ABORT_COMMAND_DEPLOYMENT_CONFIG_MISMATCH")
         proof.update(anchors)
         proof["recovery_code"] = {Path(path).name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
-                                  for path in (__file__, no_entry_settlement.__file__)}
+                                  for path in (__file__, no_entry_settlement.__file__,
+                                               *getattr(self, "additional_code_paths", ()))}
         self.launch, self.install = launch, install
         return proof
 
@@ -420,6 +442,12 @@ def abort_no_recorded_work(*, run_root, run_id, dispatcher, ownership):
     Uses only the driver's modal-aware normal-close callback. No save, discard, terminate,
     kill or registration rollback occurs here. Rollback needs a fresh exited-mode proof.
     """
+    return _execute_abort(run_root=run_root, run_id=run_id, dispatcher=dispatcher, ownership=ownership,
+        scope_factory=authenticated_no_recorded_work_scope, stage="abort-no-recorded-work",
+        success_status="aborted_no_recorded_work")
+
+
+def _execute_abort(*, run_root, run_id, dispatcher, ownership, scope_factory, stage, success_status):
     import psutil
     try:
         from .native_driver_support import latest_attempt
@@ -428,13 +456,13 @@ def abort_no_recorded_work(*, run_root, run_id, dispatcher, ownership):
     from scripts.run_native_host_cases import _abort_close_owned_main_window
     broker, md = {"status": "preserved"}, {"closed": False, "window_close_posted": False}
     try:
-        with authenticated_no_recorded_work_scope(run_root=run_root, run_id=run_id,
+        with scope_factory(run_root=run_root, run_id=run_id,
                 dispatcher=dispatcher, ownership=ownership) as scope:
             owner_ids = []
-            for stage, key in (("read", "broker"), ("stdio-submitter", "broker_identity"),
+            for source_stage, key in (("read", "broker"), ("stdio-submitter", "broker_identity"),
                                ("rw-052-late-receipt", "restarted")):
                 try:
-                    record = json.loads(latest_attempt(Path(run_root), run_id, stage).read_bytes())
+                    record = json.loads(latest_attempt(Path(run_root), run_id, source_stage).read_bytes())
                 except FileNotFoundError:
                     continue
                 owner = record.get(key)
@@ -446,7 +474,7 @@ def abort_no_recorded_work(*, run_root, run_id, dispatcher, ownership):
             _require_broker_absent(scope.install["authority_root"])
             proof = scope.recheck()
             process = psutil.Process(scope.launch["pid"])
-            hwnd = _abort_close_owned_main_window(scope.launch)
+            hwnd = _abort_close_owned_main_window(scope.close_target())
             _abort_require(hwnd is not None, "ABORT_OWNED_WINDOW_NOT_FOUND")
             md.update(window_close_posted=True, wm_close_hwnd=hwnd)
             try:
@@ -456,13 +484,13 @@ def abort_no_recorded_work(*, run_root, run_id, dispatcher, ownership):
             proof = scope.recheck(exited=True)
             _require_broker_absent(scope.install["authority_root"])
             md["closed"] = True
-            payload = {"status": "aborted_no_recorded_work", "broker": broker, "md": md, "proof": proof,
+            payload = {"status": success_status, "broker": broker, "md": md, "proof": proof,
                        "registration_retained": True, "document_trust_unchanged": True}
     except Exception as error:
         payload = {"status": "residual", "reason_code": str(error), "error_type": type(error).__name__,
                    "broker": broker, "md": md, "registration_retained": True,
                    "document_trust_unchanged": True}
-    return _abort_receipt(run_root, run_id, "abort-no-recorded-work", payload)
+    return _abort_receipt(run_root, run_id, stage, payload)
 
 
 def rollback_aborted_no_recorded_work(*, run_root, run_id, dispatcher, ownership, private_root, settings_path):

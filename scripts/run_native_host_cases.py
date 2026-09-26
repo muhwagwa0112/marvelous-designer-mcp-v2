@@ -615,7 +615,8 @@ def stage_windows() -> dict:
 def stage_launch() -> dict:
     import psutil
     from marvd_mcp.qualification.host_runner import (
-        acquire_owned_host, discover_host, load_launch_receipts, write_launch_receipt)
+        acquire_owned_host, discover_host, load_launch_receipts, write_launch_receipt,
+        canonical_process_identity)
 
     install_psutil_session_shim()
     observation = discover_host(receipt_root=CANDIDATE_ARTIFACT_ROOT)
@@ -632,7 +633,7 @@ def stage_launch() -> dict:
     pid = None
     deadline = time.monotonic() + 120.0
     while time.monotonic() < deadline:
-        for candidate in psutil.process_iter(["pid", "name", "exe", "create_time"]):
+        for candidate in psutil.process_iter(["pid", "name", "exe"]):
             if (candidate.info.get("name") or "").lower() == PROCESS_NAME.lower():
                 pid = int(candidate.info["pid"])
                 break
@@ -645,20 +646,25 @@ def stage_launch() -> dict:
         # A launch that only redirected to an already running document is not an acquisition.
         fail("launch", "LAUNCH_REDIRECT_SUSPECTED", launcher_pid=process.pid, observed_pid=pid)
     instance = psutil.Process(pid)
-    creation_time = datetime.fromtimestamp(float(instance.create_time()), UTC).isoformat()
+    kernel_identity = canonical_process_identity(pid)
+    if kernel_identity["exe_sha256"] != exe_sha256:
+        fail("launch", "LAUNCHED_EXECUTABLE_CHANGED", launcher_pid=process.pid)
+    creation_time = kernel_identity["creation_time"]
     try:
         session_id = instance.session_id()
     except Exception:  # this psutil build does not expose the logon session
         session_id = None
     receipt = write_launch_receipt(pid=pid, creation_time=creation_time, exe_sha256=exe_sha256,
                                    candidate_id=sealed["candidate_id"], session_id=session_id,
-                                   root=CANDIDATE_ARTIFACT_ROOT)
+                                   root=CANDIDATE_ARTIFACT_ROOT,
+                                   creation_time_source=kernel_identity["creation_time_source"])
     observation = discover_host(receipt_root=CANDIDATE_ARTIFACT_ROOT)
     selection = acquire_owned_host(observation=observation, launch=receipt,
                                    receipt_root=CANDIDATE_ARTIFACT_ROOT)
     payload = {"status": "owned" if selection["status"] == "owned" else "stopped",
                "launched_at": started, "launcher_pid": process.pid, "pid": pid,
                "creation_time": creation_time, "session_id": session_id,
+               "creation_time_source": kernel_identity["creation_time_source"],
                "md_executable": str(MD_EXE), "md_exe_sha256": exe_sha256,
                "launch_receipt_path": receipt["receipt_path"], "receipt_id": receipt["receipt_id"],
                "candidate_id": sealed["candidate_id"], "selection": selection,

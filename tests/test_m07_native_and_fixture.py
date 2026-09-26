@@ -480,6 +480,9 @@ def test_discover_host_survives_a_process_row_without_a_session_id(tmp_path, mon
     exe = tmp_path / "MarvelousDesigner_Personal.exe"
     exe.write_bytes(b"md")
     process = FakeProcess(4242, exe)
+    monkeypatch.setattr("marvd_mcp.shared.bootstrap.observe_process_identity", lambda pid: {
+        "pid": pid, "process_created_at": "2023-11-14T22:13:20+00:00",
+        "executable_identity": hashlib.sha256(b"md").hexdigest(), "executable_path": str(exe)})
     monkeypatch.setattr("psutil.process_iter", lambda fields: [process])
     monkeypatch.setattr(host_runner, "kernel32_session_id", lambda pid: 4)
     observation = discover_host(receipt_root=tmp_path)
@@ -497,6 +500,9 @@ def test_ownership_axes_ignore_the_session_id(tmp_path, monkeypatch):
     """pid, creation time and exe hash decide ownership; the session id never does."""
     exe = tmp_path / "MarvelousDesigner_Personal.exe"
     exe.write_bytes(b"md")
+    monkeypatch.setattr("marvd_mcp.shared.bootstrap.observe_process_identity", lambda pid: {
+        "pid": pid, "process_created_at": "2023-11-14T22:13:20+00:00",
+        "executable_identity": hashlib.sha256(b"md").hexdigest(), "executable_path": str(exe)})
     monkeypatch.setattr("psutil.process_iter", lambda fields: [FakeProcess(4242, exe)])
     monkeypatch.setattr(host_runner, "kernel32_session_id", lambda pid: 4)
     receipt_root = tmp_path / "candidate"
