@@ -40,6 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_driver_support import DriverConfig, latest_attempt, reap_child, write_attempt, snapshot_matches, sealed_runtime_identity
 
 _READ_DEPENDENCIES = {}
+_FIXTURE_CONTINUATION = None
 
 CONFIG = DriverConfig(Path(__file__).resolve().parents[1],
                       Path(__file__).resolve().parents[1] / "artifacts/md-mcp-final-20260926",
@@ -864,6 +865,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sealed-runtime", type=Path)
     parser.add_argument("--runtime-manifest", type=Path)
     parser.add_argument("--plan-only", action="store_true")
+    parser.add_argument("--fixture-continuation", type=Path, help="explicit authenticated late fixture continuation receipt")
     parser.add_argument("--case-records", type=Path,
                         help="v2 case derivations and evidence refs produced for this run")
     for field in ("source-commit", "source-content-manifest-sha256", "execution-inputs-sha256",
@@ -897,6 +899,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force-build", action="store_true",
                         help="rebuild the candidate snapshot even when it matches this checkout")
     args = parser.parse_args(argv)
+    global _FIXTURE_CONTINUATION
+    _FIXTURE_CONTINUATION = args.fixture_continuation
     if args.run_id is None:
         args.run_id = str(uuid.uuid4())
     configure(DriverConfig(args.repo.resolve(),
@@ -1278,6 +1282,19 @@ def stage_fixture() -> dict:
     return payload
 
 
+def _fixture_stage_for_followon():
+    if _FIXTURE_CONTINUATION is None:
+        return _stage("fixture")
+    from native_driver_late_fixture import load_fixture_continuation
+    value = load_fixture_continuation(path=_FIXTURE_CONTINUATION,run_root=NATIVE_ROOT,
+        run_id=CONFIG.run_id,installation=_install())
+    ref=value["continuation_ref"]
+    _READ_DEPENDENCIES[Path(ref["path"]).relative_to(NATIVE_ROOT).as_posix()] = {
+        **ref,"path":Path(ref["path"]).relative_to(NATIVE_ROOT).as_posix(),
+        "run_id":CONFIG.run_id,"stage":"fixture-continuation","original_stage_passed":False}
+    return value
+
+
 def stage_edit() -> dict:
     """RW-049 edit job (rename + fabric + save copy) and RW-050 restore in the owned fixture.
 
@@ -1288,7 +1305,7 @@ def stage_edit() -> dict:
     it records is what the rollback restores.
     """
     staging = _staging_root()
-    fixture_stage = _stage("fixture")
+    fixture_stage = _fixture_stage_for_followon()
     source = Path((fixture_stage.get("fixture") or {}).get("artifact", {}).get("path")
                   or (staging / FIXTURE_FILENAME))
     if not source.is_file():
@@ -1454,7 +1471,7 @@ def stage_readback(args=None) -> dict:
         domain="qualification", profile_id="candidate",
         payload={"action": "reopen", "fixture_ref": FIXTURE_REF, "path": str(path),
                  "expect": expectation,
-                 "fabric_checkpoint": _stage("fixture")["fixture"]["fabric_checkpoint"],
+                 "fabric_checkpoint": _fixture_stage_for_followon()["fixture"]["fabric_checkpoint"],
                  "fabric_assets": [entry["path"] for entry in prepare["fabric_assets"]]})
     submitted = _submit("qualification.fixture", request)
     settled = _await_job(str(submitted["job_id"]))
@@ -1471,6 +1488,9 @@ def stage_readback(args=None) -> dict:
                             "sha256": sha256_file(path) if path.is_file() else None},
                "v4_rows": _v4_rows(str(submitted["job_id"]))}
     payload["mode"] = mode
+    if _FIXTURE_CONTINUATION is not None:
+        payload["fixture_continuation_path"] = str(_FIXTURE_CONTINUATION)
+        payload["original_fixture_stage_passed"] = False
     write_receipt(receipt_name, payload)
     if settled["state"] != "completed":
         fail(receipt_name, "REOPEN_READBACK_NOT_CONFIRMED", **payload)
