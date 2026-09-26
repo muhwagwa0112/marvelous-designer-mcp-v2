@@ -10,6 +10,7 @@ from pathlib import Path
 
 from marvd_mcp.qualification.closeout_report import evaluate_closeout, render_report
 from marvd_mcp.qualification.evidence_export import (
+    contained_file,
     context_input_closure,
     export_evidence,
     verify_index,
@@ -29,6 +30,41 @@ from scripts.closeout_common import (
     read,
     write,
 )
+
+
+def suite_report_fields(root, history, fc, rw):
+    """Choose the real suite/proof before mapping rows or computing completeness."""
+    if history:
+        suite = history["report_fields"]["suite"]
+        proof = suite["evidence"][0]
+        name = proof["path"]
+        if ("\\" in name or ":" in name or name.startswith("/")
+                or any(part in {"", ".", ".."} for part in name.split("/"))):
+            raise ValueError("SUITE_EVIDENCE_PATH_INVALID")
+        source = history["sources"][name]
+        actual = file_reference(source, source.parent)
+        if any(actual[key] != proof[key] for key in ("sha256", "size")):
+            raise ValueError("SUITE_EVIDENCE_CHANGED")
+        # Report validators resolve refs under the output root before ZIP creation.
+        target = root / name
+        if not target.resolve().is_relative_to(root.resolve()):
+            raise ValueError("SUITE_EVIDENCE_PATH_ESCAPE")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not target.exists():
+            with target.open("xb") as stream:
+                stream.write(source.read_bytes())
+        if file_reference(contained_file(root, name), root) != proof:
+            raise ValueError("SUITE_EVIDENCE_COPY_CHANGED")
+    else:
+        suite = read(root / "suite.json") if (root / "suite.json").exists() else {}
+        proof = file_reference(root / "suite.json", root) if suite else None
+    rows = {"suite": suite, "cases": cases_from_suite(fc, suite, proof),
+            "existing_rw_cases": cases_from_suite(rw, suite, proof)}
+    if history:
+        for row in rows["cases"] + rows["existing_rw_cases"]:
+            row.update(source_commit=suite["source_commit"],
+                       final_source_verification=suite["final_source_verification"])
+    return rows, proof
 
 
 def package(args):
@@ -52,8 +88,6 @@ def package(args):
                 history["sources"][name] = path
                 history["origins"][str(path)] = name
     require_same_content(read(root / "SOURCE_MANIFEST.json"), source_manifest(REPO))
-    suite = read(root / "suite.json") if (root / "suite.json").exists() else {}
-    proof = file_reference(root / "suite.json", root) if suite else None
     tasks = (
         read(args.task_results)
         if args.task_results
@@ -69,15 +103,15 @@ def package(args):
     )
     fc = read(SPEC / "ACCEPTANCE_CASES.json")["cases"]
     rw = read(REPO / "docs/remaining_work_20260923/ACCEPTANCE_CASES.json")["cases"]
+    suite_fields, proof = suite_report_fields(root, history, fc, rw)
+    suite = suite_fields["suite"]
     report = {
         "schema_version": 1,
         "package_id": PACKAGE_ID,
         "baseline_sha": BASELINE,
         "source_commit": read(root / "SOURCE_MANIFEST.json")["source_commit"],
         "task_results": tasks,
-        "suite": suite,
-        "cases": cases_from_suite(fc, suite, proof),
-        "existing_rw_cases": cases_from_suite(rw, suite, proof),
+        **suite_fields,
         "required_surface": [],
         "open_defects": [],
         "production": "not_touched",
@@ -96,6 +130,7 @@ def package(args):
     }
     if history:
         report.update(history["report_fields"])
+        report.update(suite_fields)
     for row in report["cases"]:
         if row["id"] == "FC-064":
             row.update(status="NOT_RUN", reason="Actual final payload readback is pending")
@@ -445,6 +480,7 @@ def package(args):
         and not suite.get("collection_errors")
         and set(suite.get("selected_nodeids", [])) == set(suite.get("outcomes", {}))
         and suite.get("returncode") == 0
+        and (not history or suite.get("final_source_verification") is True)
     )
     report["axes"].update(
         offline_verified=suite_complete

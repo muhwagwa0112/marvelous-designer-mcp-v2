@@ -1,14 +1,22 @@
 # CDWO-20260922-r1 자율 실행 권위 (2026-09-22)
 
-> 2026-09-26 F09의 현재 결과는 [로컬 납품 보고](../artifacts/md-mcp-final-20260926/f09-local-delivery-20260926-03/FINAL_REPORT.md)입니다.
-> product_ready=false; dimension 구현을 포함한 새 source/wheel과 과거 native 실패의 source를 구분합니다.
-> 이 납품은 기존 원본 증거를 보존하며 최종 full suite/native 성공을 주장하지 않습니다.
+> F09의 현재 납품 결과는 [LATEST_DELIVERY](../artifacts/md-mcp-final-20260926/LATEST_DELIVERY.md)가 연결하는
+> source/runtime manifest, 실제 실행 결과와 최종 JSON/MD를 따릅니다. 설치·rollback은 같은 납품의 `INSTALL.md`를 따릅니다.
+> 생성된 결과 문서는 실행 권한을 확대하지 않습니다. 원래 요구 범위와 아래 변경 금지 사항은 그대로 유지됩니다.
 
 > 2026-09-26 현재 범위는 `MD-MCP-FINAL-CLOSEOUT-20260926-r1`입니다.
 > [현재 README](../README.md)와 `final_closeout_20260926/data/DECISIONS.json`을 따릅니다.
 > F00~F09와 원래 전체 suite·RW60·FC64·전체 필수 surface가 이번 요청 범위입니다.
 > 원격 push/main merge/default cutover/기존 사용자 문서 및 plugin 교체는 제외됩니다.
 > 아래 종결 보고는 역사 기록이며 현재 후보의 검증 근거가 아닙니다.
+
+## 이전 2026-09-26 delivery03 결과 안내 — 역사 기록
+
+> 2026-09-26 F09의 당시 결과는 [로컬 납품 보고](../artifacts/md-mcp-final-20260926/f09-local-delivery-20260926-03/FINAL_REPORT.md)입니다.
+> product_ready=false; dimension 구현을 포함한 새 source/wheel과 과거 native 실패의 source를 구분합니다.
+> 이 납품은 기존 원본 증거를 보존하며 최종 full suite/native 성공을 주장하지 않습니다.
+
+## 이전 2026-09-22 권위와 종결 기록
 
 이 문서는 `MD-MCP-CDWO-20260922-r1` 패키지 실행의 현재 권위입니다. 기준 커밋
 `228a3a26272d46e2729875b3202eb9f8222e0587`, 후보 브랜치 `codex/md-mcp-closed-decisions-20260922`,

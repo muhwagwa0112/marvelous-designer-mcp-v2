@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections import Counter
 from pathlib import Path
 
 from marvd_mcp.qualification.source_identity import (
     execution_inputs, file_reference, source_manifest, require_same_content,
 )
 from scripts.closeout_common import REPO, read, write
+from scripts.closeout_execution_history import observe_execution_history, render_execution_history
 
 
 def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extra_public_history=None):
@@ -39,6 +39,12 @@ def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extr
             raise ValueError("CANDIDATE_RUNTIME_SEAL_MISMATCH")
     if (root / "SOURCE_MANIFEST.json").exists():
         raise ValueError("FRESH_HISTORY_DELIVERY_ROOT_REQUIRED")
+    observed = observe_execution_history(handoff=handoff, prior=prior, current=current,
+        active=active, source=source, runtime=runtime)
+    for key, run in (("full_suite_original_execution_receipts", prior),
+                     ("stress_original_execution_receipts", current)):
+        observed[key] = [{**ref, "path": "history/" + run.name + "/" + ref["path"]}
+                         for ref in observed[key]]
     sources, origins, metadata, dependencies = {}, {}, {}, {}
 
     def add(path, name, source_sha=None, run_id=None, candidate_id=None):
@@ -65,6 +71,12 @@ def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extr
                      (current, handoff["source_sha"])]
     if active != current:
         runs.append((active, runtime["source_commit"]))
+    distinct_runs = {}
+    for run, sha in runs:
+        if run in distinct_runs and distinct_runs[run] != sha:
+            raise ValueError("HISTORY_RUN_SOURCE_CONFLICT")
+        distinct_runs[run] = sha
+    runs = list(distinct_runs.items())
     for run, sha in runs:
         manifest = next((p for p in (run / "NATIVE_RUNTIME_MANIFEST.json",
                                      run / "RUNTIME_MANIFEST.json") if p.is_file()), None)
@@ -110,6 +122,8 @@ def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extr
                  "PROTECTED_CONTENT_COMPARISON.json", "PROTECTED_CONTENT_AFTER.json",
                  "EXACT_SETTINGS_RESTORE.json"):
         origin = active if name in {"RUNTIME_MANIFEST.json", "CANDIDATE_BUILD.json", "SURFACE_MATRIX.json"} else current
+        if name == "EXACT_SETTINGS_RESTORE.json" and not (origin / name).is_file():
+            continue  # NOT_RUN qualification needs no fabricated restore receipt.
         copy(origin / name, name)
         add(origin / name, name, read(origin / "SOURCE_MANIFEST.json")["source_commit"], origin.name,
             runtime["candidate_id"] if origin == active else read(current / "RUNTIME_MANIFEST.json")["candidate_id"])
@@ -214,7 +228,8 @@ def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extr
         ("F04", "IMPLEMENTED", "NOT_RUN", "Raw/fidelity reopen and geometry code exists; required native garment/readback packets absent."),
         ("F05", "PARTIAL", "NOT_RUN", "Offline fault/reconciliation wiring exists; installed mutation restart/disconnect journey lacks native proof."),
         ("F06", "PARTIAL", "NOT_RUN", "Bounded guarded MovePatternPoint dimension edit and same-call readback implemented; native dimension UNVERIFIED. Full animation, retopology and physical settling remain incomplete. All mandatory surface journeys remain required."),
-        ("F07", "IMPLEMENTED", "PASS", "100 measured stress runs, raw negative controls and relevant-byte projection preserved; not reexecuted."),
+        ("F07", "IMPLEMENTED", "PASS" if observed["stress_passed"] else "NOT_RUN",
+         render_execution_history(observed).split("\n\n", 1)[1]),
         ("F08", "PARTIAL", "NOT_RUN", "Actual clean/relocated wheel+stdio and sandbox rollback passed at runtime source; native read/plan/job missing."),
         ("F09", "PARTIAL", "NOT_RUN", "Bounded local delivery produced; full product closure remains open with exact original denominators."),
     ]
@@ -232,15 +247,13 @@ def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extr
     historical_suite = read(prior / "suite.json")
     suite_ref = dict(file_reference(prior / "suite.json", prior),
                      path="history/" + prior.name + "/suite.json")
-    history_summary = dict(full_suite_source_commit=handoff["full_suite_source_sha"],
-        full_suite=suite_ref, full_suite_counts=dict(Counter(historical_suite["outcomes"].values())),
-        failure_delta_source_commit=handoff["native_source_sha"],
-        rollback_delta_source_commit=handoff["source_sha"], full_suite_rerun=False,
+    history_summary = dict(**observed, full_suite=suite_ref,
+        failure_delta_source_commit=handoff.get("failure_delta_source_sha"),
+        rollback_delta_source_commit=handoff.get("rollback_delta_source_sha"),
         native_source_commit=handoff["native_source_sha"], native_status=handoff["native_status"],
-        native_case_packets=0, native_executed_now=False,
-        stress_source_commit=stress_source, stress_reexecuted=False,
-        history_is_final_source_verification=False, ruff_status=handoff["ruff_status"],
-        ruff_errors_at_full_suite_source=handoff["ruff_errors_at_full_suite_source"])
+        native_case_packets=0, ruff_status=handoff.get("ruff_status", "NOT_RUN"),
+        ruff_errors_at_full_suite_source=handoff.get("ruff_errors_at_full_suite_source"),
+        ruff_historical_errors=handoff.get("ruff_historical_errors", handoff.get("ruff_errors_at_full_suite_source")))
     write(root / "HISTORY_SUMMARY.json", history_summary)
     additional = {}
     if extra_public_history:
@@ -325,8 +338,9 @@ state is retained on the original host and deliberately excluded from this ZIP.
     markdown = ("\n## Bounded F09 local delivery\n\n" +
         f"Delivery source: `{source['source_commit']}`. Installed wheel source: `{runtime['source_commit']}`.\n\n" +
         identity["reason"] + " Packaging-only equivalence is false. " +
-        "No final-source full suite or native execution is claimed. Original suite: 1274 pass, 4 fail, 1 skip; "
-        "four failure deltas passed at 0f257c3, rollback five-case delta passed at 70c52d0. Ruff: 3354 errors at prior source.\n\n"
+        render_execution_history(observed) + "\n\n" +
+        f"Recorded ruff status: {history_summary['ruff_status']}; historical errors: {history_summary['ruff_historical_errors']}. "
+        "Earlier suite/delta and native failure records remain separate historical evidence.\n\n" +
         "Bounded pattern dimension editing is implemented through guarded MovePatternPoint and same-call readback; "
         "native dimension editing remains UNVERIFIED. "
         "Full retopology observer is unavailable (FINAL_REVIEWED_RETOPOLOGY_OBSERVER_UNAVAILABLE); "
@@ -334,7 +348,7 @@ state is retained on the original host and deliberately excluded from this ZIP.
         "(FINAL_ANIMATION_DELEGATES_TO_UNCONFIGURED_DOMAIN_FACTORY). "
         "Simulation start/settle/stop lacks a qualified physical-settling observer "
         "(PHYSICAL_SETTLING_OBSERVER_UNQUALIFIED / SIMULATION_SETTLING_NOT_OBSERVED). "
-        "Prior-source bootstrap stopped with UI_WORKER_TIMEOUT/BOOTSTRAP_NOT_VERIFIED; authenticated native case packets: 0. "
+        f"Current qualification native status: {handoff['native_status']}; authenticated native case packets: 0. "
         "FC64, RW60 and all dynamic surface requirements remain in scope. Product_ready=false.\n\n"
         "Fresh ZIP extraction, byte closure and patch application certify the local delivery artifact only. "
         "See INSTALL.md for installation and rollback. No push, merge or default configuration change was performed by F09. "
@@ -344,7 +358,7 @@ state is retained on the original host and deliberately excluded from this ZIP.
     return dict(sources=sources, metadata=metadata, origins=origins, dependencies=dependencies,
                 markdown=markdown, report_fields=dict(
                     suite={**historical_suite, "source_commit": handoff["full_suite_source_sha"],
-                           "execution_origin": "recorded_replay", "final_source_verification": False,
+                           "execution_origin": "recorded_replay", "final_source_verification": observed["history_is_final_source_verification"],
                            "evidence": [suite_ref]},
                     history=history_summary, additional_public_history=additional,
                     identity=identity, native_executed_now=False,
@@ -354,9 +368,10 @@ state is retained on the original host and deliberately excluded from this ZIP.
                         dict(id="RETOPO-OBSERVER", severity="P1", status="open",
                         reason="FINAL_REVIEWED_RETOPOLOGY_OBSERVER_UNAVAILABLE: full retopology observer remains unavailable; no authenticated domain result."),
                         dict(id="NATIVE-BOOTSTRAP", severity="P1", status="open",
-                        reason="Prior source bootstrap failed UI_WORKER_TIMEOUT; zero authenticated native case packets."),
-                        dict(id="FINAL-SOURCE-QUALIFICATION", severity="P1", status="open",
-                        reason="Full suite/native not rerun at final source; historical suite/delta measurements remain separate from the installed artifact.")],
+                        reason="Historical bootstrap failures do not verify the current native candidate; zero authenticated native case packets.")]
+                        + ([] if observed["history_is_final_source_verification"] else [
+                            dict(id="FINAL-SOURCE-QUALIFICATION", severity="P1", status="open",
+                                 reason="No full-suite execution matches the final source/runtime/input seal. Native qualification remains unverified.")]),
                     execution_origin="recorded_replay",
                     local_delivery_scope="F09 artifacts only; full F00-F09 obligations retained"))
 

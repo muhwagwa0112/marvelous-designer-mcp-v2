@@ -1,15 +1,11 @@
 # MarvD MCP — v2 compatibility / v3 alpha
 
-> **F09 로컬 납품 (2026-09-26): product_ready=false.** dimension 편집은 guarded
-> MovePatternPoint와 readback까지 구현됐으며 native 검증은 미수행입니다. 새 wheel은
-> 최신 봉인 source에서 재빌드하며 정확한 SHA는 최종 source/runtime manifest를 따릅니다.
-> 원래 전체 suite는 `136ffab`에서 1274 pass / 4 fail /
-> 1 skip, 실패 4개 delta는 `0f257c3`, rollback 5개 delta는 `70c52d0`에서 통과했습니다.
-> 최종 전체 suite 재실행은 없고 prior-source native bootstrap은 실패했습니다.
-> simulation physical settling/full animation/retopology는 미종결입니다.
-> [로컬 납품 보고](artifacts/md-mcp-final-20260926/f09-local-delivery-20260926-03/FINAL_REPORT.md)
-> 및 해당 폴더의 `delivery/Marvelous_Designer_MCP_Final_Candidate.zip`을 참조하세요.
-> ZIP의 `INSTALL.md`는 별도 candidate 설치·rollback 절차이며 운영 전환은 미수행입니다.
+> **현재 F09 납품 결과:** [LATEST_DELIVERY](artifacts/md-mcp-final-20260926/LATEST_DELIVERY.md)를 참조하세요.
+> 이 생성 문서는 완료된 납품의 정확한 source/runtime, 실제 suite·stress·설치 결과,
+> 최종 JSON/MD·ZIP·체크섬과 `INSTALL.md`의 설치·rollback 절차를 연결합니다.
+> 서로 다른 소스의 실행 결과와 미실행 native 요구를 구분하며, skip을 통과로 세지 않습니다.
+> 제품 준비 판정은 해당 보고서의 독립 결과 축과 열린 필수 요구를 따릅니다.
+> 아래 날짜가 붙은 과거 기록은 현재 후보의 검증 판정이 아닙니다.
 
 기존 증거만 정직하게 납품하는 명령은 `python scripts/final_closeout.py package
 --output-root <새 폴더> --history-handoff <EXECUTION_HANDOFF.json>
@@ -23,7 +19,7 @@ ZIP 생성·무결성 검사가 성공해도 exit 2를 반환합니다. MD/UI/na
 > **현재 작업 (2026-09-26)**: `MD-MCP-FINAL-CLOSEOUT-20260926-r1`, 기준
 > `d85605c678f0f4f40cb1ada6e545fafdc17ebec2`, 로컬 브랜치
 > `codex/md-mcp-final-close-20260926`. 증거 수용·실행기·복원·납품을 교정하는 후보입니다.
-> 제품 준비 판정은 [최종 보고](docs/final_closeout_20260926/FINAL_REPORT.md)를 따르며,
+> 제품 준비 판정은 [최신 납품 보고 연결](artifacts/md-mcp-final-20260926/LATEST_DELIVERY.md)을 따르며,
 > 운영 전환은 이번 범위에서 수행하지 않습니다(`production=not_touched`).
 > source/runtime identity와 검사 결과는 각 run의 `SOURCE_MANIFEST.json`,
 > `RUNTIME_MANIFEST.json`, `FINAL_REPORT.json`을 기준으로 읽으세요.
@@ -40,6 +36,21 @@ ZPRJ 자체 재개방 관측과 원단 checkpoint 복원 관측은 별도입니�
 않은 의복 품질을 제품 완성으로 주장하지 않습니다.
 
 ## 이전 후보 기록
+
+### 2026-09-26 delivery03 당시 안내 — 역사 기록
+
+> **F09 로컬 납품 (2026-09-26): product_ready=false.** dimension 편집은 guarded
+> MovePatternPoint와 readback까지 구현됐으며 native 검증은 미수행입니다. 새 wheel은
+> 최신 봉인 source에서 재빌드하며 정확한 SHA는 최종 source/runtime manifest를 따릅니다.
+> 원래 전체 suite는 `136ffab`에서 1274 pass / 4 fail /
+> 1 skip, 실패 4개 delta는 `0f257c3`, rollback 5개 delta는 `70c52d0`에서 통과했습니다.
+> 최종 전체 suite 재실행은 없고 prior-source native bootstrap은 실패했습니다.
+> simulation physical settling/full animation/retopology는 미종결입니다.
+> [당시 로컬 납품 보고](artifacts/md-mcp-final-20260926/f09-local-delivery-20260926-03/FINAL_REPORT.md)
+> 및 해당 폴더의 `delivery/Marvelous_Designer_MCP_Final_Candidate.zip`을 참조하세요.
+> ZIP의 `INSTALL.md`는 별도 candidate 설치·rollback 절차이며 운영 전환은 미수행입니다.
+
+### 2026-09-22~23 후보 — 역사 기록
 
 > **현재 권위 (2026-09-22)**: `MD-MCP-CDWO-20260922-r1` 후속 작업이 진행 중이며, 그 실행 범위·종결 규칙은
 > [docs/AUTONOMOUS_EXECUTION_AUTHORITY.md](docs/AUTONOMOUS_EXECUTION_AUTHORITY.md)와 패키지의
