@@ -1,0 +1,186 @@
+"""Normal close of this run's verified restored disposable fixture; never global trust.
+
+One WM_CLOSE, no SDK, no prompt response, no force. Generic teardown remains unchanged.
+"""
+import hashlib
+import json
+from pathlib import Path
+import re
+import sqlite3
+
+from marvd_mcp.shared.codec import digest, loads, verify
+from marvd_mcp.shared.fence import InstanceGuard
+from marvd_mcp.broker.checkpoint_authority import require, persist_envelope
+from marvd_mcp.broker.raw_restore_verification import verify_recorded_raw_restoration
+from marvd_mcp.broker.fixture_recovery import _recorded_cancellation, _final_history
+if __package__:
+    from . import native_driver_teardown as teardown
+    from .native_driver_broker import ServiceAcquisition
+    from .native_driver_installation import rollback_registration
+else:
+    import native_driver_teardown as teardown
+    from native_driver_broker import ServiceAcquisition
+    from native_driver_installation import rollback_registration
+
+PURPOSE='close verified task-owned restored disposable fixture'
+
+
+def _ref_value(ref):
+    raw=Path(ref['path']).read_bytes()
+    require(len(raw)==ref['size'] and hashlib.sha256(raw).hexdigest()==ref['sha256'],'CLOSE_INPUT_REFERENCE_CHANGED')
+    return loads(raw)
+
+
+def _state_fingerprint(session,ownership):
+    """Union guard plus exact row fingerprints, including preserved failed and revoked history."""
+    result={}
+    for name,path,tables in (
+        ('native',session.bridge.database.path,('requests','actions','journal','writers','commands_v4','permits_v4','receipts_v4','execution_events_v4')),
+        ('broker',ownership.store.path,('jobs','ownership','ownership_events','permits','events','resolutions','document_sessions'))):
+        with sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True) as db:
+            db.row_factory=sqlite3.Row;db.execute('BEGIN')
+            records={}
+            for table in tables:
+                rows=db.execute('SELECT * FROM '+table+' ORDER BY rowid').fetchall()
+                records[table]=[{k:({'bytes_sha256':hashlib.sha256(v).hexdigest()} if isinstance(v,bytes) else v)
+                                for k,v in dict(row).items()} for row in rows]
+            if name=='native':
+                require(all(not records[t] for t in ('requests','actions','journal','writers')),'CLOSE_LEGACY_OR_WRITER_PENDING')
+            else:
+                require(not records['permits'],'CLOSE_LEGACY_PERMITS_PRESENT')
+                require(len(records['ownership'])==1 and records['ownership'][0]['instance_key']==session.instance.key
+                    and records['ownership'][0]['native_state']=='idle' and records['ownership'][0]['workflow_job_id'] is None,
+                    'CLOSE_OWNERSHIP_NOT_IDLE_OR_FOREIGN')
+                require(all(r['state'] in {'completed','failed','unknown','cancelled'} for r in records['jobs']),'CLOSE_JOB_PENDING')
+            result[name]=digest(records)
+    return result
+
+
+def _fresh_window(launch,checkpoint_path):
+    import win32gui,win32process,win32con
+    hwnd=launch['_abort_main_hwnd'];pid=launch['pid'];stem=Path(checkpoint_path).stem
+    title=win32gui.GetWindowText(hwnd)
+    pattern=rf'(?:Marvelous Designer(?: Personal)? - )?{re.escape(stem)}(?:\.zprj)?(?: - Marvelous Designer(?: Personal)?)?'
+    require(re.fullmatch(pattern,title) is not None,'CLOSE_MAIN_TITLE_NOT_EXACT_CHECKPOINT')
+    require(win32gui.IsWindow(hwnd) and win32gui.IsWindowVisible(hwnd) and win32gui.IsWindowEnabled(hwnd)
+        and not win32gui.GetWindow(hwnd,win32con.GW_OWNER) and win32gui.GetAncestor(hwnd,win32con.GA_ROOT)==hwnd
+        and win32process.GetWindowThreadProcessId(hwnd)[1]==pid,'CLOSE_MAIN_WINDOW_NOT_OWNED_READY')
+    roots=[];dialogs=[]
+    def visit(other,_):
+        if not win32gui.IsWindowVisible(other) or win32process.GetWindowThreadProcessId(other)[1]!=pid:return
+        if win32gui.GetWindow(other,win32con.GW_OWNER) or win32gui.GetClassName(other)=='#32770':dialogs.append(other)
+        elif win32gui.GetAncestor(other,win32con.GA_ROOT)==other:roots.append(other)
+    win32gui.EnumWindows(visit,None)
+    require(roots==[hwnd] and not dialogs,'CLOSE_ADDITIONAL_ROOT_OR_MODAL')
+    return {'hwnd':hwnd,'title':title,'checkpoint_stem':stem,'visible_enabled_unique_root':True,'modal_present':False}
+
+
+def _normal_close(launch):
+    # The existing driver primitive repeats current PID/create/exe/root/modal checks and
+    # posts exactly one WM_CLOSE. It does not save, discard, terminate or answer a dialog.
+    if __package__:
+        from .run_native_host_cases import _abort_close_owned_main_window
+    else:
+        from run_native_host_cases import _abort_close_owned_main_window
+    return _abort_close_owned_main_window(launch)
+
+
+class _CloseAdmission:
+    """Internal result of fresh verification, never constructed from a JSON pass token."""
+    def __init__(self,launch,install,anchors,restoration,state,service):
+        self.launch,self.install,self.anchors=launch,install,anchors
+        self.restoration,self.state,self.service=restoration,state,service
+
+
+def _admit(*,run_root,run_id,session,client,ownership,verification_ref,verification_inputs):
+    baseline=_ref_value(verification_ref)
+    launch,install,anchors=teardown._abort_anchors(run_root,run_id,client,ownership)
+    current=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,**verification_inputs)
+    require(current['status']=='verified_observed_restoration','CLOSE_RESTORATION_NOT_VERIFIED')
+    # The earlier report is only a pinned freshness boundary. All authority is recomputed above.
+    for key in ('native_receipts','host_revoked_controls','readback_ref','authority_ref','current_instance'):
+        require(current[key]==baseline[key],'CLOSE_HISTORY_CHANGED_SINCE_VERIFICATION:'+key)
+    service=ServiceAcquisition(run_root,run_id)
+    require(service.recorded() is not None,'CLOSE_ORIGINAL_SERVICE_ACQUISITION_REQUIRED')
+    return _CloseAdmission(launch,install,anchors,current,_state_fingerprint(session,ownership),service)
+
+
+def close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,verification_ref,verification_inputs):
+    """Close-only new admission; global document trust and historical jobs are never edited."""
+    import psutil
+    guard=InstanceGuard.for_instance(session.instance.to_dict(),timeout_ms=0)
+    acquired=guard.acquire();require(acquired.acquired,'CLOSE_INSTANCE_GUARD_BUSY')
+    posted=False;broker=None
+    try:
+        require(not acquired.abandoned,'CLOSE_ABANDONED_GUARD')
+        admission=_admit(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
+            verification_ref=verification_ref,verification_inputs=verification_inputs)
+        _fresh_window(admission.launch,admission.restoration['saved_alias_expectation']['checkpoint_path'])
+        owners=admission.service.cleanup_owners()
+        broker=teardown.shutdown_run_broker(admission.install['authority_root'],owners)
+        teardown._require_broker_absent(admission.install['authority_root'])
+        fresh=_admit(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
+            verification_ref=verification_ref,verification_inputs=verification_inputs)
+        require(fresh.anchors==admission.anchors and fresh.state==admission.state,'CLOSE_STATE_CHANGED_DURING_SHUTDOWN')
+        window=_fresh_window(fresh.launch,fresh.restoration['saved_alias_expectation']['checkpoint_path'])
+        process=psutil.Process(fresh.launch['pid'])
+        _normal_close(fresh.launch);posted=True
+        try:process.wait(timeout=15)
+        except psutil.TimeoutExpired:raise ValueError('CLOSE_PROMPT_OR_PROCESS_DID_NOT_EXIT') from None
+        require(not psutil.pid_exists(fresh.launch['pid']),'CLOSE_PID_STILL_PRESENT_OR_REUSED')
+        teardown._require_broker_absent(fresh.install['authority_root'])
+        require(_state_fingerprint(session,ownership)==fresh.state,'CLOSE_HISTORY_CHANGED_DURING_EXIT')
+        # Reauthenticate every native receipt and both controls once more after normal exit.
+        _recheck_history(client,ownership,fresh.restoration)
+        value={'purpose':PURPOSE,'status':'closed_normally','run_root':str(Path(run_root).resolve()),'run_id':run_id,
+            'instance':session.instance.to_dict(),'launch':fresh.launch,'installation':fresh.install,'anchors':fresh.anchors,
+            'state_fingerprint':fresh.state,'restoration':fresh.restoration,'verification_ref':verification_ref,
+            'verification_inputs':verification_inputs,'window_before_close':window,'broker':broker,
+            'normal_close_posts':1,'document_trust_unchanged':True,'historical_jobs_unchanged':True,
+            'source_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+        ref=persist_envelope(ownership.store.root/'fixture-recovery','verified_disposable_fixture_closed',value,client.secret)
+        return {'status':'closed_normally','close_ref':ref,'registration_retained':True,'purpose':PURPOSE}
+    except Exception as error:
+        return {'status':'residual','reason_code':str(error),'normal_close_posted':posted,'broker':broker,
+            'registration_retained':True,'document_trust_unchanged':True,'purpose':PURPOSE}
+    finally:guard.release()
+
+
+def _recheck_history(client,ownership,restoration):
+    refs=restoration['host_revoked_controls']
+    require(len(refs)==2,'CLOSE_TWO_CONTROL_REFS_REQUIRED')
+    first=_recorded_cancellation(client,ownership,refs[0]);second=_recorded_cancellation(client,ownership,refs[1])
+    authority=loads(Path(restoration['authority_ref']['path']).read_bytes())
+    require(verify(authority,client.secret),'CLOSE_AUTHORITY_SIGNATURE_CHANGED')
+    history,_=_final_history(client,first,second,new_job_id=authority['value']['new_job_id'])
+    from marvd_mcp.broker.checkpoint_authority import pin
+    require([pin(r) for r in history]==restoration['native_receipts'],'CLOSE_NATIVE_HISTORY_CHANGED')
+    _ref_value(restoration['readback_ref']);_ref_value(restoration['authority_ref'])
+    expected=restoration['saved_alias_expectation']
+    require(hashlib.sha256(Path(expected['checkpoint_path']).read_bytes()).hexdigest()==expected['checkpoint_sha256'],
+            'CLOSE_CHECKPOINT_CHANGED')
+
+
+def rollback_closed_verified_fixture(*,run_root,run_id,session,client,ownership,close_ref,private_root,settings_path):
+    """Only this run's existing hash-guarded plugin rollback, after authenticated normal exit."""
+    import psutil
+    guard=InstanceGuard.for_instance(session.instance.to_dict(),timeout_ms=0)
+    acquired=guard.acquire();require(acquired.acquired,'CLOSE_INSTANCE_GUARD_BUSY')
+    try:
+        require(not acquired.abandoned,'CLOSE_ABANDONED_GUARD')
+        envelope=_ref_value(close_ref)
+        require(verify(envelope,client.secret) and envelope['kind']=='verified_disposable_fixture_closed','CLOSE_SIGNED_EXIT_REQUIRED')
+        value=envelope['value']
+        require(value['purpose']==PURPOSE and value['status']=='closed_normally' and value['normal_close_posts']==1
+            and value['run_root']==str(Path(run_root).resolve()) and value['run_id']==run_id
+            and value['instance']==session.instance.to_dict(),'CLOSE_EXIT_SCOPE_MISMATCH')
+        require(not psutil.pid_exists(session.instance.pid),'CLOSE_PID_STILL_PRESENT_OR_REUSED')
+        launch,install,anchors=teardown._abort_anchors(run_root,run_id,client,ownership)
+        require(launch==value['launch'] and install==value['installation'] and anchors==value['anchors'],'CLOSE_ORIGINAL_ANCHORS_CHANGED')
+        teardown._require_broker_absent(install['authority_root'])
+        require(_state_fingerprint(session,ownership)==value['state_fingerprint'],'CLOSE_HISTORY_CHANGED_AFTER_EXIT')
+        _recheck_history(client,ownership,value['restoration'])
+        return rollback_registration(install,run_id=run_id,private_root=private_root,settings_path=settings_path)
+    except Exception as error:
+        return {'status':'residual','reason_code':str(error),'registration_retained':True,'document_trust_unchanged':True}
+    finally:guard.release()
