@@ -101,6 +101,11 @@ def owned(tmp_path, monkeypatch, request):
         h.fail_job()
         h.repair()  # Original narrow settlement: idle, but document trust stays recovery_required.
     if mode.get("inspection"):
+        if mode.get("epoch_chain"):
+            h.broker_id = str(uuid4())
+            h.client.broker_id, h.client.epoch = h.broker_id, 2
+            session_id = str(uuid4())
+            h.ownership.claim_leadership(instance.key, broker_instance_id=h.broker_id, epoch=2)
         fixture_job = h.store.submit("qualification.fixture", {"action": "create"})["job_id"]
         h.store.claim_next()
         sequence = ["workflow." + name for name in ("runtime_manifest", "scene_info", "list_patterns", "list_fabrics",

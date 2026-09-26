@@ -289,7 +289,7 @@ def _abort_no_recorded_work(dispatcher, ownership):
         proof_kind="authenticated_no_recorded_native_work")
 
 
-def _authenticated_abort_history(dispatcher, ownership, *, accept_receipt, proof_kind):
+def _authenticated_abort_history(dispatcher, ownership, *, accept_receipt, proof_kind, _inspection_read_job=None):
     """Shared scope/correlation checks; public close paths choose fixed strict predicates."""
     from marvd_mcp.broker.no_entry_settlement import _authenticated_stored
     from marvd_mcp.shared.codec import loads
@@ -324,7 +324,8 @@ def _authenticated_abort_history(dispatcher, ownership, *, accept_receipt, proof
         for command in commands:
             _abort_require(command["instance_process_key"] == instance.key
                 and command["plugin_nonce"] == instance.plugin_session_nonce
-                and command["broker_id"] == dispatcher.broker_id and command["epoch"] == dispatcher.epoch,
+                and (_inspection_read_job is not None or
+                     command["broker_id"] == dispatcher.broker_id and command["epoch"] == dispatcher.epoch),
                 "ABORT_OTHER_COMMAND_SESSION")
             receipt, sha = _authenticated_stored(state, dispatcher, command)
             _abort_require(accept_receipt(command, receipt), "ABORT_RECORDED_SDK_OR_UNCERTAIN_WORK")
@@ -336,8 +337,13 @@ def _authenticated_abort_history(dispatcher, ownership, *, accept_receipt, proof
             job_ids.add(command["job_id"])
             receipts.append({"request_id": command["request_id"], "sha256": sha,
                              "command_sha256": command["command_sha256"], "config_sha256": receipt["config_sha256"]})
-        _abort_require(len(session_ids) == 1 and all(row["session_id"] in session_ids for row in writers),
-                       "ABORT_OTHER_COMMAND_SESSION")
+        epoch_chain = None
+        if _inspection_read_job is None:
+            _abort_require(len(session_ids) == 1 and all(row["session_id"] in session_ids for row in writers),
+                           "ABORT_OTHER_COMMAND_SESSION")
+        else:
+            from scripts.native_driver_inspection_abort import _authenticated_job_chain
+            epoch_chain = _authenticated_job_chain(commands, jobs, writers, dispatcher, _inspection_read_job)
         _abort_require({p.stem for p in dispatcher.paths.commands.glob("*.json")} == request_ids
             and {p.name.removesuffix(".v4.json") for p in dispatcher.paths.receipts.glob("*.v4.json")} == request_ids,
             "ABORT_UNBOUND_QUEUE_HISTORY")
@@ -356,6 +362,7 @@ def _authenticated_abort_history(dispatcher, ownership, *, accept_receipt, proof
                 _abort_require((detail.get("evidence") or {}).get("request_id") in request_ids,
                                "ABORT_UNKNOWN_WITHOUT_SIGNED_REQUEST")
         return {"kind": proof_kind, "receipts": receipts,
+                **({"authenticated_job_chain": epoch_chain} if epoch_chain is not None else {}),
                 "instance": instance.to_dict(), "broker_instance_id": dispatcher.broker_id,
                 "broker_epoch": dispatcher.epoch, "document_trust": owner["document_trust"],
                 "document_reason": owner["document_reason"], "job_outcomes_preserved": True}

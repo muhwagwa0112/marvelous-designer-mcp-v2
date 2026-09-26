@@ -50,6 +50,62 @@ def _inspection_receipt(command, receipt, bindings, profile_id):
         and binding.get("source") == "https://developer.marvelousdesigner.com/list.html")
 
 
+def _authenticated_job_chain(commands, jobs, writers, dispatcher, read_job_id):
+    """Called only AFTER every original command/receipt/permit has authenticated.
+
+    Two-job exception only: initial read epoch 1, then fixture inspection epoch 2.
+    Publisher identity is native authority, never a broker-service owner descriptor.
+    """
+    from marvd_mcp.shared.codec import loads
+    require = cleanup._abort_require
+    groups = []
+    for command in commands:
+        wire = loads(bytes(command["raw_bytes"]))
+        scope = (command["job_id"], command["broker_id"], command["epoch"], wire["session_id"])
+        if not groups or groups[-1][0] != scope:
+            groups.append((scope, []))
+        groups[-1][1].append(command)
+    require(1 <= len(groups) <= 2, "INSPECTION_MIXED_OR_REENTERED_JOB_SCOPE")
+    job_rows = {row["id"]: dict(row) for row in jobs.execute("SELECT * FROM jobs")}
+    require(len(job_rows) == len(groups), "INSPECTION_JOB_SCOPE_NOT_UNIQUE")
+    first = groups[0][0]
+    require(first[0] == read_job_id and job_rows[first[0]]["kind"] == "domain.read",
+            "INSPECTION_INITIAL_READ_REQUIRED")
+    last = groups[-1][0]
+    require(last[1:3] == (dispatcher.broker_id, dispatcher.epoch)
+            and all(row["session_id"] == last[3] for row in writers), "INSPECTION_CURRENT_SCOPE_MISMATCH")
+    for scope, rows in groups:
+        job = job_rows[scope[0]]
+        require(job["state"] in {"completed", "failed", "unknown"}, "INSPECTION_JOB_NOT_TERMINAL")
+        require(all(job["created_at"] <= row["created_at"] <= row["updated_at"] <= job["updated_at"]
+                    for row in rows), "INSPECTION_JOB_COMMAND_TIME_MISMATCH")
+    if len(groups) == 2:
+        require(first[0] != last[0] and job_rows[last[0]]["kind"] == "qualification.fixture",
+                "INSPECTION_FIXTURE_JOB_REQUIRED")
+        # Existing same-publisher/same-session read+fixture history remains supported.
+        if first[1:] != last[1:]:
+            require(first[2] == 1 and last[2] == 2 and first[1] != last[1] and first[3] != last[3],
+                    "INSPECTION_EPOCH_TRANSITION_INVALID")
+            claims = []
+            claim_times = []
+            for row in jobs.execute("SELECT at, detail_json FROM ownership_events WHERE kind='leadership_claimed' ORDER BY seq"):
+                detail = loads(row["detail_json"])
+                claim = (detail["broker_instance_id"], detail["epoch"])
+                require(not detail.get("recovery"), "INSPECTION_RECOVERY_TAKEOVER_NOT_ALLOWED")
+                if not claims or claim != claims[-1]:
+                    claims.append(claim)
+                    claim_times.append(row["at"])
+            require(claims == [first[1:3], last[1:3]], "INSPECTION_LEADERSHIP_CHAIN_MISMATCH")
+            require(claim_times[0] <= groups[0][1][0]["created_at"]
+                and job_rows[first[0]]["updated_at"] <= claim_times[1] <= groups[1][1][0]["created_at"],
+                "INSPECTION_EPOCH_OVERLAP")
+        require(job_rows[first[0]]["updated_at"] <= groups[1][1][0]["created_at"],
+                "INSPECTION_JOBS_OVERLAP")
+    return [{"job_id": scope[0], "publisher_id": scope[1], "epoch": scope[2], "session_id": scope[3],
+             "command_count": len(rows), "preserved_job_state": job_rows[scope[0]]["state"]}
+            for scope, rows in groups]
+
+
 class _InspectionScope(startup._StartupReadScope):
     additional_code_paths = (startup.__file__, __file__)
     abort_stage = "abort-inspection-only"
@@ -72,7 +128,7 @@ class _InspectionScope(startup._StartupReadScope):
                 for jid, kind, state in rows), "INSPECTION_JOB_SCOPE_OR_STATE_INVALID")
         return cleanup._authenticated_abort_history(self.dispatcher, self.ownership,
             accept_receipt=lambda command, receipt: _inspection_receipt(command, receipt, bindings, config["profile_id"]),
-            proof_kind="authenticated_inspection_only")
+            proof_kind="authenticated_inspection_only", _inspection_read_job=read["job_id"])
 
 
 @contextmanager
