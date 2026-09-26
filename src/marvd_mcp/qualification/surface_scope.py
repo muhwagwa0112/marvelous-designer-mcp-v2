@@ -13,7 +13,7 @@ from collections.abc import Mapping
 
 
 DOMAIN_ROUTES = {
-    "inspection": ("md_scene_inspect",), "planning": ("md_recipe_compile", "md_plan_apply"),
+    "inspection": ("md_scene_inspect", "md_mesh_counts_inspect"), "planning": ("md_recipe_compile", "md_plan_apply"),
     "pattern": ("md_pattern", "md_domain_run:recipe"), "sewing": ("md_sewing",),
     "fabric": ("md_fabric",), "arrangement": ("md_avatar", "md_api_invoke:SetArrangement"),
     "simulation": ("md_domain_run:simulation",), "animation": ("md_domain_run:animation",),

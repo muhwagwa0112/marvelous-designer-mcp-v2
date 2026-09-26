@@ -14,6 +14,7 @@ from marvd_mcp.runtime_context import RuntimeContext
 @pytest.mark.parametrize("version", [3, 4])
 @pytest.mark.parametrize("inspection,tool,parameters", [
     ("scene", "md_scene_inspect", {}),
+    ("mesh_counts", "md_mesh_counts_inspect", {"pattern_ref": "panel-ref"}),
     ("geometry", "md_geometry_inspect", {"pattern_ref": "panel-ref"}),
     ("simulation", "md_simulation_inspect", {}),
     ("internal", "md_internal_records", {"pattern_ref": "panel-ref"}),
@@ -54,6 +55,7 @@ def test_mcp_inspection_binds_real_broker_job_and_preserves_v3(
         check(inspection)
         assert args == (("panel-ref",) if parameters else ())
         return {"status": "observed", "measurement": inspection, "snapshot": snapshot}
+    monkeypatch.setattr("marvd_mcp.mesh_inspection.inspect_mesh_counts", inspector)
     monkeypatch.setattr("marvd_mcp.geometry_inspection.inspect_pattern_geometry", inspector)
     monkeypatch.setattr("marvd_mcp.simulation_inspection.inspect_simulation_inputs", inspector)
     monkeypatch.setattr("marvd_mcp.internal_records_inspection.inspect_internal_records", inspector)

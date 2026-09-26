@@ -281,6 +281,15 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
                          ("internal_shape_bindings", "internal_geometry"),
                          ("simulation_observation_bindings", "simulation")):
         attempt(name, domain, lambda name=name: getattr(builders, name)(runtime, profile_id="final"))
+    from marvd_mcp.mesh_inspection import mesh_inspection_bindings
+    mesh = attempt("mesh_inspection_bindings", "inspection", lambda:
+        mesh_inspection_bindings(runtime, profile_id="final"))
+    inventory.append({"id":"mesh_counts_inspection", "domain":"inspection", "required":True,
+        "task":"F06", "purpose":"readonly_acquisition_not_retopology_application",
+        "status":"resolved" if mesh else "unresolved", "native_verified":False,
+        "reason_code":None if mesh else "MESH_INSPECTION_BINDING_UNAVAILABLE",
+        "dispatch":{"job_kind":"domain.read", "tool":"md_mesh_counts_inspect",
+                    "payload":{"inspection":"mesh_counts", "pattern_ref":"fresh_snapshot_ref"}}})
     # Explicit request semantics: animation is selected here, not inferred from a generic profile name.
     attempt("animation_bindings", "animation", lambda: builders.animation_bindings(
         runtime, profile_id="animation-final"), profile_id="animation-final",

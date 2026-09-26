@@ -644,11 +644,11 @@ def read_runner(job: dict) -> dict:
         if (set(request) - {"deployment", "pid", "payload"}
             or type(request.get("deployment")) is not str or not request["deployment"].strip()
             or type(payload) is not dict or type(payload.get("inspection")) is not str
-            or payload["inspection"] not in {"scene", "geometry", "simulation", "internal", "seal"}):
+            or payload["inspection"] not in {"scene", "geometry", "simulation", "internal", "mesh_counts", "seal"}):
             return {"status": "failed", "reason_code": "READ_INSPECTION_REQUEST_INVALID"}
         inspection = payload["inspection"]
         required = ({"inspection", "edits", "output_path"} if inspection == "seal" else
-                    {"inspection", "pattern_ref"} if inspection in {"geometry", "internal"} else {"inspection"})
+                    {"inspection", "pattern_ref"} if inspection in {"geometry", "internal", "mesh_counts"} else {"inspection"})
         if (set(payload) != required or ("pattern_ref" in required and
             (type(payload["pattern_ref"]) is not str or not payload["pattern_ref"].strip()))
             or (request.get("pid") is not None and (type(request["pid"]) is not int or request["pid"] <= 0))):
@@ -681,6 +681,9 @@ def read_runner(job: dict) -> dict:
                 if inspection == "geometry":
                     from ..geometry_inspection import inspect_pattern_geometry
                     observed = inspect_pattern_geometry(session, request["payload"]["pattern_ref"])
+                elif inspection == "mesh_counts":
+                    from ..mesh_inspection import inspect_mesh_counts
+                    observed = inspect_mesh_counts(session, request["payload"]["pattern_ref"])
                 elif inspection == "simulation":
                     from ..simulation_inspection import inspect_simulation_inputs
                     observed = inspect_simulation_inputs(session)

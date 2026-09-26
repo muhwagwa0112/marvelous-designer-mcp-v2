@@ -649,6 +649,17 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         return inspect_pattern_geometry(context.bridge.session(pid), pattern_ref)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    def md_mesh_counts_inspect(pattern_ref: str, pid: int | None = None) -> dict[str, Any]:
+        """Acquire the raw native mesh-type map; never confirms applied retopology."""
+        if context.bridge is None:
+            return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
+        submitted = candidate_inspection("mesh_counts", pid, pattern_ref=pattern_ref)
+        if submitted is not None:
+            return submitted
+        from .mesh_inspection import inspect_mesh_counts
+        return inspect_mesh_counts(context.bridge.session(pid), pattern_ref)
+
+    @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_simulation_inspect(pid: int | None = None) -> dict[str, Any]:
         """Read simulation inputs. Candidate v4 returns a durable read-job acknowledgement."""
         if context.bridge is None:
