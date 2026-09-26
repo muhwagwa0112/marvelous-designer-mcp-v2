@@ -380,7 +380,7 @@ def record_recovery_failure_diagnostic(*, session, client, ownership, recovery_j
     return persist_envelope(ownership.store.root/'fixture-recovery', 'nonauthoritative_recovery_failure',value,client.secret)
 
 
-def cancel_expired_recovery_read(*, session, client, ownership, recovery_job_id, request_id):
+def _cancel_expired_recovery_read(*, session, client, ownership, recovery_job_id, request_id, _first_cancellation_ref=None):
     """One host cancellation, not a receipt or recovery retry. No automatic resume.
 
     The kernel's SAME InstanceGuard plus exact signed command/permit and an issued->revoked
@@ -417,6 +417,10 @@ def cancel_expired_recovery_read(*, session, client, ownership, recovery_job_id,
         job=ownership.store.status(recovery_job_id)
         require(job['kind']=='recovery.fixture_checkpoint' and job['state']=='unknown','CANCEL_RECOVERY_JOB_REQUIRED')
         original_job=job['request']['original_job_id']
+        first_control = None
+        if _first_cancellation_ref is not None:
+            first_control = _second_cancellation_prefix(session=session,client=client,ownership=ownership,
+                job=job,request_id=request_id,first_ref=_first_cancellation_ref)
         with ownership.store.connect() as jobs:
             require(jobs.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]==0,
                     'CANCEL_OTHER_JOB_ACTIVE')
@@ -461,7 +465,7 @@ def cancel_expired_recovery_read(*, session, client, ownership, recovery_job_id,
                     'CANCEL_ENTRY_HISTORY_PRESENT')
             prior=[]
             for other in commands:
-                if other['request_id']==request_id: continue
+                if other['request_id']==request_id or first_control and other['request_id']==first_control['request_id']: continue
                 require(other['instance_process_key']==instance.key and other['plugin_nonce']==instance.plugin_session_nonce,
                         'CANCEL_OTHER_INSTANCE_HISTORY')
                 receipt,sha=_authenticated_stored(db,client,other)
@@ -472,10 +476,10 @@ def cancel_expired_recovery_read(*, session, client, ownership, recovery_job_id,
             require(client.paths.file('commands',request_id).read_bytes()==bytes(row['raw_bytes']),'CANCEL_COMMAND_BYTES_CHANGED')
             ids={r['request_id'] for r in commands}
             require({p.stem for p in client.paths.commands.glob('*.json')}==ids,'CANCEL_UNBOUND_QUEUE')
-            require({p.name.removesuffix('.v4.json') for p in client.paths.receipts.glob('*.v4.json')}==ids-{request_id},'CANCEL_UNBOUND_RECEIPT')
+            require({p.name.removesuffix('.v4.json') for p in client.paths.receipts.glob('*.v4.json')}==ids-{request_id}-({first_control['request_id']} if first_control else set()),'CANCEL_UNBOUND_RECEIPT')
             for table in ('permits_v4','execution_events_v4'):
                 require({r[0] for r in db.execute('SELECT request_id FROM '+table)}==ids,'CANCEL_UNBOUND_EXECUTION')
-            require({r[0] for r in db.execute('SELECT request_id FROM receipts_v4')}==ids-{request_id},'CANCEL_UNBOUND_RECEIPT')
+            require({r[0] for r in db.execute('SELECT request_id FROM receipts_v4')}==ids-{request_id}-({first_control['request_id']} if first_control else set()),'CANCEL_UNBOUND_RECEIPT')
         admissions=[e for e in ownership.events(instance.key) if e['kind']=='synchronous_entry_completed_for_checkpoint_restore'
             and (e.get('detail') or {}).get('original_job_id')==original_job]
         require(admissions and admissions[-1]['detail']['receipts']==prior,'CANCEL_ORIGINAL_ADMISSION_MISMATCH')
@@ -490,7 +494,8 @@ def cancel_expired_recovery_read(*, session, client, ownership, recovery_job_id,
             and client.execution.permit(request_id)['state']=='revoked','CANCEL_CAS_NOT_CONFIRMED')
         value={'kind':'host_control_cancellation','request_id':request_id,'recovery_job_id':recovery_job_id,
             'command_sha256':parsed.command_sha256,'permit_id':fence.permit_id,'original_receipts':prior,
-            'no_native_receipt_created':True,'jobs_and_document_trust_unchanged':True,'automatic_resume':False}
+            'no_native_receipt_created':True,'jobs_and_document_trust_unchanged':True,'automatic_resume':False,
+            **({'cancellation_chain':[dict(_first_cancellation_ref)],'cancellation_ordinal':2} if first_control else {})}
         ref=persist_envelope(ownership.store.root/'fixture-recovery','expired_recovery_read_cancelled',value,client.secret)
         ownership.record_resolution(instance.key,'expired_recovery_read_cancelled',request_id=request_id,detail={**value,'evidence_ref':ref})
         return {**value,'status':'cancelled','evidence_ref':ref}
@@ -515,7 +520,7 @@ class _ValidatedRawResume:
 _RAW_RESUME_TOKEN = object()
 
 
-def _resume_history(client, control, *, new_job_id=None):
+def _resume_history(client, control, *, new_job_id=None, _pending_second_read=None):
     """Exhaustive history: authenticate every native receipt and account for exactly one host revoke."""
     import sqlite3
     from ..shared.command_v4 import parse_command
@@ -563,7 +568,7 @@ def _resume_history(client, control, *, new_job_id=None):
             require(command['instance_process_key']==instance.key and command['plugin_nonce']==instance.plugin_session_nonce,
                     'RAW_RESUME_OTHER_INSTANCE')
             require(client.paths.file('commands',command['request_id']).read_bytes()==bytes(command['raw_bytes']),'RAW_RESUME_QUEUE_CHANGED')
-            if command['request_id']==rid: continue
+            if command['request_id']==rid or command['request_id']==_pending_second_read: continue
             receipt,sha=_authenticated_stored(db,client,command)
             require(hashlib.sha256(client.paths.file('receipts',command['request_id']).read_bytes()).hexdigest()==sha,'RAW_RESUME_RECEIPT_CHANGED')
             history.append({'command':loads(bytes(command['raw_bytes'])),'receipt':receipt,'receipt_sha256':sha,
@@ -571,33 +576,28 @@ def _resume_history(client, control, *, new_job_id=None):
         original=control['original_receipts']
         require([pin(r) for r in history[:len(original)]]==original,'RAW_RESUME_ORIGINAL_HISTORY_CHANGED')
         require(commands[len(original)]['request_id']==rid,'RAW_RESUME_CANCELLATION_ORDER_CHANGED')
+        if _pending_second_read is not None:
+            require(new_job_id is not None and len(commands)==len(original)+2
+                and commands[-1]['request_id']==_pending_second_read and commands[-1]['job_id']==new_job_id
+                and commands[-1]['state']=='issued', 'SECOND_CANCEL_HISTORY_NOT_EXACT')
+        excluded={rid} | ({_pending_second_read} if _pending_second_read else set())
         tail=history[len(original):]
         require((not tail if new_job_id is None else all(r['receipt']['job_id']==new_job_id for r in tail)),
                 'RAW_RESUME_ADDITIONAL_HISTORY')
         ids={r['request_id'] for r in commands}
         require({p.stem for p in client.paths.commands.glob('*.json')}==ids and
-            {p.name.removesuffix('.v4.json') for p in client.paths.receipts.glob('*.v4.json')}==ids-{rid},'RAW_RESUME_UNBOUND_QUEUE')
+            {p.name.removesuffix('.v4.json') for p in client.paths.receipts.glob('*.v4.json')}==ids-excluded,'RAW_RESUME_UNBOUND_QUEUE')
         for table in ('permits_v4','execution_events_v4'):
             require({r[0] for r in db.execute('SELECT request_id FROM '+table)}==ids,'RAW_RESUME_UNBOUND_EXECUTION')
-        require({r[0] for r in db.execute('SELECT request_id FROM receipts_v4')}==ids-{rid},'RAW_RESUME_UNBOUND_RECEIPT')
+        require({r[0] for r in db.execute('SELECT request_id FROM receipts_v4')}==ids-excluded,'RAW_RESUME_UNBOUND_RECEIPT')
         require(all(p.parent.parent.parent.name==instance.key for p in client.paths.root.glob('*/v4/commands/*.json')),
                 'RAW_RESUME_OTHER_QUEUE_INSTANCE')
         return history, wire
 
 
 def _validate_raw_resume(*, session, client, ownership, cancellation_ref, original_job_id, checkpoint_request_id):
-    path=Path(cancellation_ref['path']).resolve(strict=True)
-    require(path.parent==(ownership.store.root/'fixture-recovery').resolve(),'RAW_RESUME_CONTROL_ROOT_MISMATCH')
-    raw=path.read_bytes()
-    require(len(raw)==cancellation_ref['size'] and hashlib.sha256(raw).hexdigest()==cancellation_ref['sha256'],'RAW_RESUME_CONTROL_HASH_MISMATCH')
-    envelope=loads(raw)
-    require(verify(envelope,client.secret) and envelope['kind']=='expired_recovery_read_cancelled','RAW_RESUME_CONTROL_SIGNATURE_INVALID')
-    control=envelope['value']
-    require(control.get('kind')=='host_control_cancellation','RAW_RESUME_NOT_HOST_CONTROL')
-    resolutions=ownership.resolutions(client.paths.instance.key)
-    require(any(r['kind']=='expired_recovery_read_cancelled' and r['request_id']==control['request_id'] and
-        r['detail'].get('evidence_ref')==cancellation_ref and all(r['detail'].get(k)==v for k,v in control.items())
-        for r in resolutions),'RAW_RESUME_CONTROL_NOT_RECORDED')
+    control = _recorded_cancellation(client, ownership, cancellation_ref)
+    require(not control.get('cancellation_chain'), 'RAW_RESUME_ONE_CANCELLATION_ONLY')
     job=ownership.store.status(control['recovery_job_id'])
     require(job['kind']=='recovery.fixture_checkpoint' and job['state']=='unknown' and
         job['request']=={'original_job_id':original_job_id,'checkpoint_request_id':checkpoint_request_id},'RAW_RESUME_FAILED_JOB_SCOPE_CHANGED')
@@ -631,3 +631,57 @@ def resume_raw_fixture_checkpoint(*, session, client, ownership, original_job_id
     """Explicit one-shot new phase; never an automatic retry or an unknown-state reset."""
     return _recover_fixture_checkpoint(session=session,client=client,ownership=ownership,original_job_id=original_job_id,
         checkpoint_request_id=checkpoint_request_id,raw_checkpoint_only=True,_resume_ref=cancellation_ref)
+
+
+def _recorded_cancellation(client, ownership, cancellation_ref):
+    path=Path(cancellation_ref['path']).resolve(strict=True)
+    require(path.parent==(ownership.store.root/'fixture-recovery').resolve(),'RAW_RESUME_CONTROL_ROOT_MISMATCH')
+    raw=path.read_bytes()
+    require(len(raw)==cancellation_ref['size'] and hashlib.sha256(raw).hexdigest()==cancellation_ref['sha256'],'RAW_RESUME_CONTROL_HASH_MISMATCH')
+    envelope=loads(raw)
+    require(verify(envelope,client.secret) and envelope['kind']=='expired_recovery_read_cancelled','RAW_RESUME_CONTROL_SIGNATURE_INVALID')
+    control=envelope['value']
+    require(control.get('kind')=='host_control_cancellation','RAW_RESUME_NOT_HOST_CONTROL')
+    resolutions=ownership.resolutions(client.paths.instance.key)
+    require(any(r['kind']=='expired_recovery_read_cancelled' and r['request_id']==control['request_id'] and
+        r['detail'].get('evidence_ref')==cancellation_ref and all(r['detail'].get(k)==v for k,v in control.items())
+        for r in resolutions),'RAW_RESUME_CONTROL_NOT_RECORDED')
+    return control
+
+
+def _second_cancellation_prefix(*, session, client, ownership, job, request_id, first_ref):
+    first=_recorded_cancellation(client,ownership,first_ref)
+    require(not first.get('cancellation_chain') and first.get('cancellation_ordinal',1)==1,
+            'CANCELLATION_CHAIN_LIMIT_TWO')
+    original_job=job['request']['original_job_id']
+    cp_id=job['request']['checkpoint_request_id']
+    require(job['request']=={'original_job_id':original_job,'checkpoint_request_id':cp_id,
+        'phase':'raw_resume','cancellation_ref':first_ref},'SECOND_CANCEL_RESUME_JOB_SCOPE_MISMATCH')
+    failed=ownership.store.status(first['recovery_job_id'])
+    require(failed['kind']=='recovery.fixture_checkpoint' and failed['state']=='unknown' and
+        failed['request']=={'original_job_id':original_job,'checkpoint_request_id':cp_id},'SECOND_CANCEL_FIRST_JOB_CHANGED')
+    markers=[e for e in ownership.events(client.paths.instance.key) if e['kind']=='raw_checkpoint_resume_started']
+    require(len(markers)==1 and markers[0]['detail']['new_job_id']==job['job_id']
+        and markers[0]['detail']['cancellation_ref']==first_ref,'SECOND_CANCEL_CONSUMED_PHASE_REQUIRED')
+    proof=markers[0]['detail']['proof']
+    require(proof['original_job_id']==original_job and proof['receipts']==first['original_receipts']
+        and proof['resume_host_control']['cancelled_request_id']==first['request_id'], 'SECOND_CANCEL_ORIGINAL_PROOF_CHANGED')
+    _,wire=_resume_history(client,first,new_job_id=job['job_id'],_pending_second_read=request_id)
+    binding=session.bridge.bindings['workflow.runtime_manifest']
+    from .ownership import validate_policy_grant
+    require(wire['config_sha256']==session.bridge.config_sha256 and wire['contract_sha256']==binding['contract_sha256']
+        and binding['effects']==['scene_read'] and binding.get('paths')==[]
+        and wire['document_id']==proof['checkpoint']['document_id'] and wire['fence']['document_generation']==proof['generation']
+        and wire['fence']['policy_grant_sha256']==validate_policy_grant(proof['policy']), 'SECOND_CANCEL_FIRST_SCOPE_CHANGED')
+    return first
+
+
+def cancel_expired_recovery_read(*, session, client, ownership, recovery_job_id, request_id):
+    return _cancel_expired_recovery_read(session=session,client=client,ownership=ownership,
+        recovery_job_id=recovery_job_id,request_id=request_id)
+
+
+def cancel_second_expired_recovery_read(*, session, client, ownership, recovery_job_id, request_id, first_cancellation_ref):
+    """At most two host cancellations. Preserves the consumed first resume phase; no retry."""
+    return _cancel_expired_recovery_read(session=session,client=client,ownership=ownership,
+        recovery_job_id=recovery_job_id,request_id=request_id,_first_cancellation_ref=first_cancellation_ref)
