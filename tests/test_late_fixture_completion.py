@@ -141,6 +141,10 @@ def test_cached_runtime_refuses_foreign_drift_or_unsigned(complete,bad):
             db.execute('UPDATE permits_v4 SET command_sha256=? WHERE request_id=?',(sha,rid))
         s.h.mutate_receipt(rid,lambda r:r.update(command_sha256=sha))
         with s.h.database.connection() as db:db.execute('UPDATE receipts_v4 SET command_sha256=? WHERE request_id=?',(sha,rid))
-    with pytest.raises(ValueError,match='RUNTIME_SCOPE_MISMATCH|RUNTIME_MISMATCH|SIGNATURE'):
+    # These mutations change the registration-pinned runtime bytes: the earliest
+    # denial is the registration pin, not the deeper cached-runtime scope predicate.
+    expected = ('^LATE_FIXTURE_CHECKPOINT_REGISTRATION_CHANGED$'
+                if bad in {'foreign_session','drift'} else 'RUNTIME_SCOPE_MISMATCH|RUNTIME_MISMATCH|SIGNATURE')
+    with pytest.raises(ValueError,match=expected):
         reconcile(s)
     assert s.timeout.read_bytes()==s.timeout_bytes and not (s.run/'stages'/'fixture-continuation').exists()
