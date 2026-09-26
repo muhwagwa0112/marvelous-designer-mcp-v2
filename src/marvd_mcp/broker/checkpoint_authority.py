@@ -22,7 +22,8 @@ def dispatcher_for(session):
     return DispatcherClientV4(CommandPaths(session.bridge.root / 'queue', session.instance),
         ExecutionStore(session.bridge.database), secret=session.bridge.secret,
         broker_id=context['broker_instance_id'], epoch=context['broker_epoch'],
-        authority_root=str(session.bridge.verify_authority_root()), trigger=None)
+        authority_root=str(session.bridge.verify_authority_root()), trigger=None,
+        clock=time.time, monotonic=time.monotonic, sleep=time.sleep)
 
 
 def authenticated_history(client):
