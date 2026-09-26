@@ -41,6 +41,7 @@ from native_driver_support import DriverConfig, latest_attempt, reap_child, writ
 
 _READ_DEPENDENCIES = {}
 _FIXTURE_CONTINUATION = None
+_FIXTURE_HOST_CONTROLS = ()
 
 CONFIG = DriverConfig(Path(__file__).resolve().parents[1],
                       Path(__file__).resolve().parents[1] / "artifacts/md-mcp-final-20260926",
@@ -865,6 +866,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--sealed-runtime", type=Path)
     parser.add_argument("--runtime-manifest", type=Path)
     parser.add_argument("--plan-only", action="store_true")
+    parser.add_argument("--fixture-host-control", type=Path, action="append", default=[], help="explicit signed post-fixture read revocation record")
     parser.add_argument("--fixture-continuation", type=Path, help="explicit authenticated late fixture continuation receipt")
     parser.add_argument("--case-records", type=Path,
                         help="v2 case derivations and evidence refs produced for this run")
@@ -899,8 +901,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--force-build", action="store_true",
                         help="rebuild the candidate snapshot even when it matches this checkout")
     args = parser.parse_args(argv)
-    global _FIXTURE_CONTINUATION
+    global _FIXTURE_CONTINUATION, _FIXTURE_HOST_CONTROLS
     _FIXTURE_CONTINUATION = args.fixture_continuation
+    _FIXTURE_HOST_CONTROLS = tuple(args.fixture_host_control)
     if args.run_id is None:
         args.run_id = str(uuid.uuid4())
     configure(DriverConfig(args.repo.resolve(),
@@ -1285,9 +1288,13 @@ def stage_fixture() -> dict:
 def _fixture_stage_for_followon():
     if _FIXTURE_CONTINUATION is None:
         return _stage("fixture")
-    from native_driver_late_fixture import load_fixture_continuation
+    from native_driver_late_fixture import load_fixture_continuation, file_ref
     value = load_fixture_continuation(path=_FIXTURE_CONTINUATION,run_root=NATIVE_ROOT,
-        run_id=CONFIG.run_id,installation=_install())
+        run_id=CONFIG.run_id,installation=_install(),
+        host_control_refs=[file_ref(p) for p in _FIXTURE_HOST_CONTROLS])
+    for control in value["history_classification"]["host_controls"]:
+        control_ref=control["control_ref"]
+        _READ_DEPENDENCIES[control_ref["path"]] = {**control_ref,"stage":"host-control","run_id":CONFIG.run_id,"native_pass":False}
     ref=value["continuation_ref"]
     _READ_DEPENDENCIES[Path(ref["path"]).relative_to(NATIVE_ROOT).as_posix()] = {
         **ref,"path":Path(ref["path"]).relative_to(NATIVE_ROOT).as_posix(),

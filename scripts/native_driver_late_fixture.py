@@ -254,7 +254,7 @@ def reconcile_late_fixture(*,session,client,ownership,run_root,run_id,sealed_run
     finally:guard.release()
 
 
-def load_fixture_continuation(*,path,run_root,run_id,installation):
+def load_fixture_continuation(*,path,run_root,run_id,installation,host_control_refs=()):
     """Explicit downstream input; authenticate stored bytes again, never replace fixture stage."""
     from marvd_mcp.shared.protocol import InstanceIdentity
     from marvd_mcp.ipc_v4 import CommandPaths
@@ -282,8 +282,14 @@ def load_fixture_continuation(*,path,run_root,run_id,installation):
     client=SimpleNamespace(paths=CommandPaths(Path(value['queue_root']),InstanceIdentity(**value['instance'])),
         execution=SimpleNamespace(database=SimpleNamespace(path=Path(value['state_database']))),secret=secret,
         authority_root=value['authority_root'],accepted_versions=tuple(value['accepted_versions']))
-    history=authenticated_history(client)
-    require([pin(r) for r in history[:len(value['native_receipts'])]]==value['native_receipts'],'LATE_FIXTURE_NATIVE_HISTORY_CHANGED')
+    try:
+        from .native_driver_continuation_history import classify_continuation_history
+    except ImportError:
+        from native_driver_continuation_history import classify_continuation_history
+    history=classify_continuation_history(client=client,baseline=value,installation=installation,host_control_refs=host_control_refs)
     return {'fixture':value['result']['fixture'],'registration':value['result']['fixture_registration'],
             'continuation_ref':file_ref(path),'original_timeout_ref':value['original_timeout_ref'],
-            'original_stage_passed':False}
+            'original_stage_passed':False,'history_classification':{
+                'commands':list(history.commands),'producer_receipts':list(history.producer_receipts),
+                'native_suffix':list(history.native_suffix),'host_controls':list(history.host_controls),
+                'next_native_admission_required':history.next_native_admission_required}}
