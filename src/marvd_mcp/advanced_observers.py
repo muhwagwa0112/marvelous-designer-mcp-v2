@@ -51,25 +51,9 @@ def animation_editor_preconditions(session, contract, values) -> tuple:
 
 
 def record_toggle_state(pid: int) -> dict:
-    """Read the recording toggle CheckBox state; unsupported reads stay explicit."""
-    state = panel_state(pid)
-    if not state["record_toggle_present"]:
-        return {"present": False, "toggle_state": None, "toggle_scope": "panel_closed"}
-    from .ui import UIAutomation
-    control = UIAutomation(pid)._find(auto_id=state["record_toggle_automation_id"],
-                                      control_type="CheckBox")
-    observed = {"present": True, "toggle_state": None, "toggle_scope": "uia_toggle_state"}
-    for name in ("get_toggle_state", "is_checked"):
-        reader = getattr(control, name, None)
-        if not callable(reader):
-            continue
-        try:
-            observed["toggle_state"] = reader()
-            observed["toggle_scope"] = name
-            break
-        except Exception:
-            continue
-    return observed
+    """Strict actual UIA toggle read; missing/ambiguous/unsupported values refuse."""
+    from .animation_ui_observation import read_record_toggle
+    return read_record_toggle(pid)
 
 
 def animation_editor_observed(session, contract, values, request_id, delivery) -> SemanticObservation:
@@ -104,12 +88,24 @@ def _target_state(contract) -> int:
     return target
 
 
+def _record_selector(contract):
+    selector = getattr(contract, "selector", None) or {}
+    aid = selector.get("automation_id", "")
+    if (getattr(contract, "route", None) != "ui" or getattr(contract, "ui_action", None) != "control_click"
+            or selector.get("control_type") != "CheckBox" or "Animation Editor" not in aid.split(".")
+            or not aid.endswith(".ControlPanel.action_RecordAnimation")):
+        raise ValueError("ANIMATION_REVIEWED_RECORD_SELECTOR_REQUIRED")
+
+
 def animation_record_preconditions(session, contract, values) -> tuple:
     """Ready only when the panel is open and the toggle is the opposite of the target."""
     target = _target_state(contract)
+    _record_selector(contract)
     state = record_toggle_state(session.instance.pid)
+    if state.get("provenance", {}).get("automation_id") != contract.selector["automation_id"]:
+        raise ValueError("ANIMATION_RECORD_SELECTOR_OBSERVATION_MISMATCH")
     observed = state.get("toggle_state")
-    if state.get("present") is not True or type(observed) is not int or observed == target:
+    if state.get("present") is not True or type(observed) is not int or observed not in (0, 1) or observed == target:
         return ()
     return (RECORD_PRECONDITION,)
 
@@ -117,13 +113,18 @@ def animation_record_preconditions(session, contract, values) -> tuple:
 def animation_record_observed(session, contract, values, request_id, delivery) -> SemanticObservation:
     """Semantic evidence for one reviewed record-toggle click."""
     target = _target_state(contract)
+    _record_selector(contract)
     state = record_toggle_state(session.instance.pid)
+    if state.get("provenance", {}).get("automation_id") != contract.selector["automation_id"]:
+        raise ValueError("ANIMATION_RECORD_SELECTOR_OBSERVATION_MISMATCH")
     observed = state.get("toggle_state")
     passed = state.get("present") is True and type(observed) is int and observed == target
     measurements = {
         "animation_record_target_state": target,
         "animation_record_observed_state": observed,
         "animation_record_toggle_scope": state.get("toggle_scope"),
+        "animation_record_provenance": state.get("provenance"),
+        "animation_record_observed_at": state.get("observed_at"),
         "animation_editor_present": state.get("present"),
         "observation_transport": "host UIA CheckBox state of the Animation Editor record toggle",
         "delivery_reason_code": (delivery or {}).get("reason_code") if isinstance(delivery, dict) else None,
