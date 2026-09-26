@@ -199,10 +199,12 @@ class FixtureRunner:
                     current = self.session.inspect().value
                     default = current["fabrics"][0]
                     index = default["index"]
+                    replace_guard = self.session.target_guard({}, current, default)
+                    replace_guard['fabric_source_sha256'] = record['fabric_assets'][position]['sha256']
                     replaced = self._call(self._api("fabric_api", "ReplaceFabric",
                         [index, str(asset.resolve())]),
                         preconditions=("owned_fixture_checkpoint",),
-                        guard=self.session.target_guard({}, current, default))
+                        guard=replace_guard)
                     if replaced is not True:
                         raise ValueError("FIXTURE_DEFAULT_FABRIC_REPLACEMENT_UNCONFIRMED")
                 else:
