@@ -164,6 +164,12 @@ class FixtureRunner:
             raise ValueError("FIXTURE_FABRIC_ASSETS_INVALID")
         if len({sha256_file(asset) for asset in assets}) != len(assets):
             raise ValueError("FIXTURE_FABRIC_ASSETS_NOT_DISTINCT")
+        expected_source = self.config.get('first_fabric_source')
+        if self.config.get('require_declared_fabric_source') and expected_source is None:
+            raise ValueError('FIXTURE_DECLARED_SOURCE_REQUIRED')
+        if expected_source is not None:
+            from ..shared.fabric_readback import validate_source_expectation
+            expected_source = validate_source_expectation(expected_source, assets[0])
         record: dict[str, Any] = {"action": CREATE, "fixture_ref": ref,
                                   "staging_root": str(Path(payload["staging_root"])),
                                   "filename": filename, "target": str(staging),
@@ -201,6 +207,8 @@ class FixtureRunner:
                     index = default["index"]
                     replace_guard = self.session.target_guard({}, current, default)
                     replace_guard['fabric_source_sha256'] = record['fabric_assets'][position]['sha256']
+                    if expected_source is not None:
+                        replace_guard['fabric_source_expectation'] = expected_source
                     replaced = self._call(self._api("fabric_api", "ReplaceFabric",
                         [index, str(asset.resolve())]),
                         preconditions=("owned_fixture_checkpoint",),

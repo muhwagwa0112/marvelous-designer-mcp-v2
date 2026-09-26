@@ -58,8 +58,9 @@ class FixtureCheckpointTransport:
         h, bridge, session = self.h, self.bridge, self.session
         context = bridge.job_context
         binding = bridge.bindings[operation['capability_id']]
+        guarded = {**operation, 'kwargs': {**operation['kwargs'], '__marvd_guard_v3': guard}} if guard else operation
         request = signed({**h.request(), 'session_id': bridge.session_id, 'document_id': session.document_id,
-            'contract_sha256': binding['contract_sha256'], 'operation': operation}, SECRET)
+            'contract_sha256': binding['contract_sha256'], 'operation': guarded}, SECRET)
         self.plugin._binding(request, bridge.bindings, 'test')
         observe = self.plugin._prepare_postcondition(operation, binding,
             {'artifact_roots': list(map(str, bridge.output_roots)), 'state_root': str(bridge.root)},
@@ -100,7 +101,13 @@ class FixtureCheckpointTransport:
             self.registration_before_replace = envelope
             assert guard['fabric_source_sha256'] == hashlib.sha256(Path(args[1]).read_bytes()).hexdigest()
             if self.replace_changes:
-                self.properties[self.session.fabrics[args[0]]['name']]['rollWidth'] = 60.0
+                asset = Path(args[1]).read_bytes()
+                if asset.startswith(b'{'):
+                    source = json.loads(asset)
+                    self.session.fabrics[args[0]]['name'] = source['name']
+                    self.properties[source['name']] = source['information']
+                else:
+                    self.properties[self.session.fabrics[args[0]]['name']]['rollWidth'] = 60.0
             return True
         return self.emit(operation, sdk, guard)
 

@@ -130,7 +130,7 @@ def isolated_missing_assets(root):
 
 
 @pytest.fixture
-def asset_tree(tmp_path):
+def asset_tree(tmp_path, monkeypatch):
     exe = tmp_path / "Program Files/Marvelous Designer Personal/MarvelousDesigner_Personal.exe"
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"synthetic-executable-metadata-only")
@@ -148,6 +148,19 @@ def asset_tree(tmp_path):
     avatar.parent.mkdir(parents=True)
     avatar.write_bytes(b"synthetic-built-in-avatar")
     (avatar.parent / "user-avatar.avt").write_bytes(b"not-allowlisted")
+    # Final preparation selects a pinned rich capture; generic legacy discovery stays unchanged.
+    rich = library / 'rich/1.zfab'; rich.parent.mkdir(); rich.write_bytes(b'fabric-rich')
+    properties = {'rollWidth': 44.0, 'styleChipList': [{'materialFront': {'roughness': 0.5}}]}
+    capture = rich.parent / 'capture.json'
+    capture.write_text(json.dumps({'complete': True, 'entries': [{'index': 1, 'name': 'Fusible (Common)',
+        'path': str(rich), 'sha256': policy._hash(rich), 'information': properties, 'properties': properties}]}))
+    selection = {'schema_version': 1, 'kind': 'historical_expected_inputs_not_native_evidence',
+        'asset_root_id': 'approved-checkpoint-fabrics',
+        'first': {'path': 'rich/1.zfab', 'sha256': policy._hash(rich), 'name': 'Fusible (Common)',
+                  'capture_path': 'rich/capture.json', 'capture_sha256': policy._hash(capture), 'capture_index': 1},
+        'remaining': [{'path': name + '/0.zfab', 'sha256': policy._hash(library / name / '0.zfab')}
+                      for name in ('02', '03')]}
+    monkeypatch.setattr('marvd_mcp.qualification.fabric_inputs.selection_manifest', lambda: selection)
     return repo, exe, public
 
 

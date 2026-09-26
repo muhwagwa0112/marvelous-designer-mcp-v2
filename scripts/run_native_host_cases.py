@@ -464,6 +464,7 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
         domain_profiles=domain_profiles)
     deployment_path = anchor / "deployment.json"
     record.update(key_provisioned=True, shadow_name="marvelous-designer-final-candidate",
+                  fixture_fabric_assets=sealed_policy['fabric_assets'] if sealed_policy else None,
                   deployment_path=str(deployment_path))
     atomic_write_json(deployment_path, record)
     if record["profile_version"] != 4 or record["plugin_title"] != FINAL_CANDIDATE_PROFILE_TITLE:
@@ -488,6 +489,7 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
                "artifact_roots": [str(path) for path in policy_artifact_roots],
                "fixture_layout": sealed_policy["fixture_layout"] if sealed_policy else None,
                "fixture_source_files": sealed_policy["fixture_source_files"] if sealed_policy else None,
+               "fixture_fabric_assets": sealed_policy['fabric_assets'] if sealed_policy else None,
                "secret_path": str(secret), "profile_version": record["profile_version"],
                "plugin_title": record["plugin_title"],
                "registered_title": registration.get("title"),
@@ -1003,6 +1005,20 @@ def fabric_asset_candidates(*, preset: Path | None, library: Path, max_entries: 
 
 def _fabric_assets() -> list[Path]:
     """Three byte-distinct assets from the preset and approved checkpoint lineage."""
+    installation = _install()
+    declared = installation.get('fixture_fabric_assets')
+    if declared is not None:
+        if declared.get('status') != 'resolved' or len(declared.get('entries', [])) != 3:
+            raise ValueError('SEALED_FABRIC_SELECTION_UNRESOLVED')
+        from marvd_mcp.qualification.fixture_layout import require_plain_path
+        paths = [require_plain_path(Path(e['path'])) for e in declared['entries']]
+        roots = [Path(p).resolve() for p in installation['artifact_roots']]
+        if any(not any(p.is_relative_to(root) for root in roots) or sha256_file(p) != e['sha256']
+               for p, e in zip(paths, declared['entries'])) or len({sha256_file(p) for p in paths}) != 3:
+            raise ValueError('SEALED_FABRIC_SELECTION_CHANGED')
+        return paths
+    if CONFIG.build_result is not None:
+        raise ValueError('SEALED_FABRIC_SELECTION_REQUIRED')
     candidates: list[Path] = []
     seen: set[str] = set()
     for path in fabric_asset_candidates(preset=FABRIC_PRESET, library=FABRIC_LIBRARY):

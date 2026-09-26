@@ -187,6 +187,16 @@ def _materialize_assets(discovery, fixture_root):
             raise ValueError("ASSET_CHANGED_DURING_PREPARATION:" + str(source))
         entry["path"] = str(destination)
         entry["materialization"] = "byte_identical_owned_copy"
+        if entry.get('expected_input'):
+            expected = entry['expected_input']
+            capture = Path(expected['capture_ref']['path'])
+            target = destination.parent / ('capture-' + expected['capture_ref']['sha256'] + '.json')
+            with capture.open('rb') as reader, target.open('xb') as writer:
+                shutil.copyfileobj(reader, writer)
+            expected['asset_path'] = str(destination)
+            expected['capture_ref']['path'] = str(target)
+            from marvd_mcp.shared.fabric_readback import validate_source_expectation
+            validate_source_expectation(expected, destination)
     return result
 
 
@@ -302,6 +312,9 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
 
     if "fixture_bindings" in results and "build_profile_bindings" in results:
         profiles["qualification"]["candidate"] = fixture_profile()
+        entries = (fixture_assets or {}).get('fabric_assets', {}).get('entries', [])
+        profiles['qualification']['candidate'].update(require_declared_fabric_source=True,
+            first_fabric_source=entries[0].get('expected_input') if entries else None)
     if "workflow.save_project" in bindings:
         profiles["export"]["project_archive"] = {"kind": "project_zprj", "output_root": str(outputs),
             "filename": "project.zprj", "required_level": "structure"}
@@ -413,13 +426,15 @@ def prepare_policy(runtime_path, output_root):
     fixture_manifest = generate_owned_fixture_set(fixtures_root, overwrite=False)
     from marvd_mcp.advanced_primitive_profiles import generate_advanced_fixtures
     advanced_assets = generate_advanced_fixtures(fixtures_root / "advanced-primitives")
-    asset_discovery = discover_fixture_assets()
+    from marvd_mcp.qualification.fabric_inputs import select_declared_fabrics
+    asset_discovery = select_declared_fabrics(discover_fixture_assets())
     fixture_assets = _materialize_assets(asset_discovery, fixtures_root)
     consumers = _consumers()
     compiled = build_policy(runtime, root, consumers, fixture_assets)
     bindings, profiles, inventory_doc = (compiled["bindings"], compiled["domain_profiles"], compiled["inventory"])
     declaration = {"profile": fixture_profile(), "generated_fixture_manifest": fixture_manifest,
                    "fixture_layout": layout,
+                   "fabric_selection": fixture_assets['fabric_selection'],
                    "fixture_root": str(fixtures_root), "motion_path": str(fixtures_root / "motion.bvh"),
                    "artifact_roots": [str(outputs)], "native_fixture_created": False,
                    "advanced_assets": advanced_assets,
@@ -479,15 +494,18 @@ def load_sealed_policy(inputs_root, build, runtime, private_root, *, required_bi
         path = Path(asset["path"])
         if not path.resolve().is_relative_to(roots[0]) or path.is_symlink() or _hash(path) != asset["sha256"]:
             raise ValueError("SEALED_ADVANCED_ASSET_CHANGED")
+    from marvd_mcp.qualification.fabric_inputs import verify_declared_fabrics
+    verify_declared_fabrics(declaration, roots[0])
     consumers = json.loads((root / "consumer-identities.json").read_text(encoding="utf-8"))
-    expected = build_policy(runtime, root.resolve(), consumers)
+    expected = build_policy(runtime, root.resolve(), consumers, declaration)
     bindings, profiles = documents["bindings.json"], documents["domain-profiles.json"]
     if bindings != expected["bindings"] or profiles != expected["domain_profiles"]:
         raise ValueError("SEALED_AUTHORITY_INPUT_SEMANTICS_CHANGED")
     if not set(required_binding_ids) <= set(bindings):
         raise ValueError("FINAL_POLICY_BASELINE_BINDINGS_MISSING")
     return {"bindings": bindings, "domain_profiles": profiles, "artifact_roots": roots,
-            "fixture_layout": layout, "fixture_source_files": source_files}
+            "fixture_layout": layout, "fixture_source_files": source_files,
+            "fabric_assets": declaration['fabric_assets']}
 
 
 if __name__ == "__main__":

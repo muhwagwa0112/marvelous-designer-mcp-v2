@@ -300,7 +300,7 @@ def fixture_worker(tmp_path, monkeypatch):
                              allow_local_edits=True, restore_grant=None,
                              artifact_roots=[staging],
                              profile={"title": CANDIDATE_PROFILE_TITLE, "version": 4},
-                             domain_profiles={"qualification": {"candidate": FIXTURE_PROFILE}},
+                             domain_profiles={"qualification": {"candidate": deepcopy(FIXTURE_PROFILE)}},
                              output_roots=[staging], bindings=dict.fromkeys(
                                  __import__('marvd_mcp.fabric_checkpoint', fromlist=['REQUIRED_BINDINGS'])
                                  .REQUIRED_BINDINGS))
@@ -325,16 +325,29 @@ def _fixture_factory(bridge):
     return factory
 
 
-@pytest.mark.parametrize('replacement', ['change', 'unchanged', 'source_drift'])
+@pytest.mark.parametrize('replacement', ['change', 'unchanged', 'source_drift',
+                                       'declared_change', 'declared_unchanged', 'declared_source_drift'])
 def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypatch, replacement):
     """The M07 seam: a successful fixture job leaves an owned fixture the next job can bind."""
     store, session, staging = fixture_worker(tmp_path, monkeypatch)
-    session.test_transport.replace_changes = replacement != 'unchanged'
-    session.test_transport.drift_before_replace = replacement == 'source_drift'
+    session.test_transport.replace_changes = not replacement.endswith('unchanged')
+    session.test_transport.drift_before_replace = replacement.endswith('source_drift')
     policy = load_installation_policy(store.root)
     assets = [tmp_path / f"fabric-{i}.zfab" for i in range(3)]
     for i, asset in enumerate(assets):
         asset.write_bytes(f"scripted-fabric-{i}".encode())
+    if replacement.startswith('declared_'):
+        properties = {'rollWidth': 44.0, 'styleChipList': [{'materialFront': {'roughness': 0.8}}]}
+        assets[0].write_text(json.dumps({'name': 'Fusible (Common)', 'information': properties}))
+        checksum = hashlib.sha256(assets[0].read_bytes()).hexdigest()
+        capture = tmp_path / 'historical-capture.json'
+        capture.write_text(json.dumps({'complete': True, 'entries': [{'index': 1, 'name': 'Fusible (Common)',
+            'sha256': checksum, 'information': properties, 'properties': properties}]}))
+        session.bridge.domain_profiles['qualification']['candidate'].update(require_declared_fabric_source=True,
+            first_fabric_source={'kind': 'historical_capture_expected_input', 'native_verified': False,
+                'asset_path': str(assets[0]), 'asset_sha256': checksum, 'name': 'Fusible (Common)',
+                'properties': properties, 'capture_index': 1, 'capture_ref': {'path': str(capture),
+                    'sha256': hashlib.sha256(capture.read_bytes()).hexdigest(), 'size': capture.stat().st_size}})
     def geometry_observation(session, reference):
         points = [[0, 0], [100, 0], [100, 150], [0, 150]]
         return {"geometry": {"outline_complete": True, "outline": {
@@ -358,11 +371,11 @@ def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypa
     store.submit("qualification.fixture", request, job_id=job_id)
     worker = JobWorker(store, broker_instance_id=session.test_transport.h.broker_id)
     settled = worker.run_once()
-    if replacement != 'change':
+    if replacement not in {'change', 'declared_change'}:
         assert settled['state'] != 'completed'
         assert any(event['kind'] == 'fixture_checkpoint_registered' for event in store.events(job_id))
         assert not any(call['capability_id'] == 'api.fabric_api.AddFabric' for call in session.calls)
-        if replacement == 'unchanged':
+        if replacement.endswith('unchanged'):
             assert session.test_transport.registration_before_replace is not None
             from marvd_mcp.broker.checkpoint_authority import authenticated_history
             receipt = authenticated_history(session.test_transport.h.client)[-1]['receipt']

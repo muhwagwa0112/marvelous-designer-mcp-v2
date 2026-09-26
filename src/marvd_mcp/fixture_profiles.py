@@ -56,7 +56,8 @@ def fixture_bindings(runtime: dict, *, profile_id: str) -> dict:
             binding['invalidates_topology'] = True
         if name == 'ReplaceFabric':
             binding['scope'] = ('same-call GetFabricInfo projected change with source hash, target/catalog '
-                                'and non-target properties guarded; not full source material/texture equivalence')
+                                'and non-target properties guarded; declared input additionally requires exact projection/name; '
+                                'not full source material/texture equivalence')
         binding["contract_sha256"] = digest(binding)
         bindings[capability] = binding
     return bindings

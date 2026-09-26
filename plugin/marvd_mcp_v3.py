@@ -954,7 +954,7 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
     if not set(binding["effects"]) - {"scene_read"}:
         return
     guard = request["operation"]["kwargs"].get("__marvd_guard_v3")
-    if not isinstance(guard, dict) or set(guard) - {"project_path", "pattern", "fabric", "fabric_catalog_sha256", "fabric_source_sha256", "pattern_input_sha256", "arrangement", "patterns", "seam_lines"}:
+    if not isinstance(guard, dict) or set(guard) - {"project_path", "pattern", "fabric", "fabric_catalog_sha256", "fabric_source_sha256", "fabric_source_expectation", "pattern_input_sha256", "arrangement", "patterns", "seam_lines"}:
         raise ValueError("EXECUTION_PRECONDITION_REQUIRED")
     expected_path = guard.get("project_path")
     scene = helpers["_scene_snapshot"]()

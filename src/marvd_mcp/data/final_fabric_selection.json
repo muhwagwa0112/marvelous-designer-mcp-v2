@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "kind": "historical_expected_inputs_not_native_evidence",
+  "asset_root_id": "approved-checkpoint-fabrics",
+  "first": {
+    "path": "7ea8c58f-81d5-4265-aa28-1ed7121ec77e/1.zfab",
+    "sha256": "585ad5aeae845d1290783021977098ab5826e1b326e65b58ee0fbdf60b98e271",
+    "name": "Fusible (Common)",
+    "capture_path": "7ea8c58f-81d5-4265-aa28-1ed7121ec77e/capture.json",
+    "capture_sha256": "b35bcb24a65e515e7d8fdbb89cd2e23f261fb416eb30f8066257b767c5a3aa72",
+    "capture_index": 1
+  },
+  "remaining": [
+    {"path": "02f0ed12-91fc-49df-a936-0ec48f039570/0.zfab", "sha256": "589c67aa688fb2771110fa3bc42eb9538797a09c8ccd73209f8bc109edfcbf0a"},
+    {"path": "049a8130-8714-4ac6-8350-0c1776e44bbb/0.zfab", "sha256": "ba13219e727e787e68227d4e7b5e35fcbc9e38643b2b99ee33d6a5f3f3d3f1bc"}
+  ]
+}
