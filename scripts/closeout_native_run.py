@@ -159,6 +159,8 @@ def run_native_qualification(root, build_result, sealed_source):
             '--surface-scope',str(SPEC/'SURFACE_SCOPE.json'),'--output-root',str(surface_root),
             '--run-id',run_id,'--inputs',inputs['report_paths']['inputs'],'--execute'],cleanup_call=True)
         surface_report=surface_root/run_id/'case-results.json'
+        if surface_outcome['returncode'] not in (0, 2):
+            raise NativeStop('COMMAND_NOT_SUCCESSFUL:native-surface',1)
         if not surface_report.is_file():raise NativeStop('SURFACE_REPORT_MISSING')
         if surface_outcome['returncode'] != 0:
             scenarios=read(surface_root/run_id/'native-domain-scenarios.json')['scenarios']

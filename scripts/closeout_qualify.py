@@ -25,10 +25,17 @@ def qualify(args):
     require_same_content(sealed, source_manifest(REPO))
     test_state = root / "private/test-localappdata"
     test_state.mkdir(parents=True, exist_ok=True)
+    # The suite audits recorded API signatures, never the user's live state.
+    recorded_runtime = root / "execution-inputs/runtime.json"
+    if recorded_runtime.is_file():
+        manifest = test_state / "MarvD/MCP/v2/manifests/runtime_api_manifest.json"
+        manifest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(recorded_runtime, manifest)
     env = dict(
         os.environ,
         MARVD_CLOSEOUT_PYTEST_REPORT=str(root / "suite.json"),
         LOCALAPPDATA=str(test_state),
+        MARVD_MCP_STATE=str(test_state / "MarvD/MCP/v2"),
         MARVD_BROKER_AUTOSTART="0",
     )
     result = command(

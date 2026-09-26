@@ -126,7 +126,8 @@ def test_rw_058_a_packaging_only_commit_is_recognised(package):
     assert "tested_source_tree" in receipt and "test_run_commit" in receipt
     assert "delivery_commit" in receipt and "packaging_only_difference" in receipt
     compared = delivery.packaging_only_difference(tested=None, delivered="HEAD")
-    assert compared["packaging_only"] is True
+    assert compared["packaging_only"] is False
+    assert compared["reason"] == "TESTED_SOURCE_REQUIRED"
     head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True,
                           check=True).stdout.strip()
     same = delivery.packaging_only_difference(tested=head, delivered=head)

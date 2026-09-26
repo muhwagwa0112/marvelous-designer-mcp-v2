@@ -20,6 +20,7 @@ def test_export_binding_is_accepted_by_plugin_and_observes_exact_file(tmp_path):
         'pattern_api': ['CreatePatternWithPoints(arg0: List[Tuple[float, float, int]]) -> int',
                         'GetPatternInformation(arg0: int) -> str', 'GetAllStitchProperty() -> str'],
         'fabric_api': ['AddFabric(arg0: str) -> int', 'GetFabricInfo(arg0: int) -> str',
+                       'ReplaceFabric(arg0: int, arg1: str) -> bool',
                        'ExportZFabW(arg0: str, arg1: int) -> str', 'SetFabricNameW(arg0: int, arg1: str) -> None'],
         'export_api': ['GetAvatarCount() -> int']}
     runtime = {'md_build': 'synthetic', 'python_abi': 'cpython-311', 'plugin_hash': 'a' * 64, 'option_types': [],
