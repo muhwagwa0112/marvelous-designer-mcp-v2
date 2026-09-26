@@ -68,7 +68,7 @@ def _cold_start_prefix(history, checkpoint, job_id):
 
 
 def _prepare_fixture_recovery(*, session, client, ownership, original_job_id, checkpoint_request_id,
-                             catalog_path=None, registration=None, raw_checkpoint_only=False):
+                             catalog_path=None, registration=None, raw_checkpoint_only=False, _resume=None):
     """Read/authenticate only. Caller holds InstanceGuard before any later state transition."""
     from ..shared.bootstrap import verify_bundle, observe_process_identity
     from ..shared.config_codec import load_bridge_config, read_secret, compute_config_digest
@@ -85,7 +85,8 @@ def _prepare_fixture_recovery(*, session, client, ownership, original_job_id, ch
     require(loads((bridge.bundle_root/'native_bindings.json').read_bytes()) == bridge.bindings, 'RECOVERY_BINDINGS_CHANGED')
     observed = observe_process_identity(instance.pid)
     require(all(observed[k] == instance.to_dict()[k] for k in ('pid','process_created_at','executable_identity')), 'RECOVERY_PROCESS_CHANGED')
-    history = authenticated_history(client)
+    require(_resume is None or type(_resume) is _ValidatedRawResume, 'RECOVERY_RESUME_CONTEXT_INVALID')
+    history = authenticated_history(client) if _resume is None else _resume.history
     cp, path, sha = checkpoint_row(history, checkpoint_request_id)
     require(path.parent == (bridge.root/'checkpoints').resolve() and cp['receipt']['job_id'] == original_job_id,
             'RECOVERY_CHECKPOINT_SCOPE_MISMATCH')
@@ -100,12 +101,13 @@ def _prepare_fixture_recovery(*, session, client, ownership, original_job_id, ch
     with ownership.store.connect() as db:
         jobs = db.execute('SELECT id,kind,state FROM jobs').fetchall()
         require(all(r['state'] in {'completed','failed','unknown'} for r in jobs), 'RECOVERY_JOBS_NOT_QUIESCENT')
-        require({r['id'] for r in jobs} == {r['receipt']['job_id'] for r in history}, 'RECOVERY_UNBOUND_JOB')
+        require({r['id'] for r in jobs} == {r['receipt']['job_id'] for r in history} |
+            ({_resume.failed_job_id} if _resume else set()), 'RECOVERY_UNBOUND_JOB')
         document = db.execute('SELECT * FROM document_sessions WHERE document_id=?', (cp['receipt']['document_id'],)).fetchone()
         require(document is not None and document['generation'] == cp['receipt']['document_generation'] and document['instance_process_key'] == physical_instance_key(instance) and document['plugin_nonce'] == instance.plugin_session_nonce and document['confirmed'] == 1, 'RECOVERY_DOCUMENT_GENERATION_CHANGED')
     owner = ownership.state(instance.key)
     require(owner['broker_instance_id'] == client.broker_id and owner['leadership_epoch'] == client.epoch
-        and owner['native_state'] == 'unknown' and owner['workflow_job_id'] is None, 'RECOVERY_CURRENT_OWNER_INVALID')
+        and owner['native_state'] == ('idle' if _resume else 'unknown') and owner['workflow_job_id'] is None, 'RECOVERY_CURRENT_OWNER_INVALID')
     with bridge.database.connection() as db:
         require(db.execute('SELECT COUNT(*) FROM writers').fetchone()[0] == 0, 'RECOVERY_WRITER_PRESENT')
     mutations = []
@@ -190,11 +192,12 @@ def _prepare_fixture_recovery(*, session, client, ownership, original_job_id, ch
     return {'checkpoint': checkpoint, 'policy': policy, 'generation': cp['receipt']['document_generation'],
             'original_job_id': original_job_id, 'receipts': [pin(r) for r in history], 'last_request_id': last['request_id'],
             **({'cold_start_prefix':cold_prefix} if cold_prefix else {}),
+            **({'resume_host_control':_resume.control_proof} if _resume else {}),
             **({'raw_checkpoint_only':expected_raw} if raw_checkpoint_only else {})}
 
 
 def _recover_fixture_checkpoint(*, session, client, ownership, original_job_id, checkpoint_request_id,
-                               catalog_path=None, registration=None, raw_checkpoint_only=False):
+                               catalog_path=None, registration=None, raw_checkpoint_only=False, _resume_ref=None):
     """Broker-only one-shot API. No caller callback, no source/plugin hotpatch, no old outcome rewrite.
 
     The instance guard protects admission and execution settlement; a writer and workflow
@@ -210,19 +213,30 @@ def _recover_fixture_checkpoint(*, session, client, ownership, original_job_id, 
     stack = ExitStack(); job_id = None; previous_grant = session.bridge.restore_grant
     started_at = time.time()
     try:
+        resume = _validate_raw_resume(session=session, client=client, ownership=ownership, cancellation_ref=_resume_ref,
+            original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id) if _resume_ref is not None else None
+        require(resume is None or raw_checkpoint_only, 'RAW_RESUME_ONLY')
         proof = _prepare_fixture_recovery(session=session, client=client, ownership=ownership,
             original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id,
-            catalog_path=catalog_path, registration=registration, raw_checkpoint_only=raw_checkpoint_only)
+            catalog_path=catalog_path, registration=registration, raw_checkpoint_only=raw_checkpoint_only, _resume=resume)
         stack.enter_context(session.writer())
         job_id = str(uuid4()); now = time.time()
         with ownership.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             require(db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0] == 0, 'RECOVERY_JOB_RACE')
+            if resume:
+                prior_resumes = db.execute("SELECT detail_json FROM ownership_events WHERE kind='raw_checkpoint_resume_started'").fetchall()
+                require(not any(loads(r[0])['cancellation_ref']==resume.cancellation_ref for r in prior_resumes), 'RAW_RESUME_ALREADY_ATTEMPTED')
             db.execute("INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) VALUES(?,?,?,'running',?,?)",
-                (job_id,'recovery.fixture_checkpoint',json.dumps({'original_job_id':original_job_id,'checkpoint_request_id':checkpoint_request_id}),now,now))
-            require(db.execute("UPDATE ownership SET native_state='idle',native_job_id=NULL,native_step_id=NULL,workflow_job_id=? WHERE instance_key=? AND native_state='unknown' AND workflow_job_id IS NULL",
-                (job_id,session.instance.key)).rowcount == 1, 'RECOVERY_OWNERSHIP_CHANGED')
-            ownership._event(db,session.instance.key,'synchronous_entry_completed_for_checkpoint_restore',proof)
+                (job_id,'recovery.fixture_checkpoint',json.dumps({'original_job_id':original_job_id,'checkpoint_request_id':checkpoint_request_id,
+                    **({'phase':'raw_resume','cancellation_ref':resume.cancellation_ref} if resume else {})}),now,now))
+            require(db.execute("UPDATE ownership SET native_state='idle',native_job_id=NULL,native_step_id=NULL,workflow_job_id=? WHERE instance_key=? AND native_state=? AND workflow_job_id IS NULL",
+                (job_id,session.instance.key,'idle' if resume else 'unknown')).rowcount == 1, 'RECOVERY_OWNERSHIP_CHANGED')
+            if resume:
+                ownership._event(db,session.instance.key,'raw_checkpoint_resume_started',
+                    {'new_job_id':job_id,'cancellation_ref':resume.cancellation_ref,'proof':proof})
+            else:
+                ownership._event(db,session.instance.key,'synchronous_entry_completed_for_checkpoint_restore',proof)
             db.execute('COMMIT')
         binding = {'job_id':job_id,'broker_instance_id':client.broker_id,'broker_epoch':client.epoch,'policy_grant':proof['policy']}
         stack.enter_context(session.bridge.job(binding))
@@ -283,14 +297,15 @@ def _recover_fixture_checkpoint(*, session, client, ownership, original_job_id, 
             require(all(raw_comparison[k] is True for k in ('scene_matches','checkpoint_path_matches','fabric_properties_match')),
                     'RAW_RECOVERY_OBSERVATION_MISMATCH')
         # Authenticate the new native receipts as well. Preserve the historical unknown result.
-        history = authenticated_history(client)
+        history = authenticated_history(client) if resume is None else _resume_history(client, resume.control, new_job_id=job_id)[0]
         require([pin(r) for r in history[:len(proof['receipts'])]] == proof['receipts'], 'RECOVERY_ORIGINAL_HISTORY_CHANGED')
         new = [r for r in history if r['receipt']['job_id'] == job_id]
         require(new and all(r['receipt']['native_entry_state'] == 'returned' and r['receipt']['return_kind'] == 'synchronous'
             and r['receipt']['api_outcome'] == 'success' and r['receipt']['effect_state'] in {'none','applied'}
             and r['receipt']['postcondition_state'] in {'passed','not_applicable'} for r in new), 'RECOVERY_NEW_RECEIPTS_UNVERIFIED')
         result = {'status':'restored', 'recovery_scope':'raw_checkpoint_only' if raw_checkpoint_only else 'checkpoint_with_catalog',
-            'raw_comparison':raw_comparison, 'restored_new_state':after, 'comparison':comparison, 'restore':restored,
+            'raw_comparison':raw_comparison,
+            **({'resume_host_control':resume.control_proof} if resume else {}), 'restored_new_state':after, 'comparison':comparison, 'restore':restored,
             'authority_ref':authority,'pre_restore_ref':pre_restore,'readback_ref':readback_ref,'original_job_preserved':original_job_id,'new_receipts':[pin(r) for r in new],
             'document_trust_unchanged':True,
             'observation_scope':'catalog_and_GetFabricInfo_only_no_hidden_physical_or_texture',
@@ -481,3 +496,138 @@ def cancel_expired_recovery_read(*, session, client, ownership, recovery_job_id,
         return {**value,'status':'cancelled','evidence_ref':ref}
     finally:
         guard.release()
+
+
+class _ValidatedRawResume:
+    """Private authenticated context; never deserialized from caller policy or a boolean."""
+    def __init__(self, token, *, history, control, cancellation_ref):
+        require(token is _RAW_RESUME_TOKEN, 'RAW_RESUME_PRIVATE_CONTEXT_REQUIRED')
+        self.history = history
+        self.control = control
+        self.cancellation_ref = dict(cancellation_ref)
+        self.failed_job_id = control['recovery_job_id']
+        self.control_proof = {'kind':'verified_host_revocation_not_md_receipt',
+            'cancellation_ref':dict(cancellation_ref), 'cancelled_request_id':control['request_id'],
+            'command_sha256':control['command_sha256'], 'permit_id':control['permit_id'],
+            'failed_recovery_job_id':self.failed_job_id, 'record_retained':True}
+
+
+_RAW_RESUME_TOKEN = object()
+
+
+def _resume_history(client, control, *, new_job_id=None):
+    """Exhaustive history: authenticate every native receipt and account for exactly one host revoke."""
+    import sqlite3
+    from ..shared.command_v4 import parse_command
+    from ..shared.protocol import timestamp
+    from .no_entry_settlement import _authenticated_stored
+    rid=control['request_id']; instance=client.paths.instance
+    with sqlite3.connect(Path(client.execution.database.path).resolve().as_uri()+'?mode=ro',uri=True) as db:
+        db.row_factory=sqlite3.Row; db.execute('BEGIN')
+        for table in ('requests','actions','journal'):
+            require(db.execute('SELECT COUNT(*) FROM '+table).fetchone()[0]==0,'RAW_RESUME_LEGACY_HISTORY')
+        commands=db.execute('SELECT * FROM commands_v4 ORDER BY rowid').fetchall()
+        matches=[r for r in commands if r['request_id']==rid]
+        require(len(matches)==1,'RAW_RESUME_REVOKED_COMMAND_MISSING')
+        row=matches[0]; wire=loads(bytes(row['raw_bytes']))
+        parsed=parse_command(wire,client.secret,instance=instance,authority_root=client.authority_root,
+            authorize_entry=False,accepted_versions=client.accepted_versions)
+        fence=parsed.fence
+        require(wire['operation']=={'kind':'workflow','capability_id':'workflow.runtime_manifest','module':None,
+            'function':None,'workflow':'runtime_manifest','args':[],'kwargs':{}},'RAW_RESUME_CANCELLED_OPERATION_INVALID')
+        scope={'request_id':rid,'permit_id':control['permit_id'],'command_sha256':control['command_sha256'],
+            'instance_process_key':instance.key,'plugin_nonce':instance.plugin_session_nonce,
+            'broker_id':client.broker_id,'epoch':client.epoch,'job_id':control['recovery_job_id'],
+            'step_id':'workflow.runtime_manifest','document_id':wire['document_id'],'document_generation':fence.document_generation,
+            'policy_hash':fence.policy_grant_sha256}
+        require(parsed.command_sha256==control['command_sha256'] and fence.request_id==rid
+            and fence.permit_id==control['permit_id'] and fence.job_id==control['recovery_job_id']
+            and fence.broker_instance_id==client.broker_id and fence.epoch==client.epoch
+            and fence.step_id=='workflow.runtime_manifest' and all(row[k]==v for k,v in scope.items()),'RAW_RESUME_CANCELLED_SCOPE_MISMATCH')
+        permit=db.execute('SELECT * FROM permits_v4 WHERE request_id=?',(rid,)).fetchone()
+        ps={k:v for k,v in scope.items() if k in {'request_id','permit_id','command_sha256','broker_id','epoch','job_id','step_id','document_generation'}}
+        ps.update(physical_instance_key=instance.key,grant_hash=fence.policy_grant_sha256)
+        require(permit is not None and all(permit[k]==v for k,v in ps.items()) and permit['state']=='revoked'
+            and permit['entered_at'] is None and row['state']=='revoked' and row['receipt_hash'] is None
+            and row['native_return_kind'] is None,'RAW_RESUME_NOT_UNENTERED_REVOCATION')
+        deadline=timestamp(wire['deadline_at'])
+        require(permit['expires_at']==deadline and deadline<=row['updated_at']<=time.time(),'RAW_RESUME_REVOCATION_NOT_EXPIRED')
+        events=db.execute('SELECT kind,detail_json FROM execution_events_v4 WHERE request_id=? ORDER BY seq',(rid,)).fetchall()
+        revokes=[e for e in events if e['kind']=='permit_revoked']
+        require(len(revokes)==1 and loads(revokes[0]['detail_json']).get('reason_code')=='EXPIRED_INITIAL_RECOVERY_READ_HOST_CANCEL'
+            and all(e['kind'] in {'issued','unknown','permit_revoked'} for e in events),'RAW_RESUME_REVOCATION_CAS_HISTORY_INVALID')
+        require(not client.paths.file('receipts',rid).exists() and not client.paths.file('markers',rid).exists(),
+                'RAW_RESUME_NATIVE_ENTRY_OR_RECEIPT_PRESENT')
+        history=[]
+        for command in commands:
+            require(command['instance_process_key']==instance.key and command['plugin_nonce']==instance.plugin_session_nonce,
+                    'RAW_RESUME_OTHER_INSTANCE')
+            require(client.paths.file('commands',command['request_id']).read_bytes()==bytes(command['raw_bytes']),'RAW_RESUME_QUEUE_CHANGED')
+            if command['request_id']==rid: continue
+            receipt,sha=_authenticated_stored(db,client,command)
+            require(hashlib.sha256(client.paths.file('receipts',command['request_id']).read_bytes()).hexdigest()==sha,'RAW_RESUME_RECEIPT_CHANGED')
+            history.append({'command':loads(bytes(command['raw_bytes'])),'receipt':receipt,'receipt_sha256':sha,
+                'created_at':command['created_at'],'policy_hash':command['policy_hash']})
+        original=control['original_receipts']
+        require([pin(r) for r in history[:len(original)]]==original,'RAW_RESUME_ORIGINAL_HISTORY_CHANGED')
+        require(commands[len(original)]['request_id']==rid,'RAW_RESUME_CANCELLATION_ORDER_CHANGED')
+        tail=history[len(original):]
+        require((not tail if new_job_id is None else all(r['receipt']['job_id']==new_job_id for r in tail)),
+                'RAW_RESUME_ADDITIONAL_HISTORY')
+        ids={r['request_id'] for r in commands}
+        require({p.stem for p in client.paths.commands.glob('*.json')}==ids and
+            {p.name.removesuffix('.v4.json') for p in client.paths.receipts.glob('*.v4.json')}==ids-{rid},'RAW_RESUME_UNBOUND_QUEUE')
+        for table in ('permits_v4','execution_events_v4'):
+            require({r[0] for r in db.execute('SELECT request_id FROM '+table)}==ids,'RAW_RESUME_UNBOUND_EXECUTION')
+        require({r[0] for r in db.execute('SELECT request_id FROM receipts_v4')}==ids-{rid},'RAW_RESUME_UNBOUND_RECEIPT')
+        require(all(p.parent.parent.parent.name==instance.key for p in client.paths.root.glob('*/v4/commands/*.json')),
+                'RAW_RESUME_OTHER_QUEUE_INSTANCE')
+        return history, wire
+
+
+def _validate_raw_resume(*, session, client, ownership, cancellation_ref, original_job_id, checkpoint_request_id):
+    path=Path(cancellation_ref['path']).resolve(strict=True)
+    require(path.parent==(ownership.store.root/'fixture-recovery').resolve(),'RAW_RESUME_CONTROL_ROOT_MISMATCH')
+    raw=path.read_bytes()
+    require(len(raw)==cancellation_ref['size'] and hashlib.sha256(raw).hexdigest()==cancellation_ref['sha256'],'RAW_RESUME_CONTROL_HASH_MISMATCH')
+    envelope=loads(raw)
+    require(verify(envelope,client.secret) and envelope['kind']=='expired_recovery_read_cancelled','RAW_RESUME_CONTROL_SIGNATURE_INVALID')
+    control=envelope['value']
+    require(control.get('kind')=='host_control_cancellation','RAW_RESUME_NOT_HOST_CONTROL')
+    resolutions=ownership.resolutions(client.paths.instance.key)
+    require(any(r['kind']=='expired_recovery_read_cancelled' and r['request_id']==control['request_id'] and
+        r['detail'].get('evidence_ref')==cancellation_ref and all(r['detail'].get(k)==v for k,v in control.items())
+        for r in resolutions),'RAW_RESUME_CONTROL_NOT_RECORDED')
+    job=ownership.store.status(control['recovery_job_id'])
+    require(job['kind']=='recovery.fixture_checkpoint' and job['state']=='unknown' and
+        job['request']=={'original_job_id':original_job_id,'checkpoint_request_id':checkpoint_request_id},'RAW_RESUME_FAILED_JOB_SCOPE_CHANGED')
+    require(ownership.store.status(original_job_id)['state']=='unknown','RAW_RESUME_ORIGINAL_JOB_CHANGED')
+    history,wire=_resume_history(client,control)
+    admissions=[e for e in ownership.events(client.paths.instance.key) if e['kind']=='synchronous_entry_completed_for_checkpoint_restore'
+        and (e.get('detail') or {}).get('original_job_id')==original_job_id]
+    require(admissions and admissions[-1]['detail']['receipts']==control['original_receipts'],'RAW_RESUME_PRIOR_ADMISSION_REQUIRED')
+    admission=admissions[-1]['detail']
+    from .ownership import validate_policy_grant
+    binding=session.bridge.bindings['workflow.runtime_manifest']
+    require(wire['config_sha256']==session.bridge.config_sha256 and wire['contract_sha256']==binding['contract_sha256']
+        and binding['effects']==['scene_read'] and binding.get('paths')==[]
+        and wire['fence']['policy_grant_sha256']==validate_policy_grant(admission['policy']), 'RAW_RESUME_CANCELLED_CONTRACT_CHANGED')
+    require(wire['document_id']==admission['checkpoint']['document_id'] and wire['fence']['document_generation']==admission['generation'],
+            'RAW_RESUME_CANCELLED_DOCUMENT_CHANGED')
+    require(not any(e['kind']=='raw_checkpoint_resume_started' and (e.get('detail') or {}).get('cancellation_ref')==cancellation_ref
+        for e in ownership.events(client.paths.instance.key)),'RAW_RESUME_ALREADY_ATTEMPTED')
+    return _ValidatedRawResume(_RAW_RESUME_TOKEN,history=history,control=control,cancellation_ref=cancellation_ref)
+
+
+def prepare_raw_fixture_resume(*, session, client, ownership, original_job_id, checkpoint_request_id, cancellation_ref):
+    """Diagnostic read-only admission; execution revalidates all facts under its OS guard."""
+    context=_validate_raw_resume(session=session,client=client,ownership=ownership,cancellation_ref=cancellation_ref,
+        original_job_id=original_job_id,checkpoint_request_id=checkpoint_request_id)
+    return _prepare_fixture_recovery(session=session,client=client,ownership=ownership,original_job_id=original_job_id,
+        checkpoint_request_id=checkpoint_request_id,raw_checkpoint_only=True,_resume=context)
+
+
+def resume_raw_fixture_checkpoint(*, session, client, ownership, original_job_id, checkpoint_request_id, cancellation_ref):
+    """Explicit one-shot new phase; never an automatic retry or an unknown-state reset."""
+    return _recover_fixture_checkpoint(session=session,client=client,ownership=ownership,original_job_id=original_job_id,
+        checkpoint_request_id=checkpoint_request_id,raw_checkpoint_only=True,_resume_ref=cancellation_ref)

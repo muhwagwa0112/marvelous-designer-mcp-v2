@@ -88,7 +88,7 @@ def _readonly_connection(path):
         db.close()
 
 
-def prepare_readonly(module, *, session, client, ownership, original_job_id, checkpoint_request_id):
+def prepare_readonly(module, *, session, client, ownership, original_job_id, checkpoint_request_id, cancellation_ref=None):
     """Read-only views use the ORIGINAL classes/secret; original objects are never patched.
 
     No NativeBridge/StateDatabase/JobStore constructors, bootstrap refresh, SDK or grant issuance.
@@ -111,5 +111,8 @@ def prepare_readonly(module, *, session, client, ownership, original_job_id, che
     store.connect = lambda: _readonly_connection(store.path)
     observed_ownership = copy(ownership)
     observed_ownership.store = store
-    return module.prepare_raw_fixture_recovery(session=observed_session, client=client,
-        ownership=observed_ownership, original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id)
+    arguments = dict(session=observed_session, client=client, ownership=observed_ownership,
+        original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id)
+    if cancellation_ref is not None:
+        return module.prepare_raw_fixture_resume(**arguments, cancellation_ref=cancellation_ref)
+    return module.prepare_raw_fixture_recovery(**arguments)
