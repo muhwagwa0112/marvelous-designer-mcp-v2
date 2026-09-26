@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 
-def build_registered_phase_guards(*,phase,session,client,ownership,registration_ref,expected_python,expected_package_root):
+def _build_registered_guards(*,phase,session,client,ownership,registration_ref,expected_python,expected_package_root,verification_ref=None):
     import marvd_mcp
     from marvd_mcp.native_runtime import NativeBridge,NativeSession
     from marvd_mcp.atomic import canonical_json_bytes
@@ -26,7 +26,16 @@ def build_registered_phase_guards(*,phase,session,client,ownership,registration_
         'REGISTERED_OPERATOR_CONTEXT_MISMATCH')
     history=authenticated_history(client)
     require([pin(r) for r in history[:len(value['original_receipts'])]]==value['original_receipts'],'REGISTERED_OPERATOR_HISTORY_CHANGED')
-    stop=history[-1];op=stop['command']['operation']
+    terminal_mode=verification_ref is not None
+    if terminal_mode:
+        verified=read_registered_ref(verification_ref,client.secret,ownership.store.root/'registered-recovery','registered_restoration_verified')['value']
+        auth=read_registered_ref(verified['authority_ref'],client.secret,ownership.store.root/'registered-recovery','registered_restore_authority')['value']
+        require(auth['registration_ref']==registration_ref,'REGISTERED_TERMINAL_REGISTRATION_MISMATCH')
+        stopped=[r for r in history if r['receipt']['request_id']==auth['proof']['failed_request_id']]
+        require(len(stopped)==1,'REGISTERED_TERMINAL_ORIGINAL_STOP_MISSING')
+        stop=stopped[0]
+    else:stop=history[-1]
+    op=stop['command']['operation']
     require(op['capability_id']==REPLACE and stop['receipt']['job_id']==value['job_context']['job_id'],
         'REGISTERED_OPERATOR_STOP_SCOPE_REQUIRED')
     guard=op['kwargs'].get('__marvd_guard_v3') or {};expectation=guard.get('fabric_source_expectation') or {}
@@ -64,19 +73,22 @@ def build_registered_phase_guards(*,phase,session,client,ownership,registration_
     # subprocess admission repeats these checks before the sole reviewed worker route.
     try:provenance['child_resolution_prediction']=child_resolution()
     except ValueError as error:provenance['child_resolution_blocker']=str(error)
+    prepare_phase='prepare_registered_terminal' if terminal_mode else 'prepare_registered'
+    execution_phase='registered_terminal_read' if terminal_mode else 'recover_registered'
+    read_phases={prepare_phase,execution_phase} | ({'registered_close'} if terminal_mode else set())
     def audit(event,args):
         if event=='open' and args and isinstance(args[0],(str,bytes,os.PathLike)):
             path=Path(os.fsdecode(os.fspath(args[0])));key=os.path.normcase(str(path.resolve()))
             protected=path.suffix.lower()=='.zfab' or path.name.lower().startswith('capture') and path.suffix.lower()=='.json' or key in allowed
             if protected:
-                require(phase.get('name') in {'prepare_registered','recover_registered'} and key in allowed,
+                require(phase.get('name') in read_phases and key in allowed,
                         'UNREGISTERED_RECOVERY_INPUT_FORBIDDEN')
                 mode=args[1] if len(args)>1 else None;flags=args[2] if len(args)>2 else 0
                 require((mode is None or mode in {'r','rb'}) and not (flags or 0)&(os.O_WRONLY|os.O_RDWR|os.O_APPEND|os.O_TRUNC|os.O_CREAT),
                         'REGISTERED_INPUT_WRITE_FORBIDDEN')
         if event in {'os.system','os.exec','os.posix_spawn'}:raise RuntimeError('REGISTERED_SHELL_FORBIDDEN')
         if event=='subprocess.Popen':
-            require(len(args)==4 and phase.get('name')=='recover_registered','REGISTERED_CHILD_OUTSIDE_RECOVERY')
+            require(len(args)==4 and phase.get('name')==execution_phase,'REGISTERED_CHILD_OUTSIDE_RECOVERY')
             executable,argv,child_cwd,env=args
             require(executable in (None,sys.executable) and child_cwd is None and env is None,'REGISTERED_CHILD_CONTEXT_OVERRIDE')
             require(argv==expected_commandline if type(argv) is str else type(argv) in (list,tuple) and list(argv)==expected_argv,
@@ -84,21 +96,29 @@ def build_registered_phase_guards(*,phase,session,client,ownership,registration_
             child_resolution()
     call_code=NativeSession.call.__code__;restore_code=NativeSession.restore.__code__
     forbidden=(NativeBridge.session.__code__,NativeSession.checkpoint.__code__,NativeSession.save_copy.__code__)
-    restores=0
+    restores=0;read_position=0
+    if terminal_mode:
+        from marvd_mcp.broker.terminal_inspection import _operations
+        terminal_operations=_operations()
+        forbidden=(*forbidden,restore_code)
     def profile(frame,event,arg):
-        nonlocal restores
+        nonlocal restores,read_position
         if event!='call':return
         code=frame.f_code
         if code in forbidden:raise RuntimeError('REGISTERED_BOOTSTRAP_OR_UNPLANNED_WRITE_FORBIDDEN')
         if code is restore_code:
-            require(phase.get('name')=='recover_registered' and restores==0,'REGISTERED_RESTORE_REPLAY_FORBIDDEN')
+            require(phase.get('name')==execution_phase and restores==0,'REGISTERED_RESTORE_REPLAY_FORBIDDEN')
             checkpoint=frame.f_locals['checkpoint']
             require(checkpoint['path']==cp['path'] and checkpoint['sha256']==cp['sha256']
                 and checkpoint.get('fabric_catalog')==catalog,'REGISTERED_FULL_CHECKPOINT_REQUIRED')
             restores+=1
         if code is call_code:
-            require(phase.get('name')=='recover_registered','REGISTERED_SDK_OUTSIDE_RECOVERY')
+            require(phase.get('name')==execution_phase,'REGISTERED_SDK_OUTSIDE_RECOVERY')
             operation=frame.f_locals['operation'];cap=operation['capability_id']
+            if terminal_mode:
+                require(read_position<len(terminal_operations) and operation==terminal_operations[read_position],
+                    'REGISTERED_TERMINAL_EXTRA_OR_UNREVIEWED_READ')
+                read_position+=1
             if cap in READS:
                 require(session.bridge.bindings[cap]['effects']==['scene_read'],'REGISTERED_READ_CONTRACT_CHANGED')
             elif cap=='api.import_api.ImportZprjW':
@@ -111,3 +131,15 @@ def build_registered_phase_guards(*,phase,session,client,ownership,registration_
                 require(restores==1 and len(operation['args'])==2 and operation['args'][1] in names,'REGISTERED_NAME_OUTSIDE_CATALOG')
             else:raise RuntimeError('REGISTERED_UNPLANNED_SDK_OPERATION')
     return audit,profile,provenance
+
+
+def build_registered_phase_guards(*,phase,session,client,ownership,registration_ref,expected_python,expected_package_root):
+    return _build_registered_guards(phase=phase,session=session,client=client,ownership=ownership,registration_ref=registration_ref,
+        expected_python=expected_python,expected_package_root=expected_package_root)
+
+
+def build_registered_terminal_guards(*,phase,session,client,ownership,registration_ref,registered_verification_ref,
+                                     expected_python,expected_package_root):
+    """Separate exact-five terminal phase: reads captured inputs but never allows restore again."""
+    return _build_registered_guards(phase=phase,session=session,client=client,ownership=ownership,registration_ref=registration_ref,
+        expected_python=expected_python,expected_package_root=expected_package_root,verification_ref=registered_verification_ref)

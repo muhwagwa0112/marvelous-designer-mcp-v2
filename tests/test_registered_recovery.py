@@ -169,6 +169,7 @@ def exercise_restore(s,missing=False,invalid=False):
     assert h.store.status(h.job_id)==old and h.ownership.state(h.identity.key)['document_trust']=='recovery_required'
     verified=recovery.verify_registered_restoration(session=s.session,client=h.client,ownership=h.ownership,verification_ref=result['verification_ref'])
     assert verified['status']=='verified_registered_restoration' and verified['normal_close_authorized'] is False
+    return result,verified
 
 
 @pytest.mark.parametrize('registered',[False,True],indirect=True)

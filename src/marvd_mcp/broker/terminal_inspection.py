@@ -64,12 +64,42 @@ def _policy(ownership,job_id,request):
     return value
 
 
+def _registered_source(inputs):
+    return set(inputs)=={'registered_verification_ref'}
+
+
+def _verify_source(session,client,ownership,inputs,hc=None):
+    if _registered_source(inputs):
+        from .registered_recovery import verify_registered_restoration
+        result=verify_registered_restoration(session=session,client=client,ownership=ownership,
+            verification_ref=inputs['registered_verification_ref'],_terminal_context=hc)
+        require(result['status']=='verified_registered_restoration','TERMINAL_REGISTERED_RESTORE_NOT_VERIFIED')
+        # Existing exact-five machinery observes the sole restored default slot. Other
+        # catalog mappings are not silently treated as slot zero.
+        require(result['catalog_index_map']=={'0':0},'TERMINAL_REGISTERED_INDEX_MAPPING_UNSUPPORTED')
+        return result
+    return verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,**inputs,_terminal_context=hc)
+
+
+def _verified_status(restoration):
+    return restoration.get('status')==('verified_registered_restoration' if
+        restoration.get('restoration_kind')=='registered_fixture_checkpoint' else 'verified_observed_restoration')
+
+
 def _compare(values,restoration,expected_snapshot,instance,document_id):
     from ..scene import collect_snapshot
     from ..scene.restoration import compare_restored_snapshot
     from ..contracts import runtime_fingerprint
     require(values[2]==[] and len(values[3])==1 and values[3][0]['index']==0,'TERMINAL_DISPOSABLE_FIXTURE_SCOPE_CHANGED')
-    raw=compare_saved_alias(restoration['saved_alias_expectation'],values[1],values[4])
+    if restoration.get('restoration_kind')=='registered_fixture_checkpoint':
+        from .registered_recovery_evidence import scene_equal
+        from ..fabric_checkpoint import material_properties
+        cp=restoration['checkpoint']
+        raw={'scene_matches':scene_equal(restoration['restored_scene'],values[1]),
+            'checkpoint_path_matches':Path(values[1]['project_path']).resolve()==Path(cp['path']).resolve(),
+            'fabric_properties_match':digest(material_properties(values[4]))==digest(cp['fabric_catalog']['entries'][0]['properties'])}
+    else:
+        raw=compare_saved_alias(restoration['saved_alias_expectation'],values[1],values[4])
     snapshot=collect_snapshot(document_id=document_id,instance=instance.to_dict(),
         runtime_fingerprint=runtime_fingerprint(values[0]),read=lambda name:values[2] if name=='list_patterns' else values[3],
         observed_at='terminal_authenticated_read',source=None).value
@@ -96,13 +126,15 @@ def _produce_terminal_inspection(*,session,client,ownership,verification_inputs,
                 terminal_ref=previous_terminal_ref,require_fresh=False)
             require(prior_admission.get('previous_terminal_ref') is None and len(prior_hc.job_ids)==1,'TERMINAL_CHAIN_LIMIT_TWO')
             require(prior_admission['verification_inputs']==verification_inputs,'TERMINAL_REFRESH_RESTORATION_SCOPE_CHANGED')
-            restoration=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,
-                **verification_inputs,_terminal_context=prior_hc)
+            restoration=_verify_source(session,client,ownership,verification_inputs,prior_hc)
         else:
-            restoration=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,**verification_inputs)
-        require(restoration['status']=='verified_observed_restoration','TERMINAL_RESTORATION_NOT_VERIFIED')
-        rb=_signed_host(verification_inputs['readback_ref'],client.secret,'fixture_restore_readback',ownership.store.root/'fixture-recovery')
-        generation=rb['after']['document_observation']['document_generation'];document=rb['after']['document_id']
+            restoration=_verify_source(session,client,ownership,verification_inputs)
+        require(_verified_status(restoration),'TERMINAL_RESTORATION_NOT_VERIFIED')
+        if _registered_source(verification_inputs):
+            expected_snapshot=restoration['restored_snapshot']
+        else:
+            expected_snapshot=_signed_host(verification_inputs['readback_ref'],client.secret,'fixture_restore_readback',ownership.store.root/'fixture-recovery')['after']
+        generation=expected_snapshot['document_observation']['document_generation'];document=expected_snapshot['document_id']
         require(session.document_id==document and session.document_generation==generation,'TERMINAL_SESSION_BINDING_CHANGED')
         job_id=str(uuid4())
         request={'deployment':str(session.bridge.deployment_path),'pid':session.instance.pid,
@@ -123,7 +155,7 @@ def _produce_terminal_inspection(*,session,client,ownership,verification_inputs,
         context={'job_id':job_id,'broker_instance_id':client.broker_id,'broker_epoch':client.epoch,'policy_grant':policy}
         admission={'job_id':job_id,'request':request,'policy':policy,'document_id':document,'generation':generation,
             'instance':session.instance.to_dict(),'restoration':restoration,'verification_inputs':verification_inputs,
-            'expected_snapshot':rb['after'],'native_receipts_before':restoration['native_receipts'],
+            'expected_snapshot':expected_snapshot,'native_receipts_before':restoration['native_receipts'],
             **({'previous_terminal_ref':previous_terminal_ref,'chain_ordinal':2} if previous else {})}
         admission_ref=persist_envelope(ownership.store.root/'fixture-recovery','terminal_read_admission',admission,client.secret)
         with ownership.store.connect() as db:ownership.store._event(db,job_id,'terminal_read_admitted',admission_ref)
@@ -138,7 +170,7 @@ def _produce_terminal_inspection(*,session,client,ownership,verification_inputs,
                 and result.get('api_outcome')=='success' and result.get('postcondition_state')=='not_applicable',
                 'TERMINAL_READ_NOT_VERIFIED')
         values=[returned(r) for r in results]
-        comparison=_compare(values,restoration,rb['after'],session.instance,document)
+        comparison=_compare(values,restoration,expected_snapshot,session.instance,document)
         # Exact native receipt verification occurs before completion, not a JSON success flag.
         hc=_TerminalHistory(_TOKEN,job_id,previous['job_id'] if previous else None)
         rows=_terminal_rows(client,ownership,admission,hc,session=session)
@@ -164,9 +196,14 @@ def _produce_terminal_inspection(*,session,client,ownership,verification_inputs,
 
 
 def _terminal_rows(client,ownership,admission,hc,session=None):
-    inputs=admission['verification_inputs'];second=_recorded_cancellation(client,ownership,inputs['second_cancellation_ref'])
-    first=_recorded_cancellation(client,ownership,second['cancellation_chain'][0])
-    history,_=_final_history(client,first,second,new_job_id=inputs['final_job_id'],_terminal_context=hc)
+    inputs=admission['verification_inputs']
+    if _registered_source(inputs):
+        from .checkpoint_authority import authenticated_history
+        history=authenticated_history(client)
+    else:
+        second=_recorded_cancellation(client,ownership,inputs['second_cancellation_ref'])
+        first=_recorded_cancellation(client,ownership,second['cancellation_chain'][0])
+        history,_=_final_history(client,first,second,new_job_id=inputs['final_job_id'],_terminal_context=hc)
     if admission.get('previous_terminal_ref') is not None:
         require(session is not None,'TERMINAL_REFRESH_SESSION_REQUIRED')
         previous_admission,previous_value=_load_terminal_record(session,client,ownership,admission['previous_terminal_ref'])
@@ -252,9 +289,8 @@ def terminal_history_context(*,session,client,ownership,terminal_ref,require_fre
 
 def verify_terminal_inspection(*,session,client,ownership,terminal_ref):
     hc,admission,value=terminal_history_context(session=session,client=client,ownership=ownership,terminal_ref=terminal_ref)
-    restoration=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,
-        **admission['verification_inputs'],_terminal_context=hc)
-    require(restoration['status']=='verified_observed_restoration' and
+    restoration=_verify_source(session,client,ownership,admission['verification_inputs'],hc)
+    require(_verified_status(restoration) and
         restoration['native_receipts'][:len(admission['native_receipts_before'])]==admission['native_receipts_before'],
         'TERMINAL_RESTORATION_LINK_CHANGED')
     recorded_at=loads(Path(terminal_ref['path']).read_bytes())['recorded_at']
@@ -274,3 +310,9 @@ def refresh_terminal_inspection(*,session,client,ownership,verification_inputs,p
     """
     return _produce_terminal_inspection(session=session,client=client,ownership=ownership,
         verification_inputs=verification_inputs,previous_terminal_ref=previous_terminal_ref)
+
+
+def inspect_registered_restoration_for_close(*,session,client,ownership,registered_verification_ref,previous_terminal_ref=None):
+    """Registered-success baseline; no synthetic legacy cancellation/final-phase fields."""
+    return _produce_terminal_inspection(session=session,client=client,ownership=ownership,
+        verification_inputs={'registered_verification_ref':registered_verification_ref},previous_terminal_ref=previous_terminal_ref)

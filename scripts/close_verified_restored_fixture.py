@@ -117,9 +117,17 @@ def _admit(*,run_root,run_id,session,client,ownership,verification_ref,verificat
         current=terminal.restoration
     else:
         current=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,**verification_inputs)
-    require(current['status']=='verified_observed_restoration','CLOSE_RESTORATION_NOT_VERIFIED')
+    registered=current.get('restoration_kind')=='registered_fixture_checkpoint'
+    if registered:
+        require(terminal is not None and current['status']=='verified_registered_restoration'
+            and verification_inputs=={'registered_verification_ref':verification_ref}
+            and current['verification_ref']==verification_ref,'CLOSE_REGISTERED_VERIFICATION_REQUIRED')
+        require(baseline.get('kind')=='registered_restoration_verified' and
+            baseline['value']['new_receipts']==current['new_receipts'],'CLOSE_REGISTERED_BASELINE_CHANGED')
+    else:
+        require(current['status']=='verified_observed_restoration','CLOSE_RESTORATION_NOT_VERIFIED')
     # The earlier report is only a pinned freshness boundary. All authority is recomputed above.
-    for key in ('native_receipts','host_revoked_controls','readback_ref','authority_ref','current_instance'):
+    for key in (() if registered else ('native_receipts','host_revoked_controls','readback_ref','authority_ref','current_instance')):
         observed=current[key]
         if terminal is not None and key=='native_receipts':observed=observed[:-5*len(terminal.history_context.job_ids)]
         require(observed==baseline[key],'CLOSE_HISTORY_CHANGED_SINCE_VERIFICATION:'+key)
@@ -142,7 +150,7 @@ def _close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,
         if _terminal_ref is not None:
             _consume_terminal_close_attempt(ownership,client,_terminal_ref,run_id)
         with _timed(durations,'first_ui'):
-            _fresh_window(admission.launch,admission.restoration['saved_alias_expectation']['checkpoint_path'],admission.terminal)
+            _fresh_window(admission.launch,_checkpoint_path(admission.restoration),admission.terminal)
         with _timed(durations,'service_lineage'):
             owners=admission.service.cleanup_owners()
         with _timed(durations,'broker_shutdown'):
@@ -153,7 +161,7 @@ def _close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,
                 verification_ref=verification_ref,verification_inputs=verification_inputs,terminal_ref=_terminal_ref)
         require(fresh.anchors==admission.anchors and fresh.state==admission.state,'CLOSE_STATE_CHANGED_DURING_SHUTDOWN')
         with _timed(durations,'second_ui'):
-            window=_fresh_window(fresh.launch,fresh.restoration['saved_alias_expectation']['checkpoint_path'],fresh.terminal)
+            window=_fresh_window(fresh.launch,_checkpoint_path(fresh.restoration),fresh.terminal)
         process=psutil.Process(fresh.launch['pid'])
         target=dict(fresh.launch)
         if fresh.terminal is not None:target['_terminal_expires_at']=fresh.terminal.expires_at
@@ -186,6 +194,24 @@ def _close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,
 
 
 def _recheck_history(client,ownership,restoration,*,session=None,terminal_ref=None):
+    if restoration.get('restoration_kind')=='registered_fixture_checkpoint':
+        from marvd_mcp.broker.terminal_inspection import terminal_history_context
+        from marvd_mcp.broker.checkpoint_authority import authenticated_history,pin
+        from marvd_mcp.broker.registered_recovery_evidence import read_registered_ref
+        from marvd_mcp.fabric_checkpoint import FabricCatalogCheckpoint
+        require(session is not None and terminal_ref is not None,'CLOSE_REGISTERED_TERMINAL_REQUIRED')
+        terminal_history_context(session=session,client=client,ownership=ownership,terminal_ref=terminal_ref,require_fresh=False)
+        require([pin(r) for r in authenticated_history(client)]==restoration['native_receipts'],'CLOSE_REGISTERED_HISTORY_CHANGED')
+        value=read_registered_ref(restoration['verification_ref'],client.secret,ownership.store.root/'registered-recovery',
+            'registered_restoration_verified')['value']
+        registration=read_registered_ref(restoration['registration_ref'],client.secret,ownership.store.root/'fixture-checkpoints',
+            'fixture_checkpoint_registered_before_mutation')['value']
+        require(value['new_receipts']==restoration['new_receipts'] and registration['checkpoint']==restoration['checkpoint'],
+            'CLOSE_REGISTERED_BASELINE_CHANGED')
+        cp=registration['checkpoint']
+        require(hashlib.sha256(Path(cp['path']).read_bytes()).hexdigest()==cp['sha256'],'CLOSE_CHECKPOINT_CHANGED')
+        FabricCatalogCheckpoint(session).validate(cp['fabric_catalog'])
+        return
     refs=restoration['host_revoked_controls']
     require(len(refs)==2,'CLOSE_TWO_CONTROL_REFS_REQUIRED')
     first=_recorded_cancellation(client,ownership,refs[0]);second=_recorded_cancellation(client,ownership,refs[1])
@@ -262,3 +288,15 @@ def _consume_terminal_close_attempt(ownership,client,terminal_ref,run_id):
         with path.open('xb') as stream:
             stream.write(canonical_bytes(value));stream.flush();os.fsync(stream.fileno())
     except FileExistsError:raise ValueError('CLOSE_TERMINAL_ALREADY_ATTEMPTED') from None
+
+
+def _checkpoint_path(restoration):
+    if restoration.get('restoration_kind')=='registered_fixture_checkpoint':return restoration['checkpoint']['path']
+    return restoration['saved_alias_expectation']['checkpoint_path']
+
+
+def close_after_registered_terminal_inspection(*,run_root,run_id,session,client,ownership,registered_verification_ref,terminal_ref):
+    """Registered success + fresh registered terminal proof, no synthetic raw legacy fields."""
+    return close_after_terminal_inspection(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
+        verification_ref=registered_verification_ref,verification_inputs={'registered_verification_ref':registered_verification_ref},
+        terminal_ref=terminal_ref)

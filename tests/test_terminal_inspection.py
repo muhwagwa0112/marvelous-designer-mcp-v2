@@ -110,8 +110,11 @@ def exercise_terminal_close(s,terminal_result,monkeypatch):
         close.close_after_terminal_inspection(run_root=h.store.root,run_id='owned',session=s.session,client=h.client,
             ownership=h.ownership,verification_ref={},verification_inputs=s.verification_inputs,terminal_ref=None)
     states={'alive':True,'broker':False};posts=[]
-    baseline=h.store.root/'original-verification.json';baseline.write_text(json.dumps(s.verification_result))
-    raw=baseline.read_bytes();vref={'path':str(baseline),'size':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
+    if 'registered_verification_ref' in s.verification_inputs:
+        vref=s.verification_inputs['registered_verification_ref']
+    else:
+        baseline=h.store.root/'original-verification.json';baseline.write_text(json.dumps(s.verification_result))
+        raw=baseline.read_bytes();vref={'path':str(baseline),'size':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
     launch={'pid':s.session.instance.pid,'_abort_main_hwnd':77}
     installation={'authority_root':str(h.store.root)}
     monkeypatch.setattr(close.teardown,'_abort_anchors',lambda *a:(launch,installation,{'test':'original_owned_anchor_boundary'}))

@@ -186,8 +186,10 @@ def recover_registered_fixture_checkpoint(*,session,client,ownership,registratio
         if started:ownership.release_workflow(session.instance.key,job_id)
 
 
-def verify_registered_restoration(*,session,client,ownership,verification_ref):
+def verify_registered_restoration(*,session,client,ownership,verification_ref,_terminal_context=None):
     """Reauthenticate an actual registered restore result, without invoking MD or changing jobs."""
+    require(client.paths.instance==session.instance and Path(client.authority_root).resolve()==ownership.store.root.resolve()
+        and Path(client.execution.database.path).resolve()==(session.bridge.root/'state-v3.sqlite3').resolve(), 'REGISTERED_VERIFIER_ROOT_SCOPE_CHANGED')
     root=ownership.store.root/'registered-recovery'
     value=read_registered_ref(verification_ref,client.secret,root,'registered_restoration_verified')['value']
     auth=read_registered_ref(value['authority_ref'],client.secret,root,'registered_restore_authority')['value']
@@ -198,8 +200,11 @@ def verify_registered_restoration(*,session,client,ownership,verification_ref):
     job=ownership.store.status(auth['job_id'])
     require(job['state']=='completed' and job['result']['verification_ref']==verification_ref,'REGISTERED_VERIFIED_JOB_CHANGED')
     require(ownership.store.status(auth['proof']['original_job_id'])['state']=='unknown','REGISTERED_ORIGINAL_JOB_CHANGED')
-    read_registered_ref(auth['registration_ref'],client.secret,ownership.store.root/'fixture-checkpoints',
-        'fixture_checkpoint_registered_before_mutation')
+    registration=read_registered_ref(auth['registration_ref'],client.secret,ownership.store.root/'fixture-checkpoints',
+        'fixture_checkpoint_registered_before_mutation')['value']
+    require(registration['checkpoint']==auth['proof']['checkpoint'] and registration['instance']==session.instance.to_dict()
+        and registration['job_context']['job_id']==auth['proof']['original_job_id']
+        and registration['job_context']['policy_grant']==auth['proof']['policy'],'REGISTERED_VERIFIER_REGISTRATION_CHANGED')
     from ..shared.bootstrap import observe_process_identity
     actual=observe_process_identity(session.instance.pid)
     require(all(actual[k]==session.instance.to_dict()[k] for k in ('pid','process_created_at','executable_identity')),'REGISTERED_CURRENT_PROCESS_CHANGED')
@@ -218,8 +223,33 @@ def verify_registered_restoration(*,session,client,ownership,verification_ref):
     with ownership.store.connect() as db:
         require(db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]==0,'REGISTERED_OTHER_JOB_ACTIVE')
     require(ownership.state(session.instance.key)['native_state']=='idle','REGISTERED_NATIVE_NOT_IDLE')
-    result=_verify_restore_receipts(session,client,auth['proof'],auth['job_id'],obs['restore'],obs['after'],obs['scene'],authenticated_history(client))
+    history=authenticated_history(client)
+    restoration_history=history
+    if _terminal_context is not None:
+        from .terminal_inspection import _TerminalHistory
+        require(type(_terminal_context) is _TerminalHistory,'REGISTERED_TYPED_TERMINAL_CONTEXT_REQUIRED')
+        count=5*len(_terminal_context.job_ids)
+        require(count in {5,10} and len(history)>count,'REGISTERED_TERMINAL_HISTORY_INVALID')
+        tail=history[-count:]
+        require({r['receipt']['job_id'] for r in tail}==_terminal_context.job_ids
+            and all(r['receipt']['job_id'] not in _terminal_context.job_ids for r in history[:-count]),
+            'REGISTERED_TERMINAL_HISTORY_INTERLEAVED')
+        restoration_history=history[:-count]
+    with ownership.store.connect() as db:
+        jobs=db.execute('SELECT id,state FROM jobs').fetchall()
+        require({r['id'] for r in jobs}=={r['receipt']['job_id'] for r in history},'REGISTERED_FOREIGN_JOB')
+        docs=db.execute('SELECT * FROM document_sessions WHERE document_id=?',(cp['document_id'],)).fetchall()
+        from ..shared.fence import physical_instance_key
+        require(docs and all(r['generation']==auth['proof']['generation']+1 and r['confirmed']==1
+            and r['instance_process_key']==physical_instance_key(session.instance) and r['plugin_nonce']==session.instance.plugin_session_nonce
+            for r in docs),'REGISTERED_CURRENT_DOCUMENT_CHANGED')
+    with session.bridge.database.connection() as db:
+        require(db.execute('SELECT COUNT(*) FROM writers').fetchone()[0]==0,'REGISTERED_WRITER_PRESENT')
+    result=_verify_restore_receipts(session,client,auth['proof'],auth['job_id'],obs['restore'],obs['after'],obs['scene'],restoration_history)
     require(result['new_receipts']==value['new_receipts'],'REGISTERED_VERIFIED_HISTORY_CHANGED')
     return {'status':'verified_registered_restoration','restoration_kind':'registered_fixture_checkpoint',
-        'registration_ref':auth['registration_ref'],'verification_ref':verification_ref,**result,
+        'registration_ref':auth['registration_ref'],'verification_ref':verification_ref,'checkpoint':cp,
+        'recovery_job_id':auth['job_id'],'original_job_id':auth['proof']['original_job_id'],
+        'current_instance':session.instance.to_dict(),'native_receipts':[pin(r) for r in history],
+        'restoration_receipts':[pin(r) for r in restoration_history],**result,
         'normal_close_authorized':False,'global_trust_promoted':False}
