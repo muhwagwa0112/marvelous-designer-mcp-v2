@@ -21,8 +21,8 @@ FILES = {'workflow.checkpoint', 'api.fabric_api.ExportZFabW'}
 REPLACE = 'api.fabric_api.ReplaceFabric'
 
 
-def prepare_fixture_recovery(*, session, client, ownership, original_job_id, checkpoint_request_id,
-                             catalog_path, registration=None):
+def _prepare_fixture_recovery(*, session, client, ownership, original_job_id, checkpoint_request_id,
+                             catalog_path=None, registration=None, raw_checkpoint_only=False):
     """Read/authenticate only. Caller holds InstanceGuard before any later state transition."""
     from ..shared.bootstrap import verify_bundle, observe_process_identity
     from ..shared.config_codec import load_bridge_config, read_secret, compute_config_digest
@@ -90,23 +90,25 @@ def prepare_fixture_recovery(*, session, client, ownership, original_job_id, che
                (e['kind'] == 'native_unknown' or (e.get('detail') or {}).get('outcome') == 'unknown')]
     require(unknown and all((e.get('detail') or {}).get('evidence',{}).get('request_id') == last['request_id'] for e in unknown),
             'RECOVERY_UNBOUND_UNKNOWN_EVENT')
-    catalog = loads(Path(catalog_path).read_bytes())
-    durable = None
-    if registration is not None:
-        raw = Path(registration['path']).read_bytes()
-        require(hashlib.sha256(raw).hexdigest() == registration['sha256'], 'RECOVERY_REGISTRATION_HASH_CHANGED')
-        envelope = loads(raw)
-        require(verify(envelope, client.secret) and envelope['kind'] == 'fixture_checkpoint_registered_before_mutation', 'RECOVERY_REGISTRATION_SIGNATURE_INVALID')
-        durable = envelope['value']
-        require(envelope['recorded_at'] < mutations[0]['created_at'] and durable['instance'] == instance.to_dict()
-            and durable['config_sha256'] == bridge.config_sha256 and durable['bundle_id'] == bridge.deployment['bundle_id']
-            and durable['job_context']['job_id'] == original_job_id
-            and durable['document_generation'] == cp['receipt']['document_generation'], 'RECOVERY_REGISTRATION_SCOPE_CHANGED')
-        pins = {r['request_id']: r for r in durable['original_receipts']}
-        require(all(pins.get(r['receipt']['request_id']) == pin(r) for r in history[:history.index(cp)+1]), 'RECOVERY_REGISTRATION_HISTORY_CHANGED')
-        require(durable['checkpoint']['fabric_catalog'] == catalog, 'RECOVERY_CATALOG_CHANGED')
-    validate_catalog(catalog, history, cp, durable=durable is not None)
-    FabricCatalogCheckpoint(session).validate(catalog)
+    catalog = None
+    if not raw_checkpoint_only:
+        catalog = loads(Path(catalog_path).read_bytes())
+        durable = None
+        if registration is not None:
+            raw = Path(registration['path']).read_bytes()
+            require(hashlib.sha256(raw).hexdigest() == registration['sha256'], 'RECOVERY_REGISTRATION_HASH_CHANGED')
+            envelope = loads(raw)
+            require(verify(envelope, client.secret) and envelope['kind'] == 'fixture_checkpoint_registered_before_mutation', 'RECOVERY_REGISTRATION_SIGNATURE_INVALID')
+            durable = envelope['value']
+            require(envelope['recorded_at'] < mutations[0]['created_at'] and durable['instance'] == instance.to_dict()
+                and durable['config_sha256'] == bridge.config_sha256 and durable['bundle_id'] == bridge.deployment['bundle_id']
+                and durable['job_context']['job_id'] == original_job_id
+                and durable['document_generation'] == cp['receipt']['document_generation'], 'RECOVERY_REGISTRATION_SCOPE_CHANGED')
+            pins = {r['request_id']: r for r in durable['original_receipts']}
+            require(all(pins.get(r['receipt']['request_id']) == pin(r) for r in history[:history.index(cp)+1]), 'RECOVERY_REGISTRATION_HISTORY_CHANGED')
+            require(durable['checkpoint']['fabric_catalog'] == catalog, 'RECOVERY_CATALOG_CHANGED')
+        validate_catalog(catalog, history, cp, durable=durable is not None)
+        FabricCatalogCheckpoint(session).validate(catalog)
     prior = history[:history.index(cp)]
     read = lambda name: returned(next(r['receipt']['operation_result'] for r in reversed(prior)
         if r['command']['operation']['capability_id'] == 'workflow.'+name))
@@ -115,14 +117,30 @@ def prepare_fixture_recovery(*, session, client, ownership, original_job_id, che
     from ..contracts import runtime_fingerprint
     snapshot = collect_snapshot(document_id=cp['receipt']['document_id'], instance=instance.to_dict(),
         runtime_fingerprint=runtime_fingerprint(read('runtime_manifest')), read=read, observed_at='authenticated_history', source=session).value
+    expected_raw = None
+    if raw_checkpoint_only:
+        own_prior = [r for r in prior if r['receipt']['job_id'] == original_job_id]
+        require(len(snapshot['fabrics']) == 1 and snapshot['fabrics'][0]['index'] == 0,
+                'RAW_RECOVERY_ORIGINAL_DEFAULT_FABRIC_REQUIRED')
+        infos = [r for r in own_prior if r['command']['operation']['capability_id'] == 'api.fabric_api.GetFabricInfo'
+                 and r['command']['operation']['args'] == [0] and r['command']['operation']['kwargs'] == {}]
+        scenes = [r for r in own_prior if r['command']['operation']['capability_id'] == 'workflow.scene_info']
+        require(infos and scenes, 'RAW_RECOVERY_SIGNED_OBSERVATIONS_REQUIRED')
+        from ..fabric_checkpoint import material_properties
+        info = returned(infos[-1]['receipt']['operation_result'])
+        expected_raw = {'fabric_information':info, 'fabric_properties':material_properties(info),
+            'scene':returned(scenes[-1]['receipt']['operation_result']),
+            'information_ref':pin(infos[-1]), 'scene_ref':pin(scenes[-1]),
+            'supplemental_assets':'not_read_or_used'}
     checkpoint = {'valid': True, 'path': str(path), 'sha256': sha, 'instance': instance.to_dict(),
         'document_id': cp['receipt']['document_id'], 'snapshot': snapshot, 'fabric_catalog': catalog, 'fixture_ref': policy['fixture_ref']}
     return {'checkpoint': checkpoint, 'policy': policy, 'generation': cp['receipt']['document_generation'],
-            'original_job_id': original_job_id, 'receipts': [pin(r) for r in history], 'last_request_id': last['request_id']}
+            'original_job_id': original_job_id, 'receipts': [pin(r) for r in history], 'last_request_id': last['request_id'],
+            **({'raw_checkpoint_only':expected_raw} if raw_checkpoint_only else {})}
 
 
-def recover_fixture_checkpoint(*, session, client, ownership, original_job_id, checkpoint_request_id,
-                               catalog_path, registration=None):
+def _recover_fixture_checkpoint(*, session, client, ownership, original_job_id, checkpoint_request_id,
+                               catalog_path=None, registration=None, raw_checkpoint_only=False):
     """Broker-only one-shot API. No caller callback, no source/plugin hotpatch, no old outcome rewrite.
 
     The instance guard protects admission and execution settlement; a writer and workflow
@@ -137,9 +155,9 @@ def recover_fixture_checkpoint(*, session, client, ownership, original_job_id, c
     require(guard.acquire().acquired, 'RECOVERY_NATIVE_GUARD_BUSY')
     stack = ExitStack(); job_id = None; previous_grant = session.bridge.restore_grant
     try:
-        proof = prepare_fixture_recovery(session=session, client=client, ownership=ownership,
+        proof = _prepare_fixture_recovery(session=session, client=client, ownership=ownership,
             original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id,
-            catalog_path=catalog_path, registration=registration)
+            catalog_path=catalog_path, registration=registration, raw_checkpoint_only=raw_checkpoint_only)
         stack.enter_context(session.writer())
         job_id = str(uuid4()); now = time.time()
         with ownership.store.connect() as db:
@@ -175,7 +193,28 @@ def recover_fixture_checkpoint(*, session, client, ownership, original_job_id, c
         restored = session.restore(cp)
         require(restored.get('valid') is True, 'RECOVERY_RESTORE_UNVERIFIED')
         after = session.inspect().value
-        mapping = {int(k):v for k,v in restored['fabric_catalog']['index_map'].items()}
+        raw_comparison = None
+        if raw_checkpoint_only:
+            # Raw reopen has no catalog supplement. Do not repair missing/default/extra entries.
+            actual_scene = session.read('scene_info')
+            actual_info = None
+            if len(after['fabrics']) == 1 and after['fabrics'][0]['index'] == 0:
+                actual_info = session.call(operation('GetFabricInfo', [0]))
+            from ..fabric_checkpoint import material_properties
+            expected_raw = proof['raw_checkpoint_only']
+            # Save/reopen necessarily changes the path. Verify that path separately below;
+            # all other observed scene fields and all exposed material properties stay exact.
+            scene_fields = lambda value: {k:v for k,v in value.items() if k != 'project_path'}
+            raw_comparison = {
+                'scene_matches':scene_fields(actual_scene) == scene_fields(expected_raw['scene']),
+                'checkpoint_path_matches':isinstance(actual_scene.get('project_path'),str) and
+                    Path(actual_scene['project_path']).resolve() == Path(cp['path']).resolve(),
+                'fabric_properties_match':actual_info is not None and material_properties(returned(actual_info)) == expected_raw['fabric_properties'],
+                'actual_scene':actual_scene,'actual_information_receipt':actual_info,
+                'supplemental_assets':'not_read_or_used'}
+            mapping = {0:0} if len(after['fabrics']) == 1 and after['fabrics'][0]['index'] == 0 else {}
+        else:
+            mapping = {int(k):v for k,v in restored['fabric_catalog']['index_map'].items()}
         # Legacy reconstruction has no host document-observation bookkeeping. Compare
         # all native snapshot fields; document/instance/generation are checked separately.
         require(after['document_id'] == cp['document_id'] and after['instance'] == cp['instance']
@@ -183,8 +222,11 @@ def recover_fixture_checkpoint(*, session, client, ownership, original_job_id, c
         comparison = compare_restored_snapshot(cp['snapshot'],
             {k:v for k,v in after.items() if k not in {'document_observation','expected_state'}},mapping)
         readback_ref = persist_envelope(ownership.store.root/'fixture-recovery','fixture_restore_readback',
-            {'restored':restored,'after':after,'comparison':comparison},client.secret)
+            {'restored':restored,'after':after,'comparison':comparison,'raw_comparison':raw_comparison},client.secret)
         require(comparison['matches'] is True, 'RECOVERY_RESTORED_SCENE_MISMATCH')
+        if raw_checkpoint_only:
+            require(all(raw_comparison[k] is True for k in ('scene_matches','checkpoint_path_matches','fabric_properties_match')),
+                    'RAW_RECOVERY_OBSERVATION_MISMATCH')
         # Authenticate the new native receipts as well. Preserve the historical unknown result.
         history = authenticated_history(client)
         require([pin(r) for r in history[:len(proof['receipts'])]] == proof['receipts'], 'RECOVERY_ORIGINAL_HISTORY_CHANGED')
@@ -192,7 +234,8 @@ def recover_fixture_checkpoint(*, session, client, ownership, original_job_id, c
         require(new and all(r['receipt']['native_entry_state'] == 'returned' and r['receipt']['return_kind'] == 'synchronous'
             and r['receipt']['api_outcome'] == 'success' and r['receipt']['effect_state'] in {'none','applied'}
             and r['receipt']['postcondition_state'] in {'passed','not_applicable'} for r in new), 'RECOVERY_NEW_RECEIPTS_UNVERIFIED')
-        result = {'status':'restored', 'restored_new_state':after, 'comparison':comparison, 'restore':restored,
+        result = {'status':'restored', 'recovery_scope':'raw_checkpoint_only' if raw_checkpoint_only else 'checkpoint_with_catalog',
+            'raw_comparison':raw_comparison, 'restored_new_state':after, 'comparison':comparison, 'restore':restored,
             'authority_ref':authority,'pre_restore_ref':pre_restore,'readback_ref':readback_ref,'original_job_preserved':original_job_id,'new_receipts':[pin(r) for r in new],
             'document_trust_unchanged':True,
             'observation_scope':'catalog_and_GetFabricInfo_only_no_hidden_physical_or_texture',
@@ -211,3 +254,29 @@ def recover_fixture_checkpoint(*, session, client, ownership, original_job_id, c
         session.bridge.restore_grant = previous_grant
         stack.close()
         if job_id is not None: ownership.release_workflow(session.instance.key,job_id)
+
+
+def prepare_fixture_recovery(*, session, client, ownership, original_job_id, checkpoint_request_id,
+                             catalog_path, registration=None):
+    return _prepare_fixture_recovery(session=session, client=client, ownership=ownership,
+        original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id,
+        catalog_path=catalog_path, registration=registration)
+
+
+def recover_fixture_checkpoint(*, session, client, ownership, original_job_id, checkpoint_request_id,
+                               catalog_path, registration=None):
+    return _recover_fixture_checkpoint(session=session, client=client, ownership=ownership,
+        original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id,
+        catalog_path=catalog_path, registration=registration)
+
+
+def prepare_raw_fixture_recovery(*, session, client, ownership, original_job_id, checkpoint_request_id):
+    """Same strict history admission, but no capture JSON/zfab input or supplemental authority."""
+    return _prepare_fixture_recovery(session=session, client=client, ownership=ownership,
+        original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id, raw_checkpoint_only=True)
+
+
+def recover_raw_fixture_checkpoint(*, session, client, ownership, original_job_id, checkpoint_request_id):
+    """Import only the signed ZPRJ. Missing/different fabric after reopen is failure, never repair."""
+    return _recover_fixture_checkpoint(session=session, client=client, ownership=ownership,
+        original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id, raw_checkpoint_only=True)

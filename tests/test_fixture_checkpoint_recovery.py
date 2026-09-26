@@ -15,7 +15,7 @@ from test_no_entry_settlement import RefusalHarness
 
 
 @pytest.fixture
-def sample(tmp_path, monkeypatch):
+def sample(tmp_path, monkeypatch, request):
     import test_ipc_v4, test_no_entry_settlement
     from marvd_mcp.bundle import install_plugin_bundle
     from marvd_mcp.native_runtime import NativeSession
@@ -89,6 +89,8 @@ def sample(tmp_path, monkeypatch):
     catalog={'schema_version':1,'complete':True,'directory':str(catdir),'entries':[{'index':0,'name':'FABRIC 1','path':str(fabric),
         'sha256':hashlib.sha256(fabric.read_bytes()).hexdigest(),'information':info,'properties':info,'information_receipt':ir,'export_receipt':er}]}
     catpath=catdir/'capture.json'; catpath.write_bytes(canonical_bytes(catalog))
+    if getattr(request,'param',{}).get('raw'):
+        send('workflow.scene_info',{'project_path':None,'pattern_count':0,'fabric_count':1})
     cr=send('workflow.checkpoint',str(cp_path),kwargs={'path':str(cp_path)},effect='applied',post='passed',
         artifacts=[{'path':str(cp_path),'sha256':hashlib.sha256(cp_path.read_bytes()).hexdigest(),'verification_level':'presence'}])
     snapshot=collect_snapshot(document_id=doc,instance=h.identity.to_dict(),runtime_fingerprint=runtime_fingerprint(runtime),
