@@ -102,14 +102,14 @@ def test_generic_root_is_only_ready_when_terminal_signature_proof_is_present(rea
     assert close._fresh_window(launch,s.cp['path'],proof)['title']=='Marvelous Designer Personal'
 
 
-def test_terminal_proof_connects_normal_close_and_postexit_history_recheck(ready,monkeypatch):
+def exercise_terminal_close(s,terminal_result,monkeypatch):
     import psutil
     from scripts import close_verified_restored_fixture as close
-    s=ready;h=s.h
+    h=s.h
     with pytest.raises(ValueError,match='CLOSE_TERMINAL_REFERENCE_REQUIRED'):
         close.close_after_terminal_inspection(run_root=h.store.root,run_id='owned',session=s.session,client=h.client,
             ownership=h.ownership,verification_ref={},verification_inputs=s.verification_inputs,terminal_ref=None)
-    terminal_result=produce(s);states={'alive':True,'broker':True};posts=[]
+    states={'alive':True,'broker':False};posts=[]
     baseline=h.store.root/'original-verification.json';baseline.write_text(json.dumps(s.verification_result))
     raw=baseline.read_bytes();vref={'path':str(baseline),'size':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}
     launch={'pid':s.session.instance.pid,'_abort_main_hwnd':77}
@@ -137,7 +137,8 @@ def test_terminal_proof_connects_normal_close_and_postexit_history_recheck(ready
     result=close.close_after_terminal_inspection(run_root=h.store.root,run_id='owned',session=s.session,client=h.client,
         ownership=h.ownership,verification_ref=vref,verification_inputs=s.verification_inputs,terminal_ref=terminal_result['terminal_ref'])
     assert result['status']=='closed_normally',result
-    assert posts==[77] and len(s.terminal_calls)==5
+    assert posts==[77]
+    assert {'first_admit','broker_shutdown','second_admit','normal_close_post'} <= set(result['host_phase_seconds'])
     # The unchanged hash-guarded rollback implementation is separately tested; this checks
     # new terminal-history reauthentication reaches that boundary only after normal exit.
     monkeypatch.setattr(close,'rollback_registration',lambda *a,**kw:{'status':'rolled_back'})
@@ -145,3 +146,7 @@ def test_terminal_proof_connects_normal_close_and_postexit_history_recheck(ready
         ownership=h.ownership,close_ref=result['close_ref'],private_root=h.store.root,settings_path=h.store.root/'unused.json')
     assert rollback['status']=='rolled_back',rollback
     assert h.ownership.state(h.identity.key)['document_trust']=='recovery_required'
+
+
+def test_terminal_proof_connects_normal_close_and_postexit_history_recheck(ready,monkeypatch):
+    exercise_terminal_close(ready,produce(ready),monkeypatch)

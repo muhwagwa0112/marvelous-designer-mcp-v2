@@ -543,11 +543,11 @@ def _resume_history(client, control, *, new_job_id=None, _pending_second_read=No
     from .no_entry_settlement import _authenticated_stored
     rid=control['request_id']; instance=client.paths.instance
     paired_id = _paired_control['request_id'] if _paired_control else None
-    terminal_job_id = None
+    terminal_job_ids = frozenset()
     if _terminal_context is not None:
         from .terminal_inspection import _TerminalHistory
         require(type(_terminal_context) is _TerminalHistory, 'TERMINAL_PRIVATE_HISTORY_REQUIRED')
-        terminal_job_id = _terminal_context.job_id
+        terminal_job_ids = _terminal_context.job_ids
     with sqlite3.connect(Path(client.execution.database.path).resolve().as_uri()+'?mode=ro',uri=True) as db:
         db.row_factory=sqlite3.Row; db.execute('BEGIN')
         for table in ('requests','actions','journal'):
@@ -603,7 +603,7 @@ def _resume_history(client, control, *, new_job_id=None, _pending_second_read=No
                 and commands[-1]['state']=='issued', 'SECOND_CANCEL_HISTORY_NOT_EXACT')
         excluded={rid} | ({_pending_second_read} if _pending_second_read else set()) | ({paired_id} if paired_id else set())
         tail=history[len(original):]
-        require((not tail if new_job_id is None else all(r['receipt']['job_id'] in {new_job_id,terminal_job_id} for r in tail)),
+        require((not tail if new_job_id is None else all(r['receipt']['job_id'] in ({new_job_id} | terminal_job_ids) for r in tail)),
                 'RAW_RESUME_ADDITIONAL_HISTORY')
         ids={r['request_id'] for r in commands}
         require({p.stem for p in client.paths.commands.glob('*.json')}==ids and

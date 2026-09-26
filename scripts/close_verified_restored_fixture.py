@@ -7,6 +7,9 @@ import json
 from pathlib import Path
 import re
 import sqlite3
+import time
+import os
+from contextlib import contextmanager
 
 from marvd_mcp.shared.codec import digest, loads, verify
 from marvd_mcp.shared.fence import InstanceGuard
@@ -90,6 +93,8 @@ def _normal_close(launch):
         from .run_native_host_cases import _abort_close_owned_main_window
     else:
         from run_native_host_cases import _abort_close_owned_main_window
+    if '_terminal_expires_at' in launch:
+        require(time.time()<=launch['_terminal_expires_at'],'TERMINAL_FRESHNESS_EXPIRED')
     return _abort_close_owned_main_window(launch)
 
 
@@ -116,7 +121,7 @@ def _admit(*,run_root,run_id,session,client,ownership,verification_ref,verificat
     # The earlier report is only a pinned freshness boundary. All authority is recomputed above.
     for key in ('native_receipts','host_revoked_controls','readback_ref','authority_ref','current_instance'):
         observed=current[key]
-        if terminal is not None and key=='native_receipts':observed=observed[:-5]
+        if terminal is not None and key=='native_receipts':observed=observed[:-5*len(terminal.history_context.job_ids)]
         require(observed==baseline[key],'CLOSE_HISTORY_CHANGED_SINCE_VERIFICATION:'+key)
     service=ServiceAcquisition(run_root,run_id)
     require(service.recorded() is not None,'CLOSE_ORIGINAL_SERVICE_ACQUISITION_REQUIRED')
@@ -128,39 +133,55 @@ def _close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,
     import psutil
     guard=InstanceGuard.for_instance(session.instance.to_dict(),timeout_ms=0)
     acquired=guard.acquire();require(acquired.acquired,'CLOSE_INSTANCE_GUARD_BUSY')
-    posted=False;broker=None
+    posted=False;broker=None;durations={};total_started=time.perf_counter()
     try:
         require(not acquired.abandoned,'CLOSE_ABANDONED_GUARD')
-        admission=_admit(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
-            verification_ref=verification_ref,verification_inputs=verification_inputs,terminal_ref=_terminal_ref)
-        _fresh_window(admission.launch,admission.restoration['saved_alias_expectation']['checkpoint_path'],admission.terminal)
-        owners=admission.service.cleanup_owners()
-        broker=teardown.shutdown_run_broker(admission.install['authority_root'],owners)
-        teardown._require_broker_absent(admission.install['authority_root'])
-        fresh=_admit(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
-            verification_ref=verification_ref,verification_inputs=verification_inputs,terminal_ref=_terminal_ref)
+        with _timed(durations,'first_admit'):
+            admission=_admit(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
+                verification_ref=verification_ref,verification_inputs=verification_inputs,terminal_ref=_terminal_ref)
+        if _terminal_ref is not None:
+            _consume_terminal_close_attempt(ownership,client,_terminal_ref,run_id)
+        with _timed(durations,'first_ui'):
+            _fresh_window(admission.launch,admission.restoration['saved_alias_expectation']['checkpoint_path'],admission.terminal)
+        with _timed(durations,'service_lineage'):
+            owners=admission.service.cleanup_owners()
+        with _timed(durations,'broker_shutdown'):
+            broker=teardown.shutdown_run_broker(admission.install['authority_root'],owners)
+            teardown._require_broker_absent(admission.install['authority_root'])
+        with _timed(durations,'second_admit'):
+            fresh=_admit(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
+                verification_ref=verification_ref,verification_inputs=verification_inputs,terminal_ref=_terminal_ref)
         require(fresh.anchors==admission.anchors and fresh.state==admission.state,'CLOSE_STATE_CHANGED_DURING_SHUTDOWN')
-        window=_fresh_window(fresh.launch,fresh.restoration['saved_alias_expectation']['checkpoint_path'],fresh.terminal)
+        with _timed(durations,'second_ui'):
+            window=_fresh_window(fresh.launch,fresh.restoration['saved_alias_expectation']['checkpoint_path'],fresh.terminal)
         process=psutil.Process(fresh.launch['pid'])
-        _normal_close(fresh.launch);posted=True
-        try:process.wait(timeout=15)
+        target=dict(fresh.launch)
+        if fresh.terminal is not None:target['_terminal_expires_at']=fresh.terminal.expires_at
+        with _timed(durations,'normal_close_post'):
+            if fresh.terminal is not None:require(time.time()<=fresh.terminal.expires_at,'TERMINAL_FRESHNESS_EXPIRED')
+            _normal_close(target);posted=True
+        try:
+            with _timed(durations,'normal_exit_wait'):process.wait(timeout=15)
         except psutil.TimeoutExpired:raise ValueError('CLOSE_PROMPT_OR_PROCESS_DID_NOT_EXIT') from None
         require(not psutil.pid_exists(fresh.launch['pid']),'CLOSE_PID_STILL_PRESENT_OR_REUSED')
         teardown._require_broker_absent(fresh.install['authority_root'])
         require(_state_fingerprint(session,ownership)==fresh.state,'CLOSE_HISTORY_CHANGED_DURING_EXIT')
         # Reauthenticate every native receipt and both controls once more after normal exit.
-        _recheck_history(client,ownership,fresh.restoration,session=session,terminal_ref=_terminal_ref)
+        with _timed(durations,'post_exit_history'):
+            _recheck_history(client,ownership,fresh.restoration,session=session,terminal_ref=_terminal_ref)
         value={'purpose':PURPOSE,'status':'closed_normally','run_root':str(Path(run_root).resolve()),'run_id':run_id,
             'instance':session.instance.to_dict(),'launch':fresh.launch,'installation':fresh.install,'anchors':fresh.anchors,
             'state_fingerprint':fresh.state,'restoration':fresh.restoration,'verification_ref':verification_ref,
             'verification_inputs':verification_inputs,'terminal_ref':_terminal_ref,'window_before_close':window,'broker':broker,
             'normal_close_posts':1,'document_trust_unchanged':True,'historical_jobs_unchanged':True,
+            'host_phase_seconds':dict(durations),'timing_is_native_evidence':False,
             'source_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
         ref=persist_envelope(ownership.store.root/'fixture-recovery','verified_disposable_fixture_closed',value,client.secret)
-        return {'status':'closed_normally','close_ref':ref,'registration_retained':True,'purpose':PURPOSE}
+        return {'status':'closed_normally','close_ref':ref,'registration_retained':True,'purpose':PURPOSE,'host_phase_seconds':dict(durations),'host_total_seconds':time.perf_counter()-total_started}
     except Exception as error:
         return {'status':'residual','reason_code':str(error),'normal_close_posted':posted,'broker':broker,
-            'registration_retained':True,'document_trust_unchanged':True,'purpose':PURPOSE}
+            'registration_retained':True,'document_trust_unchanged':True,'purpose':PURPOSE,
+            'host_phase_seconds':dict(durations),'host_total_seconds':time.perf_counter()-total_started,'timing_is_native_evidence':False}
     finally:guard.release()
 
 
@@ -218,3 +239,26 @@ def close_after_terminal_inspection(*,run_root,run_id,session,client,ownership,v
     require(isinstance(terminal_ref,dict) and set(terminal_ref)=={'path','sha256','size'},'CLOSE_TERMINAL_REFERENCE_REQUIRED')
     return _close_verified_restored_fixture(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
         verification_ref=verification_ref,verification_inputs=verification_inputs,_terminal_ref=terminal_ref)
+
+
+@contextmanager
+def _timed(durations,name):
+    started=time.perf_counter()
+    try:yield
+    finally:durations[name]=time.perf_counter()-started
+
+
+def _consume_terminal_close_attempt(ownership,client,terminal_ref,run_id):
+    """One close attempt per fresh proof, including refusal after admission; never a retry token."""
+    from marvd_mcp.shared.codec import sign,canonical_bytes
+    key=terminal_ref['sha256']
+    require(re.fullmatch('[0-9a-f]{64}',key) is not None,'CLOSE_TERMINAL_REFERENCE_INVALID')
+    root=ownership.store.root/'fixture-recovery';root.mkdir(parents=True,exist_ok=True)
+    path=root/('terminal-close-attempt-'+key+'.json')
+    value={'kind':'terminal_close_attempt_started','terminal_ref':terminal_ref,'run_id':run_id,
+        'recorded_at':time.time(),'not_native_evidence':True,'retry_allowed':False}
+    value['signature']=sign(value,client.secret)
+    try:
+        with path.open('xb') as stream:
+            stream.write(canonical_bytes(value));stream.flush();os.fsync(stream.fileno())
+    except FileExistsError:raise ValueError('CLOSE_TERMINAL_ALREADY_ATTEMPTED') from None

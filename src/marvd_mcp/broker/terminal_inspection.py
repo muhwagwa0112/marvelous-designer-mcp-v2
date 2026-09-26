@@ -38,19 +38,22 @@ def _contracts(bridge):
 
 
 class _TerminalHistory:
-    def __init__(self,token,job_id):
+    def __init__(self,token,job_id,previous_job_id=None):
         require(token is _TOKEN,'TERMINAL_PRIVATE_HISTORY_REQUIRED')
         self.job_id=job_id
+        self.job_ids=frozenset({job_id} | ({previous_job_id} if previous_job_id else set()))
+        require(1<=len(self.job_ids)<=2,'TERMINAL_CHAIN_LIMIT_TWO')
 
 
 class _ValidatedTerminalAdmission:
-    def __init__(self,token,*,history_context,restoration,terminal_ref,value,verification_inputs):
+    def __init__(self,token,*,history_context,restoration,terminal_ref,value,verification_inputs,expires_at):
         require(token is _TOKEN,'TERMINAL_PRIVATE_ADMISSION_REQUIRED')
         self.history_context=history_context
         self.restoration=restoration
         self.terminal_ref=terminal_ref
         self.value=value
         self.verification_inputs=verification_inputs
+        self.expires_at=expires_at
 
 
 def _policy(ownership,job_id,request):
@@ -76,7 +79,7 @@ def _compare(values,restoration,expected_snapshot,instance,document_id):
     return {'raw_comparison':raw,'full_snapshot_comparison':full,'snapshot':snapshot}
 
 
-def produce_terminal_inspection(*,session,client,ownership,verification_inputs):
+def _produce_terminal_inspection(*,session,client,ownership,verification_inputs,previous_terminal_ref=None):
     """One new read-only domain.read subtype. Existing session supplied; never reopen/bootstrap."""
     from ..native_runtime import NativeSession
     require(isinstance(session,NativeSession),'TERMINAL_ORIGINAL_SESSION_REQUIRED')
@@ -87,7 +90,16 @@ def produce_terminal_inspection(*,session,client,ownership,verification_inputs):
     stack=ExitStack();job_id=None;registered=False;started=time.time()
     try:
         require(not acquired.abandoned,'TERMINAL_ABANDONED_GUARD')
-        restoration=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,**verification_inputs)
+        previous=None
+        if previous_terminal_ref is not None:
+            prior_hc,prior_admission,previous=terminal_history_context(session=session,client=client,ownership=ownership,
+                terminal_ref=previous_terminal_ref,require_fresh=False)
+            require(prior_admission.get('previous_terminal_ref') is None and len(prior_hc.job_ids)==1,'TERMINAL_CHAIN_LIMIT_TWO')
+            require(prior_admission['verification_inputs']==verification_inputs,'TERMINAL_REFRESH_RESTORATION_SCOPE_CHANGED')
+            restoration=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,
+                **verification_inputs,_terminal_context=prior_hc)
+        else:
+            restoration=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,**verification_inputs)
         require(restoration['status']=='verified_observed_restoration','TERMINAL_RESTORATION_NOT_VERIFIED')
         rb=_signed_host(verification_inputs['readback_ref'],client.secret,'fixture_restore_readback',ownership.store.root/'fixture-recovery')
         generation=rb['after']['document_observation']['document_generation'];document=rb['after']['document_id']
@@ -111,7 +123,8 @@ def produce_terminal_inspection(*,session,client,ownership,verification_inputs):
         context={'job_id':job_id,'broker_instance_id':client.broker_id,'broker_epoch':client.epoch,'policy_grant':policy}
         admission={'job_id':job_id,'request':request,'policy':policy,'document_id':document,'generation':generation,
             'instance':session.instance.to_dict(),'restoration':restoration,'verification_inputs':verification_inputs,
-            'expected_snapshot':rb['after'],'native_receipts_before':restoration['native_receipts']}
+            'expected_snapshot':rb['after'],'native_receipts_before':restoration['native_receipts'],
+            **({'previous_terminal_ref':previous_terminal_ref,'chain_ordinal':2} if previous else {})}
         admission_ref=persist_envelope(ownership.store.root/'fixture-recovery','terminal_read_admission',admission,client.secret)
         with ownership.store.connect() as db:ownership.store._event(db,job_id,'terminal_read_admitted',admission_ref)
         stack.enter_context(session.bridge.job(context))
@@ -127,8 +140,8 @@ def produce_terminal_inspection(*,session,client,ownership,verification_inputs):
         values=[returned(r) for r in results]
         comparison=_compare(values,restoration,rb['after'],session.instance,document)
         # Exact native receipt verification occurs before completion, not a JSON success flag.
-        hc=_TerminalHistory(_TOKEN,job_id)
-        rows=_terminal_rows(client,ownership,admission,hc)
+        hc=_TerminalHistory(_TOKEN,job_id,previous['job_id'] if previous else None)
+        rows=_terminal_rows(client,ownership,admission,hc,session=session)
         require([r['receipt']['request_id'] for r in rows]==[r['request_id'] for r in results],'TERMINAL_RESULT_RECEIPT_MISMATCH')
         value={'job_id':job_id,'admission_ref':admission_ref,'native_receipts':[pin(r) for r in rows],
             'comparison':comparison,'document_id':document,'generation':generation,'instance':session.instance.to_dict(),
@@ -150,10 +163,23 @@ def produce_terminal_inspection(*,session,client,ownership,verification_inputs):
         if registered:ownership.release_workflow(session.instance.key,job_id)
 
 
-def _terminal_rows(client,ownership,admission,hc):
+def _terminal_rows(client,ownership,admission,hc,session=None):
     inputs=admission['verification_inputs'];second=_recorded_cancellation(client,ownership,inputs['second_cancellation_ref'])
     first=_recorded_cancellation(client,ownership,second['cancellation_chain'][0])
     history,_=_final_history(client,first,second,new_job_id=inputs['final_job_id'],_terminal_context=hc)
+    if admission.get('previous_terminal_ref') is not None:
+        require(session is not None,'TERMINAL_REFRESH_SESSION_REQUIRED')
+        previous_admission,previous_value=_load_terminal_record(session,client,ownership,admission['previous_terminal_ref'])
+        require(previous_admission.get('previous_terminal_ref') is None and admission.get('chain_ordinal')==2
+            and hc.job_ids==frozenset({admission['job_id'],previous_value['job_id']}), 'TERMINAL_CHAIN_LIMIT_TWO')
+        require(previous_admission['verification_inputs']==admission['verification_inputs'] and
+            previous_admission['document_id']==admission['document_id'] and previous_admission['generation']==admission['generation'],
+            'TERMINAL_REFRESH_SCOPE_CHANGED')
+        previous_before=previous_admission['native_receipts_before']
+        require(admission['native_receipts_before']==previous_before+previous_value['native_receipts'],'TERMINAL_CHAIN_HISTORY_CHANGED')
+        previous_rows=history[len(previous_before):len(previous_before)+5]
+        _validate_terminal_group(session,client,previous_admission,previous_value,previous_rows)
+        require([pin(r) for r in history[:len(previous_before)]]==previous_before,'TERMINAL_PRIOR_HISTORY_CHANGED')
     before=admission['native_receipts_before']
     require([pin(r) for r in history[:len(before)]]==before,'TERMINAL_PRIOR_HISTORY_CHANGED')
     tail=history[len(before):]
@@ -171,8 +197,7 @@ def _terminal_rows(client,ownership,admission,hc):
     return tail
 
 
-def terminal_history_context(*,session,client,ownership,terminal_ref,require_fresh=True):
-    """Reauthenticate the signed completion and exact five receipts; no OS/SDK calls here."""
+def _load_terminal_record(session,client,ownership,terminal_ref):
     root=ownership.store.root/'fixture-recovery'
     value=_signed_host(terminal_ref,client.secret,'terminal_read_verified',root)
     admission=_signed_host(value['admission_ref'],client.secret,'terminal_read_admission',root)
@@ -185,19 +210,43 @@ def terminal_history_context(*,session,client,ownership,terminal_ref,require_fre
         for e in ownership.store.events(value['job_id'])),'TERMINAL_ADMISSION_NOT_RECORDED')
     require(_policy(ownership,value['job_id'],job['request'])==admission['policy'],'TERMINAL_READ_POLICY_CHANGED')
     _contracts(session.bridge)
-    hc=_TerminalHistory(_TOKEN,value['job_id'])
-    rows=_terminal_rows(client,ownership,admission,hc)
-    require([pin(r) for r in rows]==value['native_receipts'],'TERMINAL_RECEIPTS_CHANGED')
-    for row in rows:
-        require(row['receipt']['config_sha256']==session.bridge.config_sha256 and
-            row['receipt']['contract_sha256']==session.bridge.bindings[row['command']['operation']['capability_id']]['contract_sha256'],
+    return admission,value
+
+
+def _validate_terminal_group(session,client,admission,value,rows):
+    require(len(rows)==5 and [pin(r) for r in rows]==value['native_receipts'],'TERMINAL_RECEIPTS_CHANGED')
+    policy_hash=validate_policy_grant(admission['policy'],mutation=False)
+    for row,op in zip(rows,_operations(),strict=True):
+        r=row['receipt'];binding=session.bridge.bindings[op['capability_id']]
+        require(row['command']['operation']==op and r['job_id']==value['job_id'] and r['step_id']==op['capability_id']
+            and row['policy_hash']==policy_hash and r['document_id']==admission['document_id']
+            and r['document_generation']==admission['generation'] and r['broker_id']==client.broker_id and r['epoch']==client.epoch,
+            'TERMINAL_RECEIPT_SCOPE_MISMATCH')
+        require(r['config_sha256']==session.bridge.config_sha256 and r['contract_sha256']==binding['contract_sha256'],
             'TERMINAL_INSTALLED_CONTRACT_CHANGED')
-    if require_fresh:
-        envelope=loads(Path(terminal_ref['path']).read_bytes())
-        require(0<=time.time()-envelope['recorded_at']<=TERMINAL_MAX_AGE_SECONDS,'TERMINAL_FRESHNESS_EXPIRED')
+        require(r['native_entry_state']=='returned' and r['return_kind']=='synchronous' and r['transport_state']=='responded'
+            and r['api_outcome']=='success' and r['effect_state']=='none' and r['postcondition_state']=='not_applicable'
+            and r['operation_result']['native_started'] is True and r['artifacts']==[],'TERMINAL_READ_NOT_VERIFIED')
     comparison=_compare([returned(r['receipt']['operation_result']) for r in rows],admission['restoration'],
         admission['expected_snapshot'],session.instance,admission['document_id'])
     require(comparison==value['comparison'],'TERMINAL_COMPARISON_CHANGED')
+
+
+def terminal_history_context(*,session,client,ownership,terminal_ref,require_fresh=True):
+    """Full two-group authentication; expiry is ignored only for historical chain links."""
+    admission,value=_load_terminal_record(session,client,ownership,terminal_ref)
+    previous_id=None
+    if admission.get('previous_terminal_ref') is not None:
+        prior,prior_value=_load_terminal_record(session,client,ownership,admission['previous_terminal_ref'])
+        require(prior.get('previous_terminal_ref') is None and admission.get('chain_ordinal')==2,'TERMINAL_CHAIN_LIMIT_TWO')
+        previous_id=prior_value['job_id']
+        require(previous_id!=value['job_id'],'TERMINAL_CHAIN_JOB_REUSED')
+    hc=_TerminalHistory(_TOKEN,value['job_id'],previous_id)
+    rows=_terminal_rows(client,ownership,admission,hc,session=session)
+    _validate_terminal_group(session,client,admission,value,rows)
+    if require_fresh:
+        envelope=loads(Path(terminal_ref['path']).read_bytes())
+        require(0<=time.time()-envelope['recorded_at']<=TERMINAL_MAX_AGE_SECONDS,'TERMINAL_FRESHNESS_EXPIRED')
     return hc,admission,value
 
 
@@ -208,4 +257,20 @@ def verify_terminal_inspection(*,session,client,ownership,terminal_ref):
     require(restoration['status']=='verified_observed_restoration' and
         restoration['native_receipts'][:len(admission['native_receipts_before'])]==admission['native_receipts_before'],
         'TERMINAL_RESTORATION_LINK_CHANGED')
-    return _ValidatedTerminalAdmission(_TOKEN,history_context=hc,restoration=restoration,terminal_ref=terminal_ref,value=value,verification_inputs=admission['verification_inputs'])
+    recorded_at=loads(Path(terminal_ref['path']).read_bytes())['recorded_at']
+    require(0<=time.time()-recorded_at<=TERMINAL_MAX_AGE_SECONDS,'TERMINAL_FRESHNESS_EXPIRED')
+    return _ValidatedTerminalAdmission(_TOKEN,history_context=hc,restoration=restoration,terminal_ref=terminal_ref,value=value,
+        verification_inputs=admission['verification_inputs'],expires_at=recorded_at+TERMINAL_MAX_AGE_SECONDS)
+
+
+def produce_terminal_inspection(*,session,client,ownership,verification_inputs):
+    return _produce_terminal_inspection(session=session,client=client,ownership=ownership,verification_inputs=verification_inputs)
+
+
+def refresh_terminal_inspection(*,session,client,ownership,verification_inputs,previous_terminal_ref):
+    """One explicit fresh five-read group, retaining/revalidating the previous completed group.
+
+    No service ensure/autostart and no automatic retry. A third group is always refused.
+    """
+    return _produce_terminal_inspection(session=session,client=client,ownership=ownership,
+        verification_inputs=verification_inputs,previous_terminal_ref=previous_terminal_ref)
