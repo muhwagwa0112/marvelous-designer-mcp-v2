@@ -186,11 +186,7 @@ class ScriptedCandidateSession:
         yield None
 
     def checkpoint(self, record, timeout=120.0):
-        path = Path(self.bridge.root) / "checkpoints" / (str(uuid4()) + ".zprj")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"checkpoint")
-        return {"valid": True, "path": str(path), "sha256": hashlib.sha256(b"checkpoint").hexdigest(),
-                "document_id": self.document_id, "effect_state": "applied"}
+        return self.test_transport.checkpoint()
 
     def _accept_native_project_path(self, result):
         return None
@@ -209,25 +205,21 @@ class ScriptedCandidateSession:
                            "args": deepcopy(operation.get("args")),
                            "internal_restore": bool(internal_restore)})
         function = operation.get("function") or operation.get("workflow")
+        if function in {"ReplaceFabric", "GetFabricInfo", "ExportZFabW"}:
+            return self.test_transport.call(operation, target_preconditions)
         native_return = None
         if function == "AddFabric":
             index = len(self.fabrics)
             asset = Path(operation["args"][0]).read_bytes()
             name = json.loads(asset).get("name", "") if asset.startswith(b"{") else ""
             self.fabrics.append({"index": index, "name": name})
+            value = json.loads(asset) if asset.startswith(b"{") else {}
+            self.test_transport.properties[name] = value.get('information', {'rollWidth': 44.0, 'styleChipList': []})
             native_return = index
-        elif function == "ReplaceFabric":
-            index, asset = operation["args"]
-            assert index == 0 and Path(asset).read_bytes() == b"scripted-fabric-0"
-            native_return = True
-        elif function == "GetFabricInfo":
-            native_return = {"styleChipList": []}
-        elif function == "ExportZFabW":
-            path, index = operation["args"]
-            Path(path).write_text(json.dumps({"name": self.fabrics[index]["name"]}))
-            native_return = path
         elif function == "SetFabricNameW":
             index, name = operation["args"]
+            old_name = self.fabrics[index]['name']
+            self.test_transport.properties[name] = self.test_transport.properties.pop(old_name)
             self.fabrics = [dict(row, name=name) if row["index"] == index else row
                             for row in self.fabrics]
         elif function == "CreatePatternWithPoints":
@@ -314,6 +306,8 @@ def fixture_worker(tmp_path, monkeypatch):
                                  .REQUIRED_BINDINGS))
     session.bridge = bridge
     recorder.bridge = bridge
+    from fixture_checkpoint_support import FixtureCheckpointTransport
+    session.test_transport = FixtureCheckpointTransport(session, bridge, store, monkeypatch)
     runtime = SimpleNamespace(bridge=bridge, close=lambda: None,
                               domain_factories={"qualification": _fixture_factory(bridge)})
     monkeypatch.setattr("marvd_mcp.bootstrap.create_v3_runtime",
@@ -331,9 +325,12 @@ def _fixture_factory(bridge):
     return factory
 
 
-def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypatch):
+@pytest.mark.parametrize('replacement', ['change', 'unchanged', 'source_drift'])
+def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypatch, replacement):
     """The M07 seam: a successful fixture job leaves an owned fixture the next job can bind."""
     store, session, staging = fixture_worker(tmp_path, monkeypatch)
+    session.test_transport.replace_changes = replacement != 'unchanged'
+    session.test_transport.drift_before_replace = replacement == 'source_drift'
     policy = load_installation_policy(store.root)
     assets = [tmp_path / f"fabric-{i}.zfab" for i in range(3)]
     for i, asset in enumerate(assets):
@@ -346,7 +343,7 @@ def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypa
             "unit_binding": {"unit": "mm", "meters_per_native_unit": 0.001},
             "native_receipts": [{"origin": "scripted_transport"}]}
     monkeypatch.setattr('marvd_mcp.geometry_inspection.inspect_pattern_geometry', geometry_observation)
-    request = {"deployment": str(tmp_path / "deployment.json"), "pid": 99,
+    request = {"deployment": str(tmp_path / "deployment.json"), "pid": session.instance.pid,
                "domain": "qualification", "profile_id": "candidate",
                "owned_fixture_ref": "cdwo-source", "execution_policy_id": policy["policy_id"],
                "payload": {"action": "create", "fixture_ref": "cdwo-owned",
@@ -359,11 +356,31 @@ def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypa
                                                                              "cdwo-source"))
     assert origin.mutation is True and origin.fixture_ref == "cdwo-source"
     store.submit("qualification.fixture", request, job_id=job_id)
-    worker = JobWorker(store, broker_instance_id="broker-1")
+    worker = JobWorker(store, broker_instance_id=session.test_transport.h.broker_id)
     settled = worker.run_once()
+    if replacement != 'change':
+        assert settled['state'] != 'completed'
+        assert any(event['kind'] == 'fixture_checkpoint_registered' for event in store.events(job_id))
+        assert not any(call['capability_id'] == 'api.fabric_api.AddFabric' for call in session.calls)
+        if replacement == 'unchanged':
+            assert session.test_transport.registration_before_replace is not None
+            from marvd_mcp.broker.checkpoint_authority import authenticated_history
+            receipt = authenticated_history(session.test_transport.h.client)[-1]['receipt']
+            assert NativeCodec().decode(receipt['operation_result']['result'])['native_return'] is True
+            assert receipt['effect_state'] == 'unknown' and receipt['postcondition_state'] == 'failed'
+        else:
+            assert session.test_transport.registration_before_replace is None
+            assert 'FABRIC_REPLACE_SOURCE_CHANGED' in json.dumps(settled)
+        return
     assert settled["state"] == "completed", (settled["state"], settled.get("result"))
     result = settled["result"]
     assert result["fixture"]["action"] == "create"
+    original = session.test_transport.registration_before_replace
+    assert original['kind'] == 'fixture_checkpoint_registered_before_mutation'
+    checkpoint = original['value']['checkpoint']
+    assert checkpoint['result']['artifacts'][0]['sha256'] == checkpoint['sha256']
+    assert checkpoint['fabric_catalog']['entries'][0]['export_receipt']['artifacts'][0]['sha256']
+    assert any(event['kind'] == 'fixture_checkpoint_registered' for event in store.events(job_id))
     assert result["failed_checks"] == []
     assert result["fixture"]["raw_reopen_observation"]["fabric_count"] == 2
     assert result["fixture"]["raw_catalog_checks"]["unused_fabric_unassigned"] is False
