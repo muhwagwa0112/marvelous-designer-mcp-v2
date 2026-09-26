@@ -634,25 +634,20 @@ def _prepare_postcondition(operation: dict[str, Any], binding: dict[str, Any], c
         if ((operation["kind"], operation["module"], operation["function"])
                 != ("api", "utility_api", "GetClothPositions")):
             raise ValueError("READBACK_CONTRACT_MISMATCH")
+        from .shared.cloth_coordinates import checked_coordinates, full_cloth_observation
         module = importlib.import_module("utility_api")
         def sample():
             buffer: list = []
             module.GetClothPositions(buffer)
-            return [float(value) for value in buffer]
+            return checked_coordinates(buffer)
         before = sample()
         def readback(value):
             after = sample()
-            complete = bool(after) and len(after) % 3 == 0
-            return {"matched": complete and value is None,
-                    "changed": after != before,
-                    "observation": {"adapter": adapter,
-                                    "vertex_count": len(after) // 3 if complete else None,
-                                    "coordinate_count": len(after),
-                                    "positions_sha256": digest(after) if complete else None,
-                                    "sample_head": after[:9] if complete else after[:9],
-                                    "scope": ("raw cloth vertex positions read in the same call; no claim "
-                                              "about cache frames, time samples, topology or simulation state")},
-                    "artifacts": []}
+            observation = full_cloth_observation(before, after)
+            # Original getter completion semantics remain distinct from stability:
+            # an unstable full read is retained, but the host cannot calibrate it.
+            return {"matched": bool(after) and value is None,
+                    "changed": after != before, "observation": observation, "artifacts": []}
         return readback
     if adapter == "animation_layer_recorded":
         # RunAnimationRecording documents that it records an animation over the given frame

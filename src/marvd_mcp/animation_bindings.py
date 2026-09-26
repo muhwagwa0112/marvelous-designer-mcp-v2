@@ -107,7 +107,8 @@ def animation_bindings(runtime: dict, *, profile_id: str) -> dict:
         return_rule="GetterValue", preconditions=(), postconditions=("cloth_positions_sampled",),
         validators=(),
         scope=("host cloth-vertex readback: the documented output list is re-read through the same "
-               "module so the positions become evidence; the operation itself still returns None "
+               "module so bounded full before/after XYZ, count/digest/head and read stability become evidence; "
+               "native array order is not temporal identity and absolute units/topology are unverified; the operation still returns None "
                "and nothing about frames, time or cache content is claimed"))
     function, signature = RECORDING_CALLS[1]
     add("api.utility_api." + function, signature, effects=("scene_write",),

@@ -101,7 +101,7 @@ class NativeObjGeometryObserver:
                 "SIMULATION_GEOMETRY_RECEIPT_SCOPE_MISMATCH")
         require(receipt["native_entry_state"] == "returned" and receipt["return_kind"] == "synchronous"
                 and receipt["api_outcome"] == "success" and receipt["postcondition_state"] == "passed"
-                and receipt["effect_state"] == "applied"
+                and receipt["effect_state"] == ("none" if capability == "api.utility_api.GetClothPositions" else "applied")
                 and receipt["operation_result"].get("native_started") is True,
                 "SIMULATION_GEOMETRY_NATIVE_OUTCOME_UNCONFIRMED")
         return command, receipt, {"request_id": request_id,
@@ -147,7 +147,7 @@ class NativeObjGeometryObserver:
                 "evidence_origin":after.evidence["evidence_origin"],
                 "loaded_avatar_pose_verified":False,
                 "remaining":[*REMAINING, "AVATAR_LOADED_POSE_IDENTITY_UNOBSERVED"],
-                "native_xyz_reference_scope":"GetClothPositions receipt retains count/digest/head only; not used as full XYZ"}
+                "native_xyz_reference_scope":"relative export calibration does not consume native XYZ; acquire_cloth_obj_pair separately authenticates full reads"}
             self.calibration["evidence_id"] = digest(self.calibration)
             return after
 
