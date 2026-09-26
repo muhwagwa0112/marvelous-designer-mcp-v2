@@ -6,7 +6,7 @@
 > 1 skip, 실패 4개 delta는 `0f257c3`, rollback 5개 delta는 `70c52d0`에서 통과했습니다.
 > 최종 전체 suite 재실행은 없고 prior-source native bootstrap은 실패했습니다.
 > animation/retopology observer 등 필수 구현·검증은 미종결입니다.
-> [로컬 납품 보고](artifacts/md-mcp-final-20260926/f09-local-delivery-20260926-01/FINAL_REPORT.md)
+> [로컬 납품 보고](artifacts/md-mcp-final-20260926/f09-local-delivery-20260926-02/FINAL_REPORT.md)
 > 및 해당 폴더의 `delivery/Marvelous_Designer_MCP_Final_Candidate.zip`을 참조하세요.
 > ZIP의 `INSTALL.md`는 별도 candidate 설치·rollback 절차이며 운영 전환은 미수행입니다.
 

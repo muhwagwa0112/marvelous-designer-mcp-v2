@@ -468,10 +468,27 @@ def package(args):
     write(root / "PRE_PACKAGE_REPORT.json", report)
     (root / "PRE_PACKAGE_REPORT.md").write_text(render_report(report), encoding="utf-8")
     patch = subprocess.check_output(["git", "diff", "--binary", BASELINE, "HEAD"], cwd=REPO)
+    from scripts.closeout_export_policy import export_source_manifest, inspect_archive, private_name
+    changed_paths = subprocess.check_output(
+        ["git", "diff", "--name-only", BASELINE, "HEAD"], cwd=REPO, text=True).splitlines()
+    if any(private_name(name) for name in changed_paths):
+        raise ValueError("PRIVATE_FILE_IN_SOURCE_PATCH")
     (root / "changes.patch").write_bytes(patch)
+    distributable_source = export_source_manifest(read(root / "SOURCE_MANIFEST.json"))
+    write(root / "SOURCE_EXPORT_MANIFEST.json", distributable_source)
     delivery = root / "delivery"
     delivery.mkdir(exist_ok=False)
     archive_path = delivery / "Marvelous_Designer_MCP_Final_Candidate.payload.zip"
+    install_archive = None
+    if history:
+        install_archive = delivery / "Marvelous_Designer_MCP_Local_Install.zip"
+        with zipfile.ZipFile(install_archive, "x", zipfile.ZIP_DEFLATED) as archive:
+            for path in sorted((root / "portable-install").rglob("*")):
+                if path.is_file():
+                    archive.write(path, path.relative_to(root / "portable-install").as_posix())
+            wheel = root / read(root / "RUNTIME_MANIFEST.json")["wheel"]["path"]
+            archive.write(wheel, wheel.name)
+            archive.write(root / "INSTALL.md", "INSTALL.md")
     # Explicit exports only: never sweep state roots, private keys, config backups or DBs.
     exports = [
         root / name
@@ -480,6 +497,7 @@ def package(args):
             "PRE_PACKAGE_REPORT.md",
             "changes.patch",
             "SOURCE_MANIFEST.json",
+            "SOURCE_EXPORT_MANIFEST.json",
             "EXECUTION_INPUT_MANIFEST.json",
             "RUNTIME_MANIFEST.json",
             "PAYLOAD_EVIDENCE_INDEX.json",
@@ -492,7 +510,7 @@ def package(args):
     if history:
         exports += [root / "UPDATED_README.md", root / "INSTALL.md"]
     with zipfile.ZipFile(archive_path, "x", zipfile.ZIP_DEFLATED) as archive:
-        for entry in read(root / "SOURCE_MANIFEST.json")["files"]:
+        for entry in distributable_source["files"]:
             archive.write(REPO / entry["path"], "source/" + entry["path"])
         for path in exports:
             archive.write(path, "evidence/" + path.name)
@@ -510,6 +528,7 @@ def package(args):
                     archive.write(path, "install/" + path.relative_to(root / "portable-install").as_posix())
             archive.write(root / "UPDATED_README.md", "UPDATED_README.md")
             archive.write(root / "INSTALL.md", "INSTALL.md")
+            archive.write(install_archive, "install/" + install_archive.name)
     from marvd_mcp.qualification.delivery_payload import verify_payload
 
     payload_check = verify_payload(
@@ -517,7 +536,7 @@ def package(args):
         archive_path=archive_path,
         destination=delivery / "payload-readback",
         baseline=BASELINE,
-        source=read(root / "SOURCE_MANIFEST.json"),
+        source=distributable_source,
         evidence_index=index,
     )
     write(root / "delivery-readback.json", payload_check)
@@ -557,6 +576,13 @@ def package(args):
     if history:
         with (root / "FINAL_REPORT.md").open("a", encoding="utf-8") as stream:
             stream.write(history["markdown"])
+        report["bounded_local_delivery"] = {"implementation": "IMPLEMENTED",
+            "assurance": "VERIFIED", "evidence": [delivery_proof],
+            "scope": "ZIP payload extraction, distributable source bytes, evidence closure, baseline patch application",
+            "full_product_delivery_axis": False}
+        # The report is generated here and has not yet been sealed into the final ZIP.
+        import json
+        (root / "FINAL_REPORT.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
     validation_exports = []
     if history:
         # Exit 2 means structurally consistent but honestly NOT_READY, not a tool failure.
@@ -584,6 +610,10 @@ def package(args):
         for path in validation_exports:
             final.write(path, "evidence/" + path.relative_to(root).as_posix())
     archive_path = final_archive
+    archive_check = inspect_archive(archive_path)
+    write(root / "ARCHIVE_EXPORT_CHECK.json", archive_check)
+    if not archive_check["accepted"]:
+        raise ValueError("PRIVATE_CONTENT_IN_FINAL_ZIP")
     with zipfile.ZipFile(archive_path) as archive:
         bad = archive.testzip()
         if bad:
@@ -603,10 +633,14 @@ def package(args):
             "source_content_sha256": read(root / "SOURCE_MANIFEST.json")["content_sha256"],
         },
     )
+    shutil.copyfile(root / "changes.patch", delivery / "changes.patch")
+    checksum_files = [archive_path, delivery / "MANIFEST.json", delivery / "changes.patch"]
+    if install_archive:
+        checksum_files.append(install_archive)
     (delivery / "SHA256SUMS").write_text(
         "\n".join(
             file_reference(p, delivery)["sha256"] + "  " + p.name
-            for p in (archive_path, delivery / "MANIFEST.json")
+            for p in checksum_files
         )
         + "\n",
         encoding="utf-8",

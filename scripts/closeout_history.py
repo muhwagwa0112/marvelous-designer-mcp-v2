@@ -176,6 +176,10 @@ def prepare_history(root: Path, handoff_path: Path):
                     installed_wheel_rebuilt=False, final_source_native_executed=False,
                     reason="Delivery helpers are executable changes, not generated-report-only changes. "
                            "Installed wheel and its old source/input identities are preserved, not relabelled.")
+    identity["installed_source_manifest"] = dict(file_reference(current / "SOURCE_MANIFEST.json", current),
+        path="history/" + current.name + "/SOURCE_MANIFEST.json")
+    identity["installed_execution_inputs_manifest"] = dict(file_reference(current / "EXECUTION_INPUT_MANIFEST.json", current),
+        path="history/" + current.name + "/EXECUTION_INPUT_MANIFEST.json")
     write(root / "DELIVERY_IDENTITY.json", identity)
     # These full task assessments describe the original obligations, not just F09.
     assessments = [
@@ -215,6 +219,11 @@ def prepare_history(root: Path, handoff_path: Path):
         history_is_final_source_verification=False, ruff_status=handoff["ruff_status"],
         ruff_errors_at_full_suite_source=handoff["ruff_errors_at_full_suite_source"])
     write(root / "HISTORY_SUMMARY.json", history_summary)
+    session = current.parent / "f09-local-session"
+    if session.is_dir():
+        for path in session.iterdir():
+            if path.is_file() and path.suffix in {".json", ".log"}:
+                add(path, "history/f09-local-session/" + path.name, None, "f09-local-session", None)
     write(root / "EXPORT_POLICY.json", dict(
         raw_bytes_rewritten=False,
         excluded_categories=["native/private", "installation venv/state/authority",
@@ -294,7 +303,8 @@ state is retained on the original host and deliberately excluded from this ZIP.
         "Prior-source bootstrap stopped with UI_WORKER_TIMEOUT/BOOTSTRAP_NOT_VERIFIED; authenticated native case packets: 0. "
         "FC64, RW60 and all dynamic surface requirements remain in scope. Product_ready=false.\n\n"
         "Fresh ZIP extraction, byte closure and patch application certify the local delivery artifact only. "
-        "See INSTALL.md for installation and rollback. No push, merge, default configuration or MD/UI/native run was performed.\n")
+        "See INSTALL.md for installation and rollback. No push, merge or default configuration change was performed by F09. "
+        "F09 packaging performed no additional MD/UI/native runs; the prior native bootstrap attempt and cleanup history are preserved above.\n")
     (root / "UPDATED_README.md").write_text("# Honest F09 local delivery\n" + markdown, encoding="utf-8")
     return dict(sources=sources, metadata=metadata, origins=origins, dependencies=dependencies,
                 markdown=markdown, report_fields=dict(

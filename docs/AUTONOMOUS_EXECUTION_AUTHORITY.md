@@ -1,6 +1,6 @@
 # CDWO-20260922-r1 자율 실행 권위 (2026-09-22)
 
-> 2026-09-26 F09의 현재 결과는 [로컬 납품 보고](../artifacts/md-mcp-final-20260926/f09-local-delivery-20260926-01/FINAL_REPORT.md)입니다.
+> 2026-09-26 F09의 현재 결과는 [로컬 납품 보고](../artifacts/md-mcp-final-20260926/f09-local-delivery-20260926-02/FINAL_REPORT.md)입니다.
 > product_ready=false; wheel source 70c52d0과 이후 납품 도우미 source를 구분합니다.
 > 이 납품은 기존 원본 증거를 보존하며 최종 full suite/native 성공을 주장하지 않습니다.
 
