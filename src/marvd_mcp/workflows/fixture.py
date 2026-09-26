@@ -185,8 +185,9 @@ class FixtureRunner:
             checkpoint = self.session.checkpoint({"purpose": "owned_fixture_preparation"})
             if checkpoint.get("valid") is not True:
                 raise ValueError("FIXTURE_CHECKPOINT_INVALID")
-            record["checkpoint"] = {key: checkpoint[key] for key in
-                                    ("path", "sha256", "document_id", "effect_state")}
+            from ..broker.checkpoint_authority import register_fixture_checkpoint
+            record["checkpoint_registration"] = register_fixture_checkpoint(self.session, checkpoint)
+            record["checkpoint"] = checkpoint
             record["document_before"] = {"document_id": self.session.document_id,
                                          "pattern_count": len(before["patterns"]),
                                          "fabric_count": len(before["fabrics"])}
