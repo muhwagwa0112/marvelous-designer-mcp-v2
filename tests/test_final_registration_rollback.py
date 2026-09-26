@@ -63,6 +63,21 @@ def test_changed_candidate_entry_is_not_removed(registered):
     assert settings.read_bytes() == before
 
 
+def test_md_path_separator_rewrite_keeps_exact_candidate_identity(registered):
+    installation, settings, original, private = registered
+    content = json.loads(settings.read_bytes())
+    for key in ("m_SourcePath", "m_PlugInFileName"):
+        content["plugins"][-1][key] = content["plugins"][-1][key].replace("\\", "/")
+    content["ui"] = "preserve-exit-update"
+    settings.write_text(json.dumps(content))
+    result = rollback_registration(installation, run_id=driver.CONFIG.run_id,
+                                   private_root=private, settings_path=settings)
+    assert result["status"] == "rolled_back"
+    current = json.loads(settings.read_bytes())
+    assert current["plugins"] == json.loads(original)["plugins"]
+    assert current["ui"] == "preserve-exit-update"
+
+
 def test_rollback_stage_retains_entry_on_unsettled_native(registered, tmp_path, monkeypatch):
     from marvd_mcp.shared import bootstrap, fence
     from marvd_mcp.shared.protocol import InstanceIdentity

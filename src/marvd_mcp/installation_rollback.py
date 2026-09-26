@@ -17,7 +17,17 @@ def inverse_plugin_addition(before: bytes, installed: bytes, current: bytes) -> 
     if len(after) != len(previous) + 1 or after[:-1] != previous:
         raise ValueError("INSTALL_WAS_NOT_ADD_ONLY")
     entry = after[-1]
-    matches = [i for i, row in enumerate(now.get("plugins", [])) if row == entry]
+    def normalized_paths(row):
+        # MD rewrites these Windows paths to forward slashes on normal exit.
+        # No other field, spelling, or path component may change.
+        result = dict(row)
+        for key in ("m_SourcePath", "m_PlugInFileName"):
+            if isinstance(result.get(key), str):
+                result[key] = result[key].replace("\\", "/")
+        return result
+
+    matches = [i for i, row in enumerate(now.get("plugins", []))
+               if normalized_paths(row) == normalized_paths(entry)]
     if len(matches) != 1:
         raise ValueError("CANDIDATE_ENTRY_CHANGED_OR_AMBIGUOUS")
     del now["plugins"][matches[0]]
