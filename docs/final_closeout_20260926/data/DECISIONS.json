@@ -1,0 +1,31 @@
+{
+  "package_id": "MD-MCP-FINAL-CLOSEOUT-20260926-r1",
+  "baseline_sha": "d85605c678f0f4f40cb1ada6e545fafdc17ebec2",
+  "local_branch": "codex/md-mcp-final-close-20260926",
+  "ask_user": false,
+  "remote_push": false,
+  "merge_main": false,
+  "default_cutover": false,
+  "user_project_mutation": false,
+  "new_wire_protocol": false,
+  "new_broker": false,
+  "runtime": "existing v4 candidate",
+  "attempts_per_root_cause": 2,
+  "regression_runs_per_change_max": 3,
+  "mutation_replay_default": 0,
+  "host_parallelism": 1,
+  "offline_parallelism": "file-ownership separated",
+  "python_preference": [
+    "3.12",
+    "3.11"
+  ],
+  "lockfile_upgrade_default": false,
+  "case_count_new": 64,
+  "case_count_existing_required": 60,
+  "geometry_tolerance_mm": 0.1,
+  "area_relative_tolerance": 0.001,
+  "lock_stress_independent_runs": 100,
+  "host_job_timeout_seconds": 300,
+  "native_call_timeout_seconds": 120,
+  "production": "not_touched"
+}

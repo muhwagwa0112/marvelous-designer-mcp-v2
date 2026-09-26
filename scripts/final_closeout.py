@@ -1,0 +1,55 @@
+"""Inventory, seal, qualify and package the final local candidate; never cut over."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "src"))
+sys.path.insert(0, str(REPO))
+from scripts.closeout_common import cases_from_suite as cases_from_suite  # noqa: E402
+from scripts.closeout_inventory import inventory  # noqa: E402
+from scripts.closeout_package import package  # noqa: E402
+from scripts.closeout_qualify import qualify  # noqa: E402
+from scripts.closeout_seal import seal  # noqa: E402
+
+
+class CloseoutParser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(4, f"{self.prog}: invalid input: {message}\n")
+
+
+def main(argv=None):
+    parser = CloseoutParser(description=__doc__)
+    parser.add_argument("action", choices=("inventory", "seal", "qualify", "package"))
+    parser.add_argument("--output-root", type=Path, required=True)
+    parser.add_argument(
+        "--environment-root", type=Path, default=REPO.parent / "MarvD-final-environments"
+    )
+    parser.add_argument("--runtime-manifest", type=Path)
+    parser.add_argument("--execute-owned-native", action="store_true")
+    parser.add_argument("--task-results", type=Path)
+    parser.add_argument(
+        "--stress-root",
+        type=Path,
+        help="existing 100-run evidence; reused only when relevant source bytes match",
+    )
+    args = parser.parse_args(argv)
+    args.output_root = args.output_root.resolve()
+    args.output_root.mkdir(parents=True, exist_ok=True)
+    try:
+        return {"inventory": inventory, "seal": seal, "qualify": qualify, "package": package}[
+            args.action
+        ](args)
+    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as exc:
+        print(json.dumps({"status": "FAILED", "error": str(exc)}))
+        return 4
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

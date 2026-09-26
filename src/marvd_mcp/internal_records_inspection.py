@@ -5,6 +5,7 @@ from .adapters.internal_geometry import correlate_internal_paths
 from .geometry_probe import observed_pattern_unit
 from .shared.codec import digest
 from .docs_api import parse_signature
+from .internal_shape_probe import INTERNAL_LINE_LENGTH_CAPABILITY
 
 
 def inspect_internal_records(session, pattern_ref: str):
@@ -21,7 +22,8 @@ def inspect_internal_records(session, pattern_ref: str):
         unit = observed_pattern_unit(session._runtime_snapshot, session.instance)
         receipts = []
         def read(function, args):
-            value = session.call({'kind': 'api', 'capability_id': 'api.pattern_api.' + function,
+            capability = INTERNAL_LINE_LENGTH_CAPABILITY if function == 'GetLineLength' else 'api.pattern_api.' + function
+            value = session.call({'kind': 'api', 'capability_id': capability,
                 'module': 'pattern_api', 'function': function, 'workflow': None, 'args': args, 'kwargs': {}},
                 observed_preconditions=('target_resolved',))
             receipts.append(value)
@@ -32,7 +34,7 @@ def inspect_internal_records(session, pattern_ref: str):
         records = returned(result)
         correlation = correlate_internal_paths(raw_input, records, expected_name=target['name'],
                                                 pattern_position_2d=target['position_2d'])
-        length_binding = session.bridge.bindings.get('api.pattern_api.GetLineLength', {})
+        length_binding = session.bridge.bindings.get(INTERNAL_LINE_LENGTH_CAPABILITY, {})
         length_signature = parse_signature(length_binding.get('signature', ''))
         edge_count = sum(len(path['edges']) for path in correlation['paths'])
         if edge_count and (len(length_signature.parameters) != 3 or edge_count > 16):

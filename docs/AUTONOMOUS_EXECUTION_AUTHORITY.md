@@ -1,5 +1,11 @@
 # CDWO-20260922-r1 자율 실행 권위 (2026-09-22)
 
+> 2026-09-26 현재 범위는 `MD-MCP-FINAL-CLOSEOUT-20260926-r1`입니다.
+> [현재 README](../README.md)와 `final_closeout_20260926/data/DECISIONS.json`을 따릅니다.
+> F00~F09와 원래 전체 suite·RW60·FC64·전체 필수 surface가 이번 요청 범위입니다.
+> 원격 push/main merge/default cutover/기존 사용자 문서 및 plugin 교체는 제외됩니다.
+> 아래 종결 보고는 역사 기록이며 현재 후보의 검증 근거가 아닙니다.
+
 이 문서는 `MD-MCP-CDWO-20260922-r1` 패키지 실행의 현재 권위입니다. 기준 커밋
 `228a3a26272d46e2729875b3202eb9f8222e0587`, 후보 브랜치 `codex/md-mcp-closed-decisions-20260922`,
 산출물 root `artifacts/cdwo-20260922-r1/<run-id>`.

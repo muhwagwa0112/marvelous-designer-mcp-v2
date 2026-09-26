@@ -8,6 +8,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 
@@ -22,6 +23,10 @@ def build(label: str, environment_root: Path, extras=()):
                     if p.is_file() and p.suffix in {'.py', '.json'} and '__pycache__' not in p.parts]
                    + list((root / 'plugin').glob('*.py'))
                    + [root / name for name in ('pyproject.toml', 'uv.lock', 'README.md', 'LICENSE', '.gitignore')])
+    # The snapshot must carry the exact execution contracts and runners too.
+    files = sorted(set(files) | {p for folder in ('scripts', 'tests', 'docs')
+        for p in (root / folder).rglob('*') if p.is_file()
+        and '__pycache__' not in p.parts and p.suffix in {'.py', '.json', '.md', '.toml'}})
     inventory = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
     key = hashlib.sha256(json.dumps({'files': inventory, 'extras': extras}, sort_keys=True).encode()).hexdigest()[:10]
     snapshot = root / 'artifacts' / (label + '-build-' + key)
@@ -35,10 +40,10 @@ def build(label: str, environment_root: Path, extras=()):
         shutil.copy2(path, target)
     (snapshot / 'input-inventory.json').write_text(json.dumps(inventory, indent=2), encoding='utf-8')
     extra_options = [argument for extra in extras for argument in ('--extra', extra)]
-    commands = [(['uv', 'build'], 'build.log'),
+    commands = [(['uv', 'build', '--frozen'], 'build.log'),
                 (['uv', 'export', '--frozen', '--no-dev', '--no-emit-project', '--no-hashes',
                   '--output-file', 'constraints.txt', *extra_options], 'constraints.log'),
-                (['uv', 'venv', '--python', '3.11', str(environment)], 'environment.log')]
+                (['uv', 'venv', '--python', sys.executable, str(environment)], 'environment.log')]
     for command, log in commands:
         with (snapshot / log).open('wb') as output:
             subprocess.run(command, cwd=snapshot, stdout=output, stderr=subprocess.STDOUT, check=True)
@@ -54,6 +59,13 @@ def build(label: str, environment_root: Path, extras=()):
     result = {'snapshot': str(snapshot), 'python': str(python), 'wheel': str(wheels[0]),
               'wheel_sha256': hashlib.sha256(wheels[0].read_bytes()).hexdigest(),
               'extras': extras, 'registration_performed': False}
+    observation = subprocess.run([str(python), '-I', '-c',
+        'import json,sys,marvd_mcp; print(json.dumps({"module_path":marvd_mcp.__file__,"environment":sys.prefix}))'],
+        cwd=environment, capture_output=True, text=True, check=True)
+    imported = json.loads(observation.stdout)
+    if not Path(imported['module_path']).resolve().is_relative_to(environment):
+        raise ValueError('SOURCE_CHECKOUT_IMPORT_REFUSED')
+    result['import_observation'] = {**imported, 'installed': True}
     (snapshot / 'build-result.json').write_text(json.dumps(result, indent=2), encoding='utf-8')
     (root / 'artifacts' / 'next-candidate-path.txt').write_text(str(snapshot), encoding='utf-8')
     print(json.dumps(result))

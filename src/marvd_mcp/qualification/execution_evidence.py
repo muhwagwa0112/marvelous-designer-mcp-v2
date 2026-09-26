@@ -14,7 +14,7 @@ claimed cases (RW-003).
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 LAYERS = ("code", "offline", "host", "consumer")
@@ -25,7 +25,7 @@ NOT_RUN_STATUSES = ("NOT_RUN", *SCOPED_STATUSES)
 CASE_VERDICTS = ("passed", "failed", "not_run", "scoped", "inconclusive")
 #: Origins stay explicit so a scripted transport can never be read as a native execution.
 ORIGINS = ("pytest_suite", "code_static", "scripted_runner", "host_runner", "consumer_runner",
-           "dry_run", "not_selected")
+           "dry_run", "not_selected", "recorded_replay", "mixed")
 
 
 @dataclass(frozen=True)
@@ -39,6 +39,10 @@ class AssertionResult:
     actual: Any = None
     detail: str | None = None
 
+    def __post_init__(self) -> None:
+        if type(self.passed) is not bool:
+            raise ValueError("ASSERTION_PASSED_NOT_BOOL")
+
     def as_dict(self) -> dict[str, Any]:
         return {"name": self.name, "passed": bool(self.passed), "case_id": self.case_id,
                 "expected": self.expected, "actual": self.actual, "detail": self.detail}
@@ -49,7 +53,7 @@ def to_assertion(value: Any) -> AssertionResult:
         return value
     if isinstance(value, Mapping):
         return AssertionResult(name=str(value.get("name") or "unnamed"),
-                               passed=bool(value.get("passed")),
+                               passed=value.get("passed"),
                                case_id=(str(value["case_id"]) if value.get("case_id") else None),
                                expected=value.get("expected"), actual=value.get("actual"),
                                detail=value.get("detail"))
@@ -73,8 +77,20 @@ class ExecutionEvidence:
     note: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    execution_origin: str | None = None
+    native_executed_now: bool = False
+    observed_run_id: str | None = None
+    replay_run_id: str | None = None
+    provenance: tuple[Mapping[str, Any], ...] = ()
 
     def __post_init__(self) -> None:
+        if type(self.native_executed_now) is not bool:
+            raise ValueError("NATIVE_EXECUTED_NOW_NOT_BOOL")
+        if self.execution_origin == "recorded_replay" and self.native_executed_now:
+            raise ValueError("REPLAY_CANNOT_BE_LIVE")
+        if self.origin == "recorded_replay" and (self.native_executed_now or
+                self.execution_origin != "recorded_replay" or not self.observed_run_id or not self.replay_run_id):
+            raise ValueError("RECORDED_REPLAY_IDENTITY_INVALID")
         if self.layer not in LAYERS:
             raise ValueError("EVIDENCE_LAYER_INVALID")
         if self.origin not in ORIGINS:
@@ -144,7 +160,11 @@ class ExecutionEvidence:
                 "unverified_case_ids": list(self.unverified_case_ids),
                 "suite_only": self.suite_only, "run_id": self.run_id,
                 "reason_code": self.reason_code, "command": self.command, "note": self.note,
-                "started_at": self.started_at, "finished_at": self.finished_at}
+                "started_at": self.started_at, "finished_at": self.finished_at,
+                "execution_origin": self.execution_origin,
+                "native_executed_now": self.native_executed_now,
+                "observed_run_id": self.observed_run_id, "replay_run_id": self.replay_run_id,
+                "provenance": [dict(item) for item in self.provenance]}
 
 
 def not_selected(layer: str, *, run_id: str | None = None, reason: str = "PHASE_NOT_SELECTED"
@@ -165,6 +185,20 @@ def scoped(layer: str, status: str, *, reason_code: str | None = None,
                              note=note or reason_code or status)
 
 
+def _merged_provenance(values):
+    rows = tuple(dict(row) for value in values for row in (value.provenance or ({
+        "origin":value.origin,"execution_origin":value.execution_origin,
+        "native_executed_now":value.native_executed_now,"run_id":value.run_id,
+        "observed_run_id":value.observed_run_id,"replay_run_id":value.replay_run_id},)))
+    def shared(key):
+        first = rows[0].get(key)
+        return first if all(r.get(key)==first for r in rows) else None
+    origins = {r.get("execution_origin") for r in rows}
+    return dict(provenance=rows,execution_origin=next(iter(origins)) if len(origins)==1 else "mixed",
+        native_executed_now=all(r.get("native_executed_now") is True and r.get("execution_origin")=="live" for r in rows),
+        observed_run_id=shared("observed_run_id"),replay_run_id=shared("replay_run_id"))
+
+
 def merge_evidence(records: Iterable[ExecutionEvidence]) -> ExecutionEvidence:
     """Fold the phases of one layer into a single record without upgrading any fact.
 
@@ -182,17 +216,18 @@ def merge_evidence(records: Iterable[ExecutionEvidence]) -> ExecutionEvidence:
         statuses = {item.reason_code for item in values}
         status = next((code for code in statuses if code in SCOPED_STATUSES), "NOT_RUN")
         cases = tuple(sorted({case for item in values for case in item.case_ids}))
-        return scoped(values[0].layer, status, reason_code=status, case_ids=cases,
-                      run_id=values[0].run_id,
-                      note="; ".join(sorted({item.note or item.reason_code or "not_run"
-                                             for item in values})))
+        return ExecutionEvidence(layer=values[0].layer, origin="mixed" if len(values)>1 else values[0].origin,
+            executed=False, reason_code=status,case_ids=cases,run_id=values[0].run_id,
+            note="; ".join(sorted({item.note or item.reason_code or "not_run" for item in values})),
+            **_merged_provenance(values))
     failed = (any(item.returncode != 0 for item in executed)
               or any(not item.passed for row in executed for item in row.assertions))
     return ExecutionEvidence(
         layer=executed[0].layer,
         origin=(executed[0].origin if len({item.origin for item in executed}) == 1
-                else "scripted_runner"),
+                else "mixed"),
         executed=True,
+        **_merged_provenance(values),
         returncode=1 if failed else 0,
         selection_complete=all(item.selection_complete for item in executed),
         assertions=tuple(item for row in executed for item in row.assertions),

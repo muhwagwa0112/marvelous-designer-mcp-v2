@@ -28,9 +28,9 @@ def supported_plugin_titles() -> tuple[str, ...]:
     decided by the installed registry, and the candidate title is only honoured for a bundle whose
     verified profile declares it (see _windows_action).
     """
-    from .shared.bootstrap import CANDIDATE_PROFILE_TITLE
+    from .shared.bootstrap import CANDIDATE_PROFILE_TITLE, FINAL_CANDIDATE_PROFILE_TITLE
 
-    return (PLUGIN_TITLE, CANDIDATE_PROFILE_TITLE)
+    return (PLUGIN_TITLE, CANDIDATE_PROFILE_TITLE, FINAL_CANDIDATE_PROFILE_TITLE)
 
 
 def plugin_title_for_profile(profile_title: str | None) -> str:

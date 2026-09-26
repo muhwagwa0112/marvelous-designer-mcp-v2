@@ -2,14 +2,17 @@
 from .geometry_probe import geometry_probe_bindings
 from .shared.codec import digest
 
+INTERNAL_LINE_LENGTH_CAPABILITY = 'api.pattern_api.GetLineLength.internal'
+
 
 def internal_shape_bindings(runtime, *, profile_id):
     bindings = geometry_probe_bindings(runtime, profile_id=profile_id)
-    internal_length = bindings['api.pattern_api.GetLineLength']
+    internal_length = dict(bindings['api.pattern_api.GetLineLength'])
     internal_length.update(signature='GetLineLength(arg0: int, arg1: int, arg2: int) -> float',
         validators=[{'argument': name, 'minimum': 0} for name in ('arg0', 'arg1', 'arg2')],
         scope='three-argument child-line length observation; child addressing requires actual readback')
     internal_length['contract_sha256'] = digest({k: v for k, v in internal_length.items() if k != 'contract_sha256'})
+    bindings[INTERNAL_LINE_LENGTH_CAPABILITY] = internal_length
     signature = 'CreateInternalShapeWithPoints(arg0: int, arg1: List[Tuple[float, float, int]], arg2: bool) -> int'
     entry = next((f for f in runtime['modules']['pattern_api']['functions'] if f['name'] == 'CreateInternalShapeWithPoints'), None)
     if not entry or entry.get('signatures') != [signature]:

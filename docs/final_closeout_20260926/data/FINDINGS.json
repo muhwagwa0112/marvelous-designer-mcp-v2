@@ -1,0 +1,134 @@
+{
+  "baseline_sha": "d85605c678f0f4f40cb1ada6e545fafdc17ebec2",
+  "verdict": "NOT_COMPLETE",
+  "findings": [
+    {
+      "id": "A01",
+      "severity": "P0",
+      "evidence_class": "REPRODUCED",
+      "title": "native 증거 수용기가 파일·해시·출처를 검증하지 않음",
+      "sources": [
+        "S07",
+        "S08"
+      ],
+      "detail": "native_case_runner는 bool(passed)와 evidence 목록 비어 있음만 검사한다. 실제 파일 부재, 문자열 false, 중복 case, host/run/candidate 누락, 정수가 evidence인 5 입력이 모두 passed=True로 반환됐다.",
+      "task": "F01"
+    },
+    {
+      "id": "A02",
+      "severity": "P1",
+      "evidence_class": "STATIC_CONFIRMED",
+      "title": "native driver의 실행·증거가 특정 호스트와 고정 경로에 결합",
+      "sources": [
+        "S09"
+      ],
+      "detail": "D: 경로, snapshot/manifest와 preset 경로가 고정되어 있고 write_receipt는 동일 stage 파일을 write_text로 덮어쓴다. 따라서 함수 설명의 immutable과 구현이 다르다.",
+      "task": "F02"
+    },
+    {
+      "id": "A03",
+      "severity": "P1",
+      "evidence_class": "STATIC_AND_REPORTED",
+      "title": "오류 뒤 publisher 잔존 및 불충분한 orphan release 방어",
+      "sources": [
+        "S05",
+        "S09"
+      ],
+      "detail": "publisher 시작 후 _queue_paths 오류에 finally 회수가 없으며 이전 실행에도 잔존이 보고됐다. release-orphan은 첫 writer와 v3 inventory를 사용하고 broker 사망/전체 v4 미정산을 충분히 증명하지 않는다. 실제 사용자 피해를 재현했다는 뜻은 아니다.",
+      "task": "F02"
+    },
+    {
+      "id": "A04",
+      "severity": "P1",
+      "evidence_class": "EVIDENCE_GAP",
+      "title": "60개 ledger가 단일 최종 runtime 실행을 직접 증명하지 않음",
+      "sources": [
+        "S03",
+        "S05",
+        "S06",
+        "S11"
+      ],
+      "detail": "native는 earlier pass와 broker snapshot 교체를 결합한다. build_delivery의 docs/ 전체 예외는 실행용 결정·인수시험 변경도 포장 전용으로 분류할 수 있고 tested 미지정도 True를 반환한다.",
+      "task": "F03"
+    },
+    {
+      "id": "A05",
+      "severity": "P1",
+      "evidence_class": "EVIDENCE_GAP",
+      "title": "원본 파일 재개방과 보충 복원 후 검증의 의미가 섞임",
+      "sources": [
+        "S04",
+        "S05",
+        "S06"
+      ],
+      "detail": "빠진 원단을 re-materialise한 후 조회한다. rename/assignment 실측을 부정하지 않지만 raw ZPRJ가 미할당 원단까지 보존했다는 근거로 쓸 수 없다. 면적만으로 가로·세로 치수도 증명할 수 없다.",
+      "task": "F04"
+    },
+    {
+      "id": "A06",
+      "severity": "P1",
+      "evidence_class": "EVIDENCE_GAP",
+      "title": "RW052는 실제 mutation-after-return 재시작 시험이 아님",
+      "sources": [
+        "S04",
+        "S05",
+        "S09"
+      ],
+      "detail": "첫 native call인 조회에서 publisher를 종료해 effect_state=none, postcondition_state=not_applicable였다. 저장·이름변경의 적용 후 정산 공백은 별도 시험이 필요하다.",
+      "task": "F05"
+    },
+    {
+      "id": "A07",
+      "severity": "P1",
+      "evidence_class": "SCOPE_GAP",
+      "title": "잔여작업 60개 완료와 전체 MCP 제품 기능 완료는 다른 범위",
+      "sources": [
+        "S02",
+        "S14",
+        "S15",
+        "S17"
+      ],
+      "detail": "native happy path는 rename/fabric/save와 복원 중심이다. 전체 등록 도구/필수 profile의 최신 후보 기반 근거 및 실제 stdio 사용자 경로의 증거를 다시 연결해야 한다. 개별 기능 미구현이라고 단정하지 않는다.",
+      "task": "F06"
+    },
+    {
+      "id": "A08",
+      "severity": "P1",
+      "evidence_class": "STATIC_AND_REPORTED",
+      "title": "desktop input lock 테스트의 측정 자체가 경합함",
+      "sources": [
+        "S04",
+        "S10"
+      ],
+      "detail": "공유 JSONL 다중 writer, sleep으로 holder 시작 가정, lock release 뒤 exit를 기록하므로 올바른 lock도 waiter enter < holder exit가 될 수 있다. 프로덕션 lock 결함으로 단정하지 않는다.",
+      "task": "F07"
+    },
+    {
+      "id": "A09",
+      "severity": "P1",
+      "evidence_class": "DELIVERY_GAP",
+      "title": "설치된 shadow와 최종 납품 후보의 동일성 및 깨끗한 설치 재현 미종결",
+      "sources": [
+        "S02",
+        "S04",
+        "S05",
+        "S16"
+      ],
+      "detail": "shadow 존치는 설계된 상태이며 결함 자체가 아니다. 그러나 최종 wheel/bundle/sidecar의 install→stdio→rollback 검증 없이는 출하완료를 선언하지 않는다.",
+      "task": "F08"
+    },
+    {
+      "id": "A10",
+      "severity": "P2",
+      "evidence_class": "STATIC_CONFIRMED",
+      "title": "README와 현재 권위 문서가 예전 결과를 현재 상태로 노출",
+      "sources": [
+        "S12",
+        "S13",
+        "S02"
+      ],
+      "detail": "README 841/host NOT_RUN와 최신 922/native 수행 기록이 충돌한다. main 미병합과 default 미전환은 허가 범위에 따른 정상 상태로 별도 표시한다.",
+      "task": "F09"
+    }
+  ]
+}

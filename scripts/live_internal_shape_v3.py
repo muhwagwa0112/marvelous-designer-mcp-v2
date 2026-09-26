@@ -27,7 +27,9 @@ def run(args):
         (folder / 'journey.json').write_bytes(canonical_bytes(record))
         print(phase, str(folder), flush=True)
     def call(module, function, values, **kwargs):
-        result = session.call({'kind': 'api', 'capability_id': f'api.{module}.{function}',
+        from marvd_mcp.internal_shape_probe import INTERNAL_LINE_LENGTH_CAPABILITY
+        capability = INTERNAL_LINE_LENGTH_CAPABILITY if module == 'pattern_api' and function == 'GetLineLength' else f'api.{module}.{function}'
+        result = session.call({'kind': 'api', 'capability_id': capability,
             'module': module, 'function': function, 'workflow': None, 'args': values, 'kwargs': {}},
             observed_preconditions=('owned_fixture_checkpoint', 'target_resolved', 'scene_observed'), **kwargs)
         record['operations'].append({'module': module, 'function': function, 'args': values, 'result': result})

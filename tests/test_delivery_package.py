@@ -155,9 +155,10 @@ def test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched(pack
     assert manifest["default_mcp_changed"] is False
     branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=REPO,
                             capture_output=True, text=True, check=True).stdout.strip()
-    assert branch == "codex/md-mcp-closed-decisions-20260922"
-    # The candidate branch already existed on origin at the work-order baseline; this work added no
-    # remote commit, so the tracking ref must still be exactly the baseline.
-    pushed = subprocess.run(["git", "rev-parse", f"origin/{branch}"], cwd=REPO,
+    assert branch in {"codex/md-mcp-closed-decisions-20260922",
+                      "codex/md-mcp-final-close-20260926"}
+    # The audited candidate tracking ref is preserved; the new final branch is local only.
+    remote_branch = "codex/md-mcp-closed-decisions-20260922"
+    pushed = subprocess.run(["git", "rev-parse", f"origin/{remote_branch}"], cwd=REPO,
                             capture_output=True, text=True).stdout.strip()
-    assert pushed == delivery.BASELINE_SHA
+    assert pushed == "d85605c678f0f4f40cb1ada6e545fafdc17ebec2"

@@ -1,0 +1,146 @@
+{
+  "retrieved_on": "2026-09-26",
+  "repository": "muhwagwa0112/marvelous-designer-mcp-v2",
+  "commit": "d85605c678f0f4f40cb1ada6e545fafdc17ebec2",
+  "sources": [
+    {
+      "id": "S01",
+      "path": "GitHub branches",
+      "git_blob_sha1": null,
+      "note": "최신 후보 d85605c, main a99bb4b; 원격 읽기만 수행",
+      "url": "https://api.github.com/repos/muhwagwa0112/marvelous-designer-mcp-v2/branches"
+    },
+    {
+      "id": "S02",
+      "path": "docs/REMAINING_20260923_DELIVERY_REPORT.md",
+      "git_blob_sha1": "a3947ac7ab5c08a10aea41ffefee3490fb3c3163",
+      "note": "저장소 보고: RW 60 passed, suite 922 passed/1 skipped; shadow만 설치",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/docs/REMAINING_20260923_DELIVERY_REPORT.md"
+    },
+    {
+      "id": "S03",
+      "path": "docs/REMAINING_20260923_IMPLEMENTATION_RECEIPT.md",
+      "git_blob_sha1": "41e0ea758596b48a49aa9863f0568a606c994535",
+      "note": "tested e79d6e7, delivery 9feb4e0, packaging_only_difference",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/docs/REMAINING_20260923_IMPLEMENTATION_RECEIPT.md"
+    },
+    {
+      "id": "S04",
+      "path": "docs/remaining_work_20260923/RESIDUALS.json",
+      "git_blob_sha1": "bb0ce5f6de438a38eafc58da325bfea852fc465e",
+      "note": "원단 보충, read-shaped RW052, lock flake, shadow 잔류",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/docs/remaining_work_20260923/RESIDUALS.json"
+    },
+    {
+      "id": "S05",
+      "path": "docs/remaining_work_20260923/native/native-run.md",
+      "git_blob_sha1": "a93fd62fe28e115e0f237c1ac378fdfddd1ed28f",
+      "note": "여러 snapshot/실행 증거 결합, publisher 잔존, 조회 명령에서 중단",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/docs/remaining_work_20260923/native/native-run.md"
+    },
+    {
+      "id": "S06",
+      "path": "docs/remaining_work_20260923/native/native-run.json",
+      "git_blob_sha1": null,
+      "note": "절대경로 evidence, earlier pass 재사용, actual/expected 요약",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/docs/remaining_work_20260923/native/native-run.json"
+    },
+    {
+      "id": "S07",
+      "path": "src/marvd_mcp/qualification/native_cases.py",
+      "git_blob_sha1": "0e9b09074da3118d62db3f2b2cfbe39f5d2ea159",
+      "note": "격리 원본 AST 재현 5/5 잘못된 입력 수용; 전체 파일 해시 대조 완료",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/src/marvd_mcp/qualification/native_cases.py"
+    },
+    {
+      "id": "S08",
+      "path": "src/marvd_mcp/qualification/host_runner.py",
+      "git_blob_sha1": "f1c526221a48d5a3d42e757af5fbc0a15b0c95af",
+      "note": "기록된 owned를 현재 selection에 덮어씀; session-id fallback은 이미 수정됨",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/src/marvd_mcp/qualification/host_runner.py"
+    },
+    {
+      "id": "S09",
+      "path": "scripts/run_native_host_cases.py",
+      "git_blob_sha1": "a0969461d81ec8c570d0c8a331900838e345908c",
+      "note": "하드코딩, overwrite receipt, first-command fault, publisher cleanup, orphan release",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/scripts/run_native_host_cases.py"
+    },
+    {
+      "id": "S10",
+      "path": "tests/test_v3_desktop_input_lock.py",
+      "git_blob_sha1": "bb69ee63f942c6d2f4d12d33d7c34ef80f14038b",
+      "note": "공유 JSONL, time.sleep 선행 가정, lock 해제 뒤 exit 기록",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/tests/test_v3_desktop_input_lock.py"
+    },
+    {
+      "id": "S11",
+      "path": "scripts/build_delivery.py",
+      "git_blob_sha1": "ef5537ddef01ce25502b20a9ef0a3b2f8c314fb2",
+      "note": "tested 미지정도 packaging_only=True, docs/ 전체 예외",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/scripts/build_delivery.py"
+    },
+    {
+      "id": "S12",
+      "path": "README.md",
+      "git_blob_sha1": "643a10f2c4f161f18bb2332dd0a296dc07e7caff",
+      "note": "841 passed/host 미실행 등 과거 상태와 v2 설치 명령 잔존",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/README.md"
+    },
+    {
+      "id": "S13",
+      "path": "docs/AUTONOMOUS_EXECUTION_AUTHORITY.md",
+      "git_blob_sha1": "ab73f19f3183aaadc185e3f30adfa46411465b44",
+      "note": "질문 없는 유한 실행; main/push/default cutover 제외",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/docs/AUTONOMOUS_EXECUTION_AUTHORITY.md"
+    },
+    {
+      "id": "S14",
+      "path": "docs/OFFICIAL_API_INTEGRATION_PLAN.md",
+      "git_blob_sha1": "71b4e2d29922ef0ef859a8db3bc06b980511aa80",
+      "note": "패턴·재봉·원단·배치·시뮬레이션·기록·출력·트림·그래픽·스티치·리토폴로지·외부 연계 범위",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/docs/OFFICIAL_API_INTEGRATION_PLAN.md"
+    },
+    {
+      "id": "S15",
+      "path": "scripts/live_project_bundle_v3.py",
+      "git_blob_sha1": "b79a3dbe18a3deaac7c951403e970317fe14f786",
+      "note": "기존 project_archive 검증은 structure와 dependency closure/reopen을 구분",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/scripts/live_project_bundle_v3.py"
+    },
+    {
+      "id": "S16",
+      "path": "pyproject.toml",
+      "git_blob_sha1": "0ee63a280d93fca50fe0e313d0e77ecbb287d69a",
+      "note": "3.0.0a1; Python>=3.11,<3.13; mcp1.27.1; usd-core25.11",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/pyproject.toml"
+    },
+    {
+      "id": "S17",
+      "path": "src/marvd_mcp/server.py",
+      "git_blob_sha1": "3c77c36528a2d04517467aa377e109a0582796df",
+      "note": "create_server와 실제 MCP 등록; 표준 경로 재시험 대상",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/d85605c678f0f4f40cb1ada6e545fafdc17ebec2/src/marvd_mcp/server.py"
+    }
+  ],
+  "external": [
+    {
+      "id": "X01",
+      "url": "https://docs.python.org/3.11/library/subprocess.html",
+      "scope": "Popen.communicate timeout does not kill automatically; cleanup must reap child",
+      "checked_on": "2026-09-26"
+    },
+    {
+      "id": "X02",
+      "url": "https://developer.marvelousdesigner.com/scenario.html",
+      "scope": "공식 MD 시나리오 참고; 이번 native 실측의 대체 증거가 아님",
+      "checked_on": "2026-09-26"
+    },
+    {
+      "id": "X03",
+      "url": "https://developer.marvelousdesigner.com/optiontype.html",
+      "scope": "공식 옵션 타입 참고; 설치 런타임 계약 우선",
+      "checked_on": "2026-09-26"
+    }
+  ]
+}

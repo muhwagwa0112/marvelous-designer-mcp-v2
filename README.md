@@ -1,5 +1,26 @@
 # MarvD MCP — v2 compatibility / v3 alpha
 
+> **현재 작업 (2026-09-26)**: `MD-MCP-FINAL-CLOSEOUT-20260926-r1`, 기준
+> `d85605c678f0f4f40cb1ada6e545fafdc17ebec2`, 로컬 브랜치
+> `codex/md-mcp-final-close-20260926`. 증거 수용·실행기·복원·납품을 교정하는 후보입니다.
+> 제품 준비 판정은 [최종 보고](docs/final_closeout_20260926/FINAL_REPORT.md)를 따르며,
+> 운영 전환은 이번 범위에서 수행하지 않습니다(`production=not_touched`).
+> source/runtime identity와 검사 결과는 각 run의 `SOURCE_MANIFEST.json`,
+> `RUNTIME_MANIFEST.json`, `FINAL_REPORT.json`을 기준으로 읽으세요.
+> 아래 841/922개 검사 및 이전 native 결과는 이전 후보의 역사 기록입니다.
+
+현재 후보 CLI는 `uv run python scripts/final_closeout.py --help`로 확인합니다.
+순서는 `inventory`, `seal`, `qualify --execute-owned-native`, `package`이며 각 명령에
+같은 `--output-root <새 run 폴더>`를 지정합니다. 후보 생성은 기존 잠긴 의존성을
+사용하고 운영/default MCP는 바꾸지 않습니다. 등록된 동일 제목의 후보가 있으면
+자동 교체하지 않으며 해당 live 계층은 보호 상태로 보고합니다.
+
+ZPRJ 자체 재개방 관측과 원단 checkpoint 복원 관측은 별도입니다. 전체 원단
+카탈로그 보존에는 ZPRJ와 검증된 sidecar가 필요합니다. 미실행 기능과 관측되지
+않은 의복 품질을 제품 완성으로 주장하지 않습니다.
+
+## 이전 후보 기록
+
 > **현재 권위 (2026-09-22)**: `MD-MCP-CDWO-20260922-r1` 후속 작업이 진행 중이며, 그 실행 범위·종결 규칙은
 > [docs/AUTONOMOUS_EXECUTION_AUTHORITY.md](docs/AUTONOMOUS_EXECUTION_AUTHORITY.md)와 패키지의
 > `data/DECISIONS.json` · `data/DEFAULTS.json` · `data/RESOLUTION_MATRIX.json`이 정합니다. 이 README와

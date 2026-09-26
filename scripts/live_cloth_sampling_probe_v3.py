@@ -40,7 +40,9 @@ def call(session, function: str, args: list, preconditions: tuple = (), *, modul
     operation = {"kind": "api", "capability_id": "api." + module + "." + function,
                  "module": module, "function": function, "workflow": None,
                  "args": list(args), "kwargs": {}}
-    return session.call(operation, timeout=timeout, observed_preconditions=preconditions)
+    from marvd_mcp.animation_observation import call_with_frame_observation
+    return call_with_frame_observation(session, operation, timeout=timeout,
+                                       observed_preconditions=preconditions)
 
 
 def postcondition_value(receipt: dict, name: str):

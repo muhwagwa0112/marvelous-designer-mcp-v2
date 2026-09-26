@@ -17,6 +17,7 @@ MAX_BOOTSTRAP_BYTES = 128 * 1024
 LEGACY_PROFILE_VERSION = 3
 CANDIDATE_PROFILE_VERSION = 4
 CANDIDATE_PROFILE_TITLE = "MarvD MCP Candidate CDWO"
+FINAL_CANDIDATE_PROFILE_TITLE = "MarvD MCP Final Candidate"
 CANDIDATE_ACCEPTED_VERSIONS = (CANDIDATE_PROFILE_VERSION,)
 LEGACY_PLUGIN_TITLE = "MarvD MCP Dispatcher v3"
 PROFILE_FIELDS = frozenset({"version", "accepted_command_versions", "authority_root", "title"})
@@ -333,7 +334,7 @@ def bundled_profile(manifest: Any) -> dict[str, Any]:
         raise BootstrapMismatch("BUNDLE_PROFILE_INVALID")
     if profile["version"] == CANDIDATE_PROFILE_VERSION:
         if (tuple(versions) != CANDIDATE_ACCEPTED_VERSIONS
-                or profile["title"] != CANDIDATE_PROFILE_TITLE
+                or profile["title"] not in {CANDIDATE_PROFILE_TITLE, FINAL_CANDIDATE_PROFILE_TITLE}
                 or not isinstance(profile["authority_root"], str)
                 or not profile["authority_root"].strip()):
             raise BootstrapMismatch("BUNDLE_PROFILE_INVALID")

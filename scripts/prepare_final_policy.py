@@ -1,0 +1,478 @@
+"""Prepare an owned final candidate policy; never register, retire or invoke MD."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+DOMAINS = ("qualification", "export", "recipe", "simulation", "animation", "advanced")
+BUILTIN_AVATARS = ("MarvelousDesigner/New Assets/Avatar/Female/FV2.1_Mia.avt",)
+
+
+def _hash(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _write(path, value):
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.write("\n")
+
+
+def _consumers():
+    from marvd_mcp.qualification.consumers import DiscoveryBudget, discover_consumers
+    result = discover_consumers(path_entries=[Path(sys.executable).parent], budgets=DiscoveryBudget(
+        max_directories=128, max_files=2048, max_depth=3, max_bytes=2 * 1024**3,
+        max_probes=2, probe_timeout_seconds=10.0))
+    for receipt in result["consumers"].values():
+        for field in ("executable", "module_path"):
+            value = receipt.get(field)
+            if value and Path(value).is_file():
+                receipt[field + "_sha256"] = _hash(Path(value))
+    blender = result["consumers"]["blender"]
+    if blender.get("state") == "found":
+        addon = _blender_addon(blender["executable"])
+        if addon is not None:
+            from marvd_mcp.artifacts.blender_fbx import addon_digest
+            blender.update(addon_path=str(addon), addon_sha256=addon_digest(addon))
+    return result
+
+
+def _blender_addon(executable):
+    root = Path(executable).parent
+    candidates = sorted(root.glob("*/scripts/addons_core/io_scene_fbx"))
+    candidates += sorted(root.glob("*/scripts/addons/io_scene_fbx"))
+    return next((path for path in candidates if (path / "__init__.py").is_file()), None)
+
+
+def _public_documents():
+    if os.name == "nt":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders") as key:
+                return Path(os.path.expandvars(winreg.QueryValueEx(key, "Common Documents")[0]))
+        except OSError:
+            pass
+    public = os.environ.get("PUBLIC")
+    return Path(public) / "Documents" if public else None
+
+
+def discover_fixture_assets(*, repo=REPO, md_executables=None, public_documents=None):
+    """Read-only discovery in installed presets and the explicitly approved fixture lineage.
+
+    Tests can supply isolated roots. There is no user-document walk, arbitrary avatar glob,
+    download, SDK call or write. Hash identity establishes bytes, not native qualification.
+    """
+    from scripts.run_native_host_cases import fabric_asset_candidates
+    if md_executables is None:
+        md_executables = []
+        for name in ("ProgramFiles", "ProgramFiles(x86)"):
+            if os.environ.get(name):
+                for edition in ("Personal", "Enterprise"):
+                    md_executables.append(Path(os.environ[name]) / f"Marvelous Designer {edition}" /
+                                          f"MarvelousDesigner_{edition}.exe")
+    if public_documents is None:
+        public_documents = _public_documents()
+    library = Path(repo) / "artifacts/host-fixtures/checkpoint-fabrics"
+    roots = [{"id": "approved-checkpoint-fabrics", "path": str(library.resolve()),
+              "expected_source": "approved_owned_fixture_asset_lineage", "read_only": True}]
+    observations, installations, candidates = [], [], []
+    observations.append({"path": str(library), "kind": "approved_fixture_library",
+                         "status": "found" if library.is_dir() else "missing", "child_limit": 256})
+    for index, executable in enumerate(dict.fromkeys(map(Path, md_executables))):
+        row = {"path": str(executable), "kind": "installed_md_executable"}
+        try:
+            if not executable.is_file():
+                row["status"] = "missing"
+            else:
+                row.update(status="found", size=executable.stat().st_size, sha256=_hash(executable))
+                root_id = f"md-installation-{index}"
+                roots.append({"id": root_id, "path": str(executable.parent.resolve()),
+                              "expected_source": "installed_md_builtin_preset", "read_only": True,
+                              "executable": dict(row)})
+                installations.append(dict(row))
+                candidates.append((executable.parent / "Preset/Fold3D/folding fabric.zfab", root_id))
+        except OSError as error:
+            row.update(status="unreadable", reason_code=str(error))
+        observations.append(row)
+    try:
+        candidates.extend((path, "approved-checkpoint-fabrics") for path in
+                          fabric_asset_candidates(preset=None, library=library))
+    except OSError as error:
+        observations.append({"path": str(library), "status": "unreadable", "reason_code": str(error)})
+    root_index = {row["id"]: row for row in roots}
+
+    def observe(path, root_id, role):
+        anchor = Path(root_index[root_id]["path"])
+        observed = {"path": str(path), "role": role, "asset_root_id": root_id}
+        try:
+            if not path.is_file():
+                observed["status"] = "missing"
+                return None
+            resolved = path.resolve(strict=True)
+            if not resolved.is_relative_to(anchor.resolve()) or path.is_symlink():
+                raise ValueError("ASSET_ROOT_ESCAPE")
+            if path.stat().st_size == 0:
+                raise ValueError("ASSET_EMPTY")
+            result = {"path": str(resolved), "source_path": str(resolved), "size": path.stat().st_size,
+                      "sha256": _hash(path), "asset_root_id": root_id,
+                      "source_relative_path": resolved.relative_to(anchor.resolve()).as_posix(),
+                      "expected_source": root_index[root_id]["expected_source"], "native_verified": False}
+            observed.update(status="found", sha256=result["sha256"], size=result["size"])
+            return result
+        except (OSError, ValueError) as error:
+            observed.update(status="unreadable", reason_code=str(error))
+            return None
+        finally:
+            observations.append(observed)
+
+    fabrics, seen = [], set()
+    for path, root_id in candidates:
+        record = observe(path, root_id, "fabric_source")
+        if record is None:
+            continue
+        if record["sha256"] in seen:
+            observations[-1]["status"] = "duplicate_content"
+            continue
+        seen.add(record["sha256"])
+        fabrics.append(record)
+        if len(fabrics) == 3:
+            break
+    avatar = None
+    if public_documents is not None:
+        roots.append({"id": "public-builtin-avatars", "path": str(Path(public_documents).resolve()),
+                      "expected_source": "installed_md_builtin_avatar_allowlist", "read_only": True})
+        root_index["public-builtin-avatars"] = roots[-1]
+        for relative in BUILTIN_AVATARS:
+            avatar = observe(Path(public_documents) / relative, "public-builtin-avatars", "avatar_source")
+            if avatar is not None:
+                break
+    dependencies = [{"asset_root_id": row["asset_root_id"], "path": row["source_relative_path"],
+                     "size": row["size"], "sha256": row["sha256"], "expected_source": row["expected_source"]}
+                    for row in fabrics + ([avatar] if avatar else [])]
+    return {"fabric_assets": {"status": "resolved" if len(fabrics) == 3 else "unresolved",
+                "reason_code": None if len(fabrics) == 3 else "THREE_DISTINCT_APPROVED_ZFAB_ASSETS_NOT_FOUND",
+                "distinct_count": len(fabrics), "entries": fabrics},
+            "avatar_asset": {"status": "resolved", "reason_code": None, **avatar} if avatar else {
+                "status": "unresolved", "reason_code": "BUILTIN_AVATAR_NOT_FOUND" if public_documents
+                    is not None else "PUBLIC_DOCUMENTS_NOT_DISCOVERED"},
+            "asset_roots": roots, "asset_dependencies": dependencies, "installations": installations,
+            "observations": observations, "library_child_limit": 256, "native_executed_now": False}
+
+
+def _materialize_assets(discovery, fixture_root):
+    """Copy verified source bytes to owned outputs; leave installed/approved originals intact."""
+    result = json.loads(json.dumps(discovery))
+    entries = result["fabric_assets"]["entries"]
+    if result["avatar_asset"]["status"] == "resolved":
+        entries = [*entries, result["avatar_asset"]]
+    for entry in entries:
+        source = Path(entry["source_path"])
+        destination = fixture_root / "assets" / (entry["sha256"] + source.suffix.lower())
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with source.open("rb") as reader, destination.open("xb") as writer:
+            shutil.copyfileobj(reader, writer)
+        if _hash(destination) != entry["sha256"] or destination.stat().st_size != entry["size"]:
+            raise ValueError("ASSET_CHANGED_DURING_PREPARATION:" + str(source))
+        entry["path"] = str(destination)
+        entry["materialization"] = "byte_identical_owned_copy"
+    return result
+
+
+def _merge_reviewed_frame_getter(capability, existing, incoming):
+    """Only the three identical zero-argument getters have this reviewed composition."""
+    from marvd_mcp.animation_bindings import FRAME_VALUE_NORMALIZER
+    from marvd_mcp.shared.codec import digest
+    allowed = {"api.utility_api." + name for name in
+               ("GetStartAnimationFrame", "GetEndAnimationFrame", "GetCurrentAnimationFrame")}
+    metadata = {"profile_id", "scope", "source", "contract_sha256", "preconditions", "value_normalizer"}
+    if (capability not in allowed or existing.get("effects") != ["scene_read"]
+            or existing.get("preconditions") != ["scene_observed"] or incoming.get("preconditions") != []
+            or existing.get("value_normalizer") is not None
+            or incoming.get("value_normalizer") != FRAME_VALUE_NORMALIZER
+            or {k: v for k, v in existing.items() if k not in metadata}
+            != {k: v for k, v in incoming.items() if k not in metadata}):
+        raise ValueError("BINDING_CONFLICT:" + capability)
+    merged = {**incoming, "profile_id": "final", "preconditions": ["scene_observed"],
+              "scope": "scene-observed frame getter; invalid frame sentinel remains explicitly tagged"}
+    merged["contract_sha256"] = digest({k: v for k, v in merged.items() if k != "contract_sha256"})
+    return merged
+
+
+def build_policy(runtime, output_root, consumers, fixture_assets=None):
+    """Read-only compiler: no discovery, subprocess, MD, registration or file writes.
+
+    Existing export builders rehash local consumer executable/addon bytes to prevent
+    stale identities; consumers is the explicit discovery result prepared by the caller.
+    """
+    from scripts import register_candidate as builders
+    from scripts.run_native_host_cases import fixture_profile
+    from marvd_mcp.config import OFFICIAL_MANIFEST_PATH
+    from marvd_mcp.contracts import runtime_fingerprint
+    from marvd_mcp.evidence import PROFILE_CASES
+    from marvd_mcp.profiles.manifest import ProfileManifest
+    from marvd_mcp.shared.codec import loads
+    root = Path(output_root).resolve()
+    outputs = root / "outputs"
+    fingerprint = runtime_fingerprint(runtime)
+    if fingerprint is None:
+        raise ValueError("RUNTIME_FINGERPRINT_UNRESOLVED")
+    official = loads(OFFICIAL_MANIFEST_PATH.read_bytes())
+    bindings, inventory = {}, []
+    profiles = {domain: {} for domain in DOMAINS}
+    results = {}
+
+    def attempt(name, domain, builder, *, shape="bindings", capabilities=(), profile_id="final"):
+        row = {"id": name, "domain": domain, "required": True, "builder_requested": name,
+               "profile_id": profile_id, "capabilities": list(capabilities),
+               "status": "unresolved", "native_verified": False}
+        try:
+            value = builder()
+            if not value:
+                raise ValueError("REQUESTED_BUILDER_RETURNED_NO_CONTRACTS")
+            additions = value if shape == "bindings" else value.get("bindings", {}) if shape == "simulation" else {}
+            additions = dict(additions)
+            merged = []
+            for key in additions:
+                if key in bindings and bindings[key] != additions[key]:
+                    additions[key] = _merge_reviewed_frame_getter(key, bindings[key], additions[key])
+                    merged.append(key)
+            bindings.update(additions)
+            results[name] = value
+            row.update(status="resolved", binding_ids=sorted(additions), reason_code=None,
+                       reviewed_merges=merged)
+        except (ValueError, KeyError, TypeError, OSError) as error:
+            row.update(reason_code=str(error), error_type=type(error).__name__)
+        inventory.append(row)
+        return results.get(name)
+
+    attempt("build_profile_bindings", "core_readonly", lambda:
+        builders.build_profile_bindings(official, runtime, profile_id="final"))
+    for name, domain in (("fixture_bindings", "qualification"),
+                         ("geometry_probe_bindings", "recipe"),
+                         ("geometry_schema_bindings", "recipe"),
+                         ("internal_shape_bindings", "internal_geometry"),
+                         ("simulation_observation_bindings", "simulation")):
+        attempt(name, domain, lambda name=name: getattr(builders, name)(runtime, profile_id="final"))
+    # Explicit request semantics: animation is selected here, not inferred from a generic profile name.
+    attempt("animation_bindings", "animation", lambda: builders.animation_bindings(
+        runtime, profile_id="animation-final"), profile_id="animation-final",
+        capabilities=("animation",))
+    attempt("sewing_bindings", "pattern_sewing", lambda: builders.sewing_bindings(
+        runtime, profile_id="final", capabilities=frozenset({"pattern_sewing"})),
+        capabilities=("pattern_sewing",))
+    from marvd_mcp.advanced_primitive_profiles import advanced_primitive_bindings
+    for family in ("graphic", "stitch", "trim"):
+        attempt("advanced_primitive_bindings." + family, "advanced",
+                lambda family=family: advanced_primitive_bindings(
+                    official, runtime, profile_id="final", family=family),
+                capabilities=(family,))
+    for function, signature in (("ExportOBJW", None), ("ExportFBXW", builders.FBX_SIGNATURE)):
+        attempt(function, "export", lambda function=function, signature=signature: {
+            "api.export_api." + function: builders.build_calibration_binding(runtime, profile_id="final",
+                **({"function": function, "signature": signature} if signature else {}))})
+    attempt("ExportUSDW", "export", lambda: {"api.export_api.ExportUSDW":
+        builders.build_usd_calibration_binding(runtime, profile_id="final")})
+    for name, domain, capability in (("garment_import_binding", "garment_import", "api.import_api.ImportZpac"),
+                                      ("avatar_import_binding", "avatar", "api.import_api.ImportAvatar")):
+        attempt(name, domain, lambda name=name, capability=capability: {
+            capability: getattr(builders, name)(runtime, profile_id="final")[0]})
+    attempt("arrangement_binding", "arrangement", lambda: {"api.pattern_api.SetArrangement":
+        builders.arrangement_binding(runtime, profile_id="final")})
+    simulation = attempt("bounded_simulation_binding", "simulation", lambda:
+        builders.bounded_simulation_binding(official, runtime, profile_id="final", max_call_steps=16),
+        shape="simulation")
+
+    if "fixture_bindings" in results and "build_profile_bindings" in results:
+        profiles["qualification"]["candidate"] = fixture_profile()
+    if "workflow.save_project" in bindings:
+        profiles["export"]["project_archive"] = {"kind": "project_zprj", "output_root": str(outputs),
+            "filename": "project.zprj", "required_level": "structure"}
+    blender = consumers["consumers"]["blender"]
+    addon = Path(blender["addon_path"]) if blender.get("addon_path") else None
+    if blender.get("state") == "found" and addon is not None:
+        general = attempt("general_mesh_profiles", "export", lambda: builders._general_mesh_profiles(
+            runtime, Path(blender["executable"]), addon, outputs), shape="profiles")
+        if general:
+            for name, capability in (("obj_export", "api.export_api.ExportOBJW"),
+                                      ("fbx_export", "api.export_api.ExportFBXW")):
+                if capability in bindings:
+                    profiles["export"][name] = general[name]
+    else:
+        inventory.append({"id": "general_mesh_profiles", "domain": "export", "required": True,
+                          "status": "unresolved", "reason_code": "BLENDER_OR_FBX_INSPECTOR_UNAVAILABLE",
+                          "required_profiles": ["obj_export", "fbx_export"], "native_verified": False})
+    if "api.export_api.ExportUSDW" in bindings:
+        usd = attempt("usd_export_profile", "export", lambda:
+            builders._usd_calibration_profile(runtime, outputs), shape="profiles")
+        if usd:
+            profiles["export"]["usd_export"] = usd
+            if consumers["consumers"]["openusd"].get("state") != "found":
+                inventory.append({"id": "usd_export_consumer", "domain": "export", "required": True,
+                    "status": "unresolved", "reason_code": "OPENUSD_CONSUMER_UNAVAILABLE"})
+    if all(name in results for name in ("geometry_probe_bindings", "geometry_schema_bindings", "sewing_bindings")):
+        profiles["recipe"]["outline_recipe"] = {"native_unit": "mm",
+            "unit_evidence_id": "md2026-pattern-length-mm-ui-cm-20260922",
+            "pattern_observer": "straight_paths_v1", "seam_observer": "seam_inventory_v1",
+            "mapping_tolerance_mm": 0.1, "tolerance": {}}
+    if runtime.get("md_build") == "2026.1.149.58486" and runtime.get("python_abi") == "cpython-311":
+        advanced = attempt("advanced_profiles", "advanced", lambda: builders._advanced_profiles(runtime), shape="profiles")
+        if advanced:
+            profiles["advanced"].update(advanced)
+    else:
+        inventory.append({"id": "advanced_profiles", "domain": "advanced", "required": True,
+            "status": "unresolved", "reason_code": "ADVANCED_UI_BUILD_UNQUALIFIED"})
+    from marvd_mcp.workflows.final_scenarios import FINAL_SCENARIOS
+    bounded_ready = bool(simulation and "final.simulation" in FINAL_SCENARIOS
+                         and "outline_recipe" in profiles["recipe"]
+                         and "simulation_observation_bindings" in results and "arrangement_binding" in results)
+    inventory.append({"id": "simulation_workflow_profile", "domain": "simulation", "required": True,
+        "status": "resolved" if bounded_ready else "unresolved", "native_verified": False,
+        "reason_code": None if bounded_ready else "FINAL_BOUNDED_SIMULATION_BINDINGS_INCOMPLETE",
+        "dispatch": {"domain": "recipe", "profile_id": "final.simulation", "recipe_profile": "outline_recipe",
+                     "native_profile_id": "bounded_native", "payload_schema": {"steps": "integer 1..max_call_steps"}},
+        "scope": "existing synchronous bounded Simulate branch; settling and recording not inferred"})
+    for domain, reason in (("simulation", "PHYSICAL_SETTLING_OBSERVER_UNQUALIFIED"),
+                           ("animation", "FINAL_ANIMATION_DELEGATES_TO_UNCONFIGURED_DOMAIN_FACTORY")):
+        inventory.append({"id": domain + "_full_lifecycle_profile", "domain": domain, "required": True,
+            "status": "unresolved", "reason_code": reason, "native_verified": False})
+
+    for name, domain, key in (("owned_fabric_assets", "qualification", "fabric_assets"),
+                              ("owned_avatar_asset", "avatar", "avatar_asset")):
+        asset = (fixture_assets or {}).get(key, {})
+        inventory.append({"id": name, "domain": domain, "required": True,
+                          "status": asset.get("status", "unresolved"),
+                          "reason_code": asset.get("reason_code") if asset else "ASSET_DISCOVERY_NOT_PROVIDED",
+                          "native_verified": False})
+
+    manifest = ProfileManifest("animation-final", "Final explicit capability union",
+        capabilities=frozenset(set(PROFILE_CASES) | {"pattern_sewing", "animation", "avatar", "arrangement"}),
+        trust_level="probe").to_dict()
+    inventory_doc = {"schema_version": 1, "runtime_fingerprint": fingerprint,
+        "runtime_origin": "provided_manifest_requires_fresh_native_match", "native_executed_now": False,
+        "profile_manifest": manifest, "registered_profiles": {k: sorted(v) for k, v in PROFILE_CASES.items()},
+        "required_domains": list(DOMAINS), "rows": inventory,
+        "domain_profiles": {domain: sorted(value) for domain, value in profiles.items()},
+        "bounded_simulation": simulation, "artifact_roots": [str(outputs)],
+        "unresolved": [row for row in inventory if row["status"] == "unresolved"]}
+    return {"bindings": bindings, "domain_profiles": profiles, "inventory": inventory_doc}
+
+
+def prepare_policy(runtime_path, output_root):
+    """Generate complete scope inventory and only supported bindings/profiles.
+
+    output_root must be fresh. Returned external_inputs are relative to output_root,
+    include every generated authority/fixture file and can be fed to F03 sealing.
+    Missing contracts are retained as unresolved inventory rows, never fake profiles.
+    """
+    from scripts.run_native_host_cases import fixture_profile
+    from marvd_mcp.contracts import runtime_fingerprint
+    from marvd_mcp.qualification.fixtures import generate_owned_fixture_set
+    from marvd_mcp.qualification.source_identity import file_reference
+    from marvd_mcp.shared.codec import loads
+
+    runtime_path = Path(runtime_path).resolve(strict=True)
+    runtime_bytes = runtime_path.read_bytes()
+    runtime = loads(runtime_bytes)
+    fingerprint = runtime_fingerprint(runtime)
+    if fingerprint is None:
+        raise ValueError("RUNTIME_FINGERPRINT_UNRESOLVED")
+    root = Path(output_root).resolve()
+    root.mkdir(parents=True, exist_ok=False)
+    outputs = root / "outputs"
+    outputs.mkdir()
+    fixtures_root = outputs / "fixtures"
+    fixture_manifest = generate_owned_fixture_set(fixtures_root, overwrite=False)
+    from marvd_mcp.advanced_primitive_profiles import generate_advanced_fixtures
+    advanced_assets = generate_advanced_fixtures(fixtures_root / "advanced-primitives")
+    asset_discovery = discover_fixture_assets()
+    fixture_assets = _materialize_assets(asset_discovery, fixtures_root)
+    consumers = _consumers()
+    compiled = build_policy(runtime, root, consumers, fixture_assets)
+    bindings, profiles, inventory_doc = (compiled["bindings"], compiled["domain_profiles"], compiled["inventory"])
+    declaration = {"profile": fixture_profile(), "generated_fixture_manifest": fixture_manifest,
+                   "fixture_root": str(fixtures_root), "motion_path": str(fixtures_root / "motion.bvh"),
+                   "artifact_roots": [str(outputs)], "native_fixture_created": False,
+                   "advanced_assets": advanced_assets,
+                   "fabric_assets": fixture_assets["fabric_assets"], "avatar_asset": fixture_assets["avatar_asset"],
+                   "asset_roots": fixture_assets["asset_roots"], "asset_dependencies": fixture_assets["asset_dependencies"]}
+    paths = {"runtime": root / "runtime.json", "bindings": root / "bindings.json",
+             "domain_profiles": root / "domain-profiles.json", "fixture_declaration": root / "fixture-declaration.json",
+             "consumer_identities": root / "consumer-identities.json", "policy_inventory": root / "policy-inventory.json",
+             "asset_discovery": root / "asset-discovery.json"}
+    with paths["runtime"].open("xb") as stream:
+        stream.write(runtime_bytes)
+    for name, value in (("bindings", bindings), ("domain_profiles", profiles),
+                        ("fixture_declaration", declaration), ("consumer_identities", consumers),
+                        ("policy_inventory", inventory_doc), ("asset_discovery", asset_discovery)):
+        _write(paths[name], value)
+    external_inputs = [file_reference(path, root) for path in sorted(root.rglob("*")) if path.is_file()]
+    return {"status": "prepared_with_unresolved" if inventory_doc["unresolved"] else "prepared",
+            "output_root": str(root), "paths": {key: str(path) for key, path in paths.items()},
+            "external_inputs": external_inputs, "artifact_roots": [str(outputs)],
+            "asset_dependencies": fixture_assets["asset_dependencies"],
+            "runtime_fingerprint": fingerprint, "unresolved": inventory_doc["unresolved"],
+            "native_executed_now": False, "registration_performed": False}
+
+
+def load_sealed_policy(inputs_root, build, runtime, private_root, *, required_binding_ids=()):
+    """Admit the expanded policy without dropping entries or guessing new authority."""
+    root = Path(inputs_root)
+    documents = {}
+    for key, name in (("bindings_sha256", "bindings.json"),
+                      ("domain_profiles_sha256", "domain-profiles.json")):
+        path = root / name
+        if key not in build or _hash(path) != build[key]:
+            raise ValueError("SEALED_AUTHORITY_INPUT_MISSING_OR_CHANGED:" + name)
+        documents[name] = json.loads(path.read_text(encoding="utf-8"))
+    observed_runtime = json.loads((root / "runtime.json").read_text(encoding="utf-8"))
+    if observed_runtime != runtime:
+        raise ValueError("SEALED_RUNTIME_INPUT_CHANGED")
+    declaration = json.loads((root / "fixture-declaration.json").read_text(encoding="utf-8"))
+    roots = [Path(path).resolve() for path in declaration["artifact_roots"]]
+    if len(roots) != 1 or roots[0].name != "outputs":
+        raise ValueError("FINAL_POLICY_ARTIFACT_ROOT_INVALID")
+    private = Path(private_root).resolve()
+    if private.is_relative_to(roots[0]) or roots[0].is_relative_to(private):
+        raise ValueError("ARTIFACT_PRIVATE_ROOT_OVERLAP")
+    assets = declaration["fabric_assets"].get("entries", [])
+    if declaration["fabric_assets"]["status"] == "resolved" and (
+            len(assets) != 3 or len({entry["sha256"] for entry in assets}) != 3):
+        raise ValueError("SEALED_FABRIC_ASSETS_NOT_DISTINCT")
+    if declaration["avatar_asset"]["status"] == "resolved":
+        assets = [*assets, declaration["avatar_asset"]]
+    for asset in assets:
+        path = Path(asset["path"])
+        if (not path.resolve().is_relative_to(roots[0]) or path.is_symlink()
+                or path.stat().st_size != asset["size"] or _hash(path) != asset["sha256"]):
+            raise ValueError("SEALED_FIXTURE_ASSET_CHANGED")
+    for asset in declaration.get("advanced_assets", {}).values():
+        path = Path(asset["path"])
+        if not path.resolve().is_relative_to(roots[0]) or path.is_symlink() or _hash(path) != asset["sha256"]:
+            raise ValueError("SEALED_ADVANCED_ASSET_CHANGED")
+    consumers = json.loads((root / "consumer-identities.json").read_text(encoding="utf-8"))
+    expected = build_policy(runtime, roots[0].parent, consumers)
+    bindings, profiles = documents["bindings.json"], documents["domain-profiles.json"]
+    if bindings != expected["bindings"] or profiles != expected["domain_profiles"]:
+        raise ValueError("SEALED_AUTHORITY_INPUT_SEMANTICS_CHANGED")
+    if not set(required_binding_ids) <= set(bindings):
+        raise ValueError("FINAL_POLICY_BASELINE_BINDINGS_MISSING")
+    return {"bindings": bindings, "domain_profiles": profiles, "artifact_roots": roots}
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime", type=Path, required=True)
+    parser.add_argument("--output-root", type=Path, required=True)
+    args = parser.parse_args()
+    print(json.dumps(prepare_policy(args.runtime, args.output_root), ensure_ascii=False))

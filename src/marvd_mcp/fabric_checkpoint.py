@@ -123,6 +123,11 @@ class FabricCatalogCheckpoint:
         directory = Path(record['directory']).resolve(strict=True)
         if not any(directory.is_relative_to(root.resolve()) for root in self.session.bridge.output_roots):
             raise ValueError('FABRIC_CHECKPOINT_ROOT_MISMATCH')
+        # Compare the caller's copy with the capture persisted by this runtime.
+        # This is local checkpoint integrity, not portable native authentication.
+        captured = loads((directory / 'capture.json').read_bytes())
+        if digest(captured) != digest(record):
+            raise ValueError('FABRIC_CHECKPOINT_RECORD_CHANGED')
         for entry in record['entries']:
             path = Path(entry['path']).resolve(strict=True)
             if path.parent != directory or sha256_file(path) != entry['sha256']:

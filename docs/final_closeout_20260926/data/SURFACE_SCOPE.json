@@ -1,0 +1,90 @@
+{
+  "rule": "원래 목표+현재 tool/profile의 합집합, required를 제거해 완료하지 않음",
+  "required_domains": [
+    {
+      "id": "inspection",
+      "description": "장면·패턴·원단·capability/runtime 조회"
+    },
+    {
+      "id": "planning",
+      "description": "계획 compile/seal/apply/job 상태"
+    },
+    {
+      "id": "pattern",
+      "description": "패턴 생성/치수/outline/internal line·curve·vertex 편집"
+    },
+    {
+      "id": "sewing",
+      "description": "재봉 pair/group 생성·관계 검증"
+    },
+    {
+      "id": "fabric",
+      "description": "원단 생성·할당·colorway·카탈로그 보존"
+    },
+    {
+      "id": "arrangement",
+      "description": "아바타·패턴 배치·변환"
+    },
+    {
+      "id": "simulation",
+      "description": "시뮬레이션 lifecycle·물리 상태·결과 관측"
+    },
+    {
+      "id": "animation",
+      "description": "모션/기록 lifecycle·시간축·프레임"
+    },
+    {
+      "id": "export",
+      "description": "ZPRJ/geometry/cache/animation와 consumers"
+    },
+    {
+      "id": "trim",
+      "description": "트림"
+    },
+    {
+      "id": "graphic",
+      "description": "그래픽"
+    },
+    {
+      "id": "stitch",
+      "description": "스티치"
+    },
+    {
+      "id": "retopology",
+      "description": "리토폴로지"
+    },
+    {
+      "id": "image_pattern",
+      "description": "schema/preview/commit/native 패턴 readback"
+    },
+    {
+      "id": "recovery",
+      "description": "checkpoint·취소·단절·재시작·unknown"
+    },
+    {
+      "id": "installation",
+      "description": "실제 설치 stdio·rollback"
+    }
+  ],
+  "conditional_domains": [
+    {
+      "id": "external_integrations",
+      "description": "CONNECT/AI/GoZ/REST/cloud/hardware routes는 기존 requirement 수준과 권한·의존성을 그대로 보존. 미인증 실제 실행은 미실행. 원래 필수인 외부 결과물이 없으면 product_ready=false."
+    }
+  ],
+  "matrix_columns": [
+    "domain",
+    "tool",
+    "profile",
+    "requirement_origin",
+    "required",
+    "route",
+    "runtime_presence",
+    "implemented",
+    "source_manifest_sha256",
+    "evidence",
+    "verification",
+    "limitations"
+  ],
+  "baseline_status": "must_be_inventoried_not_assumed_complete"
+}

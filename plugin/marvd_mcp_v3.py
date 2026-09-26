@@ -419,6 +419,9 @@ def _prepare_postcondition(operation: dict[str, Any], binding: dict[str, Any], c
         adapter = required[0]
     if adapter is None:
         return None
+    from .shared.advanced_primitives import ADAPTERS, prepare_advanced_readback
+    if adapter in ADAPTERS:
+        return prepare_advanced_readback(operation, adapter, importlib.import_module)
     if adapter == 'arrangement_selection_observed':
         if (operation['kind'], operation['module'], operation['function']) != ('api', 'pattern_api', 'SetArrangement'):
             raise ValueError('READBACK_CONTRACT_MISMATCH')

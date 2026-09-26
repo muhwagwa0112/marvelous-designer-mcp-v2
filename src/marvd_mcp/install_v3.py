@@ -49,7 +49,8 @@ def shadow_install(*, destination: Path, artifact_root: Path, source_root: Path 
                    domain_profiles: dict[str, Any] | None = None,
                    profile_id: str = "core_readonly", register: bool = False,
                    shadow_name: str = "marvelous-designer-v3", allow_local_edits: bool = False,
-                   plugin_settings: Path | None = None) -> dict[str, Any]:
+                   plugin_settings: Path | None = None, profile_version: int = 3,
+                   authority_root: Path | None = None) -> dict[str, Any]:
     from .config import PUBLIC_PLUGIN_SETTINGS
     from .install import CODEX_CONFIG, _codex_command
     destination = Path(destination).resolve()
@@ -67,7 +68,9 @@ def shadow_install(*, destination: Path, artifact_root: Path, source_root: Path 
     record = install_plugin_bundle(destination / "bundles", sidecar_path=anchor / "bridge-v3.json",
         state_root=state_root, artifact_roots=[artifact_root], secret_ref="file:" + str(secret),
         profile_id=profile_id, source_root=source_root, native_bindings=native_bindings,
-        domain_profiles=domain_profiles)
+        domain_profiles=domain_profiles, profile_version=profile_version,
+        authority_root=authority_root)
+    plugin_title = record["plugin_title"]
     record.update(key_provisioned=True, acl_configured=True, shadow_name=shadow_name,
                   allow_local_edits=allow_local_edits)
     deployment_path = anchor / "deployment.json"
@@ -85,14 +88,15 @@ def shadow_install(*, destination: Path, artifact_root: Path, source_root: Path 
     settings_path = Path(plugin_settings or PUBLIC_PLUGIN_SETTINGS)
     with InterProcessLock("shadow-install", directory=destination / "locks"):
         settings = read_json(settings_path, {"plugins": [], "version": 2})
-        if any(entry.get("m_PlugInTitle") == PLUGIN_TITLE for entry in settings.get("plugins", [])):
-            raise ValueError("A v3 dispatcher is already registered; explicitly retire its deployment first")
+        if any(entry.get("m_PlugInTitle") == plugin_title for entry in settings.get("plugins", [])):
+            raise ValueError("A dispatcher with this title is already registered; preserve it")
         existing = _codex_command("mcp", "get", shadow_name, "--json", check=False)
         if existing.returncode == 0:
             raise ValueError("Shadow MCP name already exists")
         backup = anchor / "backup"
         backup.mkdir()
-        receipt = {"mode": "shadow_v3", "targets": [], "registration_complete": False}
+        receipt = {"mode": "shadow_v3", "targets": [], "registration_complete": False,
+                   "shadow_name": shadow_name}
         for name, path in (("pluginSettings.json", settings_path), ("config.toml", CODEX_CONFIG)):
             item = {"path": str(path), "pre_sha256": _hash(path), "backup": str(backup / name)}
             if path.exists():
@@ -104,9 +108,11 @@ def shadow_install(*, destination: Path, artifact_root: Path, source_root: Path 
         menu_tree = (plugins[0].get("m_BaseMenuTreeByObjectName") if plugins else None) or "플러그인 / 플러그인"
         plugins.append({"m_AddingPositionIndex": 1, "m_BaseMenuTreeByObjectName": menu_tree,
                         "m_PlugInFileName": source, "m_PlugInIconFileName": "",
-                        "m_PlugInTitle": PLUGIN_TITLE, "m_SourcePath": source, "m_SourceType": "script"})
+                        "m_PlugInTitle": plugin_title, "m_SourcePath": source, "m_SourceType": "script"})
         atomic_write_json(settings_path, settings)
         receipt["targets"][0]["post_sha256"] = _hash(settings_path)
+        receipt["targets"][0]["post_backup"] = str(backup / "pluginSettings.post.json")
+        atomic_write_bytes(backup / "pluginSettings.post.json", settings_path.read_bytes())
         atomic_write_json(backup / "receipt.json", receipt)
         args = ["mcp", "add", shadow_name, "--", str(Path(sys.executable).resolve()),
                 "-I", "-m", "marvd_mcp", "--deployment", str(deployment_path)]
@@ -117,6 +123,9 @@ def shadow_install(*, destination: Path, artifact_root: Path, source_root: Path 
         finally:
             # Preserve partial registration honestly, including a failed Codex call.
             receipt["targets"][1]["post_sha256"] = _hash(CODEX_CONFIG)
+            if CODEX_CONFIG.exists():
+                receipt["targets"][1]["post_backup"] = str(backup / "config.post.toml")
+                atomic_write_bytes(backup / "config.post.toml", CODEX_CONFIG.read_bytes())
             atomic_write_json(backup / "receipt.json", receipt)
         receipt["registration_complete"] = True
         atomic_write_json(backup / "receipt.json", receipt)
@@ -328,14 +337,22 @@ def main() -> None:
     parser.add_argument("--bindings", type=Path, help="reviewed installer-owned native binding file")
     parser.add_argument("--domain-profiles", type=Path, help="reviewed domain profiles bound into the immutable bundle")
     parser.add_argument("--profile", default="core_readonly")
+    parser.add_argument("--profile-version", type=int, choices=(3, 4), default=3)
+    parser.add_argument("--authority-root", type=Path)
+    parser.add_argument("--shadow-name", default="marvelous-designer-v3")
     parser.add_argument("--register", action="store_true", help="explicitly register a new shadow; never cut over")
     parser.add_argument("--allow-local-edits", action="store_true")
     parser.add_argument("--rollback", type=Path)
+    parser.add_argument("--rollback-added-entries", type=Path,
+                        help="remove unchanged candidate entries while preserving unrelated edits")
     parser.add_argument("--retire-registration", type=Path,
                         help="deployment.json whose host registration is retired")
     parser.add_argument("--retirement-evidence", type=Path)
     args = parser.parse_args()
-    if args.rollback:
+    if args.rollback_added_entries:
+        from .installation_rollback import rollback_added_entries
+        result = rollback_added_entries(args.rollback_added_entries)
+    elif args.rollback:
         result = rollback_shadow(args.rollback)
     elif args.retire_registration is not None:
         if args.retirement_evidence is None:
@@ -348,7 +365,9 @@ def main() -> None:
         result = shadow_install(destination=args.destination, artifact_root=args.artifact_root,
             source_root=args.source_root, native_bindings=read_json(args.bindings) if args.bindings else None,
             domain_profiles=read_json(args.domain_profiles) if args.domain_profiles else None,
-            profile_id=args.profile, register=args.register, allow_local_edits=args.allow_local_edits)
+            profile_id=args.profile, register=args.register, allow_local_edits=args.allow_local_edits,
+            profile_version=args.profile_version, authority_root=args.authority_root,
+            shadow_name=args.shadow_name)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 
 

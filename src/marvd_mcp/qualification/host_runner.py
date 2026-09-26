@@ -17,11 +17,12 @@ import os
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from .execution_evidence import AssertionResult, ExecutionEvidence, scoped
+from .execution_evidence import AssertionResult, ExecutionEvidence, scoped, merge_evidence
 
 REPO = Path(__file__).resolve().parents[3]
 CANDIDATE_ARTIFACT_ROOT = REPO / "artifacts" / "md-mcp-remaining-20260923" / "candidate"
@@ -259,25 +260,22 @@ def run_owned_native_case(*, selection: Mapping[str, Any], case_ids: Sequence[st
         return scoped("host", "NOT_RUN_PROTECTED_STATE",
                       reason_code="NATIVE_CASE_RUNNER_NOT_WIRED",
                       case_ids=case_ids, run_id=run_id, origin="host_runner")
-    assertions: list[AssertionResult] = []
+    options.setdefault("replay_run_id", run_id)
+    records = []
     for case_id in case_ids:
         try:
             outcome = runner(case_id=str(case_id), selection=selection, options=options) or {}
-        except Exception as error:  # noqa: BLE001 - a case without evidence is reported, not hidden
-            assertions.append(AssertionResult(name=f"{case_id}: {type(error).__name__}",
-                                              passed=False, case_id=str(case_id),
-                                              detail=str(error)[:300]))
-            continue
-        assertions.append(AssertionResult(name=str(outcome.get("name", case_id)),
-                                          passed=bool(outcome.get("passed")),
-                                          case_id=str(case_id),
-                                          expected=outcome.get("expected"),
-                                          actual=outcome.get("actual"),
-                                          detail=outcome.get("detail")))
-    return ExecutionEvidence(layer="host", origin="host_runner", executed=True, returncode=0,
-                             selection_complete=True, assertions=tuple(assertions),
-                             case_ids=tuple(str(item) for item in case_ids), run_id=run_id,
-                             command="host_runner:native_case_runner")
+            assertion = AssertionResult(name=str(outcome.get("name",case_id)), passed=outcome.get("passed"),
+                case_id=str(case_id),expected=outcome.get("expected"),actual=outcome.get("actual"),detail=outcome.get("detail"))
+            records.append(ExecutionEvidence(layer="host",origin="host_runner",executed=True,returncode=0,
+                selection_complete=True,assertions=(assertion,),case_ids=(str(case_id),),run_id=run_id,
+                command="host_runner:native_case_runner",
+                **{k:outcome[k] for k in ("execution_origin","native_executed_now","observed_run_id","replay_run_id","provenance") if k in outcome}))
+        except Exception as error:
+            records.append(ExecutionEvidence(layer="host",origin="host_runner",executed=True,returncode=1,
+                selection_complete=False,assertions=(AssertionResult(name=f"{case_id}: {type(error).__name__}",
+                    passed=False,case_id=str(case_id),detail=str(error)[:300]),),case_ids=(str(case_id),),run_id=run_id))
+    return merge_evidence(records)
 
 
 def _guard_assertions(*, before: Mapping[str, Any], after: Mapping[str, Any],
@@ -351,14 +349,15 @@ def run_host_layer(*, run_id: str | None, instances: Iterable[Mapping[str, Any]]
     """Observe the host, measure its protections, then either run the native cases or scope them."""
     options = dict(options or {})
     recorded_native = None
-    if not options.get("native_case_runner"):
-        # A recorded real host run supplies the native verdicts; the record is only accepted when
-        # it names an owned candidate host and carries evidence per case (M07).
-        from .native_cases import load_native_run, native_case_runner
-
-        recorded_native = load_native_run(options.get("native_run_path"))
-        if recorded_native is not None:
-            options["native_case_runner"] = native_case_runner
+    recorded_error = None
+    if not options.get("native_case_runner") or options.get("native_run_path"):
+        from .native_cases import load_native_run, NativeRunInvalid
+        try:
+            recorded_native = load_native_run(options.get("native_run_path"),
+                export_root=options.get("native_export_root"),
+                context=options.get("native_validation_context"))
+        except NativeRunInvalid as error:
+            recorded_error = str(error)
     from .native_cases import NATIVE_CASES as NATIVE_CASE_IDS
     supplied = [dict(row) for row in instances]
     receipts = [dict(row) for row in launch_receipts]
@@ -371,20 +370,6 @@ def run_host_layer(*, run_id: str | None, instances: Iterable[Mapping[str, Any]]
         discovery["launch_receipts"] = [*receipts, *discovery["launch_receipts"]]
     selection = acquire_owned_host(observation=discovery, launch=options.get("launch"),
                                    receipt_root=options.get("receipt_root"))
-    if recorded_native is not None and (recorded_native.get("host") or {}).get("owned") is True:
-        # The recorded run acquired its own host at its own time; the observation above may be from
-        # a later moment (for example after the candidate was torn down).
-        host = recorded_native.get("host") or {}
-        selection = {**selection, "status": "owned", "pid": host.get("pid"), "reason_code": None,
-                     "native_run_id": recorded_native.get("run_id"),
-                     # The proof travels with the ownership claim: the launch receipt the recorded
-                     # run matched against its own observation.
-                     "proof": {"pid": host.get("pid"),
-                               "creation_time": host.get("process_creation_time"),
-                               "exe_sha256": host.get("exe_sha256")
-                               or host.get("md_exe_sha256"),
-                               "receipt_id": host.get("receipt_id")
-                               or host.get("launch_receipt_path")}}
     after = discover_host(receipt_root=options.get("receipt_root")) if observe else discovery
     assertions, unexecuted = _guard_assertions(before=discovery, after=after,
                                                selection=selection,
@@ -396,11 +381,30 @@ def run_host_layer(*, run_id: str | None, instances: Iterable[Mapping[str, Any]]
     # consumer case (RW-047) belongs to the consumer layer.
     native_cases = tuple(case for case in requested if case in NATIVE_CASE_IDS) \
         or tuple(NATIVE_CASE_IDS)
+    if recorded_native is not None or recorded_error is not None:
+        from .native_cases import assertions_from_native_run
+        if recorded_error is not None:
+            measured = tuple(AssertionResult(name="native evidence rejected", passed=False,
+                             case_id=case, detail=recorded_error) for case in native_cases)
+        else:
+            measured = assertions_from_native_run(recorded_native, native_cases)
+        observed_id = recorded_native["run_id"] if recorded_native is not None else "invalid-record"
+        return ExecutionEvidence(layer="host", origin="host_runner", executed=True,
+            returncode=1 if recorded_error else 0,
+            selection_complete=len(measured) == len(native_cases),
+            assertions=tuple(assertions) + measured, case_ids=tuple(native_cases), run_id=run_id,
+            command="host_runner:validate_native_run", execution_origin="recorded_replay",
+            native_executed_now=False, observed_run_id=observed_id, replay_run_id=run_id or "unspecified",
+            note=json.dumps({"selection": selection, "validation_error": recorded_error}, sort_keys=True))
     if selection["status"] == "owned":
         outcome = run_owned_native_case(selection=selection, case_ids=list(native_cases),
                                         run_id=run_id, options=options)
         if outcome.executed:
-            return ExecutionEvidence(
+            return replace(outcome,
+                assertions=tuple(assertions) + tuple(outcome.assertions),
+                case_ids=tuple(native_cases), run_id=run_id,
+                note=f"owned host pid={selection['pid']}")
+        return ExecutionEvidence(
                 layer="host", origin="host_runner", executed=True, returncode=outcome.returncode,
                 selection_complete=outcome.selection_complete,
                 assertions=tuple(assertions) + tuple(outcome.assertions),

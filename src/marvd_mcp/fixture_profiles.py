@@ -18,6 +18,10 @@ def fixture_bindings(runtime: dict, *, profile_id: str) -> dict:
          "NonNegativeIndex", ["scene_write"], "added_fabric_index_observed",
          [{"position": 0, "name": "arg0", "direction": "input"}],
          "https://developer.marvelousdesigner.com/list.html"),
+        ("fabric_api", "ReplaceFabric", "ReplaceFabric(arg0: int, arg1: str) -> bool",
+         "BooleanSuccess", ["scene_write"], None,
+         [{"position": 1, "name": "arg1", "direction": "input"}],
+         "https://developer.marvelousdesigner.com/list.html#fabric-api"),
         ("pattern_api", "GetPatternInformation", "GetPatternInformation(arg0: int) -> str",
          "GetterValue", ["scene_read"], None, [], "https://developer.marvelousdesigner.com/list.html"),
         ("pattern_api", "GetAllStitchProperty", "GetAllStitchProperty() -> str",
@@ -44,7 +48,8 @@ def fixture_bindings(runtime: dict, *, profile_id: str) -> dict:
         binding = {"profile_id": profile_id, "kind": "api", "module": module,
             "function": name, "workflow": None, "signature": signature, "return_rule": rule,
             "effects": effects, "paths": paths, "runtime_fingerprint": fingerprint,
-            "preconditions": ["owned_fixture_checkpoint"] if name in {'CreatePatternWithPoints', 'AddFabric'} else [],
+            "preconditions": ["owned_fixture_checkpoint"] if name in {
+                'CreatePatternWithPoints', 'AddFabric', 'ReplaceFabric'} else [],
             "required_postconditions": [postcondition] if postcondition else [],
             "source": source, "scope": "fixture preparation and native observation; not sewing qualification"}
         if name == 'CreatePatternWithPoints':

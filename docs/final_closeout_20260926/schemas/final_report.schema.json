@@ -1,0 +1,135 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MD MCP Final Closeout Report",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "package_id",
+    "source_commit",
+    "cases",
+    "existing_rw_cases",
+    "axes",
+    "production"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "package_id": {
+      "const": "MD-MCP-FINAL-CLOSEOUT-20260926-r1"
+    },
+    "source_commit": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "production": {
+      "const": "not_touched"
+    },
+    "cases": {
+      "type": "array",
+      "minItems": 64,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/case"
+      }
+    },
+    "existing_rw_cases": {
+      "type": "array",
+      "minItems": 60,
+      "maxItems": 60,
+      "items": {
+        "$ref": "#/$defs/case"
+      }
+    },
+    "axes": {
+      "type": "object",
+      "required": [
+        "implementation_complete",
+        "offline_verified",
+        "native_verified",
+        "evidence_verified",
+        "surface_verified",
+        "delivery_verified",
+        "product_ready"
+      ],
+      "properties": {
+        "implementation_complete": {
+          "type": "boolean"
+        },
+        "offline_verified": {
+          "type": "boolean"
+        },
+        "native_verified": {
+          "type": "boolean"
+        },
+        "evidence_verified": {
+          "type": "boolean"
+        },
+        "surface_verified": {
+          "type": "boolean"
+        },
+        "delivery_verified": {
+          "type": "boolean"
+        },
+        "product_ready": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "$defs": {
+    "case": {
+      "type": "object",
+      "required": [
+        "id",
+        "status",
+        "evidence"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "NOT_RUN",
+            "NOT_RUN_ENVIRONMENT",
+            "NOT_RUN_AUTH",
+            "NOT_RUN_PROTECTED_STATE",
+            "INCONCLUSIVE"
+          ]
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "sha256",
+              "size"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

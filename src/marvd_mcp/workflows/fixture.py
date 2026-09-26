@@ -31,6 +31,8 @@ from typing import Any
 
 from ..atomic import sha256_file
 from ..shared.codec import NativeCodec, digest
+from ..fabric_checkpoint import FabricCatalogCheckpoint
+from .fixture_observation import dimensions_from_geometry, dimensions_match
 
 CREATE = "create"
 REOPEN = "reopen"
@@ -160,6 +162,8 @@ class FixtureRunner:
         if len(assets) != len(self.fabrics) or any(not asset.is_absolute() or not asset.is_file()
                                                   for asset in assets):
             raise ValueError("FIXTURE_FABRIC_ASSETS_INVALID")
+        if len({sha256_file(asset) for asset in assets}) != len(assets):
+            raise ValueError("FIXTURE_FABRIC_ASSETS_NOT_DISTINCT")
         record: dict[str, Any] = {"action": CREATE, "fixture_ref": ref,
                                   "staging_root": str(Path(payload["staging_root"])),
                                   "filename": filename, "target": str(staging),
@@ -176,6 +180,8 @@ class FixtureRunner:
                     "effect_state": "none", "job": record}
         with self.session.writer():
             before = self.session.inspect().value
+            if before["patterns"] or len(before["fabrics"]) != 1:
+                raise ValueError("FIXTURE_EMPTY_DOCUMENT_WITH_SINGLE_DEFAULT_FABRIC_REQUIRED")
             checkpoint = self.session.checkpoint({"purpose": "owned_fixture_preparation"})
             if checkpoint.get("valid") is not True:
                 raise ValueError("FIXTURE_CHECKPOINT_INVALID")
@@ -185,9 +191,22 @@ class FixtureRunner:
                                          "pattern_count": len(before["patterns"]),
                                          "fabric_count": len(before["fabrics"])}
             added = []
-            for asset, declared in zip(assets, self.fabrics):
-                index = self._call(self._api("fabric_api", "AddFabric", [str(asset.resolve())]),
-                                   preconditions=("owned_fixture_checkpoint",))
+            for position, (asset, declared) in enumerate(zip(assets, self.fabrics)):
+                if position == 0:
+                    # Reuse the owned empty document's default slot so the declared
+                    # three fabrics really are three, not three plus a hidden fourth.
+                    current = self.session.inspect().value
+                    default = current["fabrics"][0]
+                    index = default["index"]
+                    replaced = self._call(self._api("fabric_api", "ReplaceFabric",
+                        [index, str(asset.resolve())]),
+                        preconditions=("owned_fixture_checkpoint",),
+                        guard=self.session.target_guard({}, current, default))
+                    if replaced is not True:
+                        raise ValueError("FIXTURE_DEFAULT_FABRIC_REPLACEMENT_UNCONFIRMED")
+                else:
+                    index = self._call(self._api("fabric_api", "AddFabric", [str(asset.resolve())]),
+                                       preconditions=("owned_fixture_checkpoint",))
                 # The kernel checks the exact fabric row (and the catalog digest it was read from)
                 # before it renames it: the call is a fabric target, so that is the capsule it gets.
                 snapshot = self.session.inspect().value
@@ -223,6 +242,9 @@ class FixtureRunner:
                            preconditions=("target_resolved", "colorway_scope_resolved"),
                            guard=self.session.target_guard(row, snapshot, material),
                            reason_code="FIXTURE_FABRIC_NOT_ASSIGNED")
+            # Capture the actual catalog, including unused entries, before native export.
+            record["fabric_checkpoint"] = FabricCatalogCheckpoint(self.session).capture(
+                self.session.inspect().value, self.session.new_id())
             saved = self.session.save_copy(str(staging))
             if not saved.get("valid"):
                 raise ValueError("ARTIFACT_MISSING_OR_INVALID")
@@ -239,13 +261,18 @@ class FixtureRunner:
         # What the import itself delivered, before anything is put back: measured, never assumed.
         after_import = self.session.inspect().value
         record["catalog_after_reopen"] = self._readback_facts(after_import)
-        record["supplemented_fabrics"] = self._materialise_declared_fabrics(record["fabric_assets"],
-                                                                           after_import)
+        record["raw_reopen_observation"] = record["catalog_after_reopen"]
+        record["raw_snapshot"] = after_import
+        record["source_sha256_after_raw_reopen"] = sha256_file(staging)
+        record["supplemented_fabrics"] = FabricCatalogCheckpoint(self.session).restore_missing(
+            record["fabric_checkpoint"])
         readback = self.session.inspect().value
         record["readback"] = self._readback_facts(readback)
+        record["restored_reopen_observation"] = record["readback"]
         record["source_sha256_after_reopen"] = sha256_file(staging)
         checks = self._checks(record, expect=None)
         record["checks"] = checks
+        self._separate_checks(record, expect=None)
         failed = sorted(name for name, value in checks.items() if value is not True)
         status = "ok" if not failed else "failed"
         return {"status": status, "reason_code": None if not failed else "FIXTURE_READBACK_FAILED",
@@ -258,7 +285,7 @@ class FixtureRunner:
     # -- reopen readback ---------------------------------------------------------
     def reopen(self, payload: Mapping[str, Any], *, cancel=lambda: False) -> dict[str, Any]:
         fields = {"action", "fixture_ref", "path", "expect", "fabric_assets"}
-        if set(payload) != fields:
+        if set(payload) != fields | {"fabric_checkpoint"}:
             raise ValueError("FIXTURE_PAYLOAD_FIELDS_INVALID")
         from ..policy.fixture_refs import validate_fixture_ref
 
@@ -282,6 +309,9 @@ class FixtureRunner:
                                   "fabric_assets": [{"path": str(asset.resolve()),
                                                      "sha256": sha256_file(asset)}
                                                     for asset in assets]}
+        record["fabric_checkpoint"] = payload["fabric_checkpoint"]
+        # Validate the entire sidecar before even importing the requested document.
+        FabricCatalogCheckpoint(self.session).validate(record["fabric_checkpoint"])
         if cancel():
             return {"status": "cancelled", "reason_code": "CANCEL_BEFORE_NATIVE",
                     "effect_state": "none", "job": record}
@@ -289,13 +319,18 @@ class FixtureRunner:
             record["reopen"] = self._reopen(path, operation_context="readback_reopen")
             after_import = self.session.inspect().value
             record["catalog_after_reopen"] = self._readback_facts(after_import)
-            record["supplemented_fabrics"] = self._materialise_declared_fabrics(
-                record["fabric_assets"], after_import)
+            record["raw_reopen_observation"] = record["catalog_after_reopen"]
+            record["raw_snapshot"] = after_import
+            record["source_sha256_after_raw_reopen"] = sha256_file(path)
+            record["supplemented_fabrics"] = FabricCatalogCheckpoint(self.session).restore_missing(
+                record["fabric_checkpoint"])
             readback = self.session.inspect().value
             record["readback"] = self._readback_facts(readback)
+            record["restored_reopen_observation"] = record["readback"]
             record["sha256_after_reopen"] = sha256_file(path)
         checks = self._checks(record, expect=dict(expect))
         record["checks"] = checks
+        self._separate_checks(record, expect=dict(expect))
         failed = sorted(name for name, value in checks.items() if value is not True)
         return {"status": "ok" if not failed else "failed",
                 "reason_code": None if not failed else "FIXTURE_READBACK_FAILED",
@@ -359,6 +394,11 @@ class FixtureRunner:
         new entry differently, SetFabricNameW) receipts. Nothing is invented and nothing else is
         touched: an entry that is already present is left alone.
         """
+        # Validate every dependency before the first mutation, never one at a time.
+        if len(assets) != len(self.fabrics) or any(
+                not Path(asset["path"]).is_file()
+                or sha256_file(Path(asset["path"])) != asset["sha256"] for asset in assets):
+            raise ValueError("FIXTURE_FABRIC_ASSET_CHANGED")
         present = [str(row.get("name")) for row in snapshot["fabrics"]]
         added: list[dict[str, Any]] = []
         for asset, declared in zip(assets, self.fabrics):
@@ -403,11 +443,19 @@ class FixtureRunner:
         patterns = [{"index": row.get("index"), "name": row.get("name"),
                      "fabric_index": row.get("fabric_index"),
                      "area": row.get("area")} for row in snapshot["patterns"]]
+        from ..geometry_inspection import inspect_pattern_geometry
+
+        for row, observed in zip(patterns, snapshot["patterns"]):
+            geometry = inspect_pattern_geometry(self.session, observed["ref"])
+            row["dimensions"] = dimensions_from_geometry(geometry)
         fabrics = [{"index": row.get("index"), "name": row.get("name")}
                    for row in snapshot["fabrics"]]
         assigned = {index for row in patterns for index in [row.get("fabric_index")]
                     if isinstance(index, int)}
         return {"document_id": snapshot.get("document_id"),
+                "instance": snapshot.get("instance"),
+                "runtime_fingerprint": snapshot.get("runtime_fingerprint"),
+                "document_observation": snapshot.get("document_observation"),
                 "topology_epoch": snapshot.get("topology_epoch"),
                 "patterns": patterns, "pattern_count": len(patterns),
                 "fabrics": fabrics, "fabric_count": len(fabrics),
@@ -437,9 +485,14 @@ class FixtureRunner:
                                                   AREA_RELATIVE_TOLERANCE * expected)
                 for expected in declared_areas)
             for area in measured_areas)
+        by_name = {row["name"]: row for row in readback["patterns"]}
+        checks["declared_pattern_dimensions"] = len(wanted_patterns) == len(self.patterns) and all(
+            dimensions_match(by_name.get(name, {}).get("dimensions", {}), declared)
+            for name, declared in zip(wanted_patterns, self.patterns))
         wanted_unused = ([str(name) for name in expect["unassigned_fabrics"]] if expect is not None
                          else [self.unused_name])
         checks["declared_fabrics_present"] = all(name in fabric_names for name in wanted_unused)
+        checks["exact_declared_catalog_size"] = readback["fabric_count"] == len(self.fabrics)
         before = record.get("sha256") or (record.get("artifact") or {}).get("sha256")
         after = record.get("sha256_after_reopen") or record.get("source_sha256_after_reopen")
         checks["source_unchanged"] = bool(before) and before == after
@@ -475,6 +528,29 @@ class FixtureRunner:
                 observed.get(name) is not None and by_index.get(observed[name]) == fabric_name
                 for name, fabric_name in expected_pairs)
         return checks
+
+    def _separate_checks(self, record, *, expect):
+        raw = self._checks({**record, "readback": record["raw_reopen_observation"]}, expect=expect)
+        catalog_checks = {"declared_fabrics_present", "declared_fabric_catalog_complete",
+                          "exact_declared_catalog_size",
+                          "unused_fabric_unassigned"}
+        record["raw_checks"] = {k: v for k, v in raw.items() if k not in catalog_checks}
+        record["raw_catalog_checks"] = {k: v for k, v in raw.items() if k in catalog_checks}
+        record["restored_checks"] = dict(record["checks"])
+        raw = record["raw_reopen_observation"]
+        restored = record["restored_reopen_observation"]
+        record["restored_checks"]["document_identity_preserved"] = (
+            bool(raw.get("document_id")) and raw["document_id"] == restored.get("document_id"))
+        record["restored_checks"]["instance_identity_preserved"] = (
+            bool(raw.get("instance")) and raw["instance"] == restored.get("instance"))
+        record["checks"].update(record["restored_checks"])
+        record["observation_order"] = ["native_reopen", "raw_reopen_observation",
+                                        "validated_catalog_restore", "restored_reopen_observation"]
+        record["raw_receipt_ids"] = [receipt.get("request_id")
+            for row in raw["patterns"] for receipt in row["dimensions"]["native_receipts"]]
+        record["supplement_receipt_ids"] = [receipt.get("request_id")
+            for receipt in record["supplemented_fabrics"]["receipts"]]
+        record["full_fidelity_format"] = "ZPRJ+hash_bound_fabric_checkpoint"
 
     def _step_facts(self) -> list[dict[str, Any]]:
         return [{"capability_id": call["capability_id"],

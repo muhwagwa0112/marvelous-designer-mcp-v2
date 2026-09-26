@@ -68,6 +68,7 @@ def test_checkpoint_asset_tamper_is_rejected_without_native_calls(tmp_path):
               'entries': [{'index': 0, 'name': 'Fabric', 'path': str(path), 'sha256': sha256_file(path)}]}
     session = SimpleNamespace(bridge=SimpleNamespace(bindings=dict.fromkeys(REQUIRED_BINDINGS), output_roots=(tmp_path,)))
     adapter = FabricCatalogCheckpoint(session)
+    (directory / 'capture.json').write_bytes(canonical_bytes(record))
     adapter.validate(record)
     path.write_bytes(b'changed')
     with pytest.raises(ValueError, match='ASSET_CHANGED'):
@@ -102,8 +103,9 @@ def test_missing_fabric_restored_and_renamed_with_observed_properties(tmp_path):
                 'result': NativeCodec().encode(value)}
     session = SimpleNamespace(bridge=SimpleNamespace(bindings=dict.fromkeys(REQUIRED_BINDINGS), output_roots=(tmp_path,)),
                               read=lambda name: deepcopy(rows), call=call, new_id=lambda: str(uuid4()))
-    result = FabricCatalogCheckpoint(session).restore_missing(
-        {'schema_version': 1, 'complete': True, 'directory': str(directory), 'entries': entries})
+    record = {'schema_version': 1, 'complete': True, 'directory': str(directory), 'entries': entries}
+    (directory / 'capture.json').write_bytes(canonical_bytes(record))
+    result = FabricCatalogCheckpoint(session).restore_missing(record)
     assert result['index_map'] == {'8': 2}
     assert result['hidden_properties_verified'] is False
     assert calls == ['AddFabric', 'SetFabricNameW', 'GetFabricInfo']

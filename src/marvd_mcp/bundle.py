@@ -17,6 +17,7 @@ from .shared.bootstrap import (
     CANDIDATE_ACCEPTED_VERSIONS,
     CANDIDATE_PROFILE_TITLE,
     CANDIDATE_PROFILE_VERSION,
+    FINAL_CANDIDATE_PROFILE_TITLE,
     LEGACY_PROFILE_VERSION,
     bundled_profile,
     verify_bundle,
@@ -163,7 +164,8 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
         if authority_root is None:
             raise ValueError("The candidate profile requires the installation authority root")
         authority = str(absolute_path(str(authority_root)))
-        plugin_title = CANDIDATE_TITLE
+        plugin_title = (FINAL_CANDIDATE_PROFILE_TITLE if profile_id == "final-candidate"
+                        else CANDIDATE_TITLE)
     else:
         if authority_root is not None:
             raise ValueError("An authority root is a candidate-profile field")
@@ -192,7 +194,7 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
         # installation authority root the kernel must match, never one taken from a request.
         manifest["profile"] = {"version": CANDIDATE_PROFILE_VERSION,
                                "accepted_command_versions": list(CANDIDATE_ACCEPTED_VERSIONS),
-                               "authority_root": authority, "title": CANDIDATE_TITLE}
+                               "authority_root": authority, "title": plugin_title}
     bundled_profile(manifest)     # build-time self-check: the profile record must be readable
     bundle_id = digest(manifest)
     config = validate_bridge_config({

@@ -1,0 +1,119 @@
+"""Teardown refuses PID reuse and uncertain native state without touching MD."""
+import json
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from scripts import run_native_host_cases as driver
+import native_driver_teardown as protection
+
+
+@pytest.fixture
+def harness(tmp_path, monkeypatch):
+    from test_recovery_proof_v4 import Harness
+    from marvd_mcp.shared import bootstrap, fence
+    h = Harness(tmp_path)
+    with h.store.connect() as db:
+        db.execute("UPDATE ownership SET document_trust='trusted' WHERE instance_key=?", (h.identity.key,))
+        db.commit()
+    launch = {"status": "owned", "pid": h.identity.pid,
+              "creation_time": h.identity.process_created_at, "md_exe_sha256": h.identity.executable_identity}
+    install = {"state_root": str(h.database.path.parent), "authority_root": str(tmp_path / "authority"),
+               "sidecar_path": str(tmp_path / "sidecar.json")}
+    receipt = tmp_path / "bootstrap.json"
+    receipt.write_text(json.dumps({"instance": h.identity.to_dict()}))
+    monkeypatch.setattr(bootstrap, "bootstrap_receipt_path", lambda *a: receipt)
+    observed = {"pid": h.identity.pid, "process_created_at": h.identity.process_created_at,
+                "executable_identity": h.identity.executable_identity}
+    monkeypatch.setattr(bootstrap, "observe_process_identity", lambda _: dict(observed))
+    class Guard:
+        held = False
+        def acquire(self):
+            self.held = True
+            return SimpleNamespace(acquired=True)
+        def release(self): self.held = False
+    monkeypatch.setattr(fence.InstanceGuard, "for_instance", lambda *a, **k: Guard())
+    monkeypatch.setattr(driver, "_launch", lambda: launch)
+    monkeypatch.setattr(driver, "_install", lambda: install)
+    monkeypatch.setattr(driver, "_stage_or_none", lambda _: {})
+    monkeypatch.setattr(driver, "write_receipt", lambda *a: None)
+    closes, shutdowns = [], []
+    monkeypatch.setattr(driver, "_close_owned_main_window", lambda record: closes.append(record) or 1)
+    monkeypatch.setattr(protection, "shutdown_run_broker", lambda *a: shutdowns.append(a) or {"stopped": True})
+    return h, observed, closes, shutdowns
+
+
+@pytest.mark.parametrize("field", ["process_created_at", "executable_identity"])
+def test_reused_pid_or_replaced_exe_never_posts_wm_close(harness, field):
+    _, observed, closes, shutdowns = harness
+    observed[field] = "another-process-generation"
+    result = driver.stage_teardown(SimpleNamespace(close_md=True))
+    assert result["status"] == "residual" and result["md"]["left_running"]
+    assert result["md"]["residual_reason"] == "MD_PROCESS_IDENTITY_MISMATCH"
+    assert not closes and not shutdowns
+
+
+@pytest.mark.parametrize("wire", ["v3", "v4"])
+def test_unsettled_union_prevents_shutdown_and_wm_close(harness, wire):
+    h, _, closes, shutdowns = harness
+    if wire == "v3":
+        h.raw_request(state="dispatching", native_started=1)
+    else:
+        h.v4_command(str(uuid4()))
+    result = driver.stage_teardown(SimpleNamespace(close_md=True))
+    assert result["status"] == "residual"
+    assert result["md"]["residual_reason"].startswith("NATIVE_UNSETTLED:")
+    assert not closes and not shutdowns
+
+
+@pytest.mark.parametrize("native_state", ["executing", "unknown"])
+def test_current_ownership_prevents_wm_close(harness, native_state):
+    h, _, closes, shutdowns = harness
+    with h.store.connect() as db:
+        db.execute("UPDATE ownership SET native_state=? WHERE instance_key=?", (native_state, h.identity.key))
+        db.commit()
+    result = driver.stage_teardown(SimpleNamespace(close_md=True))
+    assert result["md"]["residual_reason"] == "NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN"
+    assert not closes and not shutdowns
+
+
+def test_missing_state_database_is_unknown_not_empty(harness):
+    h, _, closes, shutdowns = harness
+    # Point at a missing path without modifying any existing database.
+    original_install = driver._install()
+    original_install["state_root"] += "-missing"
+    result = driver.stage_teardown(SimpleNamespace(close_md=True))
+    assert result["status"] == "residual" and result["md"]["error_type"] == "OperationalError"
+    assert not closes and not shutdowns
+
+
+def test_identity_is_checked_again_after_bound_broker_shutdown(harness, monkeypatch):
+    _, observed, closes, shutdowns = harness
+    def stopped(*args):
+        shutdowns.append(args)
+        observed["process_created_at"] = "reused-after-shutdown"
+        return {"stopped": True}
+    monkeypatch.setattr(protection, "shutdown_run_broker", stopped)
+    result = driver.stage_teardown(SimpleNamespace(close_md=True))
+    assert result["md"]["residual_reason"] == "MD_PROCESS_IDENTITY_MISMATCH"
+    assert len(shutdowns) == 1 and not closes
+
+
+def test_broker_shutdown_rejects_unrecorded_owner(tmp_path, monkeypatch):
+    from marvd_mcp.broker.client import BrokerClient
+    descriptor = {"root": str(tmp_path), "pid": 321, "epoch": 2, "instance_id": str(uuid4()), "nonce": "test"}
+    monkeypatch.setattr(BrokerClient, "live", lambda *a, **k: descriptor)
+    monkeypatch.setattr(BrokerClient, "shutdown", lambda *a, **k: pytest.fail("unowned shutdown"))
+    with pytest.raises(ValueError, match="BROKER_NOT_OWNED_BY_RUN"):
+        protection.shutdown_run_broker(tmp_path, [{**descriptor, "instance_id": str(uuid4())}])
+
+
+def test_broker_shutdown_cannot_retry_replacement_owner(tmp_path, monkeypatch):
+    from marvd_mcp.broker.client import BrokerClient
+    descriptor = {"root": str(tmp_path), "pid": 321, "epoch": 2, "instance_id": str(uuid4()), "nonce": "test"}
+    sequence = iter([descriptor, {**descriptor, "instance_id": str(uuid4())}])
+    monkeypatch.setattr(BrokerClient, "live", lambda *a, **k: next(sequence))
+    monkeypatch.setattr(BrokerClient, "shutdown", lambda self, **k: self.ensure())
+    with pytest.raises(ValueError, match="BROKER_OWNER_CHANGED"):
+        protection.shutdown_run_broker(tmp_path, [descriptor])

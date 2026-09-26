@@ -1,0 +1,645 @@
+{
+  "schema_version": 1,
+  "package_id": "MD-MCP-FINAL-CLOSEOUT-20260926-r1",
+  "existing_required_cases": [
+    "RW-001",
+    "RW-002",
+    "RW-003",
+    "RW-004",
+    "RW-005",
+    "RW-006",
+    "RW-007",
+    "RW-008",
+    "RW-009",
+    "RW-010",
+    "RW-011",
+    "RW-012",
+    "RW-013",
+    "RW-014",
+    "RW-015",
+    "RW-016",
+    "RW-017",
+    "RW-018",
+    "RW-019",
+    "RW-020",
+    "RW-021",
+    "RW-022",
+    "RW-023",
+    "RW-024",
+    "RW-025",
+    "RW-026",
+    "RW-027",
+    "RW-028",
+    "RW-029",
+    "RW-030",
+    "RW-031",
+    "RW-032",
+    "RW-033",
+    "RW-034",
+    "RW-035",
+    "RW-036",
+    "RW-037",
+    "RW-038",
+    "RW-039",
+    "RW-040",
+    "RW-041",
+    "RW-042",
+    "RW-043",
+    "RW-044",
+    "RW-045",
+    "RW-046",
+    "RW-047",
+    "RW-048",
+    "RW-049",
+    "RW-050",
+    "RW-051",
+    "RW-052",
+    "RW-053",
+    "RW-054",
+    "RW-055",
+    "RW-056",
+    "RW-057",
+    "RW-058",
+    "RW-059",
+    "RW-060"
+  ],
+  "note": "기존 전체 suite + these 64 + dynamic required surface; no replacement",
+  "cases": [
+    {
+      "id": "FC-001",
+      "task": "F00",
+      "name": "repo_baseline_preserved",
+      "level": "offline",
+      "required": true,
+      "expected": "기준 SHA 존재/ancestor 확인과 dirty tree 보존; 더 최신 변경을 reset하지 않음",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-002",
+      "task": "F00",
+      "name": "scope_union_locked",
+      "level": "offline",
+      "required": true,
+      "expected": "원래 명세·등록 tool/profile·RW60의 합집합 및 기준 hash 보존",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-003",
+      "task": "F00",
+      "name": "audit_reproduction_anchored",
+      "level": "offline",
+      "required": true,
+      "expected": "Git blob SHA가 맞는 원본에서 5개 결함 재현을 기록하고 제품 회귀시험을 만듦",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-004",
+      "task": "F00",
+      "name": "production_scope_unchanged",
+      "level": "offline",
+      "required": true,
+      "expected": "main/default/운영 config/사용자 원본 write 0, local feature branch만 사용",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-005",
+      "task": "F01",
+      "name": "strict_bool",
+      "level": "offline",
+      "required": true,
+      "expected": "passed에 문자열 false, 0/1, null을 거부하고 bool만 허용",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-006",
+      "task": "F01",
+      "name": "duplicate_cases",
+      "level": "offline",
+      "required": true,
+      "expected": "동일 case ID 중복을 순서 무관 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-007",
+      "task": "F01",
+      "name": "duplicate_json_keys",
+      "level": "offline",
+      "required": true,
+      "expected": "JSON duplicate keys/NaN/Infinity를 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-008",
+      "task": "F01",
+      "name": "missing_evidence",
+      "level": "offline",
+      "required": true,
+      "expected": "evidence 파일 부재를 passed로 수용하지 않음",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-009",
+      "task": "F01",
+      "name": "wrong_evidence_type",
+      "level": "offline",
+      "required": true,
+      "expected": "evidence 문자열/정수/빈 객체와 잘못된 role을 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-010",
+      "task": "F01",
+      "name": "hash_size_tamper",
+      "level": "offline",
+      "required": true,
+      "expected": "파일 size/hash 중 하나라도 다르면 수용 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-011",
+      "task": "F01",
+      "name": "path_escape",
+      "level": "offline",
+      "required": true,
+      "expected": "절대·drive·..·backslash·symlink/reparse escape 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-012",
+      "task": "F01",
+      "name": "binding_mismatch",
+      "level": "offline",
+      "required": true,
+      "expected": "run/candidate/source/instance/request binding 하나씩 변조시 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-013",
+      "task": "F01",
+      "name": "native_signature_invalid",
+      "level": "offline",
+      "required": true,
+      "expected": "실제 기존 verifier 경로로 invalid signature/wrong request receipt 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-014",
+      "task": "F01",
+      "name": "case_actual_false",
+      "level": "offline",
+      "required": true,
+      "expected": "passed=true라도 case별 actual postcondition가 false면 실패",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-015",
+      "task": "F01",
+      "name": "positive_evidence",
+      "level": "offline",
+      "required": true,
+      "expected": "해시·서명·binding·관측이 맞는 완전한 테스트 record만 정상 수용",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-016",
+      "task": "F01",
+      "name": "no_historical_live_authority",
+      "level": "offline",
+      "required": true,
+      "expected": "과거 owned 기록은 현재 mutation selection/permission을 만들지 않음",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-017",
+      "task": "F01",
+      "name": "replay_not_executed_now",
+      "level": "offline",
+      "required": true,
+      "expected": "recorded replay를 native_executed_now=false로 보고",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-018",
+      "task": "F01",
+      "name": "both_ingestion_paths_and_ledger",
+      "level": "offline",
+      "required": true,
+      "expected": "native_case_runner/assertions_from_native_run/host ledger 모두 같은 verifier 사용",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-019",
+      "task": "F02",
+      "name": "portable_roots",
+      "level": "offline",
+      "required": true,
+      "expected": "C:/D: 고정 repo 없이 경로의 공백·한글·다른 드라이브에서 import/plan 성공",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-020",
+      "task": "F02",
+      "name": "immutable_stage",
+      "level": "offline",
+      "required": true,
+      "expected": "동일 stage 재실행은 새 attempt만 생성하며 기존 bytes 불변",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-021",
+      "task": "F02",
+      "name": "exception_after_spawn",
+      "level": "offline",
+      "required": true,
+      "expected": "Popen 직후 _queue_paths 예외에도 자신의 publisher 회수·로그 보존",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-022",
+      "task": "F02",
+      "name": "timeout_reap",
+      "level": "offline",
+      "required": true,
+      "expected": "communicate timeout 이후 kill/reap 또는 정당한 bounded failure 기록",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-023",
+      "task": "F02",
+      "name": "orphan_scope_union",
+      "level": "offline",
+      "required": true,
+      "expected": "v4 미정산 1건만 있어도 release 거부; v3만 확인하는 우회 없음",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-024",
+      "task": "F02",
+      "name": "orphan_owner_liveness",
+      "level": "offline",
+      "required": true,
+      "expected": "살아 있는 broker/다른 pid-generation/다른 writer release 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-025",
+      "task": "F02",
+      "name": "protected_redirect",
+      "level": "native",
+      "required": true,
+      "expected": "singleton redirect나 사용자 instance가 있으면 소유권·mutation 획득 안 함",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-026",
+      "task": "F02",
+      "name": "attempt_failure_history",
+      "level": "offline",
+      "required": true,
+      "expected": "실패와 성공을 모두 보존하고 latest projection만 원자적으로 갱신",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-027",
+      "task": "F03",
+      "name": "missing_tested_source",
+      "level": "offline",
+      "required": true,
+      "expected": "tested SHA 부재는 packaging-only 승인 불가",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-028",
+      "task": "F03",
+      "name": "docs_authority_not_packaging",
+      "level": "offline",
+      "required": true,
+      "expected": "ACCEPTANCE_CASES/DECISIONS 등 실행 JSON 한 byte 변경시 재검증 필요",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-029",
+      "task": "F03",
+      "name": "sealed_runtime_tuple",
+      "level": "offline",
+      "required": true,
+      "expected": "wheel/plugin/runtime/bindings/lockfile 조합과 actual import path 봉인",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-030",
+      "task": "F03",
+      "name": "mixed_snapshot_rejected",
+      "level": "offline",
+      "required": true,
+      "expected": "기존 m07v/m07w 등 다른 runtime tuple 증거 암묵적 혼합 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-031",
+      "task": "F03",
+      "name": "evidence_dependency_closure",
+      "level": "offline",
+      "required": true,
+      "expected": "launch/native receipt/asset/readback 종속 파일 빠짐없이 size/hash 연결",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-032",
+      "task": "F03",
+      "name": "relocated_evidence",
+      "level": "offline",
+      "required": true,
+      "expected": "원래 개인 절대경로가 없는 새 폴더에서 전체 integrity 검사 통과",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-033",
+      "task": "F04",
+      "name": "raw_before_supplement",
+      "level": "native",
+      "required": true,
+      "expected": "fresh owned reopen 첫 observation 전에 fabric add/restore 호출 0",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-034",
+      "task": "F04",
+      "name": "rename_assignment_persisted",
+      "level": "native",
+      "required": true,
+      "expected": "raw reopen에서 실제 이름과 할당·원본 hash 검증",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-035",
+      "task": "F04",
+      "name": "restored_catalog_separate",
+      "level": "native",
+      "required": true,
+      "expected": "정확한 sidecar로 원단 3개·미할당 항목 복원, raw와 다른 판정",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-036",
+      "task": "F04",
+      "name": "sidecar_tamper_refused",
+      "level": "native",
+      "required": true,
+      "expected": "sidecar 누락/변조면 보충 mutation 전 거부, 원본·장면 보존",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-037",
+      "task": "F04",
+      "name": "dimensions_not_area_only",
+      "level": "native",
+      "required": true,
+      "expected": "100x150 각각 검증, 같은 면적 75x200 음성 fixture 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-038",
+      "task": "F04",
+      "name": "restore_snapshot_identity",
+      "level": "native",
+      "required": true,
+      "expected": "checkpoint restore 후 scene 비교·문서/instance identity·source hash 검증",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-039",
+      "task": "F05",
+      "name": "rename_return_projection_gap",
+      "level": "native",
+      "required": true,
+      "expected": "rename 적용+receipt 후 projection 전 중단, 실제 effect 확인",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-040",
+      "task": "F05",
+      "name": "save_return_projection_gap",
+      "level": "native",
+      "required": true,
+      "expected": "save artifact hash 확정 후 projection 전 중단, 재시작에도 artifact 불변",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-041",
+      "task": "F05",
+      "name": "late_receipt_authenticated",
+      "level": "native",
+      "required": true,
+      "expected": "request scope·native signature·historical receipt 정산 검증",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-042",
+      "task": "F05",
+      "name": "zero_native_reentry",
+      "level": "native",
+      "required": true,
+      "expected": "command count만 아닌 native entry counter로 replay 0 입증",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-043",
+      "task": "F05",
+      "name": "unknown_without_receipt",
+      "level": "native",
+      "required": true,
+      "expected": "native 진입 후 확정 receipt 없으면 unknown/quarantine, 자동 재실행 0",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-044",
+      "task": "F05",
+      "name": "real_stdio_disconnect",
+      "level": "native",
+      "required": true,
+      "expected": "실제 MCP stdio 제출자 종료 후 broker 작업 정산, 새 client 2회 동일 조회",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-045",
+      "task": "F05",
+      "name": "double_reconcile_idempotent",
+      "level": "native",
+      "required": true,
+      "expected": "같은 receipt 2회 정산시 job event/projection 중복과 native call 증가 0",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-046",
+      "task": "F05",
+      "name": "unrelated_job_preserved",
+      "level": "native",
+      "required": true,
+      "expected": "다른 broker/job 행의 결과를 덮지 않고 자신의 관측 event로 기록",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-047",
+      "task": "F06",
+      "name": "all_tools_and_profiles_listed",
+      "level": "offline",
+      "required": true,
+      "expected": "runtime tools/list와 profile registry·원래 목표의 합집합이 빠짐없이 matrix에 존재",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-048",
+      "task": "F06",
+      "name": "required_scope_not_reduced",
+      "level": "offline",
+      "required": true,
+      "expected": "필수 도메인 삭제/optional 재분류를 기준과 대조해 거부",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-049",
+      "task": "F06",
+      "name": "pattern_sewing_arrangement",
+      "level": "native",
+      "required": true,
+      "expected": "native 패턴 생성/편집/재봉/배치와 관계 readback 실제 수행",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-050",
+      "task": "F06",
+      "name": "simulation_animation_native",
+      "level": "native",
+      "required": true,
+      "expected": "실제 simulation 안정성/기록 시간축/프레임 변화 검증; 합성 산출물 대체 없음",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-051",
+      "task": "F06",
+      "name": "advanced_domains",
+      "level": "native",
+      "required": true,
+      "expected": "트림·그래픽·스티치·리토폴로지 등 원래 필수 고급 도메인 smoke+readback",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-052",
+      "task": "F06",
+      "name": "native_exports_in_consumers",
+      "level": "native",
+      "required": true,
+      "expected": "실제 MD 출력 geometry/animation/cache를 실제 consumer로 reopen하고 단위/축/프레임 검사",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-053",
+      "task": "F07",
+      "name": "deterministic_lock_harness",
+      "level": "offline",
+      "required": true,
+      "expected": "holder acquired barrier, 프로세스별 로그, lock 안 release-boundary 기록",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-054",
+      "task": "F07",
+      "name": "hundred_independent_runs",
+      "level": "offline",
+      "required": true,
+      "expected": "수정 후 100개의 새 independent run이 모두 통과하고 실패 숨김 없음",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-055",
+      "task": "F07",
+      "name": "private_lock_negative_control",
+      "level": "offline",
+      "required": true,
+      "expected": "private lock을 사용한 음성 control이 실제 overlap을 항상 검출",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-056",
+      "task": "F07",
+      "name": "timeout_no_click",
+      "level": "offline",
+      "required": true,
+      "expected": "short waiter가 timeout이고 acquire/click하지 않음; timeout 상한 유지",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-057",
+      "task": "F08",
+      "name": "clean_candidate_install",
+      "level": "native",
+      "required": true,
+      "expected": "새 root/venv에 최종 wheel+bundle 설치; source checkout import 아님",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-058",
+      "task": "F08",
+      "name": "installed_stdio_tool_journey",
+      "level": "native",
+      "required": true,
+      "expected": "설치본 stdio initialize/list/status/read/plan/job 여정 실제 성공",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-059",
+      "task": "F08",
+      "name": "guarded_rollback_third_party",
+      "level": "native",
+      "required": true,
+      "expected": "rollback 성공 및 제3자 config 변경 보존; default untouched",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-060",
+      "task": "F08",
+      "name": "relocated_reinstall",
+      "level": "native",
+      "required": true,
+      "expected": "다른 경로 재설치/해시 대조/stdio smoke 및 후보 소유 자원 정리",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-061",
+      "task": "F09",
+      "name": "docs_authority_consistent",
+      "level": "offline",
+      "required": true,
+      "expected": "README/현재 권위/최종 보고 상태와 명령이 일치, 역사 기록은 보존",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-062",
+      "task": "F09",
+      "name": "full_selection_gates",
+      "level": "offline",
+      "required": true,
+      "expected": "원래 suite/RW60/FC64/required surface 전체 선택 및 skip 이유·대응 기록",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-063",
+      "task": "F09",
+      "name": "final_report_no_false_ready",
+      "level": "offline",
+      "required": true,
+      "expected": "하나의 P0/P1/required NOT_RUN/evidence mismatch라도 product_ready=false",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "FC-064",
+      "task": "F09",
+      "name": "product_package_readback",
+      "level": "offline",
+      "required": true,
+      "expected": "ZIP 재해제·checksum·evidence closure·patch 적용/후보 재현 로그와 원격변경 0",
+      "initial_status": "NOT_RUN"
+    }
+  ]
+}

@@ -1,0 +1,308 @@
+{
+  "package_id": "MD-MCP-FINAL-CLOSEOUT-20260926-r1",
+  "baseline_sha": "d85605c678f0f4f40cb1ada6e545fafdc17ebec2",
+  "tasks": [
+    {
+      "id": "F00",
+      "title": "기준·기존 범위·재현 고정",
+      "depends_on": [],
+      "target_paths": [
+        "data/FINDINGS.json",
+        "docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+        "pyproject.toml",
+        "README.md"
+      ],
+      "deliverables": [
+        "preflight.json",
+        "baseline-finding-reproductions.json",
+        "inherited-scope-lock.json"
+      ],
+      "acceptance_cases": [
+        "FC-001",
+        "FC-002",
+        "FC-003",
+        "FC-004"
+      ],
+      "initial_status": "NOT_RUN",
+      "ask_user": false
+    },
+    {
+      "id": "F01",
+      "title": "native evidence 수용기와 host 판정기 수정",
+      "depends_on": [
+        "F00"
+      ],
+      "target_paths": [
+        "src/marvd_mcp/qualification/native_cases.py",
+        "src/marvd_mcp/qualification/host_runner.py",
+        "src/marvd_mcp/qualification/execution_evidence.py",
+        "scripts/build_delivery.py"
+      ],
+      "deliverables": [
+        "strict native-run validator",
+        "integrated negative/positive tests",
+        "legacy evidence classification"
+      ],
+      "acceptance_cases": [
+        "FC-005",
+        "FC-006",
+        "FC-007",
+        "FC-008",
+        "FC-009",
+        "FC-010",
+        "FC-011",
+        "FC-012",
+        "FC-013",
+        "FC-014",
+        "FC-015",
+        "FC-016",
+        "FC-017",
+        "FC-018"
+      ],
+      "initial_status": "NOT_RUN",
+      "ask_user": false
+    },
+    {
+      "id": "F02",
+      "title": "portable immutable driver·프로세스 수명·orphan 안전성",
+      "depends_on": [
+        "F00"
+      ],
+      "target_paths": [
+        "scripts/run_native_host_cases.py",
+        "src/marvd_mcp/qualification/host_runner.py",
+        "src/marvd_mcp/broker/recovery.py"
+      ],
+      "deliverables": [
+        "parameterized driver",
+        "immutable run receipts",
+        "failure cleanup receipts",
+        "safe orphan integration"
+      ],
+      "acceptance_cases": [
+        "FC-019",
+        "FC-020",
+        "FC-021",
+        "FC-022",
+        "FC-023",
+        "FC-024",
+        "FC-025",
+        "FC-026"
+      ],
+      "initial_status": "NOT_RUN",
+      "ask_user": false
+    },
+    {
+      "id": "F03",
+      "title": "최종 runtime/실행입력 봉인과 증거 연결",
+      "depends_on": [
+        "F01",
+        "F02",
+        "F07"
+      ],
+      "target_paths": [
+        "scripts/build_candidate.py",
+        "scripts/build_delivery.py",
+        "src/marvd_mcp/qualification/native_cases.py"
+      ],
+      "deliverables": [
+        "SOURCE_MANIFEST.json",
+        "RUNTIME_MANIFEST.json",
+        "EXECUTION_INPUT_MANIFEST.json",
+        "EVIDENCE_INDEX.json"
+      ],
+      "acceptance_cases": [
+        "FC-027",
+        "FC-028",
+        "FC-029",
+        "FC-030",
+        "FC-031",
+        "FC-032"
+      ],
+      "initial_status": "NOT_RUN",
+      "ask_user": false
+    },
+    {
+      "id": "F04",
+      "title": "raw 저장·재개방과 fidelity 복원 의미 분리",
+      "depends_on": [
+        "F03"
+      ],
+      "target_paths": [
+        "src/marvd_mcp/workflows/fixture.py",
+        "src/marvd_mcp/fabric_checkpoint.py",
+        "src/marvd_mcp/scene/restoration.py",
+        "scripts/run_native_host_cases.py"
+      ],
+      "deliverables": [
+        "raw-reopen.json",
+        "restored-reopen.json",
+        "sidecar-closure.json",
+        "geometry-dimensions.json"
+      ],
+      "acceptance_cases": [
+        "FC-033",
+        "FC-034",
+        "FC-035",
+        "FC-036",
+        "FC-037",
+        "FC-038"
+      ],
+      "initial_status": "NOT_RUN",
+      "ask_user": false
+    },
+    {
+      "id": "F05",
+      "title": "실제 mutation 재시작 및 stdio disconnect 검증",
+      "depends_on": [
+        "F03",
+        "F04"
+      ],
+      "target_paths": [
+        "scripts/run_native_host_cases.py",
+        "src/marvd_mcp/broker/recovery.py",
+        "src/marvd_mcp/broker/store.py",
+        "src/marvd_mcp/server.py"
+      ],
+      "deliverables": [
+        "mutation-late-receipt tests",
+        "stdio-disconnect evidence",
+        "entry-counter proof",
+        "failure-injection receipts"
+      ],
+      "acceptance_cases": [
+        "FC-039",
+        "FC-040",
+        "FC-041",
+        "FC-042",
+        "FC-043",
+        "FC-044",
+        "FC-045",
+        "FC-046"
+      ],
+      "initial_status": "NOT_RUN",
+      "ask_user": false
+    },
+    {
+      "id": "F06",
+      "title": "기존 전체 도구·도메인 native 기능 마감",
+      "depends_on": [
+        "F03",
+        "F04"
+      ],
+      "target_paths": [
+        "src/marvd_mcp/server.py",
+        "src/marvd_mcp/native_profiles.py",
+        "src/marvd_mcp/workflows",
+        "scripts/live_project_bundle_v3.py",
+        "docs/OFFICIAL_API_INTEGRATION_PLAN.md"
+      ],
+      "deliverables": [
+        "SURFACE_MATRIX.json",
+        "native-domain-scenarios.json",
+        "consumer-reopen receipts",
+        "scope-delta.json"
+      ],
+      "acceptance_cases": [
+        "FC-047",
+        "FC-048",
+        "FC-049",
+        "FC-050",
+        "FC-051",
+        "FC-052"
+      ],
+      "initial_status": "NOT_RUN",
+      "ask_user": false
+    },
+    {
+      "id": "F07",
+      "title": "desktop input lock 측정 경합 제거",
+      "depends_on": [
+        "F00"
+      ],
+      "target_paths": [
+        "tests/test_v3_desktop_input_lock.py",
+        "src/marvd_mcp/ui_worker.py"
+      ],
+      "deliverables": [
+        "deterministic child test harness",
+        "100-run stress report",
+        "negative-control proof"
+      ],
+      "acceptance_cases": [
+        "FC-053",
+        "FC-054",
+        "FC-055",
+        "FC-056"
+      ],
+      "initial_status": "NOT_RUN",
+      "ask_user": false
+    },
+    {
+      "id": "F08",
+      "title": "최종 wheel/bundle 설치·stdio·rollback 재현",
+      "depends_on": [
+        "F03",
+        "F05",
+        "F06"
+      ],
+      "target_paths": [
+        "scripts/build_candidate.py",
+        "src/marvd_mcp/install_v3.py",
+        "src/marvd_mcp/server.py",
+        "pyproject.toml"
+      ],
+      "deliverables": [
+        "clean-install.json",
+        "installed-stdio-smoke.json",
+        "rollback.json",
+        "relocated-reinstall.json"
+      ],
+      "acceptance_cases": [
+        "FC-057",
+        "FC-058",
+        "FC-059",
+        "FC-060"
+      ],
+      "initial_status": "NOT_RUN",
+      "ask_user": false
+    },
+    {
+      "id": "F09",
+      "title": "현재 문서·최종 CLI·결과·패키지 종결",
+      "depends_on": [
+        "F01",
+        "F02",
+        "F03",
+        "F04",
+        "F05",
+        "F06",
+        "F07",
+        "F08"
+      ],
+      "target_paths": [
+        "README.md",
+        "docs/AUTONOMOUS_EXECUTION_AUTHORITY.md",
+        "scripts/build_delivery.py",
+        "scripts/final_closeout.py (new)"
+      ],
+      "deliverables": [
+        "FINAL_REPORT.json",
+        "FINAL_REPORT.md",
+        "final product ZIP/patch/checksums",
+        "remaining defects",
+        "local commits"
+      ],
+      "acceptance_cases": [
+        "FC-061",
+        "FC-062",
+        "FC-063",
+        "FC-064"
+      ],
+      "initial_status": "NOT_RUN",
+      "ask_user": false
+    }
+  ],
+  "phase_rule": "Implement F01-F09 code first; dependency graph names contracts/verification order. F03 interim seal is not qualification. Seal final runtime only after all code including F09 CLI; then native/installed verification, then report-only delivery.",
+  "file_ownership_rule": "F01 exclusively edits host_runner.py while F02 requests integration changes. Never run two writers on the same file or MD/UI instance."
+}

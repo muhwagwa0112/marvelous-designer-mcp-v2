@@ -476,6 +476,69 @@ class RecoveryBlocked(RuntimeError):
         self.detail = detail or {}
 
 
+def release_settled_driver_orphan(*, coordinator, ownership, identity, launch,
+                                  publisher, paths, process_alive):
+    """Release only the exact reaped driver publisher's settled scoped union.
+
+    The process handle cleanup receipt and durable job/epoch ownership are required inputs;
+    a caller-created UUID alone is never an acknowledgement of safe recovery.
+    """
+    if (identity.pid != launch.get("pid")
+            or identity.process_created_at != launch.get("creation_time")
+            or identity.executable_identity != launch.get("md_exe_sha256")):
+        raise RecoveryBlocked("INSTANCE_IDENTITY_MISMATCH")
+    if (publisher.get("reaped") is not True or publisher.get("returncode") is None
+            or not publisher.get("pid") or process_alive(publisher["pid"])):
+        raise RecoveryBlocked("OWNER_NOT_PROVEN_DEAD")
+    guard = InstanceGuard.for_instance(identity.to_dict(), timeout_ms=0)
+    acquired = guard.acquire()
+    if not acquired.acquired:
+        raise RecoveryBlocked("NATIVE_IN_PROGRESS")
+    try:
+        writers = [w for w in coordinator.inventory()["writers"]
+                   if w["instance_key"] == identity.key]
+        if len(writers) != 1 or writers[0]["identity"] != identity.to_dict():
+            raise RecoveryBlocked("WRITER_SCOPE_MISMATCH")
+        state = ownership.state(identity.key)
+        if state["native_state"] in {"executing", "unknown"}:
+            raise RecoveryBlocked("NATIVE_IN_PROGRESS")
+        if state["broker_instance_id"] != publisher.get("publisher_instance_id"):
+            raise RecoveryBlocked("BROKER_SCOPE_MISMATCH")
+        with coordinator.database.connection() as db:
+            commands = db.execute("SELECT broker_id, epoch, instance_process_key, plugin_nonce "
+                                  "FROM commands_v4 WHERE job_id=?",
+                                  (publisher.get("job_id"),)).fetchall()
+        if not commands or any(row["broker_id"] != state["broker_instance_id"]
+                               or row["epoch"] != state["leadership_epoch"]
+                               or row["instance_process_key"] != identity.key
+                               or row["plugin_nonce"] != identity.plugin_session_nonce
+                               for row in commands):
+            raise RecoveryBlocked("JOB_EPOCH_SCOPE_MISMATCH")
+        evidence = collect_request_evidence(coordinator=coordinator, ownership=ownership,
+                                            instance_key=identity.key, paths=paths)
+        if any(row.receipt == "conflicting" or not
+               (row.v4_settled or row.classification == "settled") for row in evidence):
+            raise RecoveryBlocked("SCOPED_UNION_UNSETTLED",
+                                  {"evidence": [row.as_dict() for row in evidence]})
+        resolution = ownership.record_resolution(identity.key, "driver_settled_orphan",
+            detail={"publisher_job_id": publisher["job_id"],
+                    "broker_instance_id": state["broker_instance_id"],
+                    "epoch": state["leadership_epoch"], "publisher_pid": publisher["pid"],
+                    "evidence": [row.as_dict() for row in evidence]})
+        # Reuse the coordinator's token-matching release instead of retiring the MD identity.
+        with coordinator.database.connection() as db:
+            row = db.execute("SELECT owner_token, session_id FROM writers WHERE instance_key=?",
+                             (identity.key,)).fetchone()
+        if row is None or row["session_id"] != writers[0]["session_id"]:
+            raise RecoveryBlocked("WRITER_CHANGED_UNDER_GUARD")
+        coordinator.release_instance(identity, row["owner_token"],
+                                     recovery_acknowledgement=resolution["resolution_id"])
+        return {"status": "released", "resolution_id": resolution["resolution_id"],
+                "instance_key": identity.key, "native_calls": 0}
+    finally:
+        guard.release()
+
+
 def receipt_projection(*, request_id: str, outcome: dict | None, reason_code: str,
                        observed_by: str | None = None, issued_by: str | None = None
                        ) -> dict[str, Any]:
@@ -502,6 +565,43 @@ def receipt_projection(*, request_id: str, outcome: dict | None, reason_code: st
             "reason_code": answer.get("reason_code") or reason_code,
             "classification": "late_receipt",
             "observed_by": observed_by, "issued_by": issued_by}
+
+
+def settle_driver_publisher(*, coordinator, ownership, identity, publisher,
+                            request_id, reconcile, process_alive):
+    """Close an exact stale executing slot using a reaped publisher and authenticated receipt.
+
+    MD remaining alive is expected here: it is the publisher that was interrupted. Never use
+    the MD process's liveness as proof that a dead publisher still owns the projection.
+    """
+    from ..state.execution import ExecutionStore
+    if (publisher.get("reaped") is not True or publisher.get("returncode") is None
+            or process_alive(publisher["pid"])):
+        raise RecoveryBlocked("OWNER_NOT_PROVEN_DEAD")
+    guard = InstanceGuard.for_instance(identity.to_dict(), timeout_ms=0)
+    if not guard.acquire().acquired:
+        raise RecoveryBlocked("NATIVE_IN_PROGRESS")
+    try:
+        command = ExecutionStore(coordinator.database).command(request_id) or {}
+        state = ownership.state(identity.key)
+        if (command.get("job_id") != publisher.get("job_id")
+                or command.get("broker_id") != publisher.get("publisher_instance_id")
+                or command.get("instance_process_key") != identity.key
+                or command.get("plugin_nonce") != identity.plugin_session_nonce
+                or state["broker_instance_id"] != command.get("broker_id")
+                or state["leadership_epoch"] != command.get("epoch")
+                or state["native_job_id"] != command.get("job_id")):
+            raise RecoveryBlocked("PUBLISHER_SCOPE_MISMATCH")
+        answer = reconcile(request_id)
+        if (not answer.get("receipt_ref") or answer.get("native_entry_state") != "returned"
+                or answer.get("transport_state") != "responded"):
+            raise RecoveryBlocked("FINAL_AUTHENTICATED_RECEIPT_REQUIRED")
+        ownership.finish_native(identity.key, outcome="completed",
+                                evidence={"request_id": request_id,
+                                          "receipt_ref": answer["receipt_ref"]})
+        return answer
+    finally:
+        guard.release()
 
 
 def project_adopted_receipts(*, coordinator, store: JobStore, observed, broker_instance_id: str,

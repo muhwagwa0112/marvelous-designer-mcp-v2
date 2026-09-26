@@ -226,8 +226,20 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         payload: dict[str, Any] | None = None,
         pid: int | None = None,
         confirmation_token: str | None = None,
+        execution_policy_id: str | None = None,
+        owned_fixture_ref: str | None = None,
     ) -> dict[str, Any]:
         """Analyze an image into PatternDraftV1, preview it, then commit real MD patterns."""
+        if action == "commit" and context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4:
+            from .domain_services import deployment_anchor, submit_domain_job
+            value = dict(payload or {})
+            if set(value) != {"draft_id", "recipe_profile", "length_policy"}:
+                return {"status":"precondition_failed", "reason_code":"CANDIDATE_IMAGE_COMMIT_FIELDS_INVALID"}
+            engine.pattern_drafts.load_scaled(value["draft_id"])
+            value["scaled_sha256"] = engine.pattern_drafts.record(value["draft_id"])["scaled_sha256"]
+            return submit_domain_job(kind="domain.recipe", request={"deployment":deployment_anchor(context),
+                "domain":"recipe", "profile_id":"final.image", "payload":value, "pid":pid,
+                "execution_policy_id":execution_policy_id, "owned_fixture_ref":owned_fixture_ref})
         return engine.pattern_from_image(
             action,
             payload,
@@ -603,34 +615,58 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         return path.read_bytes()
 
 
+    def candidate_inspection(inspection: str, pid, **parameters):
+        """Candidate reads are durable jobs; no bootstrap/session on the client."""
+        if context.bridge is None or getattr(context.bridge, "profile_version", None) != 4:
+            return None
+        from .domain_services import deployment_anchor, submit_domain_job
+        deployment = deployment_anchor(context)
+        if deployment is None:
+            return {"status": "precondition_failed", "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED"}
+        return submit_domain_job(kind="domain.read", request={
+            "deployment": deployment, "pid": pid,
+            "payload": {"inspection": inspection, **parameters}})
+
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_scene_inspect(pid: int | None = None) -> dict[str, Any]:
-        """Collect managed refs from the versioned native session; fields may be unknown."""
+        """Collect managed refs. Candidate v4 returns a durable job acknowledgement."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
+        submitted = candidate_inspection("scene", pid)
+        if submitted is not None:
+            return submitted
         return {"status": "ok", "snapshot": context.bridge.session(pid).inspect().value}
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_geometry_inspect(pattern_ref: str, pid: int | None = None) -> dict[str, Any]:
-        """Observe native outline data; unsupported child/curve topology remains explicit."""
+        """Observe native outlines. Candidate v4 returns a durable job acknowledgement."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
+        submitted = candidate_inspection("geometry", pid, pattern_ref=pattern_ref)
+        if submitted is not None:
+            return submitted
         from .geometry_inspection import inspect_pattern_geometry
         return inspect_pattern_geometry(context.bridge.session(pid), pattern_ref)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_simulation_inspect(pid: int | None = None) -> dict[str, Any]:
-        """Read native avatar, arrangement, quality and frame settings without running simulation."""
+        """Read simulation inputs. Candidate v4 returns a durable read-job acknowledgement."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
+        submitted = candidate_inspection("simulation", pid)
+        if submitted is not None:
+            return submitted
         from .simulation_inspection import inspect_simulation_inputs
         return inspect_simulation_inputs(context.bridge.session(pid))
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_internal_records(pattern_ref: str, pid: int | None = None) -> dict[str, Any]:
-        """Observe reviewed raw internal-line fields; query-context/target correlation remains explicit."""
+        """Read internal-line fields. Candidate v4 returns a durable job acknowledgement."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
+        submitted = candidate_inspection("internal", pid, pattern_ref=pattern_ref)
+        if submitted is not None:
+            return submitted
         from .internal_records_inspection import inspect_internal_records
         return inspect_internal_records(context.bridge.session(pid), pattern_ref)
 
@@ -652,6 +688,9 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     def md_plan_seal(edits: list[dict[str, Any]], output_path: str | None = None,
                      pid: int | None = None) -> dict[str, Any]:
         """Seal edits using a fresh native snapshot and the server's reviewed contracts."""
+        submitted = candidate_inspection("seal", pid, edits=edits, output_path=output_path)
+        if submitted is not None:
+            return submitted
         return workflow_runner(pid).seal_plan(edits, output_path=output_path)
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
@@ -680,16 +719,28 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_plan_status(plan_id: str, pid: int | None = None) -> dict[str, Any]:
         """Observe a plan without replaying native calls."""
+        if context.bridge is not None and getattr(context.bridge,"profile_version",None) == 4:
+            from .workflows.runner import WorkflowRunner
+            return WorkflowRunner(None,Path(context.bridge.root)/"plans",context.bridge.secret).get(plan_id)
         return workflow_runner(pid).get(plan_id)
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_plan_cancel(plan_id: str, pid: int | None = None) -> dict[str, Any]:
         """Request cancellation between native operations; cannot force-stop MD."""
+        if context.bridge is not None and getattr(context.bridge,"profile_version",None) == 4:
+            from .workflows.runner import WorkflowRunner
+            return WorkflowRunner(None,Path(context.bridge.root)/"plans",context.bridge.secret).request_cancel(plan_id)
         return workflow_runner(pid).request_cancel(plan_id)
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
-    def md_plan_restore(plan_id: str, pid: int | None = None) -> dict[str, Any]:
+    def md_plan_restore(plan_id: str, pid: int | None = None,
+                        execution_policy_id: str | None = None, owned_fixture_ref: str | None = None) -> dict[str, Any]:
         """Restore only with trusted approval and no intervening manual changes."""
+        if context.bridge is not None and getattr(context.bridge,"profile_version",None) == 4:
+            from .domain_services import deployment_anchor, submit_domain_job
+            return submit_domain_job(kind="domain.plan",request={"deployment":deployment_anchor(context),
+                "domain":"plan","rollback_plan_id":plan_id,"pid":pid,
+                "execution_policy_id":execution_policy_id,"owned_fixture_ref":owned_fixture_ref})
         return workflow_runner(pid).request_rollback(plan_id)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
@@ -747,7 +798,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         """
         from .domain_services import (MUTATION_DOMAINS, deployment_anchor, run_domain,
                                       submit_domain_job)
-        if as_job or domain in MUTATION_DOMAINS:
+        if as_job or domain in MUTATION_DOMAINS or (context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4):
             deployment = deployment_anchor(context)
             if deployment is None:
                 return {"status": "precondition_failed",

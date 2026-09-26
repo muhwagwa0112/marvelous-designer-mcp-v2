@@ -9,6 +9,7 @@ without ``Process.session_id``.
 from __future__ import annotations
 
 import hashlib
+import json
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
@@ -28,7 +29,7 @@ from marvd_mcp.qualification import host_runner
 from marvd_mcp.qualification.host_runner import discover_host, select_owned_host
 from marvd_mcp.scene import ObservedSnapshot
 from marvd_mcp.shared.bootstrap import CANDIDATE_PROFILE_TITLE
-from marvd_mcp.shared.codec import digest
+from marvd_mcp.shared.codec import NativeCodec, digest
 from marvd_mcp.ui_worker import (
     PLUGIN_TITLE,
     UIWorkerClient,
@@ -145,7 +146,16 @@ class ScriptedCandidateSession:
                  "patterns": deepcopy(self.patterns), "fabrics": deepcopy(self.fabrics),
                  "instance": self.instance.to_dict(), "document_observation":
                      {"document_generation": self.document_generation}}
+        for row in value["patterns"]:
+            row["ref"] = str(row["index"])
         return ObservedSnapshot(value, self)
+
+    def read(self, workflow):
+        assert workflow == "list_fabrics"
+        return deepcopy(self.fabrics)
+
+    def new_id(self):
+        return str(uuid4())
 
     def target_guard(self, pattern, snapshot, fabric=None):
         # The reviewed capsule of NativeSession.target_guard: a fabric-only call carries no pattern
@@ -202,8 +212,20 @@ class ScriptedCandidateSession:
         native_return = None
         if function == "AddFabric":
             index = len(self.fabrics)
-            self.fabrics.append({"index": index, "name": ""})
+            asset = Path(operation["args"][0]).read_bytes()
+            name = json.loads(asset).get("name", "") if asset.startswith(b"{") else ""
+            self.fabrics.append({"index": index, "name": name})
             native_return = index
+        elif function == "ReplaceFabric":
+            index, asset = operation["args"]
+            assert index == 0 and Path(asset).read_bytes() == b"scripted-fabric-0"
+            native_return = True
+        elif function == "GetFabricInfo":
+            native_return = {"styleChipList": []}
+        elif function == "ExportZFabW":
+            path, index = operation["args"]
+            Path(path).write_text(json.dumps({"name": self.fabrics[index]["name"]}))
+            native_return = path
         elif function == "SetFabricNameW":
             index, name = operation["args"]
             self.fabrics = [dict(row, name=name) if row["index"] == index else row
@@ -231,7 +253,8 @@ class ScriptedCandidateSession:
         return {"transport_state": "responded", "api_outcome": "success",
                 "postcondition_state": "passed", "effect_state": "applied",
                 "native_started": True, "reason_code": None,
-                "request_id": str(uuid4()), "result": {"native_return": native_return}}
+                "request_id": str(uuid4()),
+                "result": NativeCodec().encode({"native_return": native_return})}
 
     def save_copy(self, path):
         target = Path(path)
@@ -286,7 +309,9 @@ def fixture_worker(tmp_path, monkeypatch):
                              artifact_roots=[staging],
                              profile={"title": CANDIDATE_PROFILE_TITLE, "version": 4},
                              domain_profiles={"qualification": {"candidate": FIXTURE_PROFILE}},
-                             output_roots=[staging], bindings={})
+                             output_roots=[staging], bindings=dict.fromkeys(
+                                 __import__('marvd_mcp.fabric_checkpoint', fromlist=['REQUIRED_BINDINGS'])
+                                 .REQUIRED_BINDINGS))
     session.bridge = bridge
     recorder.bridge = bridge
     runtime = SimpleNamespace(bridge=bridge, close=lambda: None,
@@ -310,14 +335,23 @@ def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypa
     """The M07 seam: a successful fixture job leaves an owned fixture the next job can bind."""
     store, session, staging = fixture_worker(tmp_path, monkeypatch)
     policy = load_installation_policy(store.root)
-    asset = tmp_path / "fabric.zfab"
-    asset.write_bytes(b"fabric")
+    assets = [tmp_path / f"fabric-{i}.zfab" for i in range(3)]
+    for i, asset in enumerate(assets):
+        asset.write_bytes(f"scripted-fabric-{i}".encode())
+    def geometry_observation(session, reference):
+        points = [[0, 0], [100, 0], [100, 150], [0, 150]]
+        return {"geometry": {"outline_complete": True, "outline": {
+            "area_mm2": 15000, "edges": [{"start_mm": p, "end_mm": points[(i+1) % 4]}
+                                           for i, p in enumerate(points)]}},
+            "unit_binding": {"unit": "mm", "meters_per_native_unit": 0.001},
+            "native_receipts": [{"origin": "scripted_transport"}]}
+    monkeypatch.setattr('marvd_mcp.geometry_inspection.inspect_pattern_geometry', geometry_observation)
     request = {"deployment": str(tmp_path / "deployment.json"), "pid": 99,
                "domain": "qualification", "profile_id": "candidate",
                "owned_fixture_ref": "cdwo-source", "execution_policy_id": policy["policy_id"],
                "payload": {"action": "create", "fixture_ref": "cdwo-owned",
                            "staging_root": str(staging), "filename": "cdwo-owned.zprj",
-                           "fabric_assets": [str(asset), str(asset), str(asset)]}}
+                           "fabric_assets": [str(asset) for asset in assets]}}
     job_id = str(uuid4())
     origin = resolve_execution_policy(job_kind="qualification.fixture", request=request,
                                       installation_policy=policy,
@@ -331,6 +365,11 @@ def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypa
     result = settled["result"]
     assert result["fixture"]["action"] == "create"
     assert result["failed_checks"] == []
+    assert result["fixture"]["raw_reopen_observation"]["fabric_count"] == 2
+    assert result["fixture"]["raw_catalog_checks"]["unused_fabric_unassigned"] is False
+    assert result["fixture"]["restored_checks"]["unused_fabric_unassigned"] is True
+    assert result["fixture"]["checks"]["declared_pattern_dimensions"] is True
+    assert result["fixture"]["restored_reopen_observation"]["fabric_count"] == 3
     assert result["fixture"]["checks"]["two_distinct_fabrics_assigned"] is True
     assert result["fixture"]["checks"]["unused_fabric_unassigned"] is True
     registration = result["fixture_registration"]

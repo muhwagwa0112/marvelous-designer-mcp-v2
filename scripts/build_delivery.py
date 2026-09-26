@@ -103,13 +103,21 @@ def source_tree_state(*, base: str = BASELINE_SHA) -> dict[str, Any]:
 
 
 def packaging_only_difference(*, tested: str | None, delivered: str) -> dict[str, Any]:
-    """True when the delivery commit only moved documentation/packaging since the test run."""
-    if not tested or tested == delivered:
-        return {"packaging_only": True, "paths": []}
+    """Allow only named generated reports; execution authority is never packaging."""
+    if not tested:
+        return {"packaging_only": False, "paths": [], "reason": "TESTED_SOURCE_REQUIRED"}
+    # Resolve even equal inputs: an invented or missing revision establishes no identity.
+    tested = _git("rev-parse", "--verify", tested + "^{commit}").strip()
+    delivered = _git("rev-parse", "--verify", delivered + "^{commit}").strip()
     paths = [line.strip() for line in
              _git("diff", "--name-only", f"{tested}..{delivered}").splitlines() if line.strip()]
-    allowed = ("docs/", "artifacts/")
-    return {"packaging_only": all(path.startswith(allowed) for path in paths), "paths": paths}
+    allowed = {
+        "docs/REMAINING_20260923_IMPLEMENTATION_RECEIPT.md",
+        "docs/REMAINING_20260923_DELIVERY_REPORT.md",
+        "docs/final_closeout_20260926/FINAL_REPORT.md",
+        "docs/final_closeout_20260926/FINAL_REPORT.json",
+    }
+    return {"packaging_only": all(path in allowed for path in paths), "paths": paths}
 
 
 def changed_files(*, base: str = BASELINE_SHA) -> list[dict[str, str]]:

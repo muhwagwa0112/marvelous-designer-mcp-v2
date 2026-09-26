@@ -383,6 +383,12 @@ def default_runner(job: dict) -> dict:
         # The broker binds the job and its broker-owned grant: a candidate install needs it to
         # issue one v4 command, while a legacy install ignores it (04.F).
         with runtime.bridge.job(job_binding(job)):
+            from ..workflows.final_scenarios import FINAL_SCENARIOS
+            if request["domain"] == "recipe" and request["profile_id"] in FINAL_SCENARIOS:
+                return run_domain(runtime, request["domain"], request["profile_id"],
+                    request.get("payload") or {}, request.get("pid"), cancel=job.get("cancel") or (lambda: False),
+                    restore_checkpoint=lambda session, checkpoint, expected:
+                        restore_final_checkpoint(job, session, checkpoint, expected))
             return run_domain(runtime, request["domain"], request["profile_id"],
                               request.get("payload") or {}, request.get("pid"),
                               cancel=job.get("cancel") or (lambda: False))
@@ -398,6 +404,38 @@ def _open_runtime(request: dict, job: dict | None = None, *, restore_grant: dict
     return create_v3_runtime(Path(request["deployment"]),
                              allow_local_edits=mutation_allowed(job or {}),
                              allow_local_restore=False, restore_grant=restore_grant)
+
+
+def restore_final_checkpoint(job, session, checkpoint, expected):
+    """Issue only the existing broker own-checkpoint grant; preserve ownership checks."""
+    from ..scene.snapshots import snapshot_hash
+    from ..scene.restoration import compare_restored_snapshot
+    if not mutation_allowed(job) or session.bridge.job_context is None:
+        raise ValueError("FINAL_RESTORE_OWNED_JOB_REQUIRED")
+    current = session.inspect().value
+    if snapshot_hash(current) != snapshot_hash(expected):
+        raise ValueError("FINAL_SCENE_CHANGED_BEFORE_RESTORE")
+    record = {"snapshot":current, "checkpoint":checkpoint,
+              "approval_scope":{"instance":session.instance.to_dict(), "document_id":session.document_id}}
+    previous = session.bridge.restore_grant
+    try:
+        session.bridge.restore_grant = issue_job_restore_grant(record, binding=job_binding(job), bridge=session.bridge)
+        session.authorize_restore(record)
+        restored = session.restore(checkpoint)
+        if restored.get("valid") is not True:
+            return restored
+        after = session.inspect().value
+        catalog = restored.get("fabric_catalog")
+        if catalog is not None:
+            comparison = compare_restored_snapshot(checkpoint["snapshot"], after,
+                {int(k):v for k,v in catalog["index_map"].items()})
+            restored["comparison"] = comparison
+            restored["valid"] = comparison["matches"]
+        else:
+            restored["valid"] = snapshot_hash(checkpoint["snapshot"]) == snapshot_hash(after)
+        return restored
+    finally:
+        session.bridge.restore_grant = previous
 
 
 def issue_job_restore_grant(record: dict, *, binding: Mapping[str, Any], bridge) -> dict:
@@ -599,6 +637,24 @@ def read_runner(job: dict) -> dict:
     from .snapshots import DEFAULT_READ_PLAN, MAX_READ_CALLS
 
     request = job["request"]
+    inspection = None
+    if "payload" in request:
+        payload = request["payload"]
+        if (set(request) - {"deployment", "pid", "payload"}
+            or type(request.get("deployment")) is not str or not request["deployment"].strip()
+            or type(payload) is not dict or type(payload.get("inspection")) is not str
+            or payload["inspection"] not in {"scene", "geometry", "simulation", "internal", "seal"}):
+            return {"status": "failed", "reason_code": "READ_INSPECTION_REQUEST_INVALID"}
+        inspection = payload["inspection"]
+        required = ({"inspection", "edits", "output_path"} if inspection == "seal" else
+                    {"inspection", "pattern_ref"} if inspection in {"geometry", "internal"} else {"inspection"})
+        if (set(payload) != required or ("pattern_ref" in required and
+            (type(payload["pattern_ref"]) is not str or not payload["pattern_ref"].strip()))
+            or (request.get("pid") is not None and (type(request["pid"]) is not int or request["pid"] <= 0))):
+            return {"status": "failed", "reason_code": "READ_INSPECTION_PARAMETERS_INVALID"}
+        if inspection == "seal" and (type(payload["edits"]) is not list
+            or (payload["output_path"] is not None and type(payload["output_path"]) is not str)):
+            return {"status":"failed", "reason_code":"READ_INSPECTION_PARAMETERS_INVALID"}
     workflows = tuple(dict.fromkeys(request.get("workflows") or DEFAULT_READ_PLAN))
     if len(workflows) > MAX_READ_CALLS:
         return {"status": "failed", "reason_code": "READ_BUDGET_EXCEEDED", "job_id": job["job_id"],
@@ -609,6 +665,31 @@ def read_runner(job: dict) -> dict:
         # profile refuses every call - a read included - without the broker-owned job id and its
         # grant, so an unbound session fails with JOB_CONTEXT_REQUIRED before the wire (04.F).
         with runtime.bridge.job(job_binding(job)):
+            if inspection is not None:
+                if (job.get("cancel") or (lambda: False))():
+                    return {"status": "cancelled", "effect_state": "none", "reason_code": "CANCEL_AT_BOUNDARY"}
+                session = runtime.bridge.session(request.get("pid"))
+                if inspection == "seal":
+                    from ..workflows.runner import WorkflowRunner
+                    sealed = WorkflowRunner(session, Path(runtime.bridge.root) / "plans", runtime.bridge.secret).seal_plan(
+                        request["payload"]["edits"], output_path=request["payload"]["output_path"])
+                    return {**sealed, "plan_status":sealed["status"],
+                            "status":"ok" if sealed["status"] == "ready" else "failed"}
+                if inspection == "scene":
+                    return {"status": "ok", "snapshot": session.inspect().value}
+                if inspection == "geometry":
+                    from ..geometry_inspection import inspect_pattern_geometry
+                    observed = inspect_pattern_geometry(session, request["payload"]["pattern_ref"])
+                elif inspection == "simulation":
+                    from ..simulation_inspection import inspect_simulation_inputs
+                    observed = inspect_simulation_inputs(session)
+                else:
+                    from ..internal_records_inspection import inspect_internal_records
+                    observed = inspect_internal_records(session, request["payload"]["pattern_ref"])
+                # Preserve raw inspector state while using the worker's terminal vocabulary.
+                if observed.get("status") not in {"observed", "ok"}:
+                    return {"status": "failed", "reason_code": "READ_INSPECTION_NOT_OBSERVED", "observation": observed}
+                return {**observed, "status": "ok", "inspection_status": observed["status"]}
             return _read_batch(job, runtime, workflows, max_calls=MAX_READ_CALLS)
     finally:
         _close_runtime(runtime)

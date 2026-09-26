@@ -24,10 +24,20 @@ def compile_recipe(value: dict[str, Any], *, native_unit: str,
 
 
 def run_domain(context, domain: str, profile_id: str, payload: dict[str, Any], pid: int | None,
-               *, cancel=lambda: False):
+               *, cancel=lambda: False, restore_checkpoint=None):
     """Factories are trusted in-process adapters; tool input cannot install one."""
     if context.bridge is None:
         return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
+    from .workflows.final_scenarios import FINAL_SCENARIOS, FinalScenarioRunner
+    if domain == "recipe" and profile_id in FINAL_SCENARIOS:
+        runner = FinalScenarioRunner(context, context.bridge.session(pid), restore_checkpoint)
+        try:
+            return runner.run(profile_id, payload, cancel)
+        except Exception as error:
+            # Preserve partial raw observations. Never auto-restore after unknown entry.
+            started = bool(runner.report.get("checkpoint") or runner.report["native_results"])
+            return {**runner.report, "status":"failed" if started else "precondition_failed", "effect_state":"unknown" if started else "none",
+                    "reason_code":str(error), "error_type":type(error).__name__}
     factory = context.domain_factories.get(domain)
     if factory is None:
         return {"status": "precondition_failed", "reason_code": "RUNTIME_DOMAIN_PROFILE_UNCONFIGURED",

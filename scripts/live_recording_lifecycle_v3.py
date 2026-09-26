@@ -43,7 +43,9 @@ def call(session, function, args=(), preconditions=(), *, module="utility_api", 
     operation = {"kind": "api", "capability_id": "api." + module + "." + function,
                  "module": module, "function": function, "workflow": None,
                  "args": list(args), "kwargs": {}}
-    return session.call(operation, timeout=timeout, observed_preconditions=preconditions)
+    from marvd_mcp.animation_observation import call_with_frame_observation
+    return call_with_frame_observation(session, operation, timeout=timeout,
+                                       observed_preconditions=preconditions)
 
 
 def frames(session):
