@@ -713,7 +713,7 @@ class NativeSession:
                     result = {**result, "transport_meta": {**(result.get("transport_meta") or {}),
                                                            **evidence}}
             self._reconcile_v4(ownership, request, result, job_id=job_id, step_id=step_id,
-                               permit_id=permit_id)
+                               permit_id=permit_id, dispatcher=client)
             self._advance_topology_epoch(binding, result)
             if result["transport_state"] != "responded":
                 self.recovery_required = True
@@ -806,8 +806,29 @@ class NativeSession:
         return claimed
 
     def _reconcile_v4(self, ownership, request: dict[str, Any], result: dict[str, Any],
-                      *, job_id: str, step_id: str, permit_id: str) -> None:
+                      *, job_id: str, step_id: str, permit_id: str, dispatcher=None) -> None:
         """Record observed entry and return separately; a client timeout never claims either."""
+        if result.get("api_outcome") == "not_called":
+            # A dispatcher entry CAS can precede a policy refusal without entering the SDK.
+            # Authenticate the stored typed result before projecting; never infer this from a
+            # falsey native_started, an unsigned projection, or a missing postcondition.
+            try:
+                from .broker.no_entry_settlement import settle_live_no_entry
+
+                if dispatcher is None or result.get("request_id") != request.get("request_id"):
+                    raise ValueError("CURRENT_DISPATCHER_RECEIPT_REQUIRED")
+                settle_live_no_entry(client=dispatcher, ownership=ownership, result=result,
+                                     job_id=job_id, step_id=step_id, permit_id=permit_id)
+            except Exception:  # Projection failure must not hide or replace the failed API result.
+                with suppress(Exception):
+                    previous = ownership.state(self.instance.key)
+                    if previous["native_state"] == "idle" or (
+                            previous["native_state"] == "executing"
+                            and previous["native_job_id"] == job_id and previous["native_step_id"] == step_id):
+                        ownership.mark_native_unknown(self.instance.key,
+                            reason_code="NO_SDK_ENTRY_PROOF_UNVERIFIED",
+                            evidence={"request_id": request["request_id"], "permit_id": permit_id})
+            return
         command = None
         try:
             from .state.execution import ExecutionStore
