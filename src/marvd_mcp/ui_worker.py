@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,82 @@ from pathlib import Path
 from typing import Any, Callable
 
 PLUGIN_TITLE = "MarvD MCP Dispatcher v3"
+
+MAX_DIAGNOSTIC_STDERR_BYTES = 16384
+MAX_DIAGNOSTIC_FRAMES = 32
+_DIAGNOSTIC_STAGES = frozenset({"trace_armed", "trace_unavailable", "dependency_import",
+    "identity_verification", "owner_resolution", "owner_wrapper", "input_lock", "focus",
+    "menu_roots", "plugin_selector", "entry_selector", "plugin_menu_input", "entry_input"})
+_diagnostic_active = False
+_diagnostic_stage_count = 0
+
+
+def _diagnostic_stage(stage: str) -> None:
+    global _diagnostic_stage_count
+    try:
+        if _diagnostic_active and stage in _DIAGNOSTIC_STAGES and _diagnostic_stage_count < 32:
+            _diagnostic_stage_count += 1
+            sys.stderr.write("MARVD_UI_STAGE " + stage + "\n")
+            sys.stderr.flush()
+    except Exception:
+        pass  # Diagnostic availability never changes the UI action.
+
+
+def _stderr_diagnostic(stderr: bytes | None) -> dict[str, Any]:
+    """Retain only fixed stage names and bounded frame locations, never raw stderr text."""
+    available = isinstance(stderr, bytes)
+    raw = stderr if available else b""
+    stages, frames = [], []
+    in_dump = False
+    for line in raw[-MAX_DIAGNOSTIC_STDERR_BYTES:].decode("utf-8", errors="replace").splitlines():
+        if line.startswith("MARVD_UI_STAGE "):
+            stage = line.removeprefix("MARVD_UI_STAGE ")
+            if stage in _DIAGNOSTIC_STAGES and len(stages) < 32:
+                stages.append(stage)
+        if re.fullmatch(r"Timeout \([0-9:.]+\)!", line):
+            in_dump = True
+        if not in_dump or len(frames) >= MAX_DIAGNOSTIC_FRAMES:
+            continue
+        match = re.fullmatch(r'  File "([^"\r\n]{1,1024})", line ([0-9]{1,9}) in '
+                             r'([A-Za-z_<>][A-Za-z0-9_.<>]{0,95})', line)
+        if match:
+            filename = match[1].replace("\\", "/").rsplit("/", 1)[-1]
+            if re.fullmatch(r"[A-Za-z0-9_.-]{1,96}", filename):
+                frames.append({"file": filename, "line": int(match[2]), "function": match[3]})
+    return {"kind": "unsigned_ui_worker_diagnostic", "authoritative": False,
+            "stderr_available": available, "stderr_bytes": len(raw) if available else None,
+            "stderr_truncated": len(raw) > MAX_DIAGNOSTIC_STDERR_BYTES,
+            "stages": stages, "frames": frames, "stack_observed": bool(frames),
+            "input_delivery": "unknown"}
+
+
+def _with_diagnostic(reply: dict[str, Any], stderr: bytes | None) -> dict[str, Any]:
+    try:
+        reply["ui_worker_diagnostic"] = _stderr_diagnostic(stderr)
+    except Exception:
+        pass
+    return reply
+
+
+def _arm_timeout_trace(budget: float) -> bool:
+    try:
+        import faulthandler
+        # One dump only. The parent's communicate timeout remains the authoritative limit.
+        faulthandler.dump_traceback_later(budget - min(1.0, budget / 2), repeat=False,
+                                        file=sys.stderr, exit=False)
+        _diagnostic_stage("trace_armed")
+        return True
+    except Exception:
+        _diagnostic_stage("trace_unavailable")
+        return False
+
+
+def _cancel_timeout_trace() -> None:
+    try:
+        import faulthandler
+        faulthandler.cancel_dump_traceback_later()
+    except Exception:
+        pass
 
 
 def supported_plugin_titles() -> tuple[str, ...]:
@@ -421,7 +498,7 @@ class UIWorkerClient:
             payload["reviewed_confirm"] = reviewed_confirm
         _validate_worker_payload(payload)
         kwargs: dict[str, Any] = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
-                                  "stderr": subprocess.DEVNULL}
+                                  "stderr": subprocess.PIPE}
         if os.name == "nt":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         try:
@@ -429,24 +506,28 @@ class UIWorkerClient:
         except OSError as error:
             raise UIWorkerError("UI_WORKER_START_FAILED") from error
         try:
-            output, _ = child.communicate(canonical_bytes(payload), timeout=budget)
-        except subprocess.TimeoutExpired:
+            output, stderr = child.communicate(canonical_bytes(payload), timeout=budget)
+        except subprocess.TimeoutExpired as expired:
             # Only this Popen child is terminated. Never enumerate/kill MD.
             child.kill()
             try:
-                child.communicate(timeout=1)
-            except subprocess.TimeoutExpired:
-                raise UIWorkerError("UI_WORKER_REAP_UNCERTAIN", delivery_uncertain=True) from None
-            return collect_action_evidence(request_id, "UI_WORKER_TIMEOUT", attempted=True)
+                _, stderr = child.communicate(timeout=1)
+            except subprocess.TimeoutExpired as reaping:
+                error = UIWorkerError("UI_WORKER_REAP_UNCERTAIN", delivery_uncertain=True)
+                error.observation = _with_diagnostic(
+                    {}, reaping.stderr if reaping.stderr is not None else expired.stderr)
+                raise error from None
+            return _with_diagnostic(collect_action_evidence(request_id, "UI_WORKER_TIMEOUT", attempted=True),
+                                    stderr if stderr is not None else expired.stderr)
         if child.returncode != 0 or len(output) > MAX_REPLY_BYTES:
-            return collect_action_evidence(request_id, "UI_WORKER_FAILED", attempted=True)
+            return _with_diagnostic(collect_action_evidence(request_id, "UI_WORKER_FAILED", attempted=True), stderr)
         try:
             reply = loads(output)
             if not isinstance(reply, dict) or reply.get("request_id") != request_id:
                 raise ValueError("Worker correlation mismatch")
         except (ValueError, TypeError, UnicodeError):
-            return collect_action_evidence(request_id, "UI_WORKER_REPLY_INVALID", attempted=True)
-        return reply
+            return _with_diagnostic(collect_action_evidence(request_id, "UI_WORKER_REPLY_INVALID", attempted=True), stderr)
+        return _with_diagnostic(reply, stderr)
 
     def invoke_dispatcher(self, request_id: str, timeout: float | None = None) -> dict[str, Any]:
         if str(uuid.UUID(request_id)) != request_id:
@@ -638,11 +719,13 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     # All UIA/Windows dependencies load inside the disposable child only.
     import ctypes
     from ctypes import wintypes
+    _diagnostic_stage("dependency_import")
     from pywinauto import Desktop
     from .shared.bootstrap import (
         observe_process_identity, read_bootstrap_trigger, validate_instance, verify_bundle,
         verify_registered_wrapper,
     )
+    _diagnostic_stage("identity_verification")
     identity = payload["instance"] if payload["action"] == "bootstrap" else validate_instance(payload["instance"])
     observed = observe_process_identity(identity["pid"])
     if any(observed[key] != identity[key] for key in ("pid", "process_created_at", "executable_identity")):
@@ -724,6 +807,7 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             return False
         return True
 
+    _diagnostic_stage("owner_resolution")
     owner = payload.get("owner_hwnd")
     owner_evidence: dict[str, Any] | None = None
     if owner is None:
@@ -749,6 +833,7 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             owner = hosts[0]
     if not user32.IsWindow(owner) or pid_of(owner) != identity["pid"]:
         raise UIWorkerError("UI_OWNER_MISMATCH")
+    _diagnostic_stage("owner_wrapper")
     window = desktop.window(handle=owner).wrapper_object()
     generation = (owner, tuple(window.element_info.runtime_id or ()))
 
@@ -874,6 +959,7 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     # foreground: they click exact-titled menu items resolved inside that popup. The control and
     # pointer paths keep the strict rule that the main window itself is in front.
     menu_action = payload["action"] in {"dispatcher", "bootstrap", "reviewed_menu"}
+    _diagnostic_stage("input_lock")
     with desktop_input_lock(payload["timeout"]):
         if payload["action"] in {"reviewed_menu", "reviewed_control", "reviewed_pointer"}:
             # Refuse modal interaction even before attempting foreground focus.
@@ -884,6 +970,7 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                     if desktop.window(handle=hwnd).wrapper_object().element_info.control_type == "Window":
                         raise UIWorkerError("USER_INPUT_REQUIRED")
         try:
+            _diagnostic_stage("focus")
             window.set_focus()
         except Exception:  # noqa: BLE001 - the verified acquisition below is what gates the click
             pass
@@ -1049,7 +1136,9 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         # delivery, so a caller can never read it as "nothing happened, click again".
         menu_opened = False
         try:
+            _diagnostic_stage("menu_roots")
             top_roots = _menu_bars(window, deadline=deadline)
+            _diagnostic_stage("plugin_selector")
             top = resolve_scoped_selector(top_roots, titles={"Plugin", "Plugins", "플러그인"},
                                           deadline=deadline)
             entry_titles = {payload.get("plugin_title") or PLUGIN_TITLE}
@@ -1058,6 +1147,7 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
 
             def resolve_entry() -> Any:
                 # Reacquire every control from the live tree; no pre-menu selector is ever reused.
+                _diagnostic_stage("entry_selector")
                 return resolve_scoped_selector(roots(), titles=entry_titles, deadline=deadline)
 
             def resolve_nested() -> Any:
@@ -1097,6 +1187,7 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                     time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
             if target is None:
                 check_focus(allow_owned_popup=True)
+                _diagnostic_stage("plugin_menu_input")
                 top.click_input()
                 menu_opened = True
                 time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
@@ -1123,6 +1214,7 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                 raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
             check_focus(allow_owned_popup=True)
             try:
+                _diagnostic_stage("entry_input")
                 target.click_input()
             except Exception as error:
                 raise UIWorkerError("UI_TRIGGER_UNCERTAIN", delivery_uncertain=True) from error
@@ -1153,9 +1245,12 @@ def invoke_bounded_action(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _worker_main() -> None:
+    global _diagnostic_active, _diagnostic_stage_count
     from .shared.codec import canonical_bytes, loads
     payload = loads(sys.stdin.buffer.read(64 * 1024 + 1))
     _validate_worker_payload(payload)
+    _diagnostic_active, _diagnostic_stage_count = True, 0
+    trace_armed = _arm_timeout_trace(float(payload["timeout"]))
     try:
         reply = invoke_bounded_action(payload)
     except UIWorkerError as error:
@@ -1167,6 +1262,10 @@ def _worker_main() -> None:
         # Unexpected worker failures may follow input delivery. Do not emit raw
         # exception text, native objects, window contents or credentials.
         reply = collect_action_evidence(payload["request_id"], "UI_WORKER_UNCERTAIN", attempted=True)
+    finally:
+        if trace_armed:
+            _cancel_timeout_trace()
+        _diagnostic_active = False
     raw = canonical_bytes(reply)
     if len(raw) > MAX_REPLY_BYTES:
         raise ValueError("Worker response too large")
