@@ -25,7 +25,7 @@ from ..presets.export_profiles import ExportError
 from .formats import _tokens, inspect_obj
 from .paths import InspectionLimits, text_lines
 
-__all__ = ["observe_obj", "compare_obj"]
+__all__ = ["observe_obj", "compare_obj", "read_obj_geometry"]
 
 _LIMITATIONS = [
     "Native export coordinates only; physical units and basis are uninterpreted.",
@@ -297,4 +297,34 @@ def compare_obj(before: str | Path, after: str | Path, *,
             "changed_vertex_count": sum(meshes[0].vertices[v] != meshes[1].vertices[v]
                                         for v in a["vertex_indices"]),
         })
+    return result
+
+
+def read_obj_geometry(path: str | Path, *, limits: InspectionLimits | None = None,
+                      max_vertices: int = 250_000, max_faces: int = 500_000,
+                      max_face_corners: int = 2_000_000) -> dict:
+    """Complete bounded source-index geometry; no physical correspondence or units.
+
+    No sampling/decimation. Connectivity equality does not establish physical
+    vertex identity across exports. File authorization belongs to the caller.
+    """
+    from .paths import file_record
+    source, limits = Path(path), limits or InspectionLimits()
+    before = file_record(source, limits)
+    mesh = _read(source, limits, max_vertices, max_faces, max_face_corners)
+    if not mesh.vertices or not mesh.faces:
+        raise ExportError("MESH_GEOMETRY_EMPTY")
+    axes = list(zip(*mesh.vertices))
+    minimum = [min(axis) for axis in axes]
+    maximum = [max(axis) for axis in axes]
+    result = {"artifact": before, "vertices": [list(v) for v in mesh.vertices],
+        "faces": [list(f) for f in mesh.faces], "vertex_count": len(mesh.vertices),
+        "face_count": len(mesh.faces), "finite": True,
+        "topology_sha256": _hash(mesh, list(range(len(mesh.faces))), len(mesh.vertices)),
+        "aabb_min": minimum, "aabb_max": maximum,
+        "extents": [_finite(b-a) for a,b in zip(minimum, maximum)],
+        "coordinate_space": "native_export_units_and_basis_uninterpreted",
+        "index_scope": "zero_based_OBJ_source_indices_not_physical_vertex_ids"}
+    if file_record(source, limits) != before:
+        raise ExportError("ARTIFACT_CHANGED_DURING_INSPECTION")
     return result

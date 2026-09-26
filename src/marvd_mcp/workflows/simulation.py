@@ -59,7 +59,35 @@ def run_step_chunks(session: Any, bindings: NativeBindingMap, profile: Simulatio
               "settling_state": "not_observed", "effect_state": "none", "native_inflight": False,
               "native_inflight_possible": False,
               "cancel_boundary": "between_native_calls", "observations": [], "reason_code": None}
-    before = geometry_observer(None) if geometry_observer is not None and profile.mode == "observed_settling" else None
+    from ..simulation_geometry import ExportGeometrySample, NativeObjGeometryObserver
+    report["geometry_samples"] = []
+    observe_geometry = geometry_observer is not None and (
+        profile.mode == "observed_settling" or isinstance(geometry_observer, NativeObjGeometryObserver))
+    if cancel():
+        report.update(status="cancelled", observation_cancel_requested=True)
+        return report
+    def sample(request_id):
+        observed = geometry_observer(request_id)
+        if isinstance(observed, ExportGeometrySample):
+            if observed.source is not session or observed.request_id != request_id:
+                raise SimulationError("SIMULATION_GEOMETRY_SAMPLE_SCOPE_MISMATCH")
+            report["geometry_samples"].append(deepcopy(observed.evidence))
+        return observed
+    def observation_failure(error):
+        exports = deepcopy(getattr(geometry_observer, "records", []))
+        last = exports[-1].get("export", {}) if exports else {}
+        unknown = last.get("effect_state") == "unknown"
+        report.update(status="recovery_required" if unknown else "failed",
+                      reason_code=getattr(error, "reason_code", "GEOMETRY_OBSERVATION_FAILED"),
+                      effect_state="unknown" if unknown else report["effect_state"],
+                      native_inflight_possible=unknown, geometry_exports=exports)
+    before = None
+    if observe_geometry:
+        try:
+            before = sample(None)
+        except Exception as error:
+            observation_failure(error)
+            return report
     consecutive = 0
     for count in chunks:
         if cancel():
@@ -89,18 +117,24 @@ def run_step_chunks(session: Any, bindings: NativeBindingMap, profile: Simulatio
         report["completed_steps"] += confirmed
         report["completed_chunks"].append(count)
         report["effect_state"] = "applied"
-        if profile.mode == "observed_settling":
-            after = None
-            if geometry_observer is not None:
-                try:
-                    after = geometry_observer(result["request_id"])
-                except Exception:
-                    pass
+        after = None
+        if observe_geometry:
             try:
-                observation = observe_settling(before, after, source=session, request_id=result["request_id"],
-                                               metric=profile.settling_metric, threshold_m=profile.settling_threshold_m)
-            except SimulationError:
-                observation = {"settled": None, "state": "geometry_unusable", "value_m": None}
+                after = sample(result["request_id"])
+            except Exception as error:
+                observation_failure(error)
+                break
+        if profile.mode == "observed_settling":
+            if isinstance(before, ExportGeometrySample) or isinstance(after, ExportGeometrySample):
+                from ..simulation_geometry import REMAINING
+                observation = {"settled": None, "state": "export_geometry_only", "value_m": None,
+                               "remaining": list(REMAINING)}
+            else:
+                try:
+                    observation = observe_settling(before, after, source=session, request_id=result["request_id"],
+                                                   metric=profile.settling_metric, threshold_m=profile.settling_threshold_m)
+                except SimulationError:
+                    observation = {"settled": None, "state": "geometry_unusable", "value_m": None}
             report["observations"].append(observation)
             report["settling_state"] = observation["state"]
             consecutive = consecutive + 1 if observation["settled"] is True else 0
@@ -112,6 +146,7 @@ def run_step_chunks(session: Any, bindings: NativeBindingMap, profile: Simulatio
                 break
     else:
         report["status"] = "completed" if profile.mode == "fixed_steps" or report["settled"] is True else "budget_exhausted"
+    report["geometry_exports"] = deepcopy(getattr(geometry_observer, "records", []))
     report["observation_cancel_requested"] = bool(cancel())
     return report
 
