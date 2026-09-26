@@ -225,6 +225,9 @@ Multiple installation command attempts require an explicit relative install_comm
                 _require(deployment.get("native_bindings") == policy, "TUPLE_DEPLOYMENT_NATIVE_BINDINGS_MISMATCH")
                 _require(all(isinstance(b,dict) and b.get("runtime_fingerprint") == fingerprint for b in policy.values()),
                          "TUPLE_BINDING_RUNTIME_MISMATCH")
+                _require(type(config.get("profile_id")) is str and bool(config["profile_id"])
+                         and all(b.get("profile_id") == config["profile_id"] for b in policy.values()),
+                         "TUPLE_BINDING_PROFILE_MISMATCH")
         wrapper = reader.read(deployment["wrapper_path"], "installed_wrapper")
         _require(_hash(wrapper) == deployment["wrapper_sha256"], "TUPLE_WRAPPER_HASH_MISMATCH")
         from ..bundle import _wrapper_source

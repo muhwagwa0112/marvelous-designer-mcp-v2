@@ -187,10 +187,14 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
             raise ValueError("An authority root is a candidate-profile field")
         authority = None
         plugin_title = PLUGIN_TITLE
-    files, server_hash = _source_files(source_root, profile_version)
     if native_bindings is not None and not isinstance(native_bindings, dict):
         raise ValueError("Native bindings must be a reviewed mapping")
     bindings = dict(native_bindings) if native_bindings is not None else {}
+    if profile_id == "final-candidate":
+        for capability, binding in bindings.items():
+            if not isinstance(binding, dict) or binding.get("profile_id") != profile_id:
+                raise ValueError("FINAL_BINDING_PROFILE_MISMATCH:" + str(capability))
+    files, server_hash = _source_files(source_root, profile_version)
     for workflow in ("runtime_manifest", "scene_info"):
         capability = "workflow." + workflow
         binding = {"profile_id": profile_id, "kind": "workflow", "module": None,

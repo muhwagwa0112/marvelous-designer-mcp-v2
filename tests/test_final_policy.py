@@ -32,7 +32,7 @@ def test_explicit_animation_and_sewing_builders_keep_scope(tmp_path):
     built = policy.build_policy(runtime(), tmp_path / "not-created", missing_consumers())
     assert not (tmp_path / "not-created").exists()
     bindings = built["bindings"]
-    assert bindings["api.utility_api.SetStartAnimationFrame"]["profile_id"] == "animation-final"
+    assert bindings["api.utility_api.SetStartAnimationFrame"]["profile_id"] == "final-candidate"
     assert "api.pattern_api.AddSeamlinePairGroup" in bindings
     inventory = built["inventory"]
     assert set(inventory["registered_profiles"]) == set(PROFILE_CASES)

@@ -15,6 +15,7 @@ if str(REPO) not in sys.path:
 
 DOMAINS = ("qualification", "export", "recipe", "simulation", "animation", "advanced")
 BUILTIN_AVATARS = ("MarvelousDesigner/New Assets/Avatar/Female/FV2.1_Mia.avt",)
+FINAL_BINDING_PROFILE = "final-candidate"
 
 
 def _hash(path):
@@ -242,6 +243,8 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
                 raise ValueError("REQUESTED_BUILDER_RETURNED_NO_CONTRACTS")
             additions = value if shape == "bindings" else value.get("bindings", {}) if shape == "simulation" else {}
             additions = dict(additions)
+            # Keep builder namespace/hash/scope provenance outside installed bindings.
+            row["builder_bindings"] = {key: dict(binding) for key, binding in additions.items()}
             merged = []
             for key in additions:
                 if key in bindings and bindings[key] != additions[key]:
@@ -368,7 +371,16 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
         "domain_profiles": {domain: sorted(value) for domain, value in profiles.items()},
         "bounded_simulation": simulation, "artifact_roots": [str(outputs)],
         "unresolved": [row for row in inventory if row["status"] == "unresolved"]}
-    return {"bindings": bindings, "domain_profiles": profiles, "inventory": inventory_doc}
+    # Compile the final union only after builder-specific selection and reviewed merges.
+    # Both host requests and plugin admission consume these exact sealed binding hashes.
+    from marvd_mcp.shared.codec import digest
+    compiled = {}
+    for capability, binding in bindings.items():
+        value = {**binding, "profile_id": FINAL_BINDING_PROFILE}
+        value["contract_sha256"] = digest({k: v for k, v in value.items() if k != "contract_sha256"})
+        compiled[capability] = value
+    inventory_doc["compiled_binding_profile_id"] = FINAL_BINDING_PROFILE
+    return {"bindings": compiled, "domain_profiles": profiles, "inventory": inventory_doc}
 
 
 def prepare_policy(runtime_path, output_root):

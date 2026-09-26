@@ -15,7 +15,7 @@ from marvd_mcp.contracts import runtime_fingerprint
 
 
 @pytest.fixture
-def installed(tmp_path):
+def installed(tmp_path, request):
     root=tmp_path/"owned run"
     base=root/"installation/clean";env=base/"venv";package=env/"Lib/site-packages/marvd_mcp"
     def data(path,raw):
@@ -41,7 +41,8 @@ def installed(tmp_path):
     catalog={"md_build":"synthetic-test","python_abi":"cpython-311","plugin_hash":"b"*64,"option_types":[],
              "modules":{"pattern_api":{"functions":[{"name":"GetPatternCount","signatures":["GetPatternCount() -> int"]}]}}}
     fp=runtime_fingerprint(catalog)
-    bindings={"api.pattern_api.GetPatternCount":{"kind":"api","runtime_fingerprint":fp}}
+    bindings={"api.pattern_api.GetPatternCount":{"kind":"api","runtime_fingerprint":fp,
+        "profile_id":getattr(request, "param", "final-candidate")}}
     domains={"recipe":{"test_profile":{"native_unit":"mm"}}}
     catalog_path=document(root/"execution-inputs/runtime.json",catalog)
     bindings_path=document(root/"execution-inputs/bindings.json",bindings)
@@ -129,6 +130,14 @@ def test_fc029_complete_trusted_fixture_validates_bytes_not_native_claim(install
     assert result["status"]=="PASS",result
     assert result["case_id"]=="FC-029" and result["evidence"]
     assert result["native_executed_now"] is False and result["native_authenticity_verified"] is False
+
+
+@pytest.mark.parametrize("installed", ["final", "animation-final", "candidate", None], indirect=True)
+def test_fc029_self_consistent_foreign_binding_namespace_is_rejected(installed):
+    # All fixture manifests/hashes agree; only sidecar/binding namespace differs.
+    result = installed.run()
+    assert result["status"] == "FAIL"
+    assert result["reason"] == "TUPLE_BINDING_PROFILE_MISMATCH"
 
 
 def test_fc029_wrong_current_source_rejected(installed):
