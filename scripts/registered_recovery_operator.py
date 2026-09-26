@@ -1,0 +1,113 @@
+"""Explicit registered-recovery operator phase; raw-only guards remain untouched.
+
+Asset paths come from authenticated registration/commands. Core prepare/recover repeats
+content verification; this audit guard is an additional IO/child allowlist, not authority.
+"""
+import hashlib
+import importlib.machinery
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def build_registered_phase_guards(*,phase,session,client,ownership,registration_ref,expected_python,expected_package_root):
+    import marvd_mcp
+    from marvd_mcp.native_runtime import NativeBridge,NativeSession
+    from marvd_mcp.atomic import canonical_json_bytes
+    from marvd_mcp.broker.checkpoint_authority import authenticated_history,pin,require
+    from marvd_mcp.broker.registered_recovery_evidence import read_registered_ref,READS,REPLACE
+    require(Path(sys.executable).resolve()==Path(expected_python).resolve(),'REGISTERED_ORIGINAL_PYTHON_REQUIRED')
+    package=Path(marvd_mcp.__file__).resolve().parent
+    require(package==Path(expected_package_root).resolve(),'REGISTERED_ORIGINAL_PACKAGE_REQUIRED')
+    value=read_registered_ref(registration_ref,client.secret,ownership.store.root/'fixture-checkpoints',
+        'fixture_checkpoint_registered_before_mutation')['value']
+    require(value['instance']==session.instance.to_dict() and value['config_sha256']==session.bridge.config_sha256,
+        'REGISTERED_OPERATOR_CONTEXT_MISMATCH')
+    history=authenticated_history(client)
+    require([pin(r) for r in history[:len(value['original_receipts'])]]==value['original_receipts'],'REGISTERED_OPERATOR_HISTORY_CHANGED')
+    stop=history[-1];op=stop['command']['operation']
+    require(op['capability_id']==REPLACE and stop['receipt']['job_id']==value['job_context']['job_id'],
+        'REGISTERED_OPERATOR_STOP_SCOPE_REQUIRED')
+    guard=op['kwargs'].get('__marvd_guard_v3') or {};expectation=guard.get('fabric_source_expectation') or {}
+    catalog=value['checkpoint']['fabric_catalog'];cp=value['checkpoint']
+    expected_inputs=[{'path':cp['path'],'sha256':cp['sha256'],'basis':'signed_checkpoint'},
+        *[{'path':e['path'],'sha256':e['sha256'],'basis':'signed_registration_and_export'} for e in catalog['entries']],
+        {'path':str(Path(catalog['directory'])/'capture.json'),'sha256':hashlib.sha256(canonical_json_bytes(catalog)).hexdigest(),
+         'basis':'canonical_capture_bound_by_signed_registration'},
+        {'path':op['args'][1],'sha256':guard['fabric_source_sha256'],'basis':'original_signed_replace_input'},
+        {**expectation['capture_ref'],'basis':'original_signed_expected_input_ref'}]
+    allowed={os.path.normcase(str(Path(r['path']).resolve())) for r in expected_inputs}
+    catalog_paths={os.path.normcase(str(Path(e['path']).resolve())) for e in catalog['entries']}
+    names={e['name'] for e in catalog['entries']}
+    cwd=Path.cwd().resolve()
+    expected_argv=[sys.executable,'-m','marvd_mcp.ui_worker','--worker']
+    expected_commandline=subprocess.list2cmdline(expected_argv)
+    def child_resolution():
+        require(Path.cwd().resolve()==cwd,'REGISTERED_CHILD_CWD_CHANGED')
+        require(all(not os.environ.get(name) for name in ('PYTHONPATH','PYTHONHOME','PYTHONUSERBASE')),
+                'REGISTERED_CHILD_IMPORT_ENV_UNRESOLVED')
+        for name in ('marvd_mcp','marvd_mcp.py','marvd_mcp.pyc','marvd_mcp.pyd','sitecustomize.py','usercustomize.py'):
+            require(not (cwd/name).exists(),'REGISTERED_CHILD_CWD_SHADOW')
+        # The child has no -I. Predict with its cwd prepended, never call this an observed child.
+        spec=importlib.machinery.PathFinder.find_spec('marvd_mcp',[str(cwd),*sys.path])
+        require(spec is not None and Path(spec.origin).resolve()==Path(marvd_mcp.__file__).resolve(),
+                'REGISTERED_CHILD_PACKAGE_RESOLUTION_MISMATCH')
+        worker=importlib.machinery.PathFinder.find_spec('marvd_mcp.ui_worker',spec.submodule_search_locations)
+        require(worker is not None and Path(worker.origin).resolve()==package/'ui_worker.py','REGISTERED_CHILD_WORKER_RESOLUTION_MISMATCH')
+        return {'predicted_package':spec.origin,'predicted_worker':worker.origin,'actual_child_observed':False}
+    provenance={'parent_python':sys.executable,'parent_isolated':bool(sys.flags.isolated),'parent_package':str(package),
+        'parent_worker_sha256':hashlib.sha256((package/'ui_worker.py').read_bytes()).hexdigest(),
+        'child_argv':expected_argv,'child_has_I':False,'child_cwd':str(cwd),'expected_inputs':expected_inputs,
+        'input_hashes_verified_by_core_prepare':False,'actual_child_observed':False}
+    # Preparation is permitted even if child provenance has not yet been established;
+    # subprocess admission repeats these checks before the sole reviewed worker route.
+    try:provenance['child_resolution_prediction']=child_resolution()
+    except ValueError as error:provenance['child_resolution_blocker']=str(error)
+    def audit(event,args):
+        if event=='open' and args and isinstance(args[0],(str,bytes,os.PathLike)):
+            path=Path(os.fsdecode(os.fspath(args[0])));key=os.path.normcase(str(path.resolve()))
+            protected=path.suffix.lower()=='.zfab' or path.name.lower().startswith('capture') and path.suffix.lower()=='.json' or key in allowed
+            if protected:
+                require(phase.get('name') in {'prepare_registered','recover_registered'} and key in allowed,
+                        'UNREGISTERED_RECOVERY_INPUT_FORBIDDEN')
+                mode=args[1] if len(args)>1 else None;flags=args[2] if len(args)>2 else 0
+                require((mode is None or mode in {'r','rb'}) and not (flags or 0)&(os.O_WRONLY|os.O_RDWR|os.O_APPEND|os.O_TRUNC|os.O_CREAT),
+                        'REGISTERED_INPUT_WRITE_FORBIDDEN')
+        if event in {'os.system','os.exec','os.posix_spawn'}:raise RuntimeError('REGISTERED_SHELL_FORBIDDEN')
+        if event=='subprocess.Popen':
+            require(len(args)==4 and phase.get('name')=='recover_registered','REGISTERED_CHILD_OUTSIDE_RECOVERY')
+            executable,argv,child_cwd,env=args
+            require(executable in (None,sys.executable) and child_cwd is None and env is None,'REGISTERED_CHILD_CONTEXT_OVERRIDE')
+            require(argv==expected_commandline if type(argv) is str else type(argv) in (list,tuple) and list(argv)==expected_argv,
+                    'REGISTERED_UNREVIEWED_CHILD')
+            child_resolution()
+    call_code=NativeSession.call.__code__;restore_code=NativeSession.restore.__code__
+    forbidden=(NativeBridge.session.__code__,NativeSession.checkpoint.__code__,NativeSession.save_copy.__code__)
+    restores=0
+    def profile(frame,event,arg):
+        nonlocal restores
+        if event!='call':return
+        code=frame.f_code
+        if code in forbidden:raise RuntimeError('REGISTERED_BOOTSTRAP_OR_UNPLANNED_WRITE_FORBIDDEN')
+        if code is restore_code:
+            require(phase.get('name')=='recover_registered' and restores==0,'REGISTERED_RESTORE_REPLAY_FORBIDDEN')
+            checkpoint=frame.f_locals['checkpoint']
+            require(checkpoint['path']==cp['path'] and checkpoint['sha256']==cp['sha256']
+                and checkpoint.get('fabric_catalog')==catalog,'REGISTERED_FULL_CHECKPOINT_REQUIRED')
+            restores+=1
+        if code is call_code:
+            require(phase.get('name')=='recover_registered','REGISTERED_SDK_OUTSIDE_RECOVERY')
+            operation=frame.f_locals['operation'];cap=operation['capability_id']
+            if cap in READS:
+                require(session.bridge.bindings[cap]['effects']==['scene_read'],'REGISTERED_READ_CONTRACT_CHANGED')
+            elif cap=='api.import_api.ImportZprjW':
+                from marvd_mcp.adapters.project import compile_open_project
+                require(restores==1 and operation==compile_open_project(cp['path']),'REGISTERED_IMPORT_OUTSIDE_CHECKPOINT')
+            elif cap=='api.fabric_api.AddFabric':
+                require(restores==1 and len(operation['args'])==1 and os.path.normcase(str(Path(operation['args'][0]).resolve())) in catalog_paths,
+                        'REGISTERED_ADD_OUTSIDE_CATALOG')
+            elif cap=='api.fabric_api.SetFabricNameW':
+                require(restores==1 and len(operation['args'])==2 and operation['args'][1] in names,'REGISTERED_NAME_OUTSIDE_CATALOG')
+            else:raise RuntimeError('REGISTERED_UNPLANNED_SDK_OPERATION')
+    return audit,profile,provenance
