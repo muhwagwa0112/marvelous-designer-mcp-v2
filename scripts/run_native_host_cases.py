@@ -727,12 +727,17 @@ def stage_bootstrap() -> dict:
             probe = {"verified": False, "error": type(error).__name__ + ": " + str(error)}
             break
     payload = {"status": "ready" if probe["verified"] else "stopped",
-               "owner_hwnd": hwnd, "entry": entry_identity, "reply": reply,
+               "owner_hwnd": None, "focused_hwnd": hwnd, "entry": entry_identity, "reply": reply,
                "reason": reason, "probe": probe,
                "receipt_wait_seconds": round(time.monotonic() - started_wait, 3),
                "process": observe_process_identity(pid)}
     if not probe["verified"]:
         fail("bootstrap", "BOOTSTRAP_NOT_VERIFIED", **payload)
+    from native_driver_teardown import validated_bootstrap_owner
+    try:
+        payload["owner_hwnd"] = validated_bootstrap_owner(payload, install, verified["instance"])
+    except ValueError as error:
+        fail("bootstrap", "BOOTSTRAP_OWNER_UNVERIFIED", owner_error=str(error), **payload)
     write_receipt("bootstrap", payload)
     return payload
 
@@ -1991,7 +1996,8 @@ def _abort_close_owned_main_window(launch) -> int:
     require_process_match(launch, observe_process_identity(launch["pid"]))
     hwnd = launch["_abort_main_hwnd"]
     if (not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd)
-            or not win32gui.IsWindowEnabled(hwnd) or win32gui.GetWindow(hwnd, win32con.GW_OWNER)):
+            or not win32gui.IsWindowEnabled(hwnd) or win32gui.GetWindow(hwnd, win32con.GW_OWNER)
+            or win32gui.GetAncestor(hwnd, win32con.GA_ROOT) != hwnd):
         raise ValueError("ABORT_ROOT_DISABLED_OR_MODAL")
     if win32process.GetWindowThreadProcessId(hwnd)[1] != launch["pid"]:
         raise ValueError("ABORT_ROOT_OWNER_CHANGED")

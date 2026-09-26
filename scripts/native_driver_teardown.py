@@ -182,6 +182,30 @@ def _abort_require(condition, reason):
         raise ValueError(reason)
 
 
+def validated_bootstrap_owner(record, install, instance):
+    """Use the verified worker's chosen root, never its caller's pre-focus HWND."""
+    probe = record.get("probe") or {}
+    _abort_require(record.get("status") == "ready" and probe.get("verified") is True
+                   and probe.get("bundle_id") == install["bundle_id"]
+                   and probe.get("instance") == instance, "ABORT_BOOTSTRAP_OWNER_CONTEXT_MISMATCH")
+    reply = record.get("reply") or {}
+    evidence = reply.get("window_evidence")
+    _abort_require(isinstance(evidence, dict), "ABORT_WORKER_OWNER_EVIDENCE_REQUIRED")
+    owner, candidates = evidence.get("owner_hwnd"), evidence.get("owner_candidates")
+    _abort_require(evidence.get("action") == "bootstrap"
+                   and evidence.get("plugin_title") == install["plugin_title"],
+                   "ABORT_WORKER_OWNER_ACTION_OR_TITLE_MISMATCH")
+    _abort_require(type(owner) is int and owner > 0 and isinstance(candidates, list)
+                   and all(type(hwnd) is int and hwnd > 0 for hwnd in candidates)
+                   and len(set(candidates)) == len(candidates) and owner in candidates,
+                   "ABORT_WORKER_OWNER_SHAPE_INVALID")
+    selection = evidence.get("owner_selection")
+    _abort_require((selection == "single_top_level_window" and candidates == [owner])
+                   or (selection == "unique_menu_bar_host" and evidence.get("menu_bar_hosts") == [owner]),
+                   "ABORT_WORKER_OWNER_AMBIGUOUS")
+    return owner
+
+
 def _abort_anchors(run_root, run_id, dispatcher, ownership):
     """Re-read original owned-launch files and authenticate original bootstrap/config bytes.
 
@@ -212,9 +236,8 @@ def _abort_anchors(run_root, run_id, dispatcher, ownership):
         (("pid", "pid"), ("creation_time", "creation_time"), ("exe_sha256", "md_exe_sha256"),
          ("receipt_id", "receipt_id"), ("candidate_id", "candidate_id"))), "ABORT_LAUNCH_RECEIPT_MISMATCH")
     window_record = loads(latest_attempt(root, run_id, "bootstrap").read_bytes())
-    _abort_require(type(window_record.get("owner_hwnd")) is int and window_record["owner_hwnd"] > 0,
-                   "ABORT_MAIN_WINDOW_RECEIPT_REQUIRED")
-    launch = {**launch, "_abort_main_hwnd": window_record["owner_hwnd"]}
+    owner_hwnd = validated_bootstrap_owner(window_record, install, dispatcher.paths.instance.to_dict())
+    launch = {**launch, "_abort_main_hwnd": owner_hwnd}
     instance = dispatcher.paths.instance
     require_process_match(launch, instance.to_dict())
     config = load_bridge_config(install["sidecar_path"])

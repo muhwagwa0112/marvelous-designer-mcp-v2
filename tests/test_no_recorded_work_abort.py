@@ -68,7 +68,10 @@ def owned(tmp_path, monkeypatch):
     write_attempt(root, run_id, "preflight", {"status": "clean", "instances": []})
     write_attempt(root, run_id, "launch", launch)
     write_attempt(root, run_id, "install", install)
-    write_attempt(root, run_id, "bootstrap", {"owner_hwnd": 77})
+    write_attempt(root, run_id, "bootstrap", {"status": "ready", "owner_hwnd": 77,
+        "probe": {"verified": True, "bundle_id": record["bundle_id"], "instance": instance.to_dict()},
+        "reply": {"window_evidence": {"owner_hwnd": 77, "owner_candidates": [77],
+            "owner_selection": "single_top_level_window", "action": "bootstrap", "plugin_title": record["plugin_title"]}}})
     bootstrap.write_bootstrap_receipt(install["sidecar_path"], config=record["config"], instance=instance.to_dict(),
         wrapper_path=record["wrapper_path"], bundle_id=record["bundle_id"], md_build="synthetic", secret=secret)
     broker = {"pid": 4343, "instance_id": h.broker_id, "epoch": 1, "root": h.authority, "nonce": "test-nonce"}
@@ -239,6 +242,7 @@ def test_actual_normal_close_callback_never_saves_discards_or_closes_prompt(owne
     monkeypatch.setattr(win32gui, "IsWindowVisible", lambda hwnd: True)
     monkeypatch.setattr(win32gui, "IsWindowEnabled", lambda hwnd: window_state != "disabled")
     monkeypatch.setattr(win32gui, "GetWindow", lambda hwnd, kind: 0 if hwnd == 77 else 77)
+    monkeypatch.setattr(win32gui, "GetAncestor", lambda hwnd, kind: hwnd)
     monkeypatch.setattr(win32gui, "GetClassName", lambda hwnd: "#32770" if hwnd == 88 else "OwnedMain")
     monkeypatch.setattr(win32process, "GetWindowThreadProcessId", lambda hwnd: (1, owned.instance.pid))
     def enumerate_windows(callback, arg):
@@ -272,3 +276,48 @@ def test_service_descriptor_is_independent_of_authenticated_publisher(owned, ser
         assert owned.calls == ["bound_broker_shutdown", "normal_WM_CLOSE"]
         assert result["proof"]["broker_instance_id"] == publisher[0]
         assert result["proof"]["broker_epoch"] == publisher[1] != owned.service["epoch"]
+
+
+def test_stale_outer_bootstrap_hwnd_uses_verified_worker_root_with_fresh_os_guards(owned, monkeypatch):
+    import win32gui
+    import win32process
+    import win32con
+    outer, actual = 788346, 1574720
+    record = {"status": "ready", "owner_hwnd": outer,
+        "probe": {"verified": True, "bundle_id": owned.install["bundle_id"], "instance": owned.instance.to_dict()},
+        "reply": {"window_evidence": {"action": "bootstrap", "plugin_title": owned.install["plugin_title"],
+            "owner_hwnd": actual, "owner_candidates": [actual], "owner_selection": "single_top_level_window"}}}
+    path = write_attempt(owned.root, owned.run_id, "bootstrap", record)
+    original = path.read_bytes()
+    seen = []
+    monkeypatch.setattr(driver, "_abort_close_owned_main_window", NORMAL_CLOSE)
+    monkeypatch.setattr(win32gui, "IsWindow", lambda hwnd: seen.append(hwnd) or hwnd == actual)
+    monkeypatch.setattr(win32gui, "IsWindowVisible", lambda hwnd: hwnd == actual)
+    monkeypatch.setattr(win32gui, "IsWindowEnabled", lambda hwnd: hwnd == actual)
+    monkeypatch.setattr(win32gui, "GetWindow", lambda hwnd, kind: 0)
+    monkeypatch.setattr(win32gui, "GetAncestor", lambda hwnd, kind: actual if hwnd == actual else 0)
+    monkeypatch.setattr(win32process, "GetWindowThreadProcessId", lambda hwnd: (1, owned.instance.pid) if hwnd == actual else (0, 0))
+    monkeypatch.setattr(win32gui, "EnumWindows", lambda callback, arg: callback(actual, arg))
+    def post(hwnd, message, wparam, lparam):
+        assert owned.guards[-1].held
+        assert (hwnd, message, wparam, lparam) == (actual, win32con.WM_CLOSE, 0, 0)
+        owned.calls.append("normal_WM_CLOSE")
+    monkeypatch.setattr(win32gui, "PostMessage", post)
+    result = abort(owned)
+    assert result["status"] == "aborted_no_recorded_work", result
+    assert result["md"]["wm_close_hwnd"] == actual and seen == [actual]
+    assert owned.calls == ["bound_broker_shutdown", "normal_WM_CLOSE"]
+    assert path.read_bytes() == original  # Historical outer HWND is preserved as evidence.
+
+
+def test_missing_or_ambiguous_worker_owner_never_falls_back_to_outer(owned):
+    for malformed in ({"owner_candidates": [1574720]},
+                      {"owner_hwnd": 1574720, "owner_candidates": [1574720, 1574721]}):
+        write_attempt(owned.root, owned.run_id, "bootstrap", {"status": "ready", "owner_hwnd": 77,
+            "probe": {"verified": True, "bundle_id": owned.install["bundle_id"], "instance": owned.instance.to_dict()},
+            "reply": {"window_evidence": {"action": "bootstrap", "plugin_title": owned.install["plugin_title"],
+                "owner_selection": "single_top_level_window", **malformed}}})
+        result = abort(owned)
+        assert result["status"] == "residual"
+        assert result["reason_code"] in {"ABORT_WORKER_OWNER_SHAPE_INVALID", "ABORT_WORKER_OWNER_AMBIGUOUS"}
+        assert not owned.calls and owned.states["md_alive"] and owned.states["broker_alive"]
