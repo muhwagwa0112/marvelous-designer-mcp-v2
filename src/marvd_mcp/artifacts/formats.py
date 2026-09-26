@@ -42,7 +42,25 @@ def _numbers(values: list[str]) -> list[float]:
     return numbers
 
 
-def inspect_obj(path: Path, limits: InspectionLimits) -> FormatInspection:
+def inspect_obj(path: Path, limits: InspectionLimits, *, retain_geometry: bool = False,
+                max_vertices: int = 250_000, max_faces: int = 500_000,
+                max_face_corners: int = 2_000_000, max_texcoords: int = 500_000,
+                max_normals: int = 500_000) -> FormatInspection:
+    """One validator for syntax and optional complete raw corner/scope acquisition.
+
+    Retained v records require XYZ, matching the geometry reader's prior contract.
+    vt arity (1/2/3) is preserved, never interpreted as material coordinates.
+    """
+    if type(retain_geometry) is not bool:
+        raise ExportError("OBJ_RETENTION_OPTION_INVALID")
+    if retain_geometry and any(type(n) is not int or n <= 0 for n in
+            (max_vertices, max_faces, max_face_corners, max_texcoords, max_normals)):
+        raise ExportError("MESH_OBSERVATION_LIMIT_INVALID")
+    raw = {"vertices": [], "texture_coordinates": [], "normals": [],
+           "faces": [], "face_corners": [], "face_scopes": [], "scope_records": []}
+    active_object, active_groups = None, []
+    corner_count = scope_items = scope_bytes = 0
+    active_scope_bytes = 0
     counts = {"v": 0, "vt": 0, "vn": 0, "faces": 0}
     bounds = [[math.inf] * 3, [-math.inf] * 3]
     references, materials = [], set()
@@ -58,6 +76,13 @@ def inspect_obj(path: Path, limits: InspectionLimits) -> FormatInspection:
             if len(values) not in permitted:
                 raise ExportError("OBJ_VERTEX_ARITY_INVALID")
             numbers = _numbers(values)
+            if retain_geometry:
+                cap = {"v": max_vertices, "vt": max_texcoords, "vn": max_normals}[command]
+                if counts[command] >= cap:
+                    raise ExportError("MESH_OBSERVATION_" + {"v":"VERTEX", "vt":"UV", "vn":"NORMAL"}[command] + "_LIMIT")
+                if command == "v" and len(numbers) != 3:
+                    raise ExportError("OBJ_VERTEX_SEMANTICS_UNSUPPORTED")
+                raw[{"v":"vertices", "vt":"texture_coordinates", "vn":"normals"}[command]].append(numbers)
             counts[command] += 1
             if command == "v":
                 for axis in range(3):
@@ -66,8 +91,13 @@ def inspect_obj(path: Path, limits: InspectionLimits) -> FormatInspection:
         elif command == "f":
             if len(values) < 3:
                 raise ExportError("OBJ_FACE_ARITY_INVALID")
-            vertices = []
+            if retain_geometry:
+                corner_count += len(values)
+                if counts["faces"] >= max_faces or corner_count > max_face_corners:
+                    raise ExportError("MESH_OBSERVATION_FACE_OR_CORNER_LIMIT")
+            vertices, corners = [], []
             for corner in values:
+                resolved_corner = [None, None, None]
                 indices = corner.split("/")
                 if len(indices) > 3 or not indices[0]:
                     raise ExportError("OBJ_FACE_INDEX_INVALID")
@@ -85,10 +115,23 @@ def inspect_obj(path: Path, limits: InspectionLimits) -> FormatInspection:
                     resolved = index - 1 if index > 0 else available + index
                     if index == 0 or not 0 <= resolved < available:
                         raise ExportError("OBJ_FACE_INDEX_OUT_OF_RANGE")
+                    resolved_corner[position] = resolved
                     if position == 0:
                         vertices.append(resolved)
+                if retain_geometry:
+                    corners.append(resolved_corner)
             if len(set(vertices)) < 3:
                 raise ExportError("OBJ_FACE_DEGENERATE_INDICES")
+            if retain_geometry:
+                scope_items += len(active_groups) + 2
+                scope_bytes += active_scope_bytes
+                if (scope_items > max_face_corners
+                        or scope_bytes > min(limits.max_text_bytes, limits.max_total_bytes)):
+                    raise ExportError("MESH_OBSERVATION_SCOPE_LIMIT")
+                raw["faces"].append(vertices)
+                raw["face_corners"].append(corners)
+                raw["face_scopes"].append({"object": active_object, "groups": list(active_groups),
+                                           "material": active_material})
             counts["faces"] += 1
             if active_material is None:
                 missing_material = True
@@ -102,15 +145,22 @@ def inspect_obj(path: Path, limits: InspectionLimits) -> FormatInspection:
             active_material = " ".join(values)
             materials.add(active_material)
         elif command in {"o", "g", "s"}:
-            continue
+            if command == "o": active_object = " ".join(values) if values else None
+            if command == "g": active_groups = list(values)
         else:
             raise ExportError("OBJ_RECORD_UNSUPPORTED", command)
+        if retain_geometry and command in {"o", "g", "usemtl"}:
+            active_scope_bytes = sum(len(name.encode("utf-8")) for name in
+                                     [active_object or "", active_material or "", *active_groups])
+        if retain_geometry and command in {"o", "g", "s", "usemtl", "mtllib"}:
+            raw["scope_records"].append({"record": command, "values": list(values), "face_offset": counts["faces"]})
     if counts["v"] < 3 or counts["faces"] == 0:
         raise ExportError("OBJ_MESH_EMPTY")
     return FormatInspection("passed", tuple(references), details={**counts, "bounds": bounds,
         "used_materials": sorted(materials), "all_faces_have_uv": not missing_uv,
         "all_faces_have_material": not missing_material,
-        "scope": "polygon_syntax_indices_finite_coordinates_not_topology_quality"})
+        "scope": "polygon_syntax_indices_finite_coordinates_not_topology_quality",
+        **({"raw_geometry": raw} if retain_geometry else {})})
 
 
 _MAP_KEYS = {"map_ka", "map_kd", "map_ks", "map_ke", "map_ns", "map_d", "map_bump", "bump",

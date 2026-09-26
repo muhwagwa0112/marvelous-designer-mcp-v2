@@ -134,7 +134,7 @@ class NativeObjGeometryObserver:
                     "api.export_api.ExportOBJW", evidence["scope"])
                 mesh = evidence["mesh"]
                 path = Path(mesh["artifact"]["path"])
-                require(read_obj_geometry(path, limits=owner.limits) == mesh
+                require(read_obj_geometry(path, limits=owner.limits, require_uv=owner.profile.require_uv) == mesh
                         and digest(receipt) == evidence["export_request"]["receipt_hash"],
                         "EXPORT_CALIBRATION_ACQUISITION_CHANGED")
             measured = compare_export_frames(before.evidence["mesh"], after.evidence["mesh"],
@@ -185,7 +185,7 @@ class NativeObjGeometryObserver:
             verified = [a for a in exported["verification"]["files"] if Path(a["path"]) == path]
             require(len(signed) == len(verified) == 1 and signed[0].get("sha256"),
                     "SIMULATION_GEOMETRY_SIGNED_ARTIFACT_REQUIRED")
-            mesh = read_obj_geometry(path, limits=self.limits)
+            mesh = read_obj_geometry(path, limits=self.limits, require_uv=self.profile.require_uv)
             require(mesh["artifact"]["sha256"] == signed[0]["sha256"] == verified[0]["sha256"]
                     and mesh["artifact"]["bytes"] == verified[0]["bytes"],
                     "SIMULATION_GEOMETRY_ARTIFACT_HASH_MISMATCH")

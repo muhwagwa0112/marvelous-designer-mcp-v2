@@ -302,7 +302,8 @@ def compare_obj(before: str | Path, after: str | Path, *,
 
 def read_obj_geometry(path: str | Path, *, limits: InspectionLimits | None = None,
                       max_vertices: int = 250_000, max_faces: int = 500_000,
-                      max_face_corners: int = 2_000_000) -> dict:
+                      max_face_corners: int = 2_000_000, max_texcoords: int = 500_000,
+                      max_normals: int = 500_000, require_uv: bool = False) -> dict:
     """Complete bounded source-index geometry; no physical correspondence or units.
 
     No sampling/decimation. Connectivity equality does not establish physical
@@ -310,8 +311,20 @@ def read_obj_geometry(path: str | Path, *, limits: InspectionLimits | None = Non
     """
     from .paths import file_record
     source, limits = Path(path), limits or InspectionLimits()
+    for value in (limits.max_file_bytes, limits.max_text_bytes, limits.max_total_bytes,
+                  limits.max_files, limits.max_records, limits.max_line_bytes):
+        _positive_limit(value)
     before = file_record(source, limits)
-    mesh = _read(source, limits, max_vertices, max_faces, max_face_corners)
+    _identity(source, limits)  # Preserve total/text/file limits before retention.
+    if type(require_uv) is not bool:
+        raise ExportError("OBJ_UV_REQUIREMENT_INVALID")
+    parsed = inspect_obj(source, limits, retain_geometry=True, max_vertices=max_vertices,
+        max_faces=max_faces, max_face_corners=max_face_corners, max_texcoords=max_texcoords,
+        max_normals=max_normals)
+    raw = parsed.details["raw_geometry"]
+    if require_uv and not parsed.details["all_faces_have_uv"]:
+        raise ExportError("OBJ_REQUIRED_UV_MISSING")
+    mesh = _Mesh(raw["vertices"], raw["faces"])
     if not mesh.vertices or not mesh.faces:
         raise ExportError("MESH_GEOMETRY_EMPTY")
     axes = list(zip(*mesh.vertices))
@@ -324,7 +337,14 @@ def read_obj_geometry(path: str | Path, *, limits: InspectionLimits | None = Non
         "aabb_min": minimum, "aabb_max": maximum,
         "extents": [_finite(b-a) for a,b in zip(minimum, maximum)],
         "coordinate_space": "native_export_units_and_basis_uninterpreted",
-        "index_scope": "zero_based_OBJ_source_indices_not_physical_vertex_ids"}
+        "index_scope": "zero_based_OBJ_source_indices_not_physical_vertex_ids",
+        "texture_coordinates": raw["texture_coordinates"], "normals": raw["normals"],
+        "face_corners": raw["face_corners"], "face_scopes": raw["face_scopes"],
+        "scope_records": raw["scope_records"], "material_libraries": list(parsed.references),
+        "all_faces_have_uv": parsed.details["all_faces_have_uv"],
+        "corner_index_scope": "zero_based_v_vt_vn_resolved_at_face_record_null_when_absent",
+        "uv_semantics_qualified": False, "native_pattern_binding_verified": False,
+        "label_scope": "raw_OBJ_object_group_material_labels_not_native_IDs"}
     if file_record(source, limits) != before:
         raise ExportError("ARTIFACT_CHANGED_DURING_INSPECTION")
     return result
