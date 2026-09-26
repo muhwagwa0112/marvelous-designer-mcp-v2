@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -21,8 +22,19 @@ def scope(tmp_path, monkeypatch):
     run, authority, run_id = tmp_path / "run", tmp_path / "authority", "future-run"
     write_attempt(run, run_id, "install", {"status": "installed", "authority_root": str(authority),
                                            "deployment_path": str(tmp_path / "deployment.json")})
-    state = {"live": None, "descriptor": None, "starts": [], "alive": set(), "identities": {}}
+    state = {"live": None, "descriptor": None, "starts": [], "alive": set(), "identities": {},
+             "parents": {}, "commands": {}}
+    expected = {"launcher": {"path": str(Path(sys.executable).resolve()), "sha256": "a" * 64},
+                "base": {"path": str(Path(getattr(sys, "_base_executable", sys.executable)).resolve()),
+                         "sha256": "b" * 64}}
+    monkeypatch.setattr(acquisition, "_expected_interpreters", lambda: expected)
     def observe(pid): return dict(state["identities"][pid])
+    def detail(pid):
+        if pid not in state["alive"]:
+            raise OSError("offline process unavailable")
+        return {"process": observe(pid), "parent_pid": state["parents"][pid],
+                "command_line": list(state["commands"][pid])}
+    monkeypatch.setattr(acquisition, "_process_detail", detail)
     monkeypatch.setattr(acquisition, "observe_process_identity", observe)
     monkeypatch.setattr(bootstrap, "observe_process_identity", observe)
     monkeypatch.setattr(acquisition, "pid_alive", lambda pid: pid in state["alive"])
@@ -31,8 +43,11 @@ def scope(tmp_path, monkeypatch):
     def spawn(command, **kwargs):
         state["starts"].append((command, kwargs))
         pid = 4000 + len(state["starts"])
-        state["identities"][pid] = {"pid": pid, "process_created_at": "synthetic-created-" + str(pid),
+        created = datetime(2026, 9, 26, 13, 26, 58, 97444, tzinfo=timezone.utc) + timedelta(seconds=len(state["starts"]) - 1)
+        state["identities"][pid] = {"pid": pid, "process_created_at": created.isoformat(),
             "executable_identity": "a" * 64, "executable_path": sys.executable}
+        state["parents"][pid] = os.getpid()
+        state["commands"][pid] = list(command)
         state["alive"].add(pid)
         state["live"] = state["descriptor"] = {"pid": pid, "root": str(authority),
             "instance_id": str(uuid.uuid4()), "epoch": len(state["starts"]), "nonce": "DO_NOT_RECORD_NONCE",
@@ -239,6 +254,8 @@ def test_helper_loads_as_top_level_driver_module_and_reuses_record(scope, monkey
     spec = importlib.util.spec_from_file_location("isolated_native_driver_broker", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "_process_detail", acquisition._process_detail)
+    monkeypatch.setattr(module, "_expected_interpreters", acquisition._expected_interpreters)
     assert not module.__package__
     second = module.ServiceAcquisition(scope.run, scope.run_id).ensure()
     assert second["acquisition_ref"] == first["acquisition_ref"]

@@ -8,16 +8,80 @@ import json
 import os
 from pathlib import Path
 import sys
+from datetime import datetime
 
 from marvd_mcp.broker.client import BrokerClient, EXPECTED_SERVICE_ENV, require_service_identity
-from psutil import pid_exists as pid_alive
-from marvd_mcp.shared.bootstrap import observe_process_identity
+from psutil import pid_exists as pid_alive, Error as ProcessObservationError
+from marvd_mcp.shared.bootstrap import observe_process_identity, file_digest
 if __package__:
     from .native_driver_support import latest_attempt, write_attempt
 else:  # actual driver: installed python -I, with only scripts/ explicitly added
     from native_driver_support import latest_attempt, write_attempt
 
 SERVICE_FIELDS = ("instance_id", "pid", "epoch", "root", "schema_version", "started_at", "session_id", "sid")
+
+
+def _expected_interpreters():
+    """Pin this executing interpreter's launcher/base bytes before spawning, not from a descriptor."""
+    return {name: {"path": str(Path(path).resolve()), "sha256": file_digest(Path(path))}
+            for name, path in (("launcher", sys.executable),
+                               ("base", getattr(sys, "_base_executable", sys.executable)))}
+
+
+def _process_detail(pid):
+    import psutil
+    before = observe_process_identity(pid)
+    process = psutil.Process(pid)
+    detail = {"process": before, "parent_pid": process.ppid(), "command_line": process.cmdline()}
+    if not process.is_running() or observe_process_identity(pid) != before:
+        raise ValueError("BROKER_LINEAGE_PROCESS_CHANGED")
+    return detail
+
+
+def _validate_lineage(launched, launcher_identity, expected, lineage):
+    launcher, service = lineage["launcher"], lineage["service"]
+    if launcher["process"] != launcher_identity or launcher_identity["pid"] != launched["pid"]:
+        raise ValueError("BROKER_LAUNCHER_IDENTITY_CHANGED")
+    if launcher["parent_pid"] != launched["launcher_pid"]:
+        raise ValueError("BROKER_LAUNCHER_PARENT_MISMATCH")
+    separate = service["process"]["pid"] != launched["pid"]
+    for detail, executable in ((launcher, expected["launcher"]),
+                                (service, expected["base" if separate else "launcher"])):
+        process, command = detail["process"], detail["command_line"]
+        if (Path(process["executable_path"]).resolve() != Path(executable["path"])
+                or process["executable_identity"] != executable["sha256"]):
+            raise ValueError("BROKER_LINEAGE_EXECUTABLE_MISMATCH")
+        if (not command or not Path(command[0]).is_absolute()
+                or Path(command[0]).resolve() != Path(executable["path"])
+                or command[1:] != launched["command"][1:]):
+            raise ValueError("BROKER_LINEAGE_ARGV_MISMATCH")
+    if separate:
+        if service["parent_pid"] != launched["pid"]:
+            raise ValueError("BROKER_SERVICE_PARENT_MISMATCH")
+        start = datetime.fromisoformat(launcher_identity["process_created_at"])
+        child_start = datetime.fromisoformat(service["process"]["process_created_at"])
+        if start.tzinfo is None or child_start.tzinfo is None or child_start < start:
+            raise ValueError("BROKER_SERVICE_CREATION_ORDER_MISMATCH")
+    elif service != launcher:
+        raise ValueError("BROKER_SAME_PROCESS_LINEAGE_MISMATCH")
+
+
+def _observe_lineage(launched, launcher_identity, expected, service_pid):
+    """Bracket service observation with launcher observations while both are alive.
+
+    A disappeared launcher, unobservable metadata or either reused PID is a refusal.
+    This is only called following our original Popen, or to revalidate its recorded chain.
+    """
+    try:
+        launcher = _process_detail(launched["pid"])
+        service = launcher if service_pid == launched["pid"] else _process_detail(service_pid)
+        if _process_detail(service_pid) != service or _process_detail(launched["pid"]) != launcher:
+            raise ValueError("BROKER_LINEAGE_PROCESS_CHANGED")
+    except (OSError, LookupError, ProcessObservationError) as error:
+        raise ValueError("BROKER_LINEAGE_UNOBSERVABLE") from error
+    lineage = {"launcher": launcher, "service": service}
+    _validate_lineage(launched, launcher_identity, expected, lineage)
+    return lineage
 
 
 def _ref(root, path):
@@ -69,14 +133,28 @@ class ServiceAcquisition:
                        or r.get("authority_root") != str(self.root) for r in (identity, spawn))):
             raise ValueError("BROKER_ORIGINAL_SPAWN_REQUIRED")
         launched = spawn["launched"]
-        if (record["process"] != identity["process"] or record["service"]["pid"] != launched["pid"]
-                or identity["process"]["pid"] != launched["pid"]
+        if not isinstance(record.get("lineage"), dict) or not isinstance(identity.get("expected_interpreters"), dict):
+            raise ValueError("BROKER_ORIGINAL_LINEAGE_REQUIRED")
+        expected = identity["expected_interpreters"]
+        if (record.get("launcher_process") != identity["process"]
+                or record["process"] != record["lineage"]["service"]["process"]
+                or record["service"]["pid"] != record["process"]["pid"]
                 or launched["environment"].get("MARVD_BROKER_ROOT") != str(self.root)
                 or launched["cwd"] != str(self.root)
                 or launched["command"] != [sys.executable, "-m", "marvd_mcp.cli", "--root", str(self.root), "broker-serve"]
-                or Path(identity["process"]["executable_path"]).resolve() != Path(sys.executable).resolve()):
+                or expected["launcher"]["path"] != str(Path(sys.executable).resolve())
+                or expected["base"]["path"] != str(Path(getattr(sys, "_base_executable", sys.executable)).resolve())):
             raise ValueError("BROKER_LAUNCH_IDENTITY_MISMATCH")
+        _validate_lineage(launched, identity["process"], expected, record["lineage"])
         return {**record, "acquisition_ref": ref, "launch_ref": identity["launch_ref"]}
+
+    def _revalidate_lineage(self, record):
+        identity = _read_ref(self.run_root, record["launch_identity_ref"])
+        spawn = _read_ref(self.run_root, identity["launch_ref"])
+        observed = _observe_lineage(spawn["launched"], identity["process"],
+                                    identity["expected_interpreters"], record["process"]["pid"])
+        if observed != record["lineage"]:
+            raise ValueError("BROKER_RECORDED_LINEAGE_CHANGED")
 
     def ensure(self, *, timeout=20.0):
         previous = os.environ.get("MARVD_BROKER_ROOT")
@@ -91,6 +169,7 @@ class ServiceAcquisition:
             if original is None:
                 raise ValueError("BROKER_UNRECORDED_SERVICE_PROTECTED")
             require_service_identity(descriptor, {"descriptor": original["service"], "process": original["process"]})
+            self._revalidate_lineage(original)
             result, mode = original, "reused"
         else:
             stale = client.descriptor()
@@ -106,20 +185,28 @@ class ServiceAcquisition:
                     raise ValueError("BROKER_OWNED_SERVICE_NOT_READY")
             if original is not None and pid_alive(original["process"]["pid"]):
                 raise ValueError("BROKER_OWNED_PROCESS_STILL_ALIVE")
+            if original is not None and pid_alive(original["launcher_process"]["pid"]):
+                raise ValueError("BROKER_OWNED_LAUNCHER_STILL_ALIVE")
             spawned = {}
+            expected = _expected_interpreters()
             def on_launch(launched):
                 spawned["launch_ref"] = self._write("broker-service-launch", role="broker_service_launch", launched=launched)
+                spawned["launched"] = launched
                 actual = observe_process_identity(launched["pid"])
                 spawned["process"] = actual
                 spawned["identity_ref"] = self._write("broker-service-launch-identity",
-                    role="broker_service_launch_identity", process=actual, launch_ref=spawned["launch_ref"])
+                    role="broker_service_launch_identity", process=actual, launch_ref=spawned["launch_ref"],
+                    expected_interpreters=expected)
             descriptor = client.ensure(timeout=timeout, autostart=True, on_launch=on_launch)
-            if not spawned or descriptor.get("pid") != spawned["process"]["pid"] or descriptor.get("root") != str(self.root):
+            if not spawned or descriptor.get("root") != str(self.root):
                 raise ValueError("BROKER_SPAWN_DESCRIPTOR_MISMATCH")
+            lineage = _observe_lineage(spawned["launched"], spawned["process"], expected, descriptor["pid"])
+            service_process = lineage["service"]["process"]
             service = {k: descriptor.get(k) for k in SERVICE_FIELDS}
-            require_service_identity(service, {"descriptor": service, "process": spawned["process"]})
+            require_service_identity(service, {"descriptor": service, "process": service_process})
             self._write("broker-service-acquired", role="broker_service", service=service,
-                        process=spawned["process"], launch_identity_ref=spawned["identity_ref"])
+                        process=service_process, launcher_process=spawned["process"], lineage=lineage,
+                        launch_identity_ref=spawned["identity_ref"])
             result, mode = self.recorded(), "created"
         pin = {"descriptor": result["service"], "process": result["process"]}
         os.environ[EXPECTED_SERVICE_ENV] = json.dumps(pin)
@@ -135,5 +222,6 @@ class ServiceAcquisition:
         descriptor = BrokerClient(self.root).live()
         if descriptor is not None:
             require_service_identity(descriptor, {"descriptor": original["service"], "process": original["process"]})
+            self._revalidate_lineage(original)
         return [{**original["service"], "process": original["process"],
                  "broker_acquisition_ref": original["acquisition_ref"], "broker_launch_ref": original["launch_ref"]}]
