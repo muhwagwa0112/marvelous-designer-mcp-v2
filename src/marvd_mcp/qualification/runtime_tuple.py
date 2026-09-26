@@ -234,7 +234,10 @@ Multiple installation command attempts require an explicit relative install_comm
         wheel_files = _zip_members(wheel)
         package_files = {name.removeprefix("marvd_mcp/"):data for name,data in wheel_files.items() if name.startswith("marvd_mcp/")}
         _require(package_files and "__init__.py" in package_files, "TUPLE_WHEEL_PACKAGE_MISSING")
-        expected_members = {name.removeprefix("src/marvd_mcp/") for name in source_rows if name.startswith("src/marvd_mcp/")}
+        # build_candidate snapshots runtime .py/.json files under src; tracked
+        # integration notes remain source evidence, not wheel payload members.
+        expected_members = {name.removeprefix("src/marvd_mcp/") for name in source_rows
+                            if name.startswith("src/marvd_mcp/") and Path(name).suffix in {".py", ".json"}}
         expected_members |= {"plugin/marvd_mcp_v3.py", "plugin/marvd_mcp_dispatcher.py"}
         _require(set(package_files) == expected_members, "TUPLE_WHEEL_SOURCE_INVENTORY_MISMATCH")
         installed_names = set()

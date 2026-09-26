@@ -186,3 +186,24 @@ def test_fc029_self_consistent_resealed_source_cannot_omit_a_wheel_module(instal
 def test_fc029_reported_install_failure_is_not_overridden_by_matching_hashes(installed):
     installed.edit(installed.root/"installation/relocated-reinstall.json",status="failed")
     assert installed.run()["reason"]=="TUPLE_INSTALLATION_REPORTED_FAILURE"
+
+
+@pytest.mark.parametrize("name,accepted", [("geometry/INTEGRATION.md", True), ("data/new-runtime.json", False)])
+def test_candidate_snapshot_documentation_is_not_a_runtime_member(installed, name, accepted):
+    f = installed
+    added = {"path": "src/marvd_mcp/" + name, "sha256": "c" * 64, "size": 10}
+    f.source["files"].append(added)
+    f.source["content_sha256"] = content_digest(f.source["files"])
+    f.write(f.root / "SOURCE_MANIFEST.json", f.source)
+    inputs = json.loads((f.root / "EXECUTION_INPUT_MANIFEST.json").read_text())
+    inputs["files"].append(added)
+    inputs["content_sha256"] = content_digest(inputs["files"])
+    f.write(f.root / "EXECUTION_INPUT_MANIFEST.json", inputs)
+    runtime = json.loads((f.root / "RUNTIME_MANIFEST.json").read_text())
+    runtime.update(source_content_manifest_sha256=f.source["content_sha256"], execution_inputs_sha256=inputs["content_sha256"])
+    runtime["candidate_id"] = content_digest({k: v for k, v in runtime.items() if k not in {"candidate_id", "host_observation"}})
+    f.write(f.root / "RUNTIME_MANIFEST.json", runtime)
+    result = f.run()
+    assert (result["status"] == "PASS") is accepted
+    if not accepted:
+        assert result["reason"] == "TUPLE_WHEEL_SOURCE_INVENTORY_MISMATCH"

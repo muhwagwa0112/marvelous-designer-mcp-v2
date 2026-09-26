@@ -255,6 +255,27 @@ def package(args):
                     }
     install_result = root / "installation/relocated-reinstall.json"
     if install_result.is_file():
+        from marvd_mcp.qualification.runtime_tuple import validate_runtime_tuple
+
+        actual_install_root = (
+            args.candidate_root.resolve() if getattr(args, "candidate_root", None)
+            else args.history_handoff.resolve().parent if history else root
+        )
+        observed_tuple = validate_runtime_tuple(actual_install_root, expected_source=source_manifest(REPO))
+        # Retained venv/sidecar bytes are inspected on the original host, not
+        # copied into the public package. Their hashes are observations, not
+        # a declaration that private files are portable evidence dependencies.
+        tuple_readback = {k: v for k, v in observed_tuple.items() if k != "evidence"}
+        tuple_readback.update(observed_run_root=str(actual_install_root),
+            observed_input_hashes=observed_tuple["evidence"],
+            portable_scope="Public record integrity only; original installed-tree inspection is not rerun by portable validation")
+        write(root / "RUNTIME_TUPLE_READBACK.json", tuple_readback)
+        overrides["FC-029"] = {
+            "id": "FC-029",
+            "status": {"PASS": "PASS", "FAIL": "FAIL", "UNQUALIFIED": "NOT_RUN"}[observed_tuple["status"]],
+            "evidence": [file_reference(root / "RUNTIME_TUPLE_READBACK.json", root)],
+            "reason": observed_tuple.get("reason") or "Current sealed components and actual retained installed-import receipts cross-checked; no live MD claim",
+        }
         installed = read(install_result)
         if (
             installed.get("status") == "passed"
