@@ -1,0 +1,213 @@
+"""One-shot recovery of an empty owned fixture after one synchronous ReplaceFabric.
+
+New authority is issued now, never backfilled. Original jobs/receipts/trust are retained.
+The native slot may settle from authenticated completion; semantic effect stays unknown.
+"""
+from contextlib import ExitStack
+from pathlib import Path
+import hashlib
+import json
+import time
+from uuid import uuid4
+
+from .checkpoint_authority import (require, authenticated_history, checkpoint_row, validate_catalog,
+    pin, persist_envelope)
+from ..shared.codec import loads, digest, verify, NativeCodec
+from ..fabric_checkpoint import returned, FabricCatalogCheckpoint
+
+READS = {'workflow.scene_info', 'workflow.runtime_manifest', 'workflow.list_patterns',
+         'workflow.list_fabrics', 'api.fabric_api.GetFabricInfo'}
+FILES = {'workflow.checkpoint', 'api.fabric_api.ExportZFabW'}
+REPLACE = 'api.fabric_api.ReplaceFabric'
+
+
+def prepare_fixture_recovery(*, session, client, ownership, original_job_id, checkpoint_request_id,
+                             catalog_path, registration=None):
+    """Read/authenticate only. Caller holds InstanceGuard before any later state transition."""
+    from ..shared.bootstrap import verify_bundle, observe_process_identity
+    from ..shared.config_codec import load_bridge_config, read_secret, compute_config_digest
+    from .worker import JobWorker
+    from .ownership import validate_policy_grant
+    from ..shared.fence import physical_instance_key
+    bridge = session.bridge; instance = session.instance
+    require(client.paths.instance == instance and Path(client.authority_root).resolve() == ownership.store.root.resolve()
+        and Path(client.execution.database.path).resolve() == (bridge.root/'state-v3.sqlite3').resolve(), 'RECOVERY_ROOT_SCOPE_MISMATCH')
+    config = load_bridge_config(bridge.deployment['sidecar_path'])
+    require(read_secret(config) == client.secret == bridge.secret and compute_config_digest(config) == bridge.config_sha256,
+            'RECOVERY_ORIGINAL_CONFIG_REQUIRED')
+    verify_bundle(bridge.bundle_root, bridge.deployment['bundle_id'])
+    require(loads((bridge.bundle_root/'native_bindings.json').read_bytes()) == bridge.bindings, 'RECOVERY_BINDINGS_CHANGED')
+    observed = observe_process_identity(instance.pid)
+    require(all(observed[k] == instance.to_dict()[k] for k in ('pid','process_created_at','executable_identity')), 'RECOVERY_PROCESS_CHANGED')
+    history = authenticated_history(client)
+    cp, path, sha = checkpoint_row(history, checkpoint_request_id)
+    require(path.parent == (bridge.root/'checkpoints').resolve() and cp['receipt']['job_id'] == original_job_id,
+            'RECOVERY_CHECKPOINT_SCOPE_MISMATCH')
+    original = ownership.store.status(original_job_id)
+    require(original['kind'] == 'qualification.fixture' and original['state'] in {'unknown','failed'}, 'RECOVERY_ORIGINAL_JOB_INVALID')
+    policy = JobWorker(ownership.store)._resolve_policy(original_job_id, original['kind'], original['request'])
+    if isinstance(policy, Exception): raise policy
+    policy = policy.as_dict(); grant_hash = validate_policy_grant(policy)
+    require(policy['mutation'] is True and policy['fixture_ref'], 'RECOVERY_OWNED_POLICY_REQUIRED')
+    with ownership.store.connect() as db:
+        jobs = db.execute('SELECT id,kind,state FROM jobs').fetchall()
+        require(all(r['state'] in {'completed','failed','unknown'} for r in jobs), 'RECOVERY_JOBS_NOT_QUIESCENT')
+        require({r['id'] for r in jobs} == {r['receipt']['job_id'] for r in history}, 'RECOVERY_UNBOUND_JOB')
+        document = db.execute('SELECT * FROM document_sessions WHERE document_id=?', (cp['receipt']['document_id'],)).fetchone()
+        require(document is not None and document['generation'] == cp['receipt']['document_generation'] and document['instance_process_key'] == physical_instance_key(instance) and document['plugin_nonce'] == instance.plugin_session_nonce and document['confirmed'] == 1, 'RECOVERY_DOCUMENT_GENERATION_CHANGED')
+    owner = ownership.state(instance.key)
+    require(owner['broker_instance_id'] == client.broker_id and owner['leadership_epoch'] == client.epoch
+        and owner['native_state'] == 'unknown' and owner['workflow_job_id'] is None, 'RECOVERY_CURRENT_OWNER_INVALID')
+    with bridge.database.connection() as db:
+        require(db.execute('SELECT COUNT(*) FROM writers').fetchone()[0] == 0, 'RECOVERY_WRITER_PRESENT')
+    mutations = []
+    for row in history:
+        r = row['receipt']; op = row['command']['operation']; cap = op['capability_id']; binding = bridge.bindings.get(cap, {})
+        require(r['config_sha256'] == bridge.config_sha256 and r['contract_sha256'] == binding.get('contract_sha256')
+            and all(op[k] == binding.get(k) for k in ('kind','module','function','workflow')), 'RECOVERY_CONTRACT_MISMATCH')
+        require(r['return_kind'] == 'synchronous' and r['native_entry_state'] == 'returned'
+            and r['transport_state'] == 'responded' and r['api_outcome'] == 'success'
+            and r['operation_result']['native_started'] is True, 'RECOVERY_NATIVE_ENTRY_NOT_FINISHED')
+        if r['job_id'] == original_job_id:
+            require(row['policy_hash'] == grant_hash and r['document_id'] == cp['receipt']['document_id']
+                and r['document_generation'] == cp['receipt']['document_generation'], 'RECOVERY_ORIGINAL_SCOPE_CHANGED')
+        if cap == REPLACE:
+            require(binding.get('signature') == 'ReplaceFabric(arg0: int, arg1: str) -> bool'
+                and binding.get('return_rule') == 'BooleanSuccess' and binding.get('effects') == ['scene_write']
+                and binding.get('required_postconditions') == [] and r['effect_state'] == 'unknown'
+                and r['postcondition_state'] == 'not_applicable' and NativeCodec().decode(r['operation_result']['result']) is True
+                and op['args'][0] == 0 and type(op['args'][0]) is int and len(op['args']) == 2
+                and r['artifacts'] == [] and r['job_id'] == original_job_id, 'RECOVERY_REPLACE_CONTRACT_NOT_SUPPORTED')
+            mutations.append(row)
+        else:
+            require(cap in READS | FILES and (binding.get('effects') == ['scene_read'] if cap in READS else
+                    set(binding.get('effects', [])) == {'scene_read','file_write'}), 'RECOVERY_OTHER_MUTATION')
+            require(r['effect_state'] in {'none','applied'} and r['postcondition_state'] in {'passed','not_applicable'}, 'RECOVERY_PRIOR_UNKNOWN')
+    require(len(mutations) == 1 and history[-1] is mutations[0] and history.index(cp) < history.index(mutations[0]), 'RECOVERY_MUTATION_HISTORY_NOT_BOUNDED')
+    last = mutations[0]['receipt']
+    require(last['broker_id'] == client.broker_id and last['epoch'] == client.epoch, 'RECOVERY_LAST_PUBLISHER_MISMATCH')
+    unknown = [e for e in ownership.events(instance.key) if e['kind'] in {'native_unknown','native_end'} and
+               (e['kind'] == 'native_unknown' or (e.get('detail') or {}).get('outcome') == 'unknown')]
+    require(unknown and all((e.get('detail') or {}).get('evidence',{}).get('request_id') == last['request_id'] for e in unknown),
+            'RECOVERY_UNBOUND_UNKNOWN_EVENT')
+    catalog = loads(Path(catalog_path).read_bytes())
+    durable = None
+    if registration is not None:
+        raw = Path(registration['path']).read_bytes()
+        require(hashlib.sha256(raw).hexdigest() == registration['sha256'], 'RECOVERY_REGISTRATION_HASH_CHANGED')
+        envelope = loads(raw)
+        require(verify(envelope, client.secret) and envelope['kind'] == 'fixture_checkpoint_registered_before_mutation', 'RECOVERY_REGISTRATION_SIGNATURE_INVALID')
+        durable = envelope['value']
+        require(envelope['recorded_at'] < mutations[0]['created_at'] and durable['instance'] == instance.to_dict()
+            and durable['config_sha256'] == bridge.config_sha256 and durable['bundle_id'] == bridge.deployment['bundle_id']
+            and durable['job_context']['job_id'] == original_job_id
+            and durable['document_generation'] == cp['receipt']['document_generation'], 'RECOVERY_REGISTRATION_SCOPE_CHANGED')
+        pins = {r['request_id']: r for r in durable['original_receipts']}
+        require(all(pins.get(r['receipt']['request_id']) == pin(r) for r in history[:history.index(cp)+1]), 'RECOVERY_REGISTRATION_HISTORY_CHANGED')
+        require(durable['checkpoint']['fabric_catalog'] == catalog, 'RECOVERY_CATALOG_CHANGED')
+    validate_catalog(catalog, history, cp, durable=durable is not None)
+    FabricCatalogCheckpoint(session).validate(catalog)
+    prior = history[:history.index(cp)]
+    read = lambda name: returned(next(r['receipt']['operation_result'] for r in reversed(prior)
+        if r['command']['operation']['capability_id'] == 'workflow.'+name))
+    require(read('list_patterns') == [], 'RECOVERY_ONLY_EMPTY_FIXTURE_SUPPORTED')
+    from ..scene import collect_snapshot
+    from ..contracts import runtime_fingerprint
+    snapshot = collect_snapshot(document_id=cp['receipt']['document_id'], instance=instance.to_dict(),
+        runtime_fingerprint=runtime_fingerprint(read('runtime_manifest')), read=read, observed_at='authenticated_history', source=session).value
+    checkpoint = {'valid': True, 'path': str(path), 'sha256': sha, 'instance': instance.to_dict(),
+        'document_id': cp['receipt']['document_id'], 'snapshot': snapshot, 'fabric_catalog': catalog, 'fixture_ref': policy['fixture_ref']}
+    return {'checkpoint': checkpoint, 'policy': policy, 'generation': cp['receipt']['document_generation'],
+            'original_job_id': original_job_id, 'receipts': [pin(r) for r in history], 'last_request_id': last['request_id']}
+
+
+def recover_fixture_checkpoint(*, session, client, ownership, original_job_id, checkpoint_request_id,
+                               catalog_path, registration=None):
+    """Broker-only one-shot API. No caller callback, no source/plugin hotpatch, no old outcome rewrite.
+
+    The instance guard protects admission and execution settlement; a writer and workflow
+    reservation then protect restore. The guard must be released for the native dispatcher.
+    """
+    from ..shared.fence import InstanceGuard
+    from .worker import issue_job_restore_grant
+    from ..scene.restoration import compare_restored_snapshot
+    from ..native_runtime import NativeSession
+    require(isinstance(session, NativeSession), 'RECOVERY_NATIVE_SESSION_REQUIRED')
+    guard = InstanceGuard.for_instance(session.instance.to_dict(), timeout_ms=0)
+    require(guard.acquire().acquired, 'RECOVERY_NATIVE_GUARD_BUSY')
+    stack = ExitStack(); job_id = None; previous_grant = session.bridge.restore_grant
+    try:
+        proof = prepare_fixture_recovery(session=session, client=client, ownership=ownership,
+            original_job_id=original_job_id, checkpoint_request_id=checkpoint_request_id,
+            catalog_path=catalog_path, registration=registration)
+        stack.enter_context(session.writer())
+        job_id = str(uuid4()); now = time.time()
+        with ownership.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            require(db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0] == 0, 'RECOVERY_JOB_RACE')
+            db.execute("INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) VALUES(?,?,?,'running',?,?)",
+                (job_id,'recovery.fixture_checkpoint',json.dumps({'original_job_id':original_job_id,'checkpoint_request_id':checkpoint_request_id}),now,now))
+            require(db.execute("UPDATE ownership SET native_state='idle',native_job_id=NULL,native_step_id=NULL,workflow_job_id=? WHERE instance_key=? AND native_state='unknown' AND workflow_job_id IS NULL",
+                (job_id,session.instance.key)).rowcount == 1, 'RECOVERY_OWNERSHIP_CHANGED')
+            ownership._event(db,session.instance.key,'synchronous_entry_completed_for_checkpoint_restore',proof)
+            db.execute('COMMIT')
+        binding = {'job_id':job_id,'broker_instance_id':client.broker_id,'broker_epoch':client.epoch,'policy_grant':proof['policy']}
+        stack.enter_context(session.bridge.job(binding))
+        guard.release()
+        # New readback before import verifies current document binding; never assign it from JSON.
+        current = session.inspect().value
+        cp = proof['checkpoint']
+        require(current['patterns'] == [] and len(current['fabrics']) == 1 and current['fabrics'][0]['index'] == 0,
+                'RECOVERY_SCENE_OUTSIDE_ORIGINAL_EMPTY_FIXTURE')
+        from ..fabric_checkpoint import operation
+        before_info = session.call(operation('GetFabricInfo', [0]))
+        returned(before_info)
+        pre_restore = persist_envelope(ownership.store.root/'fixture-recovery', 'authorized_recovery_read_before_restore',
+            {'snapshot':current,'fabric_information_receipt':before_info,'original_proof':proof,
+             'semantic_replace_outcome':'unknown','scope':'catalog_and_GetFabricInfo_only_no_hidden_physical_or_texture'},client.secret)
+        require(current['document_id'] == cp['document_id'] and session.document_generation == proof['generation'], 'RECOVERY_CURRENT_DOCUMENT_CHANGED')
+        record = {'checkpoint':cp, 'snapshot':current, 'approval_scope':session.approval_scope(
+            {'plan_sha256':digest(cp), 'output_path':None}, current)}
+        session.bridge.restore_grant = issue_job_restore_grant(record,binding=binding,bridge=session.bridge)
+        authority = persist_envelope(ownership.store.root/'fixture-recovery', 'new_fixture_restore_authority',
+            {'proof':proof,'grant':session.bridge.restore_grant,'new_job_id':job_id},client.secret)
+        session.authorize_restore(record)
+        restored = session.restore(cp)
+        require(restored.get('valid') is True, 'RECOVERY_RESTORE_UNVERIFIED')
+        after = session.inspect().value
+        mapping = {int(k):v for k,v in restored['fabric_catalog']['index_map'].items()}
+        # Legacy reconstruction has no host document-observation bookkeeping. Compare
+        # all native snapshot fields; document/instance/generation are checked separately.
+        require(after['document_id'] == cp['document_id'] and after['instance'] == cp['instance']
+            and session.document_generation == proof['generation'] + 1, 'RECOVERY_RESTORED_DOCUMENT_MISMATCH')
+        comparison = compare_restored_snapshot(cp['snapshot'],
+            {k:v for k,v in after.items() if k not in {'document_observation','expected_state'}},mapping)
+        readback_ref = persist_envelope(ownership.store.root/'fixture-recovery','fixture_restore_readback',
+            {'restored':restored,'after':after,'comparison':comparison},client.secret)
+        require(comparison['matches'] is True, 'RECOVERY_RESTORED_SCENE_MISMATCH')
+        # Authenticate the new native receipts as well. Preserve the historical unknown result.
+        history = authenticated_history(client)
+        require([pin(r) for r in history[:len(proof['receipts'])]] == proof['receipts'], 'RECOVERY_ORIGINAL_HISTORY_CHANGED')
+        new = [r for r in history if r['receipt']['job_id'] == job_id]
+        require(new and all(r['receipt']['native_entry_state'] == 'returned' and r['receipt']['return_kind'] == 'synchronous'
+            and r['receipt']['api_outcome'] == 'success' and r['receipt']['effect_state'] in {'none','applied'}
+            and r['receipt']['postcondition_state'] in {'passed','not_applicable'} for r in new), 'RECOVERY_NEW_RECEIPTS_UNVERIFIED')
+        result = {'status':'restored', 'restored_new_state':after, 'comparison':comparison, 'restore':restored,
+            'authority_ref':authority,'pre_restore_ref':pre_restore,'readback_ref':readback_ref,'original_job_preserved':original_job_id,'new_receipts':[pin(r) for r in new],
+            'document_trust_unchanged':True,
+            'observation_scope':'catalog_and_GetFabricInfo_only_no_hidden_physical_or_texture',
+            'recovery_code':{Path(p).name:hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in
+                (__file__, __import__('marvd_mcp.broker.checkpoint_authority',fromlist=['']).__file__)}}
+        result['evidence_ref'] = persist_envelope(ownership.store.root/'fixture-recovery','verified_fixture_restoration',result,client.secret)
+        ownership.store.transition(job_id,'completed',result=result)
+        ownership.record_resolution(session.instance.key,'fixture_checkpoint_restored',detail=result)
+        return result
+    except Exception as error:
+        if job_id is not None:
+            ownership.store.transition(job_id,'unknown',result={'reason_code':str(error),'original_job_preserved':original_job_id})
+        raise
+    finally:
+        if guard.held: guard.release()
+        session.bridge.restore_grant = previous_grant
+        stack.close()
+        if job_id is not None: ownership.release_workflow(session.instance.key,job_id)
