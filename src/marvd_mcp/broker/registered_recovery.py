@@ -109,7 +109,7 @@ def _verify_restore_receipts(session,client,proof,recovery_job_id,restored,after
         'scope':'full_observed_snapshot_and_GetFabricInfo_projection_no_hidden_physical_or_texture'}
 
 
-def recover_registered_fixture_checkpoint(*,session,client,ownership,registration_ref):
+def _recover_registered(*,session,client,ownership,registration_ref,_prefix_control=None):
     from ..native_runtime import NativeSession
     from .worker import issue_job_restore_grant
     require(isinstance(session,NativeSession) and session.bridge.job_context is None,'REGISTERED_EXISTING_IDLE_SESSION_REQUIRED')
@@ -118,7 +118,12 @@ def recover_registered_fixture_checkpoint(*,session,client,ownership,registratio
     stack=ExitStack();job_id=None;started=False;previous_grant=session.bridge.restore_grant
     try:
         require(not acquired.abandoned,'REGISTERED_ABANDONED_GUARD')
-        proof=authenticate_registered_checkpoint(session=session,client=client,ownership=ownership,registration_ref=registration_ref)
+        if _prefix_control is None:
+            proof=authenticate_registered_checkpoint(session=session,client=client,ownership=ownership,registration_ref=registration_ref)
+        else:
+            from .registered_prefix_recovery import prepare_registered_prefix_recovery
+            proof=prepare_registered_prefix_recovery(session=session,client=client,ownership=ownership,
+                registration_ref=registration_ref,host_control_ref=_prefix_control)
         stack.enter_context(session.writer());job_id=str(uuid4());now=time.time()
         with ownership.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -127,12 +132,16 @@ def recover_registered_fixture_checkpoint(*,session,client,ownership,registratio
                 "SELECT detail_json FROM ownership_events WHERE kind='registered_checkpoint_recovery_started'")), 'REGISTERED_RECOVERY_ALREADY_ATTEMPTED')
             db.execute("INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) VALUES(?,?,?,'running',?,?)",
                 (job_id,'recovery.registered_fixture',json.dumps({'registration_ref':registration_ref,'original_job_id':proof['original_job_id']}),now,now))
-            require(db.execute("UPDATE ownership SET native_state='idle',native_job_id=NULL,native_step_id=NULL,workflow_job_id=? "
-                "WHERE instance_key=? AND native_state='unknown' AND workflow_job_id IS NULL",(job_id,session.instance.key)).rowcount==1,
-                'REGISTERED_OWNER_CHANGED_UNDER_GUARD')
+            if _prefix_control is not None:
+                require(db.execute("UPDATE ownership SET workflow_job_id=? WHERE instance_key=? AND native_state='idle' AND workflow_job_id IS NULL",
+                    (job_id,session.instance.key)).rowcount==1,'PREFIX_OWNER_CHANGED_UNDER_GUARD')
+            else:
+                require(db.execute("UPDATE ownership SET native_state='idle',native_job_id=NULL,native_step_id=NULL,workflow_job_id=? "
+                    "WHERE instance_key=? AND native_state='unknown' AND workflow_job_id IS NULL",(job_id,session.instance.key)).rowcount==1,
+                    'REGISTERED_OWNER_CHANGED_UNDER_GUARD')
             ownership._event(db,session.instance.key,'registered_checkpoint_recovery_started',
                 {'registration_ref':registration_ref,'new_job_id':job_id,'proof':proof,
-                 'execution_completion_only':True,'original_semantic_outcome_preserved':True})
+                 'execution_completion_only':_prefix_control is None,'original_semantic_outcome_preserved':True})
             db.execute('COMMIT')
         started=True
         context={'job_id':job_id,'policy_grant':proof['policy'],'broker_instance_id':client.broker_id,'broker_epoch':client.epoch}
@@ -144,8 +153,9 @@ def recover_registered_fixture_checkpoint(*,session,client,ownership,registratio
         require(scene_equal(current_scene,proof['current_expected_scene']),'REGISTERED_CURRENT_SCENE_CHANGED')
         # Revalidate every pinned input immediately before issuing the new authority/import.
         FabricCatalogCheckpoint(session).validate(proof['checkpoint']['fabric_catalog'])
-        require(hashlib.sha256(Path(proof['replace_source_ref']['path']).read_bytes()).hexdigest()==proof['replace_source_ref']['sha256'],
-            'REGISTERED_REPLACE_SOURCE_CHANGED')
+        if _prefix_control is None:
+            require(hashlib.sha256(Path(proof['replace_source_ref']['path']).read_bytes()).hexdigest()==proof['replace_source_ref']['sha256'],
+                'REGISTERED_REPLACE_SOURCE_CHANGED')
         record={'checkpoint':proof['checkpoint'],'snapshot':current,'approval_scope':session.approval_scope(
             {'plan_sha256':digest(proof['checkpoint']),'output_path':None},current)}
         session.bridge.restore_grant=issue_job_restore_grant(record,binding=context,bridge=session.bridge)
@@ -161,7 +171,7 @@ def recover_registered_fixture_checkpoint(*,session,client,ownership,registratio
         after=session.inspect().value;scene=session.read('scene_info')
         evidence_ref=persist_envelope(ownership.store.root/'registered-recovery','registered_restore_observation',
             {'job_id':job_id,'authority_ref':authority_ref,'return_ref':return_ref,'restore':restored,'after':after,'scene':scene},client.secret)
-        history=authenticated_history(client)
+        history=_recovery_history(client,proof)
         verified=_verify_restore_receipts(session,client,proof,job_id,restored,after,scene,history)
         require(hashlib.sha256(Path(proof['checkpoint']['path']).read_bytes()).hexdigest()==proof['checkpoint']['sha256'],
             'REGISTERED_CHECKPOINT_CHANGED_AFTER_RESTORE')
@@ -223,7 +233,7 @@ def verify_registered_restoration(*,session,client,ownership,verification_ref,_t
     with ownership.store.connect() as db:
         require(db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]==0,'REGISTERED_OTHER_JOB_ACTIVE')
     require(ownership.state(session.instance.key)['native_state']=='idle','REGISTERED_NATIVE_NOT_IDLE')
-    history=authenticated_history(client)
+    history=_recovery_history(client,auth['proof'])
     restoration_history=history
     if _terminal_context is not None:
         from .terminal_inspection import _TerminalHistory
@@ -253,3 +263,15 @@ def verify_registered_restoration(*,session,client,ownership,verification_ref,_t
         'current_instance':session.instance.to_dict(),'native_receipts':[pin(r) for r in history],
         'restoration_receipts':[pin(r) for r in restoration_history],**result,
         'normal_close_authorized':False,'global_trust_promoted':False}
+
+
+def _recovery_history(client,proof):
+    if proof.get('recovery_basis')=='compiled_six_write_prefix':
+        from .registered_prefix_recovery import prefix_history
+        return prefix_history(client,proof)
+    return authenticated_history(client)
+
+
+def recover_registered_fixture_checkpoint(*,session,client,ownership,registration_ref):
+    """Existing failed-Replace admission stays unchanged."""
+    return _recover_registered(session=session,client=client,ownership=ownership,registration_ref=registration_ref)

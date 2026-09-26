@@ -65,6 +65,11 @@ def registered(tmp_path,monkeypatch,request):
         'pattern_count':len(s.current_patterns),'fabric_count':1}
     s.send('workflow.scene_info',s.scene());s.send('workflow.list_patterns',s.current_patterns,kwargs={'details':True})
     s.send('workflow.list_fabrics',s.current_fabrics);s.send('workflow.scene_info',s.scene())
+    if getattr(request,'param',None)=='prefix':
+        s.source=source
+        s.h.store.transition(s.h.job_id,'unknown',result={'reason_code':'REQUEST_UNCERTAIN','diagnostic':'nonauthoritative UI target not found'})
+        s.bridge.job_context=None
+        return s
     guard={'fabric':{'index':0,'name':'FABRIC 1'},'fabric_catalog_sha256':digest(s.fabrics),
         'fabric_source_sha256':sha,'fabric_source_expectation':expectation,'project_path':s.cp['path']}
     s.current_fabrics=[{'index':0,'name':'Source fabric'}]
@@ -116,8 +121,8 @@ def test_registered_scope_refuses_tamper_drift_and_foreign_work(registered,bad,r
     assert (s.h.store.status(s.h.job_id),s.h.ownership.state(s.h.identity.key))==before
 
 
-def exercise_restore(s,missing=False,invalid=False):
-    h=s.h;old=h.store.status(h.job_id);calls=[]
+def exercise_restore(s,missing=False,invalid=False,*,recover=None):
+    h=s.h;old=h.store.status(h.job_id);calls=[];trust_before=h.ownership.state(h.identity.key)['document_trust']
     s.bridge._owner=ContextVar('owner',default=None);s.bridge.transactions=SimpleNamespace(owner=lambda i:None)
     s.session.recovery_required=False;s.session.wake_evidence=None
     def send(cap,value,args_=None,kwargs=None,effect='none',post='not_applicable'):
@@ -163,10 +168,10 @@ def exercise_restore(s,missing=False,invalid=False):
         records=[json.loads(p.read_bytes()) for p in (h.store.root/'registered-recovery').glob('*.json')]
         assert any(r['kind']=='registered_restore_return' for r in records)
         return
-    result=recovery.recover_registered_fixture_checkpoint(**args(s))
+    result=(recover or recovery.recover_registered_fixture_checkpoint)(**args(s))
     assert result['status']=='restored_registered_checkpoint' and result['comparison']['matches']
     assert result['raw_reopen_catalog']==([] if missing else s.fabrics) and calls.count('api.import_api.ImportZprjW')==1
-    assert h.store.status(h.job_id)==old and h.ownership.state(h.identity.key)['document_trust']=='recovery_required'
+    assert h.store.status(h.job_id)==old and h.ownership.state(h.identity.key)['document_trust']==trust_before
     verified=recovery.verify_registered_restoration(session=s.session,client=h.client,ownership=h.ownership,verification_ref=result['verification_ref'])
     assert verified['status']=='verified_registered_restoration' and verified['normal_close_authorized'] is False
     return result,verified

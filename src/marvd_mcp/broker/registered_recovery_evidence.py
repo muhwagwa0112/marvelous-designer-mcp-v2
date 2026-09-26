@@ -130,7 +130,7 @@ def _creation_identities(request,policy):
             'filename':payload['filename'],'target':str(target)}
 
 
-def authenticate_registered_checkpoint(*,session,client,ownership,registration_ref):
+def authenticate_registered_checkpoint(*,session,client,ownership,registration_ref,_prefix=None):
     from ..shared.bootstrap import verify_bundle,observe_process_identity
     from ..shared.config_codec import load_bridge_config,compute_config_digest,read_secret
     from ..shared.fence import physical_instance_key
@@ -152,7 +152,10 @@ def authenticate_registered_checkpoint(*,session,client,ownership,registration_r
     require(cp['snapshot']['document_id']==cp['document_id'] and cp['snapshot']['instance']==i.to_dict()
         and cp['snapshot']['document_observation']['document_generation']==generation,'REGISTERED_SNAPSHOT_SCOPE_CHANGED')
     require(cp['snapshot']['patterns']==[] and len(cp['snapshot']['fabrics'])==1,'REGISTERED_CHECKPOINT_NOT_FIXTURE_ORIGIN')
-    history=authenticated_history(client)
+    if _prefix is not None:
+        from .registered_prefix_recovery import _PrefixStop
+        require(type(_prefix) is _PrefixStop,'PREFIX_PRIVATE_PROOF_REQUIRED')
+    history=authenticated_history(client) if _prefix is None else _prefix.history
     original_pins=value['original_receipts'];require(original_pins and [pin(r) for r in history[:len(original_pins)]]==original_pins,'REGISTERED_PREFIX_CHANGED')
     tail=history[len(original_pins):];require(tail,'REGISTERED_NO_FAILED_MUTATION')
     require(all(r['created_at']>=envelope['recorded_at'] for r in tail),'REGISTERED_TOO_LATE')
@@ -177,7 +180,7 @@ def authenticate_registered_checkpoint(*,session,client,ownership,registration_r
         require(all(r['state'] in {'completed','failed','unknown'} for r in jobs),'REGISTERED_OTHER_JOB_ACTIVE')
         require({r['id'] for r in jobs}=={r['receipt']['job_id'] for r in history},'REGISTERED_UNBOUND_JOB_HISTORY')
         owners=db.execute('SELECT * FROM ownership').fetchall()
-        require(len(owners)==1 and owners[0]['instance_key']==i.key and owners[0]['native_state']=='unknown'
+        require(len(owners)==1 and owners[0]['instance_key']==i.key and owners[0]['native_state']==('idle' if _prefix is not None else 'unknown')
             and owners[0]['workflow_job_id'] is None and owners[0]['broker_instance_id']==client.broker_id
             and owners[0]['leadership_epoch']==client.epoch,'REGISTERED_OWNER_UNSETTLED')
         require(db.execute('SELECT COUNT(*) FROM permits').fetchone()[0]==0,'REGISTERED_LEGACY_PERMITS')
@@ -205,6 +208,9 @@ def authenticate_registered_checkpoint(*,session,client,ownership,registration_r
             if row is not history[-1]:
                 require(r['api_outcome']=='success' and r['effect_state'] in {'none','applied'}
                     and r['postcondition_state'] in {'passed','not_applicable'},'REGISTERED_PRIOR_UNKNOWN')
+    if _prefix is not None:
+        from .registered_prefix_recovery import compile_prefix_proof
+        return compile_prefix_proof(session,client,ownership,registration_ref,envelope,history,tail,cp,policy,config,creation,_prefix)
     failed,source,created=_compiled_prefix(session,config,request,tail,cp)
     require(failed is history[-1],'REGISTERED_FAILURE_NOT_LAST')
     r=failed['receipt'];binding=b.bindings[REPLACE]

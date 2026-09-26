@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 
-def _build_registered_guards(*,phase,session,client,ownership,registration_ref,expected_python,expected_package_root,verification_ref=None):
+def _build_registered_guards(*,phase,session,client,ownership,registration_ref,expected_python,expected_package_root,verification_ref=None,prefix_request_id=None,prefix_control_ref=None):
     import marvd_mcp
     from marvd_mcp.native_runtime import NativeBridge,NativeSession
     from marvd_mcp.atomic import canonical_json_bytes
@@ -24,7 +24,11 @@ def _build_registered_guards(*,phase,session,client,ownership,registration_ref,e
         'fixture_checkpoint_registered_before_mutation')['value']
     require(value['instance']==session.instance.to_dict() and value['config_sha256']==session.bridge.config_sha256,
         'REGISTERED_OPERATOR_CONTEXT_MISMATCH')
-    history=authenticated_history(client)
+    if prefix_request_id is not None:
+        from marvd_mcp.broker.registered_prefix_recovery import _proof,_history
+        _proof(session,client,ownership,registration_ref,prefix_request_id,prefix_control_ref)
+        history,_=_history(client,prefix_request_id,control_ref=prefix_control_ref)
+    else:history=authenticated_history(client)
     require([pin(r) for r in history[:len(value['original_receipts'])]]==value['original_receipts'],'REGISTERED_OPERATOR_HISTORY_CHANGED')
     terminal_mode=verification_ref is not None
     if terminal_mode:
@@ -35,17 +39,18 @@ def _build_registered_guards(*,phase,session,client,ownership,registration_ref,e
         require(len(stopped)==1,'REGISTERED_TERMINAL_ORIGINAL_STOP_MISSING')
         stop=stopped[0]
     else:stop=history[-1]
-    op=stop['command']['operation']
-    require(op['capability_id']==REPLACE and stop['receipt']['job_id']==value['job_context']['job_id'],
-        'REGISTERED_OPERATOR_STOP_SCOPE_REQUIRED')
-    guard=op['kwargs'].get('__marvd_guard_v3') or {};expectation=guard.get('fabric_source_expectation') or {}
     catalog=value['checkpoint']['fabric_catalog'];cp=value['checkpoint']
     expected_inputs=[{'path':cp['path'],'sha256':cp['sha256'],'basis':'signed_checkpoint'},
         *[{'path':e['path'],'sha256':e['sha256'],'basis':'signed_registration_and_export'} for e in catalog['entries']],
         {'path':str(Path(catalog['directory'])/'capture.json'),'sha256':hashlib.sha256(canonical_json_bytes(catalog)).hexdigest(),
-         'basis':'canonical_capture_bound_by_signed_registration'},
-        {'path':op['args'][1],'sha256':guard['fabric_source_sha256'],'basis':'original_signed_replace_input'},
-        {**expectation['capture_ref'],'basis':'original_signed_expected_input_ref'}]
+         'basis':'canonical_capture_bound_by_signed_registration'}]
+    if prefix_request_id is None:
+        op=stop['command']['operation']
+        require(op['capability_id']==REPLACE and stop['receipt']['job_id']==value['job_context']['job_id'],
+            'REGISTERED_OPERATOR_STOP_SCOPE_REQUIRED')
+        guard=op['kwargs'].get('__marvd_guard_v3') or {};expectation=guard.get('fabric_source_expectation') or {}
+        expected_inputs += [{'path':op['args'][1],'sha256':guard['fabric_source_sha256'],'basis':'original_signed_replace_input'},
+            {**expectation['capture_ref'],'basis':'original_signed_expected_input_ref'}]
     allowed={os.path.normcase(str(Path(r['path']).resolve())) for r in expected_inputs}
     catalog_paths={os.path.normcase(str(Path(e['path']).resolve())) for e in catalog['entries']}
     names={e['name'] for e in catalog['entries']}
@@ -75,7 +80,10 @@ def _build_registered_guards(*,phase,session,client,ownership,registration_ref,e
     except ValueError as error:provenance['child_resolution_blocker']=str(error)
     prepare_phase='prepare_registered_terminal' if terminal_mode else 'prepare_registered'
     execution_phase='registered_terminal_read' if terminal_mode else 'recover_registered'
+    if prefix_request_id is not None:
+        prepare_phase='prepare_registered_prefix';execution_phase='recover_registered_prefix'
     read_phases={prepare_phase,execution_phase} | ({'registered_close'} if terminal_mode else set())
+    if prefix_request_id is not None:read_phases.add('cancel_registered_prefix')
     def audit(event,args):
         if event=='open' and args and isinstance(args[0],(str,bytes,os.PathLike)):
             path=Path(os.fsdecode(os.fspath(args[0])));key=os.path.normcase(str(path.resolve()))
@@ -143,3 +151,11 @@ def build_registered_terminal_guards(*,phase,session,client,ownership,registrati
     """Separate exact-five terminal phase: reads captured inputs but never allows restore again."""
     return _build_registered_guards(phase=phase,session=session,client=client,ownership=ownership,registration_ref=registration_ref,
         expected_python=expected_python,expected_package_root=expected_package_root,verification_ref=registered_verification_ref)
+
+
+def build_registered_prefix_guards(*,phase,session,client,ownership,registration_ref,request_id,
+                                    expected_python,expected_package_root,host_control_ref=None):
+    """Named six-write prefix phase; no fictional Replace call or legacy raw asset exception."""
+    return _build_registered_guards(phase=phase,session=session,client=client,ownership=ownership,
+        registration_ref=registration_ref,expected_python=expected_python,expected_package_root=expected_package_root,
+        prefix_request_id=request_id,prefix_control_ref=host_control_ref)
