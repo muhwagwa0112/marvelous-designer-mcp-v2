@@ -113,6 +113,33 @@ def _zip_members(path):
         return {name: archive.read(name) for name in names}
 
 
+# Reviewed pyproject.toml Hatch wheel layout. This is a source-path mapping,
+# not an extension allowlist or permission to accept arbitrary wheel members.
+WHEEL_PACKAGE_ROOT = "src/marvd_mcp"
+WHEEL_FORCE_INCLUDE = {"plugin/marvd_mcp_v3.py":"marvd_mcp/plugin/marvd_mcp_v3.py",
+                       "plugin/marvd_mcp_dispatcher.py":"marvd_mcp/plugin/marvd_mcp_dispatcher.py"}
+
+
+def _wheel_package_files(wheel_files, source_rows):
+    prefix = WHEEL_PACKAGE_ROOT + "/"
+    source_by_member = {name.removeprefix(prefix): name for name in source_rows if name.startswith(prefix)}
+    for source, destination in WHEEL_FORCE_INCLUDE.items():
+        member = destination.removeprefix("marvd_mcp/")
+        _require(source in source_rows, "TUPLE_WHEEL_FORCE_INCLUDE_SOURCE_MISSING")
+        _require(member.casefold() not in {n.casefold() for n in source_by_member},
+                 "TUPLE_WHEEL_FORCE_INCLUDE_COLLISION")
+        source_by_member[member] = source
+    package_files = {name.removeprefix("marvd_mcp/"): data for name, data in wheel_files.items()
+                     if name.startswith("marvd_mcp/")}
+    _require(package_files and "__init__.py" in package_files, "TUPLE_WHEEL_PACKAGE_MISSING")
+    _require(set(package_files) == set(source_by_member), "TUPLE_WHEEL_SOURCE_INVENTORY_MISMATCH")
+    for name, data in package_files.items():
+        ref = source_rows[source_by_member[name]]
+        _require(len(data) == ref["size"] and _hash(data) == ref["sha256"],
+                 "TUPLE_WHEEL_SOURCE_MISMATCH:" + name)
+    return package_files
+
+
 def _process(reader, base, stem):
     receipt = reader.json(base / (stem + ".log.process.json"), "installed_process_receipt")
     reader.read(base / (stem + ".log"), "installed_process_log")
@@ -235,14 +262,9 @@ Multiple installation command attempts require an explicit relative install_comm
                  "TUPLE_WRAPPER_SOURCE_MISMATCH")
         package = module.parent
         wheel_files = _zip_members(wheel)
-        package_files = {name.removeprefix("marvd_mcp/"):data for name,data in wheel_files.items() if name.startswith("marvd_mcp/")}
-        _require(package_files and "__init__.py" in package_files, "TUPLE_WHEEL_PACKAGE_MISSING")
-        # build_candidate snapshots runtime .py/.json files under src; tracked
-        # integration notes remain source evidence, not wheel payload members.
-        expected_members = {name.removeprefix("src/marvd_mcp/") for name in source_rows
-                            if name.startswith("src/marvd_mcp/") and Path(name).suffix in {".py", ".json"}}
-        expected_members |= {"plugin/marvd_mcp_v3.py", "plugin/marvd_mcp_dispatcher.py"}
-        _require(set(package_files) == expected_members, "TUPLE_WHEEL_SOURCE_INVENTORY_MISMATCH")
+        # Include every manifest-listed package resource, including documentation;
+        # Hatch packages=["src/marvd_mcp"] does not filter to runtime extensions.
+        package_files = _wheel_package_files(wheel_files, source_rows)
         installed_names = set()
         for path in package.rglob("*"):
             reader.path(path, directory=path.is_dir())
@@ -251,9 +273,6 @@ Multiple installation command attempts require an explicit relative install_comm
         _require(installed_names == set(package_files), "TUPLE_INSTALLED_PACKAGE_INVENTORY_MISMATCH")
         server_files = {}
         for name, data in package_files.items():
-            source_name = name if name.startswith("plugin/") else "src/marvd_mcp/" + name
-            ref = source_rows.get(source_name)
-            _require(ref is not None and len(data) == ref["size"] and _hash(data) == ref["sha256"], "TUPLE_WHEEL_SOURCE_MISMATCH:" + name)
             installed_bytes = reader.read(package / name, "installed_package_file")
             _require(installed_bytes == data, "TUPLE_INSTALLED_WHEEL_BYTES_MISMATCH:" + name)
             if not name.startswith("plugin/") and name.endswith((".py", ".json")):

@@ -27,6 +27,7 @@ def installed(tmp_path, request):
               "contracts/return_rules.py","docs_api/types.py")
     wheel_files={name:("# synthetic source "+name+"\n").encode() for name in required}
     wheel_files.update({"__init__.py":b"# synthetic installed package\n","server.py":b"# server\n",
+        "geometry/INTEGRATION.md":b"# geometry contract\r\n", "state/INTEGRATION.md":b"# state contract\n",
         "plugin/marvd_mcp_v3.py":b"# synthetic plugin\n","plugin/marvd_mcp_dispatcher.py":b"# synthetic dispatcher\n"})
     source_files=[]
     for name,raw in wheel_files.items():
@@ -49,7 +50,7 @@ def installed(tmp_path, request):
     domains_path=document(root/"execution-inputs/domain-profiles.json",domains)
     inputs=execution_inputs(source,[ref(p) for p in (catalog_path,bindings_path,domains_path)])
     document(root/"EXECUTION_INPUT_MANIFEST.json",inputs)
-    server_digest=digest({n:hashlib.sha256(v).hexdigest() for n,v in wheel_files.items() if not n.startswith("plugin/")})
+    server_digest=digest({n:hashlib.sha256(v).hexdigest() for n,v in wheel_files.items() if not n.startswith("plugin/") and n.endswith((".py", ".json"))})
     bundle=base/"candidate/bundles/test"
     plugin_files={n:wheel_files[n] for n in required}
     plugin_files.update({"marvd_mcp_v3.py":wheel_files["plugin/marvd_mcp_v3.py"],
@@ -197,8 +198,8 @@ def test_fc029_reported_install_failure_is_not_overridden_by_matching_hashes(ins
     assert installed.run()["reason"]=="TUPLE_INSTALLATION_REPORTED_FAILURE"
 
 
-@pytest.mark.parametrize("name,accepted", [("geometry/INTEGRATION.md", True), ("data/new-runtime.json", False)])
-def test_candidate_snapshot_documentation_is_not_a_runtime_member(installed, name, accepted):
+@pytest.mark.parametrize("name", ["new/INTEGRATION.md", "data/new-runtime.json"])
+def test_every_manifest_package_file_is_required_in_wheel(installed, name):
     f = installed
     added = {"path": "src/marvd_mcp/" + name, "sha256": "c" * 64, "size": 10}
     f.source["files"].append(added)
@@ -213,6 +214,49 @@ def test_candidate_snapshot_documentation_is_not_a_runtime_member(installed, nam
     runtime["candidate_id"] = content_digest({k: v for k, v in runtime.items() if k not in {"candidate_id", "host_observation"}})
     f.write(f.root / "RUNTIME_MANIFEST.json", runtime)
     result = f.run()
-    assert (result["status"] == "PASS") is accepted
-    if not accepted:
-        assert result["reason"] == "TUPLE_WHEEL_SOURCE_INVENTORY_MISMATCH"
+    assert result["status"] == "FAIL"
+    assert result["reason"] == "TUPLE_WHEEL_SOURCE_INVENTORY_MISMATCH"
+
+
+def test_reviewed_wheel_layout_matches_actual_hatch_config():
+    import tomllib
+    from marvd_mcp.qualification.runtime_tuple import WHEEL_PACKAGE_ROOT, WHEEL_FORCE_INCLUDE
+    config=tomllib.loads((Path(__file__).resolve().parents[1]/'pyproject.toml').read_text(encoding='utf-8'))
+    wheel=config['tool']['hatch']['build']['targets']['wheel']
+    assert wheel['packages']==[WHEEL_PACKAGE_ROOT]
+    assert wheel['force-include']==WHEEL_FORCE_INCLUDE
+
+
+@pytest.mark.parametrize('fault',[None,'extra','tampered_md','tampered_code','missing_doc','force_source','duplicate','escape'])
+def test_exact_manifest_wheel_resources_and_archive_checks(installed,tmp_path,fault):
+    from marvd_mcp.qualification.runtime_tuple import _zip_members, _manifest_rows, _wheel_package_files, TupleInvalid
+    path=installed.root/'install/test.whl'
+    members=_zip_members(path)
+    rows=_manifest_rows(installed.source)
+    assert 'marvd_mcp/geometry/INTEGRATION.md' in members and 'marvd_mcp/state/INTEGRATION.md' in members
+    if fault=='extra':members['marvd_mcp/injected.md']=b'unlisted'
+    if fault=='tampered_md':members['marvd_mcp/geometry/INTEGRATION.md']=b'tampered'
+    if fault=='tampered_code':members['marvd_mcp/server.py']=b'tampered'
+    if fault=='missing_doc':members.pop('marvd_mcp/state/INTEGRATION.md')
+    if fault=='force_source':rows.pop('plugin/marvd_mcp_v3.py')
+    target=tmp_path/'members.whl'
+    with zipfile.ZipFile(target,'w') as archive:
+        for name,data in members.items():archive.writestr(name,data)
+        # Generated wheel metadata remains outside source package membership.
+        archive.writestr('marvd_mcp-3.0.0a1.dist-info/METADATA',b'Name: marvd-mcp\n')
+        if fault=='duplicate':
+            with pytest.warns(UserWarning):archive.writestr('marvd_mcp/server.py',b'duplicate')
+        if fault=='escape':archive.writestr('marvd_mcp/../escape.py',b'escape')
+    if fault is None:
+        observed=_wheel_package_files(_zip_members(target),rows)
+        assert observed['geometry/INTEGRATION.md']==members['marvd_mcp/geometry/INTEGRATION.md']
+        assert observed['state/INTEGRATION.md']==members['marvd_mcp/state/INTEGRATION.md']
+        assert observed['server.py']==members['marvd_mcp/server.py']
+    else:
+        with pytest.raises(TupleInvalid):_wheel_package_files(_zip_members(target),rows)
+
+
+def test_installed_package_document_bytes_are_checked(installed):
+    (installed.package/'geometry/INTEGRATION.md').write_bytes(b'tampered installed document')
+    result=installed.run()
+    assert result['status']=='FAIL' and result['reason']=='TUPLE_INSTALLED_WHEEL_BYTES_MISMATCH:geometry/INTEGRATION.md'
