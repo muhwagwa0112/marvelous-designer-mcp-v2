@@ -524,6 +524,7 @@ def plan_runner(job: dict) -> dict:
 
 def _plan_outcome(record: dict, job_id: str, *, plan_id: str | None = None) -> dict:
     """Map one applied plan record to the runner status vocabulary (06.2, CD-042)."""
+    from ..read_failure_diagnostics import record_failure_fields
     plan_status = record.get("status")
     completed_steps = [row["id"] for row in record.get("completed_steps") or []]
     return {"status": ("ok" if plan_status == "completed"
@@ -541,7 +542,7 @@ def _plan_outcome(record: dict, job_id: str, *, plan_id: str | None = None) -> d
             "restore_phase": record.get("restore_phase"),
             "restore": _restore_evidence(record),
             "restore_comparison": _restore_comparison(record),
-            "save_result": record.get("save_result")}
+            "save_result": record.get("save_result"), **record_failure_fields(record)}
 
 
 def _restore_evidence(record: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -717,8 +718,9 @@ def _read_batch(job: dict, runtime, workflows: tuple[str, ...], *, max_calls: in
         except Exception as error:  # noqa: BLE001 - classified below, never swallowed
             reason, must_stop = read_failure_reason(error)
             # A cause is a reason code plus its class, never the class name alone (06.2).
+            from ..read_failure_diagnostics import failure_fields
             errors[workflow] = {"reason_code": reason, "error_type": type(error).__name__,
-                                "must_stop": must_stop}
+                                "must_stop": must_stop, **failure_fields(error)}
             if must_stop:
                 # transport uncertain / authority mismatch / recovery required: end the batch
                 stopped["transport"] = True
@@ -824,6 +826,7 @@ class JobWorker:
             outcome = classify_job_result(None, exception=error, mutation=bool(policy.mutation))
             # The class name alone cannot be investigated: keep the raiser own message (bounded)
             # next to the classification. Everything else about the row is unchanged.
+            from ..read_failure_diagnostics import failure_fields
             message = str(error) or type(error).__name__
             return self.store.transition(
                 job_id, outcome["state"],
@@ -831,7 +834,7 @@ class JobWorker:
                         "error_message": message[:300],
                         "classification": outcome["classification"],
                         "reason_code": outcome["reason_code"],
-                        "effect_state": outcome["effect_state"]},
+                        "effect_state": outcome["effect_state"], **failure_fields(error)},
                 detail={"phase": "runner", "classification": outcome["classification"]})
         outcome = classify_job_result(result, mutation=bool(policy.mutation))
         # The broker - not the job - records what a fixture job produced, and only from the bytes

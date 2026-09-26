@@ -154,6 +154,8 @@ class WorkflowRunner:
         except Exception as error:
             record["status"] = ("unknown_outcome" if record["effect_state"] == "unknown" else "failed")
             record["reason_code"] = str(error)
+            from ..read_failure_diagnostics import failure_fields
+            record.update(failure_fields(error))
         self._save(record)
         return record
 

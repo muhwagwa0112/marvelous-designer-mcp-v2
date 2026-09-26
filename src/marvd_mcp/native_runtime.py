@@ -755,6 +755,14 @@ class NativeSession:
             except Exception as error:  # noqa: BLE001 - the receipt decides, not the trigger
                 evidence["reason_code"] = type(error).__name__
                 break
+            try:
+                from .read_failure_diagnostics import worker_reply
+                sanitized = worker_reply(reply, attempt)
+                evidence.setdefault("worker_replies", []).append(sanitized)
+                if "ui_worker_diagnostic" in sanitized:
+                    evidence["ui_worker_diagnostic"] = sanitized["ui_worker_diagnostic"]
+            except Exception:
+                pass
             evidence["reason_code"] = reply.get("reason_code")
             evidence["trigger_attempted"] = reply.get("trigger_attempted")
             evidence["window_evidence"] = reply.get("window_evidence")
@@ -888,7 +896,14 @@ class NativeSession:
         from .shared.codec import NativeCodec
         result = self.call(self.operation(workflow, kwargs))
         if result["api_outcome"] != "success":
-            raise ValueError(result.get("reason_code") or "INSPECTION_FAILED")
+            error = ValueError(result.get("reason_code") or "INSPECTION_FAILED")
+            try:
+                from .read_failure_diagnostics import attach_read_failure
+                attach_read_failure(error, result, getattr(self, "wake_evidence", None))
+            except Exception:
+                pass
+
+            raise error
         decoded = NativeCodec().decode(result["result"])
         if workflow == "runtime_manifest":
             self._runtime_snapshot = decoded
