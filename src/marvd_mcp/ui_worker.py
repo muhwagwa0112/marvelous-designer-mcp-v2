@@ -15,7 +15,7 @@ import time
 import uuid
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 PLUGIN_TITLE = "MarvD MCP Dispatcher v3"
 
@@ -590,6 +590,47 @@ def _menu_bars(window: Any, *, deadline: float) -> list[Any]:
     return bars
 
 
+def _owned_menu_popup_matches(element: Any, window: Any) -> bool:
+    """Existing UIA ownership rule, after the caller has checked the HWND PID."""
+    if element.element_info.control_type not in {"Menu", "MenuItem", "ToolTip"}:
+        return False
+    popup_id = str(element.element_info.automation_id or "")
+    owner_id = str(window.element_info.automation_id or "")
+    return bool(owner_id) and popup_id.startswith(owner_id + ".")
+
+
+def _menu_roots(window: Any, *, owner: int, pid: int, handles: list[int],
+                pid_of: Callable[[int], int], root_owner: Callable[[int], int],
+                wrap_window: Callable[[int], Any], owned_menu_popup: Callable[[int], bool],
+                deadline: float) -> list[Any]:
+    """Collect only menu roots, including the separated Qt Menu accepted by focus."""
+    candidates = _menu_bars(window, deadline=deadline) + window.children(control_type="Menu")
+    for hwnd in handles:
+        if hwnd == owner or pid_of(hwnd) != pid:
+            continue
+        if root_owner(hwnd) != owner and not owned_menu_popup(hwnd):
+            continue
+        popup = wrap_window(hwnd)
+        if popup.element_info.control_type == "Menu":
+            candidates.append(popup)
+    result, seen = [], set()
+    for root in candidates:
+        runtime_id = tuple(root.element_info.runtime_id or ())
+        if runtime_id:
+            key = ("runtime_id", runtime_id)
+        else:
+            handle = root.element_info.handle
+            if not handle:
+                raise UIWorkerError("UI_MENU_ROOT_IDENTITY_REQUIRED")
+            key = ("hwnd", handle)
+        if key not in seen:
+            seen.add(key)
+            result.append(root)
+    if len(result) > 16:
+        raise UIWorkerError("UI_MENU_ROOT_LIMIT")
+    return result
+
+
 def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     _validate_worker_payload(payload)
     if os.name != "nt":
@@ -724,13 +765,9 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             return False
         try:
             element = desktop.window(handle=hwnd).wrapper_object()
-            if element.element_info.control_type not in {"Menu", "MenuItem", "ToolTip"}:
-                return False
-            popup_id = str(element.element_info.automation_id or "")
-            owner_id = str(window.element_info.automation_id or "")
+            return _owned_menu_popup_matches(element, window)
         except Exception:  # noqa: BLE001 - an unreadable window is not an accepted popup
             return False
-        return bool(owner_id) and popup_id.startswith(owner_id + ".")
 
     def check_focus(*, allow_owned_popup: bool = False) -> None:
         if not user32.IsWindowEnabled(owner):
@@ -757,15 +794,11 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     def roots() -> list[Any]:
         # Search menu subtrees, never the entire MD canvas/property tree.
         current = desktop.window(handle=owner).wrapper_object()
-        result = _menu_bars(current, deadline=deadline) + current.children(control_type="Menu")
-        if len(result) > 16:
-            raise UIWorkerError("UI_MENU_ROOT_LIMIT")
-        for hwnd in windows():
-            if hwnd != owner and user32.GetAncestor(hwnd, 3) == owner:
-                popup = desktop.window(handle=hwnd).wrapper_object()
-                if popup.element_info.control_type == "Menu":
-                    result.append(popup)
-        return result
+        return _menu_roots(
+            current, owner=owner, pid=identity["pid"], handles=windows(), pid_of=pid_of,
+            root_owner=lambda hwnd: user32.GetAncestor(hwnd, 3),
+            wrap_window=lambda hwnd: desktop.window(handle=hwnd).wrapper_object(),
+            owned_menu_popup=owned_menu_popup, deadline=deadline)
 
     def foreground_ready(*, allow_owned_popup: bool = False) -> bool:
         foreground = user32.GetForegroundWindow()
