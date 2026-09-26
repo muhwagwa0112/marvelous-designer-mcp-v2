@@ -65,9 +65,9 @@ def test_prepare_generates_owned_files_and_real_bounded_consumer_metadata(tmp_pa
     assert source.read_bytes() == original
     assert (root / "runtime.json").read_bytes() == original
     assert result["registration_performed"] is False and result["native_executed_now"] is False
-    assert result["artifact_roots"] == [str(root / "outputs")]
-    assert (root / "outputs/fixtures/motion.bvh").is_file()
-    assert (root / "outputs/fixtures/patterns.obj").is_file()
+    assert result["artifact_roots"] == [str(root / "fixture-authority/outputs")]
+    assert (root / "fixture-authority/outputs/fixtures/motion.bvh").is_file()
+    assert (root / "fixture-authority/outputs/fixtures/patterns.obj").is_file()
     for ref in result["external_inputs"]:
         data = (root / ref["path"]).read_bytes()
         assert ref["size"] == len(data) and ref["sha256"] == hashlib.sha256(data).hexdigest()
@@ -99,7 +99,7 @@ def test_sealed_expanded_policy_is_preserved(sealed_policy, tmp_path):
     admitted = policy.load_sealed_policy(root, build, runtime(), tmp_path / "private",
                                         required_binding_ids=["api.utility_api.SetStartAnimationFrame"])
     assert admitted["bindings"] == json.loads((root / "bindings.json").read_text())
-    assert admitted["artifact_roots"] == [root / "outputs"]
+    assert admitted["artifact_roots"] == [root / "fixture-authority/outputs"]
     assert set(admitted["domain_profiles"]) == set(policy.DOMAINS)
 
 
@@ -115,7 +115,7 @@ def test_sealed_policy_refuses_tamper_and_overlapping_roots(sealed_policy, tmp_p
         path.write_text(json.dumps(data))
         if tamper == "semantics": build["bindings_sha256"] = policy._hash(path)
     elif tamper == "private_overlap":
-        private = root / "outputs/deployment"
+        private = root / "fixture-authority/outputs/deployment"
     else:
         required = ["missing.required.binding"]
     with pytest.raises(ValueError):
@@ -188,7 +188,7 @@ def test_prepare_asset_copies_and_inventory_are_hash_bound(asset_tree, tmp_path,
     root = Path(result["output_root"])
     declaration = json.loads(Path(result["paths"]["fixture_declaration"]).read_text())
     for entry in [*declaration["fabric_assets"]["entries"], declaration["avatar_asset"]]:
-        assert Path(entry["path"]).is_relative_to(root / "outputs")
+        assert Path(entry["path"]).is_relative_to(root / "fixture-authority/outputs")
         assert Path(entry["source_path"]).read_bytes() == Path(entry["path"]).read_bytes()
         assert policy._hash(entry["path"]) == entry["sha256"]
         assert any(ref["sha256"] == entry["sha256"] for ref in result["external_inputs"])

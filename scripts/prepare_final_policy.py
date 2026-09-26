@@ -224,7 +224,8 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
     from marvd_mcp.profiles.manifest import ProfileManifest
     from marvd_mcp.shared.codec import loads
     root = Path(output_root).resolve()
-    outputs = root / "outputs"
+    from marvd_mcp.qualification.fixture_layout import final_fixture_layout
+    outputs = Path(final_fixture_layout(root)["artifact_root"])
     fingerprint = runtime_fingerprint(runtime)
     if fingerprint is None:
         raise ValueError("RUNTIME_FINGERPRINT_UNRESOLVED")
@@ -404,8 +405,10 @@ def prepare_policy(runtime_path, output_root):
         raise ValueError("RUNTIME_FINGERPRINT_UNRESOLVED")
     root = Path(output_root).resolve()
     root.mkdir(parents=True, exist_ok=False)
-    outputs = root / "outputs"
-    outputs.mkdir()
+    from marvd_mcp.qualification.fixture_layout import final_fixture_layout
+    layout = final_fixture_layout(root)
+    outputs = Path(layout["artifact_root"])
+    outputs.mkdir(parents=True)
     fixtures_root = outputs / "fixtures"
     fixture_manifest = generate_owned_fixture_set(fixtures_root, overwrite=False)
     from marvd_mcp.advanced_primitive_profiles import generate_advanced_fixtures
@@ -416,6 +419,7 @@ def prepare_policy(runtime_path, output_root):
     compiled = build_policy(runtime, root, consumers, fixture_assets)
     bindings, profiles, inventory_doc = (compiled["bindings"], compiled["domain_profiles"], compiled["inventory"])
     declaration = {"profile": fixture_profile(), "generated_fixture_manifest": fixture_manifest,
+                   "fixture_layout": layout,
                    "fixture_root": str(fixtures_root), "motion_path": str(fixtures_root / "motion.bvh"),
                    "artifact_roots": [str(outputs)], "native_fixture_created": False,
                    "advanced_assets": advanced_assets,
@@ -454,9 +458,9 @@ def load_sealed_policy(inputs_root, build, runtime, private_root, *, required_bi
     if observed_runtime != runtime:
         raise ValueError("SEALED_RUNTIME_INPUT_CHANGED")
     declaration = json.loads((root / "fixture-declaration.json").read_text(encoding="utf-8"))
-    roots = [Path(path).resolve() for path in declaration["artifact_roots"]]
-    if len(roots) != 1 or roots[0].name != "outputs":
-        raise ValueError("FINAL_POLICY_ARTIFACT_ROOT_INVALID")
+    from marvd_mcp.qualification.fixture_layout import admit_fixture_layout
+    layout, source_files = admit_fixture_layout(root.absolute(), declaration, private_root)
+    roots = [Path(layout["artifact_root"])]
     private = Path(private_root).resolve()
     if private.is_relative_to(roots[0]) or roots[0].is_relative_to(private):
         raise ValueError("ARTIFACT_PRIVATE_ROOT_OVERLAP")
@@ -476,13 +480,14 @@ def load_sealed_policy(inputs_root, build, runtime, private_root, *, required_bi
         if not path.resolve().is_relative_to(roots[0]) or path.is_symlink() or _hash(path) != asset["sha256"]:
             raise ValueError("SEALED_ADVANCED_ASSET_CHANGED")
     consumers = json.loads((root / "consumer-identities.json").read_text(encoding="utf-8"))
-    expected = build_policy(runtime, roots[0].parent, consumers)
+    expected = build_policy(runtime, root.resolve(), consumers)
     bindings, profiles = documents["bindings.json"], documents["domain-profiles.json"]
     if bindings != expected["bindings"] or profiles != expected["domain_profiles"]:
         raise ValueError("SEALED_AUTHORITY_INPUT_SEMANTICS_CHANGED")
     if not set(required_binding_ids) <= set(bindings):
         raise ValueError("FINAL_POLICY_BASELINE_BINDINGS_MISSING")
-    return {"bindings": bindings, "domain_profiles": profiles, "artifact_roots": roots}
+    return {"bindings": bindings, "domain_profiles": profiles, "artifact_roots": roots,
+            "fixture_layout": layout, "fixture_source_files": source_files}
 
 
 if __name__ == "__main__":

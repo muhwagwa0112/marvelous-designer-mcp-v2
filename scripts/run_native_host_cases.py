@@ -430,6 +430,7 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
     native_bindings = _bindings(bindings_manifest)
     domain_profiles = {"qualification": {"candidate": fixture_profile()}}
     policy_artifact_roots = [NATIVE_ROOT / "outputs", DEPLOYMENT_DESTINATION / "authority/fixtures"]
+    sealed_policy = None
     if CONFIG.build_result is not None:
         from prepare_final_policy import load_sealed_policy
         sealed_policy = load_sealed_policy(CONFIG.build_result.parent / "execution-inputs", build,
@@ -440,7 +441,8 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
         policy_artifact_roots = sealed_policy["artifact_roots"]
 
     retirement, fallback = None, None  # Existing shadows are never retired by this driver.
-    authority_root = DEPLOYMENT_DESTINATION / "authority"
+    authority_root = (Path(sealed_policy["fixture_layout"]["authority_root"]) if sealed_policy
+                      else DEPLOYMENT_DESTINATION / "authority")
     authority_root.mkdir(parents=True, exist_ok=True)
     deployment_id = str(uuid.uuid4())
     state_root = DEPLOYMENT_DESTINATION / "states" / deployment_id / "v3"
@@ -481,6 +483,8 @@ def stage_install(*, previous: Path | None, runtime_manifest: Path) -> dict:
                "sidecar_path": record["sidecar_path"],
                "state_root": str(state_root), "authority_root": str(authority_root),
                "artifact_roots": [str(path) for path in policy_artifact_roots],
+               "fixture_layout": sealed_policy["fixture_layout"] if sealed_policy else None,
+               "fixture_source_files": sealed_policy["fixture_source_files"] if sealed_policy else None,
                "secret_path": str(secret), "profile_version": record["profile_version"],
                "plugin_title": record["plugin_title"],
                "registered_title": registration.get("title"),
@@ -962,6 +966,17 @@ def _policy_id() -> str:
 
 def _staging_root() -> Path:
     install = _install()
+    layout = install.get("fixture_layout")
+    if layout is not None:
+        from marvd_mcp.qualification.fixture_layout import require_plain_path
+        authority = require_plain_path(install["authority_root"])
+        expected = authority / "outputs" / "fixtures" / FIXTURE_SOURCE_REF / "staging"
+        if (layout.get("authority_root") != str(authority)
+                or layout.get("fixture_ref") != FIXTURE_SOURCE_REF
+                or layout.get("staging_root") != str(expected)
+                or install.get("artifact_roots") != [str(authority / "outputs")]):
+            raise ValueError("FINAL_FIXTURE_LAYOUT_MISMATCH")
+        return require_plain_path(expected)
     roots = install.get("artifact_roots") or []
     if roots:
         return Path(roots[0]) / "fixtures" / FIXTURE_SOURCE_REF / "staging"
@@ -1144,6 +1159,12 @@ def stage_prepare() -> dict:
     generate_owned_fixture_set(staging, seed=SEED, overwrite=False)
     files = {path.name: sha256_file(path) for path in sorted(staging.glob("*"))
              if path.suffix.lower() in {".obj", ".bvh", ".usda"}}
+    installation = _install()
+    if installation.get("fixture_layout") is not None:
+        from marvd_mcp.qualification.fixture_layout import verify_source_files
+        verify_source_files(staging, installation["fixture_source_files"])
+        if files != installation["fixture_source_files"]:
+            raise ValueError("SEALED_FIXTURE_SOURCE_SET_MISMATCH")
     manifest = fixture_manifest(seed=SEED, files=files, written=sorted(files),
                                 receipts=fixture_parser_receipts(staging))
     canonical = staging / SOURCE_FILENAME
