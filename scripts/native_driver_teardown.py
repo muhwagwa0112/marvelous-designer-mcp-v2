@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import sqlite3
 import time
+from contextlib import contextmanager
+from datetime import datetime, UTC
 from pathlib import Path
 
 
@@ -172,3 +175,293 @@ def teardown(launch, install, owner_ids, *, close_md, close_window):
             guard.release()
     return {"status": "torn_down" if md["closed"] or not close_md and broker.get("stopped") else "residual",
             "broker": broker, "md": md, "user_instances_touched": 0, "installed_state_kept": True}
+
+
+def _abort_require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def _abort_anchors(run_root, run_id, dispatcher, ownership):
+    """Re-read original owned-launch files and authenticate original bootstrap/config bytes.
+
+    Bootstrap freshness is historical for this close-only path. Its signed observation must
+    postdate the exact owned process creation; it grants no new SDK or document authority.
+    """
+    try:
+        from .native_driver_support import latest_attempt
+    except ImportError:
+        from native_driver_support import latest_attempt
+    from marvd_mcp.shared.codec import loads, verify
+    from marvd_mcp.shared.bootstrap import (bootstrap_receipt_path, verify_bundle,
+        bundled_profile, verify_registered_wrapper, MAX_BOOTSTRAP_BYTES)
+    from marvd_mcp.shared.config_codec import load_bridge_config, read_secret, compute_config_digest
+
+    root = Path(run_root).resolve()
+    launch = loads(latest_attempt(root, run_id, "launch").read_bytes())
+    install = loads(latest_attempt(root, run_id, "install").read_bytes())
+    preflight = loads(latest_attempt(root, run_id, "preflight").read_bytes())
+    _abort_require(preflight.get("status") == "clean" and preflight.get("instances") == [],
+                   "ABORT_OWNED_EMPTY_LAUNCH_PREFLIGHT_REQUIRED")
+    _abort_require(launch.get("launcher_pid") == launch.get("pid"), "ABORT_REDIRECTED_LAUNCH")
+    launch_file = Path(launch["launch_receipt_path"])
+    _abort_require(launch_file.resolve().is_relative_to(root / "candidate") and not launch_file.is_symlink(),
+                   "ABORT_LAUNCH_RECEIPT_SCOPE_MISMATCH")
+    recorded = loads(launch_file.read_bytes())
+    _abort_require(all(recorded.get(k) == launch.get(v) for k, v in
+        (("pid", "pid"), ("creation_time", "creation_time"), ("exe_sha256", "md_exe_sha256"),
+         ("receipt_id", "receipt_id"), ("candidate_id", "candidate_id"))), "ABORT_LAUNCH_RECEIPT_MISMATCH")
+    window_record = loads(latest_attempt(root, run_id, "bootstrap").read_bytes())
+    _abort_require(type(window_record.get("owner_hwnd")) is int and window_record["owner_hwnd"] > 0,
+                   "ABORT_MAIN_WINDOW_RECEIPT_REQUIRED")
+    launch = {**launch, "_abort_main_hwnd": window_record["owner_hwnd"]}
+    instance = dispatcher.paths.instance
+    require_process_match(launch, instance.to_dict())
+    config = load_bridge_config(install["sidecar_path"])
+    _abort_require(read_secret(config) == dispatcher.secret, "ABORT_ORIGINAL_DEPLOYMENT_KEY_REQUIRED")
+    state = Path(config["state_root"]).resolve()
+    authority = Path(install["authority_root"]).resolve()
+    _abort_require(state == Path(install["state_root"]).resolve()
+                   and Path(dispatcher.execution.database.path).resolve() == state / "state-v3.sqlite3"
+                   and Path(dispatcher.authority_root).resolve() == authority
+                   and Path(ownership.store.root).resolve() == authority
+                   and Path(dispatcher.paths.root).resolve() == state / "queue", "ABORT_STORE_SCOPE_MISMATCH")
+    manifest = verify_bundle(install["bundle_root"], install["bundle_id"])
+    profile = bundled_profile(manifest)
+    _abort_require(profile["version"] == 4 and Path(profile["authority_root"]).resolve() == authority,
+                   "ABORT_ORIGINAL_PROFILE_SCOPE_MISMATCH")
+    verify_registered_wrapper(install["registration"]["settings_path"], install["wrapper_path"],
+                              install["wrapper_sha256"], plugin_title=profile["title"])
+    path = bootstrap_receipt_path(install["sidecar_path"], instance.pid)
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_BOOTSTRAP_BYTES + 1)
+    _abort_require(len(raw) <= MAX_BOOTSTRAP_BYTES, "ABORT_BOOTSTRAP_TOO_LARGE")
+    bootstrap = loads(raw)
+    _abort_require(verify(bootstrap, dispatcher.secret), "ABORT_BOOTSTRAP_SIGNATURE_INVALID")
+    expected = {"schema_version": 1, "protocol_version": 3, "instance": instance.to_dict(),
+        "sidecar_path": str(Path(install["sidecar_path"]).resolve()), "state_root": config["state_root"],
+        "queue_root": str(state / "queue"), "state_database": str(state / "state-v3.sqlite3"),
+        "config_sha256": compute_config_digest(config), "bundle_id": install["bundle_id"],
+        "wrapper_path": str(Path(install["wrapper_path"]).resolve()), "wrapper_sha256": install["wrapper_sha256"],
+        **{key: config[key] for key in ("plugin_bundle_sha256", "server_bundle_sha256", "shared_codec_sha256")}}
+    _abort_require(all(bootstrap.get(k) == value for k, value in expected.items()), "ABORT_BOOTSTRAP_SCOPE_MISMATCH")
+    created = datetime.fromisoformat(instance.process_created_at.replace("Z", "+00:00"))
+    observed = datetime.fromisoformat(bootstrap["observed_at"].replace("Z", "+00:00"))
+    _abort_require(created.tzinfo is not None and observed.tzinfo is not None and observed >= created
+                   and (observed - datetime.now(UTC)).total_seconds() <= 5, "ABORT_BOOTSTRAP_TIME_MISMATCH")
+    return launch, install, {"bootstrap_sha256": hashlib.sha256(raw).hexdigest(),
+        "original_bundle_id": install["bundle_id"], "original_config_sha256": expected["config_sha256"],
+        "launch_receipt_sha256": hashlib.sha256(launch_file.read_bytes()).hexdigest()}
+
+
+def _abort_no_recorded_work(dispatcher, ownership):
+    """Strict ALL-history predicate, intentionally narrower than ordinary settlement.
+
+    No known-return alternative, no legacy history, no other instance/session/owner, no
+    orphan permit/receipt, and no queued/running jobs. This does not write either database.
+    """
+    from marvd_mcp.broker.no_entry_settlement import _authenticated_stored, _no_sdk_entry
+    from marvd_mcp.shared.codec import loads
+    instance = dispatcher.paths.instance
+    with sqlite3.connect(Path(dispatcher.execution.database.path).as_uri() + "?mode=ro", uri=True) as state, \
+            sqlite3.connect(Path(ownership.store.path).resolve().as_uri() + "?mode=ro", uri=True) as jobs:
+        state.row_factory = jobs.row_factory = sqlite3.Row
+        state.execute("BEGIN")
+        jobs.execute("BEGIN")
+        for table in ("requests", "actions", "journal"):
+            _abort_require(state.execute("SELECT COUNT(*) FROM " + table).fetchone()[0] == 0,
+                           "ABORT_LEGACY_HISTORY_NOT_EMPTY")
+        writers = state.execute("SELECT instance_key, identity, session_id FROM writers").fetchall()
+        _abort_require(len(writers) <= 1 and all(row["instance_key"] == instance.key
+            and loads(row["identity"]) == instance.to_dict() for row in writers), "ABORT_OTHER_WRITER_SESSION")
+        owners = jobs.execute("SELECT * FROM ownership").fetchall()
+        _abort_require(len(owners) == 1 and owners[0]["instance_key"] == instance.key,
+                       "ABORT_OTHER_OWNERSHIP_SESSION")
+        owner = dict(owners[0])
+        _abort_require(owner["native_state"] == "idle" and owner["native_job_id"] is None
+            and owner["native_step_id"] is None, "ABORT_SETTLED_IDLE_SLOT_REQUIRED")
+        _abort_require(owner["broker_instance_id"] == dispatcher.broker_id
+            and owner["leadership_epoch"] == dispatcher.epoch, "ABORT_CURRENT_OWNER_SCOPE_MISMATCH")
+        _abort_require(jobs.execute("SELECT COUNT(*) FROM permits").fetchone()[0] == 0,
+                       "ABORT_LEGACY_PERMIT_HISTORY")
+        job_rows = jobs.execute("SELECT id, state FROM jobs").fetchall()
+        _abort_require(job_rows and all(row["state"] in {"completed", "failed", "cancelled", "unknown"}
+                                       for row in job_rows), "ABORT_JOBS_NOT_QUIESCENT")
+        commands = state.execute("SELECT * FROM commands_v4 ORDER BY rowid").fetchall()
+        _abort_require(bool(commands), "ABORT_SIGNED_COMMAND_HISTORY_REQUIRED")
+        receipts, request_ids, job_ids, session_ids = [], set(), set(), set()
+        for command in commands:
+            _abort_require(command["instance_process_key"] == instance.key
+                and command["plugin_nonce"] == instance.plugin_session_nonce
+                and command["broker_id"] == dispatcher.broker_id and command["epoch"] == dispatcher.epoch,
+                "ABORT_OTHER_COMMAND_SESSION")
+            receipt, sha = _authenticated_stored(state, dispatcher, command)
+            _abort_require(_no_sdk_entry(receipt), "ABORT_RECORDED_SDK_OR_UNCERTAIN_WORK")
+            session_ids.add(loads(bytes(command["raw_bytes"]))["session_id"])
+            _abort_require(dispatcher.paths.file("commands", command["request_id"]).read_bytes() == bytes(command["raw_bytes"])
+                and hashlib.sha256(dispatcher.paths.file("receipts", command["request_id"]).read_bytes()).hexdigest() == sha,
+                "ABORT_ORIGINAL_QUEUE_BYTES_CHANGED")
+            request_ids.add(command["request_id"])
+            job_ids.add(command["job_id"])
+            receipts.append({"request_id": command["request_id"], "sha256": sha,
+                             "command_sha256": command["command_sha256"], "config_sha256": receipt["config_sha256"]})
+        _abort_require(len(session_ids) == 1 and all(row["session_id"] in session_ids for row in writers),
+                       "ABORT_OTHER_COMMAND_SESSION")
+        _abort_require({p.stem for p in dispatcher.paths.commands.glob("*.json")} == request_ids
+            and {p.name.removesuffix(".v4.json") for p in dispatcher.paths.receipts.glob("*.v4.json")} == request_ids,
+            "ABORT_UNBOUND_QUEUE_HISTORY")
+        _abort_require(all(path.parent.parent.parent.name == instance.key
+                           for path in dispatcher.paths.root.glob("*/v4/commands/*.json")),
+                       "ABORT_OTHER_QUEUE_SESSION")
+        _abort_require(job_ids == {row["id"] for row in job_rows}, "ABORT_UNBOUND_JOB_HISTORY")
+        for table in ("permits_v4", "receipts_v4", "execution_events_v4"):
+            recorded = {row[0] for row in state.execute("SELECT request_id FROM " + table)}
+            _abort_require(recorded == request_ids, "ABORT_UNBOUND_EXECUTION_HISTORY:" + table)
+        for row in jobs.execute("SELECT instance_key, kind, detail_json FROM ownership_events"):
+            _abort_require(row["instance_key"] == instance.key, "ABORT_OTHER_OWNERSHIP_HISTORY")
+            _abort_require(row["kind"] != "native_begin", "ABORT_LEGACY_NATIVE_ENTRY_HISTORY")
+            detail = json.loads(row["detail_json"]) if row["detail_json"] else {}
+            if row["kind"] == "native_unknown" or row["kind"] == "native_end" and detail.get("outcome") == "unknown":
+                _abort_require((detail.get("evidence") or {}).get("request_id") in request_ids,
+                               "ABORT_UNKNOWN_WITHOUT_SIGNED_REQUEST")
+        return {"kind": "authenticated_no_recorded_native_work", "receipts": receipts,
+                "instance": instance.to_dict(), "broker_instance_id": dispatcher.broker_id,
+                "broker_epoch": dispatcher.epoch, "document_trust": owner["document_trust"],
+                "document_reason": owner["document_reason"], "job_outcomes_preserved": True}
+
+
+class _AbortScope:
+    def __init__(self, run_root, run_id, dispatcher, ownership, guard):
+        self.run_root, self.run_id = run_root, run_id
+        self.dispatcher, self.ownership, self.guard = dispatcher, ownership, guard
+
+    def recheck(self, *, exited=False):
+        import psutil
+        from marvd_mcp.shared.bootstrap import observe_process_identity
+        from marvd_mcp.broker import no_entry_settlement
+        _abort_require(self.guard.held, "ABORT_GUARD_NOT_HELD")
+        launch, install, anchors = _abort_anchors(self.run_root, self.run_id, self.dispatcher, self.ownership)
+        if exited:
+            _abort_require(not psutil.pid_exists(launch["pid"]), "ABORT_PROCESS_STILL_PRESENT")
+        else:
+            require_process_match(launch, observe_process_identity(launch["pid"]))
+        proof = _abort_no_recorded_work(self.dispatcher, self.ownership)
+        _abort_require(all(row["config_sha256"] == anchors["original_config_sha256"] for row in proof["receipts"]),
+                       "ABORT_COMMAND_DEPLOYMENT_CONFIG_MISMATCH")
+        proof.update(anchors)
+        proof["recovery_code"] = {Path(path).name: hashlib.sha256(Path(path).read_bytes()).hexdigest()
+                                  for path in (__file__, no_entry_settlement.__file__)}
+        self.launch, self.install = launch, install
+        return proof
+
+
+@contextmanager
+def authenticated_no_recorded_work_scope(*, run_root, run_id, dispatcher, ownership, exited=False):
+    """Own one actual InstanceGuard across proof, shutdown, close or inverse rollback.
+
+    Exited mode checks actual OS absence; it is not a caller declaration of closure.
+    Never nest this context inside another InstanceGuard. Generic settled_scope is unchanged.
+    """
+    from marvd_mcp.shared.fence import InstanceGuard
+    guard = InstanceGuard.for_instance(dispatcher.paths.instance.to_dict(), timeout_ms=0)
+    _abort_require(guard.acquire().acquired, "ABORT_NATIVE_GUARD_BUSY")
+    scope = _AbortScope(run_root, run_id, dispatcher, ownership, guard)
+    try:
+        scope.recheck(exited=exited)
+        yield scope
+    finally:
+        guard.release()
+
+
+def _require_broker_absent(root):
+    import psutil
+    from marvd_mcp.broker.client import BrokerClient
+    broker = BrokerClient(Path(root))
+    descriptor = broker.descriptor()
+    _abort_require(broker.live() is None and (not descriptor or not psutil.pid_exists(descriptor["pid"])),
+                   "ABORT_BROKER_RESTARTED_OR_UNCERTAIN")
+
+
+def _abort_receipt(run_root, run_id, stage, payload):
+    try:
+        from .native_driver_support import write_attempt
+    except ImportError:
+        from native_driver_support import write_attempt
+    path = write_attempt(Path(run_root), run_id, stage, payload)
+    return {**payload, "receipt_path": str(path)}
+
+
+def abort_no_recorded_work(*, run_root, run_id, dispatcher, ownership):
+    """Normal owned WM_CLOSE only; prompt/timeout preserves process and registration.
+
+    Uses only the driver's modal-aware normal-close callback. No save, discard, terminate,
+    kill or registration rollback occurs here. Rollback needs a fresh exited-mode proof.
+    """
+    import psutil
+    try:
+        from .native_driver_support import latest_attempt
+    except ImportError:
+        from native_driver_support import latest_attempt
+    from scripts.run_native_host_cases import _abort_close_owned_main_window
+    broker, md = {"status": "preserved"}, {"closed": False, "window_close_posted": False}
+    try:
+        with authenticated_no_recorded_work_scope(run_root=run_root, run_id=run_id,
+                dispatcher=dispatcher, ownership=ownership) as scope:
+            owner_ids = []
+            for stage, key in (("read", "broker"), ("stdio-submitter", "broker_identity"),
+                               ("rw-052-late-receipt", "restarted")):
+                try:
+                    record = json.loads(latest_attempt(Path(run_root), run_id, stage).read_bytes())
+                except FileNotFoundError:
+                    continue
+                owner = record.get(key)
+                if isinstance(owner, dict) and owner.get("instance_id") == dispatcher.broker_id \
+                        and owner.get("epoch") == dispatcher.epoch:
+                    owner_ids.append(owner)
+            broker = shutdown_run_broker(scope.install["authority_root"], owner_ids)
+            _require_broker_absent(scope.install["authority_root"])
+            proof = scope.recheck()
+            process = psutil.Process(scope.launch["pid"])
+            hwnd = _abort_close_owned_main_window(scope.launch)
+            _abort_require(hwnd is not None, "ABORT_OWNED_WINDOW_NOT_FOUND")
+            md.update(window_close_posted=True, wm_close_hwnd=hwnd)
+            try:
+                process.wait(timeout=15.0)
+            except psutil.TimeoutExpired:
+                raise ValueError("ABORT_PROMPT_OR_PROCESS_DID_NOT_EXIT") from None
+            proof = scope.recheck(exited=True)
+            _require_broker_absent(scope.install["authority_root"])
+            md["closed"] = True
+            payload = {"status": "aborted_no_recorded_work", "broker": broker, "md": md, "proof": proof,
+                       "registration_retained": True, "document_trust_unchanged": True}
+    except Exception as error:
+        payload = {"status": "residual", "reason_code": str(error), "error_type": type(error).__name__,
+                   "broker": broker, "md": md, "registration_retained": True,
+                   "document_trust_unchanged": True}
+    return _abort_receipt(run_root, run_id, "abort-no-recorded-work", payload)
+
+
+def rollback_aborted_no_recorded_work(*, run_root, run_id, dispatcher, ownership, private_root, settings_path):
+    """Reprove the same narrow scope after actual exit, then invert only our plugin delta."""
+    try:
+        from .native_driver_support import latest_attempt
+        from .native_driver_installation import rollback_registration
+    except ImportError:
+        from native_driver_support import latest_attempt
+        from native_driver_installation import rollback_registration
+    started = False
+    try:
+        previous = json.loads(latest_attempt(Path(run_root), run_id, "abort-no-recorded-work").read_bytes())
+        _abort_require(previous.get("status") == "aborted_no_recorded_work", "ABORT_NORMAL_EXIT_RECEIPT_REQUIRED")
+        with authenticated_no_recorded_work_scope(run_root=run_root, run_id=run_id,
+                dispatcher=dispatcher, ownership=ownership, exited=True) as scope:
+            _require_broker_absent(scope.install["authority_root"])
+            proof = scope.recheck(exited=True)
+            started = True
+            result = rollback_registration(scope.install, run_id=run_id, private_root=private_root,
+                                           settings_path=settings_path)
+            payload = {**result, "abort_proof": proof, "document_trust_unchanged": True}
+    except Exception as error:
+        payload = {"status": "residual", "reason_code": str(error), "error_type": type(error).__name__,
+                   "candidate_entry_retained": None if started else True, "md_close_attempted": False}
+    return _abort_receipt(run_root, run_id, "rollback-aborted-no-recorded-work", payload)

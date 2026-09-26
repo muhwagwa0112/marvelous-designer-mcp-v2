@@ -1,0 +1,255 @@
+"""Actual signature/store/InstanceGuard checks with scripted OS/normal-close seams only."""
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import psutil
+import pytest
+
+from scripts import run_native_host_cases as driver
+from scripts import native_driver_teardown as cleanup
+from scripts.native_driver_support import write_attempt
+from test_no_entry_settlement import RefusalHarness
+from marvd_mcp.shared.codec import canonical_bytes
+from marvd_mcp.shared.protocol import InstanceIdentity, iso_time, signed
+
+NORMAL_CLOSE = driver._abort_close_owned_main_window
+
+
+@pytest.fixture
+def owned(tmp_path, monkeypatch):
+    import test_ipc_v4
+    import test_no_entry_settlement
+    from marvd_mcp.bundle import install_plugin_bundle
+    from marvd_mcp.broker.client import BrokerClient
+    from marvd_mcp.qualification.host_runner import write_launch_receipt
+    from marvd_mcp.shared import bootstrap
+    from marvd_mcp.shared.fence import InstanceGuard
+
+    secret = b"no-recorded-work-test-secret-32bytes"
+    monkeypatch.setattr(test_ipc_v4, "SECRET", secret)
+    monkeypatch.setattr(test_no_entry_settlement, "SECRET", secret)
+    instance = InstanceIdentity(4242, iso_time(time.time() - 5), "a"*64, str(uuid4()))
+    monkeypatch.setattr(test_ipc_v4, "InstanceIdentity", lambda *a: instance)
+    run_id = "owned-abort"
+    driver.configure(driver.DriverConfig(Path(__file__).resolve().parents[1], tmp_path / "native", run_id))
+    root, private = driver.NATIVE_ROOT, driver.DEPLOYMENT_DESTINATION
+    state = private / "states/test/v3"
+    h = RefusalHarness(state)
+    record = install_plugin_bundle(private / "bundles", sidecar_path=private / "deployments/test/bridge-v3.json",
+        state_root=state, artifact_roots=[root / "outputs"], secret_ref="file:" + str(state / "secret-v3.bin"),
+        source_root=Path(__file__).resolve().parents[1], profile_id="final-candidate", profile_version=4,
+        authority_root=h.authority)
+    (state / "secret-v3.bin").write_bytes(secret)
+    h.port.config_sha256 = record["config_sha256"]
+    session_id = str(uuid4())
+    request = h.request
+    h.request = lambda **kw: signed({**request(**kw), "session_id": session_id,
+                                     "config_sha256": record["config_sha256"]}, secret)
+    for _ in range(4): h.reject(old_projection=True)
+    h.fail_job()
+    h.repair()  # Original narrow settlement: idle, but document trust stays recovery_required.
+    settings = tmp_path / "pluginSettings.json"
+    settings.write_text(json.dumps({"plugins": [{"m_PlugInTitle": "MarvD MCP Candidate CDWO", "m_SourcePath": "old.py"}]}))
+    registration = driver._register_entry(bundle_root=Path(record["bundle_root"]), wrapper_path=Path(record["wrapper_path"]),
+        settings_path=settings, anchor=private / "deployments/test", title=record["plugin_title"], record=record)
+    install = {**record, "state_root": str(state), "authority_root": h.authority, "registration": registration,
+               "deployment_path": str(private / "deployments/test/deployment.json")}
+    launch_receipt = write_launch_receipt(pid=instance.pid, creation_time=instance.process_created_at,
+        exe_sha256=instance.executable_identity, candidate_id="original-candidate", root=root / "candidate")
+    launch = {"status": "owned", "pid": instance.pid, "launcher_pid": instance.pid,
+        "creation_time": instance.process_created_at, "md_exe_sha256": instance.executable_identity,
+        "candidate_id": "original-candidate", "receipt_id": launch_receipt["receipt_id"],
+        "launch_receipt_path": launch_receipt["receipt_path"]}
+    write_attempt(root, run_id, "preflight", {"status": "clean", "instances": []})
+    write_attempt(root, run_id, "launch", launch)
+    write_attempt(root, run_id, "install", install)
+    write_attempt(root, run_id, "bootstrap", {"owner_hwnd": 77})
+    bootstrap.write_bootstrap_receipt(install["sidecar_path"], config=record["config"], instance=instance.to_dict(),
+        wrapper_path=record["wrapper_path"], bundle_id=record["bundle_id"], md_build="synthetic", secret=secret)
+    broker = {"pid": 4343, "instance_id": h.broker_id, "epoch": 1, "root": h.authority, "nonce": "test-nonce"}
+    write_attempt(root, run_id, "read", {"status": "stopped", "broker": broker})
+    states = {"md_alive": True, "broker_alive": True, "prompt": False}
+    calls, guards = [], []
+    original_guard = InstanceGuard.for_instance
+    def guard_factory(*args, **kwargs):
+        guard = original_guard(*args, **kwargs)
+        guards.append(guard)
+        return guard
+    monkeypatch.setattr(InstanceGuard, "for_instance", guard_factory)
+    monkeypatch.setattr(bootstrap, "observe_process_identity", lambda pid: instance.to_dict())
+    monkeypatch.setattr(psutil, "pid_exists", lambda pid: states["md_alive"] if pid == instance.pid else states["broker_alive"])
+    monkeypatch.setattr(BrokerClient, "live", lambda self, **kw: broker if states["broker_alive"] else None)
+    monkeypatch.setattr(BrokerClient, "descriptor", lambda self: broker if states["broker_alive"] else None)
+    def control(self, op, args=None, **kwargs):
+        assert op == "shutdown" and self.root.resolve() == Path(h.authority).resolve()
+        assert self.expected == broker and guards[-1].held
+        calls.append("bound_broker_shutdown")
+        states["broker_alive"] = False
+        return {"status": "stopping"}
+    monkeypatch.setattr(BrokerClient, "request", control)
+    class Process:
+        def __init__(self, pid): assert pid == instance.pid
+        def wait(self, timeout):
+            assert guards[-1].held
+            if states["prompt"]: raise psutil.TimeoutExpired(timeout, instance.pid)
+            states["md_alive"] = False
+            return 0
+        def kill(self): pytest.fail("force kill forbidden")
+        def terminate(self): pytest.fail("termination forbidden")
+    monkeypatch.setattr(psutil, "Process", Process)
+    def normal_close(observed):
+        assert guards[-1].held and observed["_abort_main_hwnd"] == 77
+        assert observed["pid"] == instance.pid
+        calls.append("normal_WM_CLOSE")
+        return 77
+    monkeypatch.setattr(driver, "_abort_close_owned_main_window", normal_close)
+    return SimpleNamespace(h=h, root=root, run_id=run_id, private=private, settings=settings,
+                           install=install, states=states, calls=calls, guards=guards, launch=launch,
+                           secret=secret, instance=instance)
+
+
+def abort(owned):
+    return cleanup.abort_no_recorded_work(run_root=owned.root, run_id=owned.run_id,
+                                         dispatcher=owned.h.client, ownership=owned.h.ownership)
+
+
+def rollback(owned):
+    return cleanup.rollback_aborted_no_recorded_work(run_root=owned.root, run_id=owned.run_id,
+        dispatcher=owned.h.client, ownership=owned.h.ownership, private_root=owned.private, settings_path=owned.settings)
+
+
+def test_generic_guard_still_rejects_recovery_required(owned):
+    with pytest.raises(ValueError, match="NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN"):
+        cleanup.settled_scope(owned.instance, owned.h.database.path, owned.h.store.path)
+    assert not owned.calls
+
+
+def test_abort_holds_one_real_guard_through_shutdown_proof_and_normal_close(owned):
+    job = owned.h.store.status(owned.h.job_id)
+    owner = owned.h.ownership.state(owned.instance.key)
+    original_settings = owned.settings.read_bytes()
+    result = abort(owned)
+    assert result["status"] == "aborted_no_recorded_work", result
+    assert owned.calls == ["bound_broker_shutdown", "normal_WM_CLOSE"]
+    assert len(owned.guards) == 1 and not owned.guards[0].held
+    assert result["proof"]["document_trust"] == "recovery_required"
+    assert result["proof"]["recovery_code"] and result["registration_retained"] is True
+    assert owned.h.store.status(owned.h.job_id) == job
+    assert owned.h.ownership.state(owned.instance.key) == owner
+    assert owned.settings.read_bytes() == original_settings
+    restored = rollback(owned)
+    assert restored["status"] == "rolled_back", restored
+    assert len(owned.guards) == 2 and not owned.guards[-1].held
+    assert json.loads(owned.settings.read_bytes())["plugins"] == [{"m_PlugInTitle": "MarvD MCP Candidate CDWO", "m_SourcePath": "old.py"}]
+    assert owned.h.store.status(owned.h.job_id) == job and owned.h.ownership.state(owned.instance.key) == owner
+
+
+@pytest.mark.parametrize("bad", ["unsigned", "started", "async", "unknown", "other_nonce", "other_session", "pending_job", "legacy"])
+def test_abort_rejects_any_non_noentry_or_foreign_or_pending_history(owned, bad):
+    h = owned.h
+    request_id = next(iter(h.results))
+    if bad in {"unsigned", "started", "async", "unknown"}:
+        def change(receipt):
+            if bad == "unsigned": receipt["signature"] = "0"*64
+            elif bad == "started":
+                receipt.update(native_entry_state="returned", api_outcome="success", effect_state="applied", postcondition_state="passed")
+                receipt["operation_result"].update(native_started=True, api_outcome="success", effect_state="applied",
+                    postcondition_state="passed", evidence_origin="scripted")
+            elif bad == "async": receipt["return_kind"] = "starts_async_job"
+            else:
+                receipt["effect_state"] = receipt["operation_result"]["effect_state"] = "unknown"
+        h.mutate_receipt(request_id, change, resign=bad != "unsigned")
+        if bad == "started":
+            with h.database.transaction() as db:
+                db.execute("UPDATE receipts_v4 SET native_entry_state='returned' WHERE request_id=?", (request_id,))
+    elif bad in {"other_nonce", "other_session"}:
+        with h.database.transaction() as db:
+            if bad == "other_nonce":
+                db.execute("UPDATE commands_v4 SET plugin_nonce=? WHERE request_id=?", (str(uuid4()), request_id))
+            else:
+                db.execute("INSERT INTO writers(instance_key,identity,owner_token,session_id,claimed_at,lease_until) VALUES(?,?,?,?,?,?)",
+                    (owned.instance.key, canonical_bytes(owned.instance.to_dict()), str(uuid4()), str(uuid4()), time.time(), time.time()+60))
+    elif bad == "pending_job": h.store.submit("domain.read", {})
+    else:
+        with h.database.transaction() as db:
+            db.execute("INSERT INTO requests(id,instance_key,owner_token,prepared_action_id,payload,state,updated_at) VALUES(?,?,?,?,?,'cancelled',?)",
+                (str(uuid4()), owned.instance.key, str(uuid4()), str(uuid4()), b'{}', time.time()))
+    before = owned.settings.read_bytes()
+    result = abort(owned)
+    assert result["status"] == "residual", result
+    if bad == "started": assert result["reason_code"] == "ABORT_RECORDED_SDK_OR_UNCERTAIN_WORK"
+    assert not owned.calls and owned.states["md_alive"] and owned.settings.read_bytes() == before
+
+
+def test_unsigned_bootstrap_and_reused_process_never_authorize_close(owned, monkeypatch):
+    from marvd_mcp.shared import bootstrap
+    monkeypatch.setattr(bootstrap, "observe_process_identity", lambda pid: {**owned.instance.to_dict(), "process_created_at": "reused"})
+    assert abort(owned)["reason_code"] == "MD_PROCESS_IDENTITY_MISMATCH"
+    monkeypatch.setattr(bootstrap, "observe_process_identity", lambda pid: owned.instance.to_dict())
+    path = bootstrap.bootstrap_receipt_path(owned.install["sidecar_path"], owned.instance.pid)
+    data = json.loads(path.read_bytes()); data["signature"] = "0"*64
+    path.write_bytes(canonical_bytes(data))
+    assert abort(owned)["reason_code"] == "ABORT_BOOTSTRAP_SIGNATURE_INVALID"
+    assert not owned.calls
+
+
+def test_prompt_timeout_preserves_process_registration_and_blocks_rollback(owned):
+    owned.states["prompt"] = True
+    before = owned.settings.read_bytes()
+    result = abort(owned)
+    assert result["status"] == "residual" and result["reason_code"] == "ABORT_PROMPT_OR_PROCESS_DID_NOT_EXIT"
+    assert owned.states["md_alive"] and owned.settings.read_bytes() == before
+    assert rollback(owned)["status"] == "residual"
+    assert owned.settings.read_bytes() == before
+
+
+def test_rollback_rechecks_proof_and_refuses_new_pending_job(owned):
+    assert abort(owned)["status"] == "aborted_no_recorded_work"
+    before = owned.settings.read_bytes()
+    owned.h.store.submit("domain.read", {"new": "pending"})
+    result = rollback(owned)
+    assert result["status"] == "residual" and result["reason_code"] == "ABORT_JOBS_NOT_QUIESCENT"
+    assert owned.settings.read_bytes() == before
+
+
+def test_proof_is_rechecked_after_shutdown_before_close(owned, monkeypatch):
+    shutdown = cleanup.shutdown_run_broker
+    def race(*args):
+        result = shutdown(*args)
+        owned.h.store.submit("domain.read", {"raced": True})
+        return result
+    monkeypatch.setattr(cleanup, "shutdown_run_broker", race)
+    result = abort(owned)
+    assert result["status"] == "residual" and result["reason_code"] == "ABORT_JOBS_NOT_QUIESCENT"
+    assert owned.calls == ["bound_broker_shutdown"] and owned.states["md_alive"]
+
+
+@pytest.mark.parametrize("window_state", ["clear", "disabled", "dialog"])
+def test_actual_normal_close_callback_never_saves_discards_or_closes_prompt(owned, monkeypatch, window_state):
+    import win32gui
+    import win32process
+    import win32con
+    messages = []
+    monkeypatch.setattr(win32gui, "IsWindow", lambda hwnd: True)
+    monkeypatch.setattr(win32gui, "IsWindowVisible", lambda hwnd: True)
+    monkeypatch.setattr(win32gui, "IsWindowEnabled", lambda hwnd: window_state != "disabled")
+    monkeypatch.setattr(win32gui, "GetWindow", lambda hwnd, kind: 0 if hwnd == 77 else 77)
+    monkeypatch.setattr(win32gui, "GetClassName", lambda hwnd: "#32770" if hwnd == 88 else "OwnedMain")
+    monkeypatch.setattr(win32process, "GetWindowThreadProcessId", lambda hwnd: (1, owned.instance.pid))
+    def enumerate_windows(callback, arg):
+        callback(77, arg)
+        if window_state == "dialog": callback(88, arg)
+    monkeypatch.setattr(win32gui, "EnumWindows", enumerate_windows)
+    monkeypatch.setattr(win32gui, "PostMessage", lambda *args: messages.append(args))
+    launch = {**owned.launch, "_abort_main_hwnd": 77}
+    if window_state == "clear":
+        assert NORMAL_CLOSE(launch) == 77
+        assert messages == [(77, win32con.WM_CLOSE, 0, 0)]
+    else:
+        with pytest.raises(ValueError, match="ABORT_"): NORMAL_CLOSE(launch)
+        assert not messages

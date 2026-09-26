@@ -1980,6 +1980,36 @@ def _close_owned_main_window(launch) -> int | None:
     return found[0] if found else None
 
 
+def _abort_close_owned_main_window(launch) -> int:
+    """Close exactly the recorded owned root once; never interact with a modal/prompt."""
+    import win32con
+    import win32gui
+    import win32process
+    from marvd_mcp.shared.bootstrap import observe_process_identity
+    from native_driver_teardown import require_process_match
+
+    require_process_match(launch, observe_process_identity(launch["pid"]))
+    hwnd = launch["_abort_main_hwnd"]
+    if (not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd)
+            or not win32gui.IsWindowEnabled(hwnd) or win32gui.GetWindow(hwnd, win32con.GW_OWNER)):
+        raise ValueError("ABORT_ROOT_DISABLED_OR_MODAL")
+    if win32process.GetWindowThreadProcessId(hwnd)[1] != launch["pid"]:
+        raise ValueError("ABORT_ROOT_OWNER_CHANGED")
+    dialogs = []
+    def inspect_window(other, _):
+        if (other != hwnd and win32gui.IsWindowVisible(other)
+                and win32process.GetWindowThreadProcessId(other)[1] == launch["pid"]
+                and (win32gui.GetWindow(other, win32con.GW_OWNER)
+                     or win32gui.GetClassName(other) == "#32770")):
+            dialogs.append(other)
+    win32gui.EnumWindows(inspect_window, None)
+    if dialogs:
+        raise ValueError("ABORT_DIALOG_PRESENT")
+    require_process_match(launch, observe_process_identity(launch["pid"]))
+    win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
+    return hwnd
+
+
 def stage_teardown(args) -> dict:
     """Preserve MD on identity mismatch, unsettled native work or unowned broker state."""
     from native_driver_teardown import teardown
