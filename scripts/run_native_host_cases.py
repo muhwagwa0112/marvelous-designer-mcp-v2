@@ -784,7 +784,9 @@ def stage_read(*, timeout: float = 180.0) -> dict:
                "broker_environment": broker_environment,
                "job_id": job_id, "request": request, "job": job, "settled": settled,
                "event_count": len(events), "events": events[-12:],
-               "broker": client.live(), "database": str(root / "jobs.sqlite3")}
+               "broker": broker_environment["service"],
+               "broker_acquisition_ref": broker_environment["acquisition_ref"],
+               "database": str(root / "jobs.sqlite3")}
     if payload["status"] != "completed":
         fail("read", "V4_READ_NOT_COMPLETED", **payload)
     write_receipt("read", payload)
@@ -1070,12 +1072,14 @@ def _entry_counts(job_id: str) -> dict:
 def _submit(kind: str, request: dict, *, job_id: str | None = None) -> dict:
     from marvd_mcp.broker.client import BrokerClient
 
-    _ensure_broker_environment()
+    broker_environment = _ensure_broker_environment()
     # The reviewed wakeup clicks the owned window, so it is brought to the foreground first; the
     # hwnd is recorded with the job instead of being assumed.
     focused = _focus_window(int(_launch()["pid"]))
     job = BrokerClient(_authority_root()).submit(kind, request, job_id=job_id)
-    return {**job, "md_window_focused": focused}
+    return {**job, "md_window_focused": focused,
+            "broker_acquisition_ref": broker_environment["acquisition_ref"],
+            "broker_identity": broker_environment["service"]}
 
 
 class _KeepForeground:
@@ -1107,23 +1111,12 @@ class _KeepForeground:
         self._thread.join(timeout=5.0)
 
 
-def _ensure_broker_environment() -> dict:
-    """The broker this run starts must inherit the authority root the candidate bundle pins.
-
-    The runtime cross-checks the bundle's recorded authority root against ``MARVD_BROKER_ROOT`` of
-    the process that executes the job (CD-017), so a broker started before this variable was set is
-    stopped and replaced instead of being used with a mismatched root.
-    """
-    from marvd_mcp.broker.client import BrokerClient
-
-    root = _authority_root()
-    previous = os.environ.get("MARVD_BROKER_ROOT")
-    os.environ["MARVD_BROKER_ROOT"] = str(root)
-    client = BrokerClient(root)
-    restarted = None
-    if previous != str(root) and client.live() is not None:
-        restarted = client.shutdown()
-    return {"authority_root": str(root), "previous_env": previous, "stopped_stale": restarted}
+def _ensure_broker_environment(*, timeout: float = 20.0) -> dict:
+    """Acquire only an original run-owned service; caller environment is not service proof."""
+    from native_driver_broker import ServiceAcquisition
+    acquired = ServiceAcquisition(NATIVE_ROOT, CONFIG.run_id).ensure(timeout=timeout)
+    _receipt_path("broker-service-acquired")  # immutable dependency exists before any job
+    return acquired
 
 
 def _await_job(job_id: str, *, timeout: float = JOB_TIMEOUT_SECONDS) -> dict:
@@ -1481,6 +1474,7 @@ def stage_disconnect() -> dict:
     from marvd_mcp.broker.store import JobStore
 
     output = _staging_root() / DISCONNECT_COPY_FILENAME
+    broker_environment = _ensure_broker_environment()
     request = _mutation_request(
         edits=[{"kind": "rename", "pattern_name": SECOND_PATTERN,
                 "name": SECOND_PATTERN_RENAMED}], output_path=str(output))
@@ -1494,6 +1488,7 @@ def stage_disconnect() -> dict:
     submitter_exited_at = now()
     if completed.returncode != 0:
         fail("rw-051-disconnect", "DETACHED_SUBMIT_FAILED",
+             broker_acquisition_ref=broker_environment["acquisition_ref"],
              stdout=(completed.stdout or "")[-400:], stderr=(completed.stderr or "")[-400:])
     submitted = json.loads((completed.stdout or "{}").strip().splitlines()[-1])
     job_id = str(submitted["job_id"])
@@ -1503,6 +1498,7 @@ def stage_disconnect() -> dict:
     import asyncio
     from native_driver_faults import stdio_calls
     counts_before = _entry_counts(job_id)
+    lookup_environment = _ensure_broker_environment()
     lookup_transcript = asyncio.run(stdio_calls(python=sys.executable,
         deployment=Path(_install()["deployment_path"]), environment=dict(os.environ),
         calls=[("md_broker_status", {"job_id": job_id}),
@@ -1524,6 +1520,9 @@ def stage_disconnect() -> dict:
                "request": request, "job_id": job_id,
                "transport_transcript": submitted.get("transcript"),
                "submitter_broker_identity": submitted.get("broker_identity"),
+               "initial_broker_acquisition_ref": broker_environment["acquisition_ref"],
+               "submitter_broker_acquisition_ref": submitted.get("broker_acquisition_ref"),
+               "lookup_broker_acquisition_ref": lookup_environment["acquisition_ref"],
                "lookup_transcript": lookup_transcript,
                "client_observation": {"client_returncode": completed.returncode, "transport": "stdio",
                    "job_state": settled["state"], "reads": [first_lookup, second_lookup],
@@ -1569,19 +1568,20 @@ def stage_submit_detached(args) -> dict:
         raise SystemExit("--request is required for submit-detached")
     import asyncio
     from native_driver_faults import stdio_calls
-    os.environ["MARVD_BROKER_ROOT"] = str(_authority_root())
+    broker_environment = _ensure_broker_environment()
     request = read_json(Path(args.request))
     transcript = asyncio.run(stdio_calls(python=sys.executable,
         deployment=Path(_install()["deployment_path"]), environment=dict(os.environ),
         calls=[("md_broker_submit", {"kind": args.kind, "request": request})]))
     job = transcript["results"][0]
-    descriptor = BrokerClient(_authority_root()).live() or {}
-    transcript["broker_identity"] = {key: descriptor.get(key)
-                                     for key in ("instance_id", "pid", "epoch", "schema_version")}
+    BrokerClient(_authority_root()).ensure(autostart=False)  # pin still matches after stdio
+    transcript["broker_identity"] = broker_environment["service"]
+    transcript["broker_acquisition_ref"] = broker_environment["acquisition_ref"]
     transcript_path = write_receipt("stdio-submitter", transcript)
     print(json.dumps({"job_id": job["job_id"], "submitter_pid": os.getpid(),
-                      "transcript": str(transcript_path), "broker_identity": transcript["broker_identity"]}))
-    return {"job_id": job["job_id"]}
+                      "transcript": str(transcript_path), "broker_identity": transcript["broker_identity"],
+                      "broker_acquisition_ref": broker_environment["acquisition_ref"]}))
+    return {"job_id": job["job_id"], "broker_acquisition_ref": broker_environment["acquisition_ref"]}
 
 
 def stage_publish_once(args) -> dict:
@@ -1589,7 +1589,7 @@ def stage_publish_once(args) -> dict:
     from marvd_mcp.broker.store import JobStore
     from marvd_mcp.broker.worker import JobWorker
 
-    os.environ.setdefault("MARVD_BROKER_ROOT", str(_authority_root()))
+    os.environ["MARVD_BROKER_ROOT"] = str(_authority_root())
     if args.fault_barrier is not None:
         from native_driver_faults import install_projection_barrier
         if not args.fault_job_id or not args.broker_instance_id:
@@ -1674,11 +1674,11 @@ def stage_late(args) -> dict:
     from marvd_mcp.state import InstanceCoordinator, StateDatabase
 
     root = _authority_root()
-    client = BrokerClient(root)
     # The reconciler runtime cross-checks the bundle authority root against MARVD_BROKER_ROOT of
     # this process (CD-017); without it the recovery session refused with
     # CANDIDATE_AUTHORITY_ROOT_MISMATCH (measured 2026-09-24).
     environment = _ensure_broker_environment()
+    client = BrokerClient(root)  # expected service pin came from the original acquisition
     stopped = client.shutdown() if client.live() is not None else {"status": "not_running"}
     if client.live() is not None:
         fail("rw-052-late-receipt", "BROKER_STILL_RUNNING", stopped=stopped)
@@ -1692,6 +1692,9 @@ def stage_late(args) -> dict:
     _identity, paths, identity_source = _queue_paths()
     publisher_id = str(uuid.uuid4())
     barrier = NATIVE_ROOT / "faults" / (job_id + ".json")
+    from marvd_mcp.broker.client import EXPECTED_SERVICE_ENV
+    publisher_environment = dict(os.environ)
+    publisher_environment.pop(EXPECTED_SERVICE_ENV, None)
     publisher = subprocess.Popen([sys.executable, "-I", str(Path(__file__).resolve()),
                                   "publish-once", *CONFIG.child_args(),
                                   "--broker-instance-id", publisher_id,
@@ -1699,10 +1702,14 @@ def stage_late(args) -> dict:
                                   "--fault-capability", args.fault_capability,
                                   "--fault-output", request["output_path"]],
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                 encoding="utf-8", errors="replace", cwd=str(REPO))
+                                 encoding="utf-8", errors="replace", cwd=str(REPO), env=publisher_environment)
     entered, request_id, fault = False, None, None
     original_error = None
     try:
+        from marvd_mcp.shared.bootstrap import observe_process_identity
+        write_receipt("publisher-launch", {"role": "native_fence_publisher", "pid": publisher.pid,
+            "process": observe_process_identity(publisher.pid), "publisher_instance_id": publisher_id,
+            "service_acquisition_ref": environment["acquisition_ref"], "job_id": job_id})
         deadline = time.monotonic() + JOB_TIMEOUT_SECONDS
         while time.monotonic() < deadline and publisher.poll() is None:
             if args.fault_phase == "no-receipt":
@@ -1775,7 +1782,10 @@ def stage_late(args) -> dict:
               "publisher_pid": publisher.pid}
     if not entered or not receipt_files:
         fail("rw-052-late-receipt", "LATE_RECEIPT_NOT_CREATED", before=before, job=submitted)
-    restarted = client.ensure(timeout=45.0)
+    restarted_environment = _ensure_broker_environment(timeout=45.0)
+    client = BrokerClient(root)
+    restarted = {**restarted_environment["service"],
+                 "broker_acquisition_ref": restarted_environment["acquisition_ref"]}
     store, ownership = JobStore(root), OwnershipStore(JobStore(root))
     coordinator = InstanceCoordinator(StateDatabase(_state_database_path(), clock=time.time))
     after_restart = store.status(job_id)
@@ -1937,7 +1947,11 @@ def _record_unknown_restart(*, job_id, request_id, fault, identity, paths, clien
             or execution.receipt(request_id) is not None):
         fail(stage, "NO_RECEIPT_FAULT_WINDOW_NOT_OBSERVED", fault=fault, cleanup=cleanup)
     counts_before = _entry_counts(job_id)
-    restarted = client.ensure(timeout=45.0)
+    from marvd_mcp.broker.client import BrokerClient
+    restarted_environment = _ensure_broker_environment(timeout=45.0)
+    client = BrokerClient(_authority_root())
+    restarted = {**restarted_environment["service"],
+                 "broker_acquisition_ref": restarted_environment["acquisition_ref"]}
     store = JobStore(_authority_root())
     ownership = OwnershipStore(store)
     state = ownership.state(identity.key)
@@ -2049,14 +2063,8 @@ def _abort_close_owned_main_window(launch) -> int:
 def stage_teardown(args) -> dict:
     """Preserve MD on identity mismatch, unsettled native work or unowned broker state."""
     from native_driver_teardown import teardown
-    owners = []
-    for stage, field in (("read", "broker"), ("rw-052-late-receipt", "restarted"),
-                         ("stdio-submitter", "broker_identity"),
-                         ("rw-051-disconnect", "submitter_broker_identity"),
-                         ("fc-043-unknown-without-receipt", "restarted")):
-        owner = _stage_or_none(stage).get(field)
-        if isinstance(owner, dict):
-            owners.append(owner)
+    from native_driver_broker import ServiceAcquisition
+    owners = ServiceAcquisition(NATIVE_ROOT, CONFIG.run_id).cleanup_owners()
     payload = teardown(_launch(), _install(), owners, close_md=args.close_md,
                        close_window=_close_owned_main_window)
     write_receipt("teardown", payload)

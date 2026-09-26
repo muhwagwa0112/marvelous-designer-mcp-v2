@@ -6,6 +6,7 @@ untouched, which is the property LR01 measures.
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import sys
 import time
@@ -16,6 +17,19 @@ from .service import SCHEMA_VERSION, broker_ready, clear_descriptor, read_descri
 from .store import broker_root
 
 AUTOSTART_ENV = "MARVD_BROKER_AUTOSTART"
+EXPECTED_SERVICE_ENV = "MARVD_BROKER_EXPECTED_SERVICE"
+
+
+def require_service_identity(descriptor: dict, expected: dict) -> None:
+    """An optional caller restriction, never a grant to adopt or replace a service."""
+    from ..shared.bootstrap import observe_process_identity
+    for key in ("instance_id", "pid", "epoch", "root"):
+        if descriptor.get(key) != expected["descriptor"].get(key):
+            raise BrokerUnavailable("broker_service_identity_changed")
+    actual = observe_process_identity(descriptor["pid"])
+    if any(actual.get(k) != expected["process"].get(k) for k in
+           ("pid", "process_created_at", "executable_identity", "executable_path")):
+        raise BrokerUnavailable("broker_service_process_changed")
 
 
 def autostart_enabled() -> bool:
@@ -34,7 +48,7 @@ def _package_env() -> dict[str, str]:
     return env
 
 
-def launch_broker(root: Path, *, python: str | None = None) -> dict:
+def launch_broker(root: Path, *, python: str | None = None, on_spawn=None) -> dict:
     """Start a detached broker process and report which flags the OS accepted."""
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
@@ -42,41 +56,65 @@ def launch_broker(root: Path, *, python: str | None = None) -> dict:
     # `marvd_mcp.__main__` is the MCP server entry point, so the broker starts through the CLI.
     base = [python or sys.executable, "-m", "marvd_mcp.cli", "--root", str(root),
             "broker-serve"]
+    env = _package_env()
+    env["MARVD_BROKER_ROOT"] = str(root)
+    env.pop(EXPECTED_SERVICE_ENV, None)  # old caller restriction is not the new service identity
     attempts = [("breakaway", subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
                  | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)),
                 ("detached", subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)]
     last: OSError | None = None
-    for label, flags in attempts:
-        try:
-            process = subprocess.Popen(base, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                                       creationflags=flags, close_fds=True, env=_package_env(),
-                                       cwd=str(root))
-        except OSError as error:
-            last = error
-            continue
-        return {"pid": process.pid, "creation_flags": label, "command": base}
-    raise BrokerUnavailable(f"broker_spawn_failed:{last}")
+    try:
+        for label, flags in attempts:
+            try:
+                process = subprocess.Popen(base, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                                           creationflags=flags, close_fds=True, env=env, cwd=str(root))
+            except OSError as error:
+                last = error
+                continue
+            record = {"pid": process.pid, "creation_flags": label, "command": base,
+                      "cwd": str(root), "launcher_pid": os.getpid(),
+                      "environment": {key: env.get(key) for key in ("MARVD_BROKER_ROOT", "PYTHONPATH")}}
+            if on_spawn is not None:
+                on_spawn(record)  # before ready polling or any job; no callback-failure spawn retry
+            return record
+        raise BrokerUnavailable(f"broker_spawn_failed:{last}")
+    finally:
+        log.close()
 
 
 class BrokerClient:
-    def __init__(self, root: Path | None = None, *, max_frame_bytes: int = MAX_FRAME_BYTES) -> None:
+    def __init__(self, root: Path | None = None, *, max_frame_bytes: int = MAX_FRAME_BYTES,
+                 expected_service: dict | None = None) -> None:
         self.root = Path(root) if root is not None else broker_root()
         self.max_frame_bytes = max_frame_bytes
+        raw = os.environ.get(EXPECTED_SERVICE_ENV)
+        self.expected_service = expected_service if expected_service is not None else (json.loads(raw) if raw else None)
+        if self.expected_service is not None and (
+                Path(self.expected_service["descriptor"]["root"]).resolve() != self.root.resolve()):
+            raise BrokerUnavailable("broker_expected_root_mismatch")
 
     def descriptor(self) -> dict | None:
         return read_descriptor(self.root)
 
     def live(self, *, wait_seconds: float = 0.0) -> dict | None:
-        return broker_ready(self.root, wait_seconds=wait_seconds)
+        descriptor = broker_ready(self.root, wait_seconds=wait_seconds)
+        if self.expected_service is not None:
+            observed = descriptor or self.descriptor()
+            if observed is not None:
+                require_service_identity(observed, self.expected_service)
+        return descriptor
 
-    def ensure(self, *, timeout: float = 20.0, autostart: bool | None = None) -> dict:
+    def ensure(self, *, timeout: float = 20.0, autostart: bool | None = None, on_launch=None) -> dict:
         descriptor = self.live()
         if descriptor is not None:
             return descriptor
+        if self.expected_service is not None:
+            raise BrokerUnavailable("broker_owned_service_not_ready")
         allowed = autostart_enabled() if autostart is None else autostart
         if not allowed:
             raise BrokerUnavailable("autostart_disabled")
-        launched = launch_broker(self.root)
+        launched = (launch_broker(self.root, on_spawn=on_launch) if on_launch is not None
+                    else launch_broker(self.root))
         deadline = time.monotonic() + max(0.0, timeout)
         while True:
             descriptor = self.live()
