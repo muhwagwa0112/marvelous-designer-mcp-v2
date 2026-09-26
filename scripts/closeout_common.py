@@ -114,7 +114,9 @@ def cases_from_suite(catalog, suite, proof):
             "code",
             "offline_integration",
             "targeted_offline",
-        }
+        } and case_id not in {"FC-029", "FC-061"}
+        # These offline cases require the actual installed tuple and current
+        # document artifacts. Unit fixtures alone cannot qualify either case.
         passed = (
             eligible
             and bool(tests)
