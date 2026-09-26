@@ -1,5 +1,20 @@
 # MarvD MCP — v2 compatibility / v3 alpha
 
+> **F09 로컬 납품 (2026-09-26): product_ready=false.** 설치·stdio 검증 wheel의
+> source는 `70c52d00cffb23e875f0b17336e65d1461690f94`이며, 이후 납품 도우미 변경은
+> 별도 source identity입니다. 원래 전체 suite는 `136ffab`에서 1274 pass / 4 fail /
+> 1 skip, 실패 4개 delta는 `0f257c3`, rollback 5개 delta는 `70c52d0`에서 통과했습니다.
+> 최종 전체 suite 재실행은 없고 prior-source native bootstrap은 실패했습니다.
+> animation/retopology observer 등 필수 구현·검증은 미종결입니다.
+> [로컬 납품 보고](artifacts/md-mcp-final-20260926/f09-local-delivery-20260926-01/FINAL_REPORT.md)
+> 및 해당 폴더의 `delivery/Marvelous_Designer_MCP_Final_Candidate.zip`을 참조하세요.
+> ZIP의 `INSTALL.md`는 별도 candidate 설치·rollback 절차이며 운영 전환은 미수행입니다.
+
+기존 증거만 정직하게 납품하는 명령은 `python scripts/final_closeout.py package
+--output-root <새 폴더> --history-handoff <EXECUTION_HANDOFF.json>
+--work-order-root <원본 작업지시 압축해제 폴더>`입니다. 결과가 NOT_READY이면
+ZIP 생성·무결성 검사가 성공해도 exit 2를 반환합니다. MD/UI/native를 실행하지 않습니다.
+
 > **현재 작업 (2026-09-26)**: `MD-MCP-FINAL-CLOSEOUT-20260926-r1`, 기준
 > `d85605c678f0f4f40cb1ada6e545fafdc17ebec2`, 로컬 브랜치
 > `codex/md-mcp-final-close-20260926`. 증거 수용·실행기·복원·납품을 교정하는 후보입니다.

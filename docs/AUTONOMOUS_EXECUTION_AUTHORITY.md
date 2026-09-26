@@ -1,5 +1,9 @@
 # CDWO-20260922-r1 자율 실행 권위 (2026-09-22)
 
+> 2026-09-26 F09의 현재 결과는 [로컬 납품 보고](../artifacts/md-mcp-final-20260926/f09-local-delivery-20260926-01/FINAL_REPORT.md)입니다.
+> product_ready=false; wheel source 70c52d0과 이후 납품 도우미 source를 구분합니다.
+> 이 납품은 기존 원본 증거를 보존하며 최종 full suite/native 성공을 주장하지 않습니다.
+
 > 2026-09-26 현재 범위는 `MD-MCP-FINAL-CLOSEOUT-20260926-r1`입니다.
 > [현재 README](../README.md)와 `final_closeout_20260926/data/DECISIONS.json`을 따릅니다.
 > F00~F09와 원래 전체 suite·RW60·FC64·전체 필수 surface가 이번 요청 범위입니다.

@@ -34,6 +34,10 @@ def main(argv=None):
     parser.add_argument("--runtime-manifest", type=Path)
     parser.add_argument("--execute-owned-native", action="store_true")
     parser.add_argument("--task-results", type=Path)
+    parser.add_argument("--history-handoff", type=Path,
+                        help="Package a bounded historical delivery without promoting old runs")
+    parser.add_argument("--work-order-root", type=Path,
+                        help="Original work-order helpers for requested structural validation")
     parser.add_argument(
         "--stress-root",
         type=Path,

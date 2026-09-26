@@ -33,6 +33,23 @@ from scripts.closeout_common import (
 
 def package(args):
     root = args.output_root
+    history = None
+    if getattr(args, "history_handoff", None):
+        from scripts.closeout_history import prepare_history
+        history = prepare_history(root, args.history_handoff)
+        args.task_results = root / "task_results.json"
+        if not args.work_order_root:
+            raise ValueError("WORK_ORDER_ROOT_REQUIRED_FOR_HISTORY_DELIVERY")
+        helper = args.work_order_root.resolve(strict=True)
+        checked = command(root, "work-order-integrity", [sys.executable, "-B",
+            str(helper / "scripts/verify_package.py"), "--root", str(helper)])
+        if checked["returncode"] != 0:
+            raise ValueError("WORK_ORDER_HELPER_PACKAGE_INVALID")
+        for path in helper.rglob("*"):
+            if path.is_file():
+                name = "work-order/" + path.relative_to(helper).as_posix()
+                history["sources"][name] = path
+                history["origins"][str(path)] = name
     require_same_content(read(root / "SOURCE_MANIFEST.json"), source_manifest(REPO))
     suite = read(root / "suite.json") if (root / "suite.json").exists() else {}
     proof = file_reference(root / "suite.json", root) if suite else None
@@ -76,6 +93,8 @@ def package(args):
             "product_ready": False,
         },
     }
+    if history:
+        report.update(history["report_fields"])
     for row in report["cases"]:
         if row["id"] == "FC-064":
             row.update(status="NOT_RUN", reason="Actual final payload readback is pending")
@@ -346,6 +365,9 @@ def package(args):
     evidence_sources.update(native_sources)
     evidence_sources.update(surface_sources)
     native_dependencies.update(surface_dependencies)
+    if history:
+        evidence_sources.update(history["sources"])
+        native_dependencies.update(history["dependencies"])
     if runtime_path.is_file():
         for name in ("wheel", "bundle", "deployment"):
             ref = read(runtime_path)[name]
@@ -384,6 +406,9 @@ def package(args):
             else "unsealed"
         ),
     )
+    if history:
+        from scripts.closeout_history import bind_history_index
+        bind_history_index(root, index, history)
     write(root / "PAYLOAD_EVIDENCE_INDEX.json", index)
     report["evidence_index"] = file_reference(root / "PAYLOAD_EVIDENCE_INDEX.json", root)
     shutil.copytree(root / "portable-evidence", root / "relocated-evidence")
@@ -464,6 +489,8 @@ def package(args):
         )
         if (root / name).is_file()
     ]
+    if history:
+        exports += [root / "UPDATED_README.md", root / "INSTALL.md"]
     with zipfile.ZipFile(archive_path, "x", zipfile.ZIP_DEFLATED) as archive:
         for entry in read(root / "SOURCE_MANIFEST.json")["files"]:
             archive.write(REPO / entry["path"], "source/" + entry["path"])
@@ -477,6 +504,12 @@ def package(args):
         if (root / "CANDIDATE_BUILD.json").is_file():
             build = read(root / "CANDIDATE_BUILD.json")
             archive.write(build["wheel"], "install/" + Path(build["wheel"]).name)
+        if history:
+            for path in sorted((root / "portable-install").rglob("*")):
+                if path.is_file():
+                    archive.write(path, "install/" + path.relative_to(root / "portable-install").as_posix())
+            archive.write(root / "UPDATED_README.md", "UPDATED_README.md")
+            archive.write(root / "INSTALL.md", "INSTALL.md")
     from marvd_mcp.qualification.delivery_payload import verify_payload
 
     payload_check = verify_payload(
@@ -521,6 +554,19 @@ def package(args):
     report["axes"]["product_ready"] = report["gate"]["product_ready"]
     write(root / "FINAL_REPORT.json", report)
     (root / "FINAL_REPORT.md").write_text(render_report(report), encoding="utf-8")
+    if history:
+        with (root / "FINAL_REPORT.md").open("a", encoding="utf-8") as stream:
+            stream.write(history["markdown"])
+    validation_exports = []
+    if history:
+        # Exit 2 means structurally consistent but honestly NOT_READY, not a tool failure.
+        validation = command(root, "work-order-final-report", [sys.executable, "-B",
+            str(helper / "scripts/validate_final_report.py"), str(root / "FINAL_REPORT.json"),
+            "--evidence-root", str(root), "--require-ready"])
+        if validation["returncode"] != 2:
+            raise ValueError("EXPECTED_CONSISTENT_NOT_READY_REPORT:" + str(validation["returncode"]))
+        validation_exports = [p for p in (root / "commands/work-order-final-report").rglob("*")
+                              if p.is_file()]
     final_archive = delivery / "Marvelous_Designer_MCP_Final_Candidate.zip"
     with (
         zipfile.ZipFile(archive_path) as previous,
@@ -535,6 +581,8 @@ def package(args):
             "delivery-readback.json",
         ):
             final.write(root / name, "evidence/" + name)
+        for path in validation_exports:
+            final.write(path, "evidence/" + path.relative_to(root).as_posix())
     archive_path = final_archive
     with zipfile.ZipFile(archive_path) as archive:
         bad = archive.testzip()
