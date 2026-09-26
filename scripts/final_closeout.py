@@ -38,6 +38,10 @@ def main(argv=None):
                         help="Package a bounded historical delivery without promoting old runs")
     parser.add_argument("--work-order-root", type=Path,
                         help="Original work-order helpers for requested structural validation")
+    parser.add_argument("--candidate-root", type=Path,
+                        help="Newly sealed and installed candidate for historical packaging")
+    parser.add_argument("--extra-public-history", type=Path,
+                        help="Hash-bound allowlist of additional public history; never live replay")
     parser.add_argument(
         "--stress-root",
         type=Path,

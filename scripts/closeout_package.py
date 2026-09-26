@@ -36,7 +36,8 @@ def package(args):
     history = None
     if getattr(args, "history_handoff", None):
         from scripts.closeout_history import prepare_history
-        history = prepare_history(root, args.history_handoff)
+        history = prepare_history(root, args.history_handoff,
+            candidate_root=args.candidate_root, extra_public_history=args.extra_public_history)
         args.task_results = root / "task_results.json"
         if not args.work_order_root:
             raise ValueError("WORK_ORDER_ROOT_REQUIRED_FOR_HISTORY_DELIVERY")

@@ -11,23 +11,32 @@ from collections import Counter
 from pathlib import Path
 
 from marvd_mcp.qualification.source_identity import (
-    execution_inputs, file_reference, source_manifest,
+    execution_inputs, file_reference, source_manifest, require_same_content,
 )
 from scripts.closeout_common import REPO, read, write
 
 
-def prepare_history(root: Path, handoff_path: Path):
+def prepare_history(root: Path, handoff_path: Path, *, candidate_root=None, extra_public_history=None):
     handoff_path = handoff_path.resolve(strict=True)
     handoff = read(handoff_path)
     current = handoff_path.parent
     prior = Path(handoff["full_suite_path"]).parent
     native = Path(handoff["native_run_root"])
-    runtime = read(current / "RUNTIME_MANIFEST.json")
+    active = Path(candidate_root).resolve(strict=True) if candidate_root else current
+    runtime = read(active / "RUNTIME_MANIFEST.json")
     source = source_manifest(REPO)
     if source["working_tree_dirty"]:
         raise ValueError("COMMIT_OWNED_DELIVERY_HELPERS_FIRST")
-    if runtime["source_commit"] != handoff["source_sha"]:
+    if read(current / "RUNTIME_MANIFEST.json")["source_commit"] != handoff["source_sha"]:
         raise ValueError("HANDOFF_RUNTIME_SOURCE_MISMATCH")
+    if candidate_root:
+        sealed = read(active / "SOURCE_MANIFEST.json")
+        require_same_content(sealed, source)
+        inputs = read(active / "EXECUTION_INPUT_MANIFEST.json")
+        if (runtime["source_commit"] != sealed["source_commit"]
+                or runtime["source_content_manifest_sha256"] != sealed["content_sha256"]
+                or runtime["execution_inputs_sha256"] != inputs["content_sha256"]):
+            raise ValueError("CANDIDATE_RUNTIME_SEAL_MISMATCH")
     if (root / "SOURCE_MANIFEST.json").exists():
         raise ValueError("FRESH_HISTORY_DELIVERY_ROOT_REQUIRED")
     sources, origins, metadata, dependencies = {}, {}, {}, {}
@@ -51,9 +60,12 @@ def prepare_history(root: Path, handoff_path: Path):
             out.write(Path(path).read_bytes())
         return target
 
-    for run, sha in ((prior, handoff["full_suite_source_sha"]),
+    runs = [(prior, handoff["full_suite_source_sha"]),
                      (native, handoff["native_source_sha"]),
-                     (current, handoff["source_sha"])):
+                     (current, handoff["source_sha"])]
+    if active != current:
+        runs.append((active, runtime["source_commit"]))
+    for run, sha in runs:
         manifest = next((p for p in (run / "NATIVE_RUNTIME_MANIFEST.json",
                                      run / "RUNTIME_MANIFEST.json") if p.is_file()), None)
         candidate = read(manifest).get("candidate_id") if manifest else None
@@ -97,23 +109,25 @@ def prepare_history(root: Path, handoff_path: Path):
                  "lock-stress-projection.json", "EXECUTION_HANDOFF.json",
                  "PROTECTED_CONTENT_COMPARISON.json", "PROTECTED_CONTENT_AFTER.json",
                  "EXACT_SETTINGS_RESTORE.json"):
-        copy(current / name, name)
-        add(current / name, name, handoff["source_sha"], current.name, runtime["candidate_id"])
+        origin = active if name in {"RUNTIME_MANIFEST.json", "CANDIDATE_BUILD.json", "SURFACE_MATRIX.json"} else current
+        copy(origin / name, name)
+        add(origin / name, name, read(origin / "SOURCE_MANIFEST.json")["source_commit"], origin.name,
+            runtime["candidate_id"] if origin == active else read(current / "RUNTIME_MANIFEST.json")["candidate_id"])
     for folder in ("execution-inputs", "surface-inventory"):
-        for path in (current / folder).rglob("*"):
-            if path.is_file() and path.suffix == ".json":
-                name = path.relative_to(current).as_posix()
+        for path in (active / folder).rglob("*"):
+            if path.is_file():
+                name = path.relative_to(active).as_posix()
                 copy(path, name)
-                add(path, name, handoff["source_sha"], current.name, runtime["candidate_id"])
+                add(path, name, runtime["source_commit"], active.name, runtime["candidate_id"])
     for component in ("wheel", "bundle", "deployment"):
         ref = runtime[component]
-        path = current / ref["path"]
-        if file_reference(path, current) != ref:
+        path = active / ref["path"]
+        if file_reference(path, active) != ref:
             raise ValueError("MEASURED_RUNTIME_COMPONENT_CHANGED:" + component)
         copy(path, ref["path"])
-        add(path, ref["path"], handoff["source_sha"], current.name, runtime["candidate_id"])
+        add(path, ref["path"], runtime["source_commit"], active.name, runtime["candidate_id"])
     # An explicit file allowlist prevents venv/state/config backups from entering.
-    for run in (prior, native, current):
+    for run, sha in runs:
         sha = read(run / "SOURCE_MANIFEST.json")["source_commit"]
         candidates = [run / "installation/relocated-reinstall.json"]
         for label in ("clean", "relocated path"):
@@ -123,22 +137,22 @@ def prepare_history(root: Path, handoff_path: Path):
                 "pip.log.process.json", "worker.log.process.json")]
         for path in candidates:
             if path.is_file():
-                name = (path.relative_to(current).as_posix() if run == current else
+                name = (path.relative_to(active).as_posix() if run == active else
                         "history/" + run.name + "/" + path.relative_to(run).as_posix())
                 add(path, name, sha, run.name, None)
-                if run == current:
+                if run == active:
                     copy(path, name)
     intake = current.parent / "intake"
     for name in ("preflight.json", "baseline-finding-reproductions.json",
                  "protected-content-before.json", "package-identity.json"):
         add(intake / name, "history/intake/" + name, None, "intake", None)
     # Build snapshot logs and constraints retain their original runtime identity.
-    build = read(current / "CANDIDATE_BUILD.json")
+    build = read(active / "CANDIDATE_BUILD.json")
     snapshot = Path(build["snapshot"])
     for name in ("constraints.txt", "input-inventory.json", "build-result.json",
                  "build.log", "constraints.log", "environment.log", "install.log"):
         add(snapshot / name, "history/runtime-build/" + name,
-            handoff["source_sha"], current.name, runtime["candidate_id"])
+            runtime["source_commit"], active.name, runtime["candidate_id"])
 
     # Follow explicit immutable stage dependencies; private paths remain context only.
     for name, path in list(sources.items()):
@@ -159,37 +173,47 @@ def prepare_history(root: Path, handoff_path: Path):
             dependencies.setdefault(name, []).append(exported)
 
     write(root / "SOURCE_MANIFEST.json", source)
-    original_source = read(current / "SOURCE_MANIFEST.json")
+    original_source = read(active / "SOURCE_MANIFEST.json")
     original_by_name = {r["path"]: r for r in original_source["files"]}
     actual_by_name = {r["path"]: r for r in source["files"]}
     changed = sorted(n for n in original_by_name.keys() | actual_by_name.keys()
                      if original_by_name.get(n) != actual_by_name.get(n))
     external = [file_reference(root / "surface-inventory/SURFACE_MATRIX.json", root)]
     external += [file_reference(p, root) for p in sorted((root / "execution-inputs").glob("*.json"))]
-    write(root / "EXECUTION_INPUT_MANIFEST.json", execution_inputs(source, external))
+    if candidate_root:
+        # Keep the actual seal, including all generated fixture and policy inputs.
+        for ref in inputs["files"]:
+            if ref["path"] in actual_by_name:
+                continue
+            if file_reference(root / ref["path"], root) != ref:
+                raise ValueError("CANDIDATE_EXECUTION_INPUT_CHANGED:" + ref["path"])
+        copy(active / "EXECUTION_INPUT_MANIFEST.json", "EXECUTION_INPUT_MANIFEST.json")
+    else:
+        write(root / "EXECUTION_INPUT_MANIFEST.json", execution_inputs(source, external))
     identity = dict(delivery_source_commit=source["source_commit"],
                     installed_runtime_source_commit=runtime["source_commit"],
                     runtime_candidate_id=runtime["candidate_id"],
                     changed_paths_since_installed_source=changed,
                     packaging_only_equivalence=False,
-                    execution_input_equivalence=False,
-                    installed_wheel_rebuilt=False, final_source_native_executed=False,
-                    reason="Delivery helpers are executable changes, not generated-report-only changes. "
-                           "Installed wheel and its old source/input identities are preserved, not relabelled.")
-    identity["installed_source_manifest"] = dict(file_reference(current / "SOURCE_MANIFEST.json", current),
-        path="history/" + current.name + "/SOURCE_MANIFEST.json")
-    identity["installed_execution_inputs_manifest"] = dict(file_reference(current / "EXECUTION_INPUT_MANIFEST.json", current),
-        path="history/" + current.name + "/EXECUTION_INPUT_MANIFEST.json")
+                    execution_input_equivalence=bool(candidate_root),
+                    installed_wheel_rebuilt=bool(candidate_root), final_source_native_executed=False,
+                    reason=("New source was sealed and rebuilt; actual installed components bind the identical source and execution inputs. "
+                            "Changes from previous delivery are executable, not packaging-only."
+                            if candidate_root else "Historical installed wheel identity retained; not relabelled as current source."))
+    identity["installed_source_manifest"] = dict(file_reference(active / "SOURCE_MANIFEST.json", active),
+        path="history/" + active.name + "/SOURCE_MANIFEST.json")
+    identity["installed_execution_inputs_manifest"] = dict(file_reference(active / "EXECUTION_INPUT_MANIFEST.json", active),
+        path="history/" + active.name + "/EXECUTION_INPUT_MANIFEST.json")
     write(root / "DELIVERY_IDENTITY.json", identity)
     # These full task assessments describe the original obligations, not just F09.
     assessments = [
         ("F00", "IMPLEMENTED", "PASS", "Baseline, scope union and protected-state preservation recorded."),
         ("F01", "IMPLEMENTED", "NOT_RUN", "Strict evidence/host wiring exists; authenticated current native integration remains unrun."),
         ("F02", "IMPLEMENTED", "NOT_RUN", "Driver/lifecycle/orphan code and offline history retained; required native ownership journey unverified."),
-        ("F03", "PARTIAL", "NOT_RUN", "Installed runtime sealed at prior source; delivery source differs in executable helpers, so same-candidate equivalence is not claimed."),
+        ("F03", "PARTIAL", "NOT_RUN", "Source/runtime/input seals and installed component hashes are recorded; authenticated native evidence closure remains absent."),
         ("F04", "IMPLEMENTED", "NOT_RUN", "Raw/fidelity reopen and geometry code exists; required native garment/readback packets absent."),
         ("F05", "PARTIAL", "NOT_RUN", "Offline fault/reconciliation wiring exists; installed mutation restart/disconnect journey lacks native proof."),
-        ("F06", "PARTIAL", "NOT_RUN", "Mandatory dimension edit lacks reviewed binding/readback (PATTERN_DIMENSION_EDIT_REVIEWED_BINDING_AND_READBACK); full animation and retopology observers unresolved; simulation settling unqualified. All mandatory surface journeys remain required."),
+        ("F06", "PARTIAL", "NOT_RUN", "Bounded guarded MovePatternPoint dimension edit and same-call readback implemented; native dimension UNVERIFIED. Full animation, retopology and physical settling remain incomplete. All mandatory surface journeys remain required."),
         ("F07", "IMPLEMENTED", "PASS", "100 measured stress runs, raw negative controls and relevant-byte projection preserved; not reexecuted."),
         ("F08", "PARTIAL", "NOT_RUN", "Actual clean/relocated wheel+stdio and sandbox rollback passed at runtime source; native read/plan/job missing."),
         ("F09", "PARTIAL", "NOT_RUN", "Bounded local delivery produced; full product closure remains open with exact original denominators."),
@@ -205,7 +229,6 @@ def prepare_history(root: Path, handoff_path: Path):
             refs += [file_reference(root / "PROTECTED_CONTENT_COMPARISON.json", root)]
         tasks.append(dict(id=task, implementation=implementation, verification=verification,
                           evidence=refs, reason=reason, native_executed_now=False))
-    write(root / "task_results.json", tasks)
     historical_suite = read(prior / "suite.json")
     suite_ref = dict(file_reference(prior / "suite.json", prior),
                      path="history/" + prior.name + "/suite.json")
@@ -219,6 +242,16 @@ def prepare_history(root: Path, handoff_path: Path):
         history_is_final_source_verification=False, ruff_status=handoff["ruff_status"],
         ruff_errors_at_full_suite_source=handoff["ruff_errors_at_full_suite_source"])
     write(root / "HISTORY_SUMMARY.json", history_summary)
+    additional = {}
+    if extra_public_history:
+        from scripts.closeout_public_history import import_public_history
+        additional = import_public_history(extra_public_history, sources, origins, metadata, dependencies)
+        write(root / "ADDITIONAL_PUBLIC_HISTORY.json", additional)
+        dependencies["ADDITIONAL_PUBLIC_HISTORY.json"] = [r["path"] for r in additional["files"]] + ["PUBLIC_HISTORY_INPUT.json"]
+        for task in tasks:
+            if task["id"] in {"F03", "F06", "F09"}:
+                task["evidence"].append(file_reference(root / "ADDITIONAL_PUBLIC_HISTORY.json", root))
+    write(root / "task_results.json", tasks)
     session = current.parent / "f09-local-session"
     if session.is_dir():
         for path in session.iterdir():
@@ -251,9 +284,9 @@ def prepare_history(root: Path, handoff_path: Path):
     install.mkdir()
     for path, name in ((snapshot / "constraints.txt", "constraints.txt"),
                        (REPO / "uv.lock", "uv.lock"),
-                       (current / runtime["bundle"]["path"], "candidate-bundle.zip"),
-                       (current / "execution-inputs/bindings.json", "bindings.json"),
-                       (current / "execution-inputs/domain-profiles.json", "domain-profiles.json"),
+                       (active / runtime["bundle"]["path"], "candidate-bundle.zip"),
+                       (active / "execution-inputs/bindings.json", "bindings.json"),
+                       (active / "execution-inputs/domain-profiles.json", "domain-profiles.json"),
                        (REPO / "scripts/install_delivered_candidate.py", "install_candidate.py")):
         shutil.copyfile(path, install / name)
     write(install / "INSTALL_IDENTITY.json", dict(runtime_source_commit=runtime["source_commit"],
@@ -268,7 +301,8 @@ From the extracted delivery folder, with Python 3.12 and uv available:
 python install/install_candidate.py --destination D:/MarvD-new-local-candidate
 ```
 
-The destination must be new. The recipe installs the delivered 70c52d0 wheel with
+For the standalone installation ZIP, use `python install_candidate.py --destination <fresh path>`.
+The destination must be new. The recipe installs the hash-bound delivered wheel with
 the exported pinned constraints and regenerates local deployment/authority/secret
 paths through installed `marvd_mcp.install_v3.shadow_install(register=False)`.
 Dependencies require network/cache access; this ZIP is not an offline wheelhouse.
@@ -278,7 +312,7 @@ do not use its historical authority paths as a live deployment. The new deployme
 is a distinct unqualified tuple. Local secrets remain solely in the new destination.
 
 Existing successful clean/relocated install, stdio and sandbox rollback evidence is
-under evidence/installation. This delivery did not repeat those unchanged checks.
+under evidence/installation, bound to the runtime source in INSTALL_IDENTITY.json.
 Native read, F05 plan/job/disconnect and full native qualification remain NOT_RUN.
 
 Rollback: the recipe registers nothing. After stopping any explicitly started child,
@@ -290,11 +324,11 @@ state is retained on the original host and deliberately excluded from this ZIP.
     (root / "INSTALL.md").write_text(instructions, encoding="utf-8")
     markdown = ("\n## Bounded F09 local delivery\n\n" +
         f"Delivery source: `{source['source_commit']}`. Installed wheel source: `{runtime['source_commit']}`.\n\n" +
-        "Executable helper differences are recorded in DELIVERY_IDENTITY.json; packaging-only equivalence is false. "
+        identity["reason"] + " Packaging-only equivalence is false. " +
         "No final-source full suite or native execution is claimed. Original suite: 1274 pass, 4 fail, 1 skip; "
         "four failure deltas passed at 0f257c3, rollback five-case delta passed at 70c52d0. Ruff: 3354 errors at prior source.\n\n"
-        "Mandatory pattern dimension edit lacks reviewed native binding and fresh readback "
-        "(PATTERN_DIMENSION_EDIT_REVIEWED_BINDING_AND_READBACK). "
+        "Bounded pattern dimension editing is implemented through guarded MovePatternPoint and same-call readback; "
+        "native dimension editing remains UNVERIFIED. "
         "Full retopology observer is unavailable (FINAL_REVIEWED_RETOPOLOGY_OBSERVER_UNAVAILABLE); "
         "full animation delegates to an unconfigured domain factory "
         "(FINAL_ANIMATION_DELEGATES_TO_UNCONFIGURED_DOMAIN_FACTORY). "
@@ -304,23 +338,25 @@ state is retained on the original host and deliberately excluded from this ZIP.
         "FC64, RW60 and all dynamic surface requirements remain in scope. Product_ready=false.\n\n"
         "Fresh ZIP extraction, byte closure and patch application certify the local delivery artifact only. "
         "See INSTALL.md for installation and rollback. No push, merge or default configuration change was performed by F09. "
-        "F09 packaging performed no additional MD/UI/native runs; the prior native bootstrap attempt and cleanup history are preserved above.\n")
+        "F09 packaging performed no additional MD/UI/native runs; prior native bootstrap attempts and cleanup history remain preserved.\n" +
+        additional.get("report_markdown", ""))
     (root / "UPDATED_README.md").write_text("# Honest F09 local delivery\n" + markdown, encoding="utf-8")
     return dict(sources=sources, metadata=metadata, origins=origins, dependencies=dependencies,
                 markdown=markdown, report_fields=dict(
                     suite={**historical_suite, "source_commit": handoff["full_suite_source_sha"],
                            "execution_origin": "recorded_replay", "final_source_verification": False,
                            "evidence": [suite_ref]},
-                    history=history_summary, identity=identity, native_executed_now=False,
+                    history=history_summary, additional_public_history=additional,
+                    identity=identity, native_executed_now=False,
                     open_defects=[dict(id="DIMENSION-EDIT", severity="P1", status="open",
-                        reason="PATTERN_DIMENSION_EDIT_REVIEWED_BINDING_AND_READBACK: mandatory pattern dimension mutation and native readback have no reviewed binding.",
+                        reason="DIMENSION_NATIVE_UNVERIFIED: bounded dimension edit binding, guarded mutation and readback implemented; no authenticated native dimension result.",
                         source_path="src/marvd_mcp/workflows/final_scenarios.py", required=True),
                         dict(id="RETOPO-OBSERVER", severity="P1", status="open",
                         reason="FINAL_REVIEWED_RETOPOLOGY_OBSERVER_UNAVAILABLE: full retopology observer remains unavailable; no authenticated domain result."),
                         dict(id="NATIVE-BOOTSTRAP", severity="P1", status="open",
                         reason="Prior source bootstrap failed UI_WORKER_TIMEOUT; zero authenticated native case packets."),
                         dict(id="FINAL-SOURCE-QUALIFICATION", severity="P1", status="open",
-                        reason="Final delivery source has executable helper changes; full suite/native not rerun and old wheel not relabelled.")],
+                        reason="Full suite/native not rerun at final source; historical suite/delta measurements remain separate from the installed artifact.")],
                     execution_origin="recorded_replay",
                     local_delivery_scope="F09 artifacts only; full F00-F09 obligations retained"))
 
