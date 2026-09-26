@@ -67,6 +67,28 @@ def _terminal_history(client,session,job,policy_hash):
     return history,own
 
 
+def _cached_runtime(session,rows,readback_row,expected_fingerprint):
+    """Only authenticated observations from this same fixture job/session may seed its cache.
+
+    Caller supplies rows from _terminal_history (production signed command/receipt parsers,
+    installed binding/config verification). No unsigned session cache or expected JSON input.
+    Runtime describes the process, so a legitimate document generation transition is allowed.
+    """
+    from marvd_mcp.contracts import runtime_fingerprint
+    candidates=[r for r in rows[:rows.index(readback_row)+1]
+                if r['command']['operation']['capability_id']=='workflow.runtime_manifest']
+    require(candidates,'LATE_FIXTURE_AUTHENTICATED_RUNTIME_REQUIRED')
+    for row in candidates:
+        command=row['command'];receipt=row['receipt'];anchor=readback_row['receipt']
+        require(command['instance']==session.instance.to_dict()
+            and command['session_id']==readback_row['command']['session_id']
+            and all(receipt[k]==anchor[k] for k in ('job_id','physical_instance_key','plugin_nonce','config_sha256','broker_id','epoch')),
+            'LATE_FIXTURE_RUNTIME_SCOPE_MISMATCH')
+        runtime=returned(receipt['operation_result'])
+        require(runtime_fingerprint(runtime)==expected_fingerprint,'LATE_FIXTURE_RUNTIME_MISMATCH')
+    return returned(candidates[-1]['receipt']['operation_result'])
+
+
 def _fixture_evidence(session,fixture,rows,config):
     """Derive the output catalog/geometry from stored signed native bytes, not check booleans."""
     from marvd_mcp.workflows.fixture import FixtureRunner
@@ -121,7 +143,7 @@ def _fixture_evidence(session,fixture,rows,config):
     require(rb['instance']==session.instance.to_dict() and rb['document_id']==pattern_row['receipt']['document_id']
         and rb['document_observation']['document_generation']==pattern_row['receipt']['document_generation'],
         'LATE_FIXTURE_READBACK_SCOPE')
-    runtime=returned(last('workflow.runtime_manifest')['receipt']['operation_result'])
+    runtime=_cached_runtime(session,rows,pattern_row,rb['runtime_fingerprint'])
     require(rb['runtime_fingerprint']==runtime_fingerprint(runtime),'LATE_FIXTURE_RUNTIME_MISMATCH')
     require([{k:p.get(k) for k in ('index','name','fabric_index','area')} for p in patterns]
         ==[{k:p.get(k) for k in ('index','name','fabric_index','area')} for p in rb['patterns']]

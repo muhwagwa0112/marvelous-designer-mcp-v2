@@ -23,8 +23,8 @@ def sample(tmp_path, monkeypatch, request):
     from marvd_mcp.contracts import runtime_fingerprint
     secret = b'offline-checkpoint-recovery-key-32'
     monkeypatch.setattr(test_ipc_v4,'SECRET',secret); monkeypatch.setattr(test_no_entry_settlement,'SECRET',secret)
-    h = RefusalHarness(tmp_path/'v3'); doc = str(uuid4()); session_id = str(uuid4())
-    output = tmp_path/'output'; output.mkdir(); cpdir = h.database.path.parent/'checkpoints'; cpdir.mkdir()
+    h = RefusalHarness(tmp_path/'v3', authority=str(tmp_path/'authority') if getattr(request,'param',{}).get('owned_output') else None); doc = str(uuid4()); session_id = str(uuid4())
+    output = (h.store.root/'outputs' if getattr(request,'param',{}).get('owned_output') else tmp_path/'output'); output.mkdir(); cpdir = h.database.path.parent/'checkpoints'; cpdir.mkdir()
     cp_path = cpdir/(str(uuid4())+'.zprj'); cp_path.write_bytes(b'original checkpoint')
     catdir = output/'checkpoint-fabrics'/cp_path.stem; catdir.mkdir(parents=True)
     fabric = catdir/'0.zfab'; fabric.write_bytes(b'original default fabric')

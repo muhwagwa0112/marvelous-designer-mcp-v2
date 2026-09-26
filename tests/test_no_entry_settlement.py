@@ -22,8 +22,8 @@ from marvd_mcp.shared.protocol import signed
 
 
 class RefusalHarness(Harness):
-    def __init__(self, root):
-        super().__init__(root)
+    def __init__(self, root, *, authority=None):
+        super().__init__(root, authority=authority)
         self.store = JobStore(Path(self.authority))
         self.ownership = OwnershipStore(self.store)
         self.ownership.claim_leadership(self.identity.key, broker_instance_id=self.broker_id, epoch=1)

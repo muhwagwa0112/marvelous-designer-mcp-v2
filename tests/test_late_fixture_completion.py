@@ -30,7 +30,7 @@ def complete(tmp_path,monkeypatch):
         kw['domain_profiles']={'qualification':{'candidate':config}}
         return install(*a,**kw)
     monkeypatch.setattr(bundle,'install_plugin_bundle',patched)
-    s=sample.__wrapped__(tmp_path,monkeypatch,SimpleNamespace(param={}))
+    s=sample.__wrapped__(tmp_path,monkeypatch,SimpleNamespace(param={'owned_output':True}))
     h=s.h;policy=s.bridge.job_context['policy_grant'];staging=policy['allowed_output_roots'][0]
     target=Path(staging)/'cdwo-owned.zprj'
     request={'deployment':str(tmp_path/'deployment.json'),'pid':h.identity.pid,'domain':'qualification','profile_id':'candidate',
@@ -64,7 +64,7 @@ def complete(tmp_path,monkeypatch):
     catalog={'schema_version':1,'complete':True,'directory':str(directory),'entries':entries};(directory/'capture.json').write_bytes(canonical_bytes(catalog))
     patterns=[{'index':i,'name':n,'fabric_index':i,'area':200.0} for i,n in enumerate(['A','B'])]
     runtime={'md_build':'test','python_abi':'test','plugin_hash':'test','modules':{},'option_types':[]}
-    s.send('workflow.runtime_manifest',runtime);s.send('workflow.list_patterns',patterns);s.send('workflow.list_fabrics',fabrics)
+    s.send('workflow.list_patterns',patterns);s.send('workflow.list_fabrics',fabrics)
     unit={'unit':'mm','meters_per_native_unit':0.001}
     monkeypatch.setattr('marvd_mcp.geometry_probe.observed_pattern_unit',lambda *a:unit)
     rbpatterns=[]
@@ -112,4 +112,35 @@ def test_late_completion_rejects_scope_or_evidence_change(complete,bad,reason):
     else:
         job=s.h.store.status(s.h.job_id);Path(job['result']['fixture']['fabric_checkpoint']['entries'][0]['path']).write_bytes(b'changed asset')
     with pytest.raises(ValueError,match=reason):reconcile(s)
+    assert s.timeout.read_bytes()==s.timeout_bytes and not (s.run/'stages'/'fixture-continuation').exists()
+
+
+@pytest.mark.parametrize('bad',['foreign_session','drift','unsigned'])
+def test_cached_runtime_refuses_foreign_drift_or_unsigned(complete,bad):
+    s=complete
+    history=authority.authenticated_history(s.h.client)
+    row=next(r for r in history if r['command']['operation']['capability_id']=='workflow.runtime_manifest')
+    rid=row['receipt']['request_id']
+    if bad=='unsigned':
+        s.h.mutate_receipt(rid,lambda r:r.update(signature='0'*64),resign=False)
+    elif bad=='drift':
+        from marvd_mcp.shared.codec import NativeCodec
+        runtime={'md_build':'different','python_abi':'test','plugin_hash':'test','modules':{},'option_types':[]}
+        s.h.mutate_receipt(rid,lambda r:r['operation_result'].update(result=NativeCodec().encode(runtime)))
+    else:
+        # Another session's fully signed command and correspondingly signed receipt still
+        # cannot supply this fixture session's cached runtime.
+        from marvd_mcp.shared.protocol import signed
+        command={**row['command'],'session_id':str(uuid4())}
+        command=signed(command,s.secret)
+        from marvd_mcp.shared.command_v4 import command_sha256
+        raw=canonical_bytes(command);sha=command_sha256(command)
+        s.h.client.paths.file('commands',rid).write_bytes(raw)
+        with s.h.database.connection() as db:
+            db.execute('UPDATE commands_v4 SET raw_bytes=?,command_sha256=? WHERE request_id=?',(raw,sha,rid))
+            db.execute('UPDATE permits_v4 SET command_sha256=? WHERE request_id=?',(sha,rid))
+        s.h.mutate_receipt(rid,lambda r:r.update(command_sha256=sha))
+        with s.h.database.connection() as db:db.execute('UPDATE receipts_v4 SET command_sha256=? WHERE request_id=?',(sha,rid))
+    with pytest.raises(ValueError,match='RUNTIME_SCOPE_MISMATCH|RUNTIME_MISMATCH|SIGNATURE'):
+        reconcile(s)
     assert s.timeout.read_bytes()==s.timeout_bytes and not (s.run/'stages'/'fixture-continuation').exists()
