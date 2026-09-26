@@ -811,11 +811,20 @@ def _prepare_postcondition(operation: dict[str, Any], binding: dict[str, Any], c
                     else:
                         raise ValueError("EXPORT_RETURN_PATH_INVALID")
                 matched = bool(files) and expected in files
+                artifacts = []
+                for path in files:
+                    before = path.stat()
+                    checksum = file_digest(path)
+                    after = path.stat()
+                    # Presence is not format/reopen proof. Refuse an unstable byte observation.
+                    identity = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+                    if before.st_size <= 0 or any(getattr(before, key) != getattr(after, key) for key in identity):
+                        raise ValueError("EXPORT_ARTIFACT_CHANGED_DURING_READBACK")
+                    artifacts.append({"path": str(path), "verification_level": "presence", "sha256": checksum})
                 return {"matched": matched, "changed": bool(files),
                     "observation": {"adapter": adapter, "verification_level": "presence",
                                     "fresh_target": True, "dependency_closure_verified": False},
-                    "artifacts": [{"path": str(path), "verification_level": "presence", "sha256": None}
-                                  for path in files]}
+                    "artifacts": artifacts}
             return readback
         if (operation["kind"] != "workflow" or operation["workflow"] not in {"save_project", "checkpoint"}
                 or set(required) - {"artifact_presence", "fresh_project_artifact"}):
