@@ -46,8 +46,8 @@ def test_original_post_save_scene_signature_drift_refuses(sample):
     with pytest.raises(ValueError,match='SIGNATURE'):expected(s)
 
 
-def test_new_verification_authenticates_completed_import_without_rerun_or_job_rewrite(final_case):
-    s=final_case;h=s.h;install_scripted_native(s)
+def build_recorded_restoration(s):
+    h=s.h;install_scripted_native(s)
     send=s.send
     def tracked_send(cap,value,*a,**kw):
         if kw.get('job_id'):
@@ -93,3 +93,12 @@ def test_new_verification_authenticates_completed_import_without_rerun_or_job_re
     assert result['normal_close_authorized'] is False and result['source_hash_evidence']['native_import_attested_content_hash'] is False
     assert result['sdk_calls']==result['db_writes']==0
     assert (h.store.status(final_id),h.ownership.state(h.identity.key),h.execution.events(s.second_id))==before
+
+    s.verification_result=result
+    s.verification_inputs=dict(final_job_id=final_id,readback_ref=host_ref('fixture_restore_readback'),
+        authority_ref=host_ref('new_fixture_restore_authority'),second_cancellation_ref=s.second_ref)
+    return s
+
+
+def test_new_verification_authenticates_completed_import_without_rerun_or_job_rewrite(final_case):
+    build_recorded_restoration(final_case)

@@ -71,7 +71,7 @@ def _signed_host(ref,secret,kind,root):
 
 
 def verify_recorded_raw_restoration(*, session, client, ownership, final_job_id, readback_ref,
-                                    authority_ref, second_cancellation_ref):
+                                    authority_ref, second_cancellation_ref, _terminal_context=None):
     """Return a NEW verification result. Reads existing evidence only, never fixes old records."""
     from ..shared.bootstrap import observe_process_identity, verify_bundle
     from ..shared.config_codec import load_bridge_config,compute_config_digest,read_secret
@@ -92,7 +92,7 @@ def verify_recorded_raw_restoration(*, session, client, ownership, final_job_id,
     second=_recorded_cancellation(client,ownership,second_cancellation_ref)
     require(second.get('cancellation_ordinal')==2 and len(second.get('cancellation_chain',[]))==1,'VERIFY_TWO_HOST_CONTROLS_REQUIRED')
     first=_recorded_cancellation(client,ownership,second['cancellation_chain'][0])
-    history,_=_final_history(client,first,second,new_job_id=final_job_id)
+    history,_=_final_history(client,first,second,new_job_id=final_job_id,_terminal_context=_terminal_context)
     job=ownership.store.status(final_job_id)
     require(job['kind']=='recovery.fixture_checkpoint' and job['state']=='unknown' and
         job['request'].get('phase')=='corrected_harness_final' and job['request'].get('cancellation_ref')==second_cancellation_ref,

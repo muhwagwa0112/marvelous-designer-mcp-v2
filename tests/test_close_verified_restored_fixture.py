@@ -27,7 +27,7 @@ def restored(owned,monkeypatch):
     o.verifier_calls=[]
     def verifier(**kwargs):o.verifier_calls.append(kwargs);return json.loads(json.dumps(restoration))
     monkeypatch.setattr(close,'verify_recorded_raw_restoration',verifier)
-    monkeypatch.setattr(close,'_recheck_history',lambda *args:None) # native-auth recheck is covered by verifier tests
+    monkeypatch.setattr(close,'_recheck_history',lambda *args,**kwargs:None) # native-auth recheck is covered by verifier tests
     class Acquisition:
         def __init__(self,*args):pass
         def recorded(self):return {'service':o.service}

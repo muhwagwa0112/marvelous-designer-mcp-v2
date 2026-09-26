@@ -65,7 +65,7 @@ def sample(tmp_path, monkeypatch, request):
     runtime={'md_build':'test','python_abi':'test','plugin_hash':'test','modules':{},'option_types':[]}
     info={'rollWidth':44.0,'styleChipList':[]}; fabrics=[{'index':0,'name':'FABRIC 1'}]
     results={}
-    def send(cap, value, args=None, kwargs=None, effect='none', post='not_applicable', artifacts=None, job_id=None, document_id=None, generation=1):
+    def send(cap, value, args=None, kwargs=None, effect='none', post='not_applicable', artifacts=None, job_id=None, document_id=None, generation=1, policy_hash=None):
         b=bindings[cap]; op={k:b[k] for k in ('kind','module','function','workflow')}
         op.update(capability_id=cap,args=args or [],kwargs=kwargs or {})
         req=signed({**h.request(),'session_id':session_id,'document_id':document_id or doc,'config_sha256':bridge.config_sha256,
@@ -78,7 +78,7 @@ def sample(tmp_path, monkeypatch, request):
         h.port.contract_sha256=b['contract_sha256']; h.client.trigger=trigger
         jid=job_id or h.job_id; permit=str(uuid4())
         result=h.client.publish(req,fence_fields={'job_id':jid,'step_id':cap,'permit_id':permit,'document_generation':generation},
-            policy_hash=gh,document_id=document_id or doc,document_generation=generation,instance_process_key=h.identity.key,
+            policy_hash=policy_hash or gh,document_id=document_id or doc,document_generation=generation,instance_process_key=h.identity.key,
             plugin_nonce=h.identity.plugin_session_nonce,job_id=jid,step_id=cap,permit_id=permit,timeout=5)
         results[req['request_id']]=result
         return result

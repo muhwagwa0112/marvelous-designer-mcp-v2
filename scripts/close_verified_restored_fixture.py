@@ -56,12 +56,20 @@ def _state_fingerprint(session,ownership):
     return result
 
 
-def _fresh_window(launch,checkpoint_path):
+def _fresh_window(launch,checkpoint_path,terminal=None):
     import win32gui,win32process,win32con
     hwnd=launch['_abort_main_hwnd'];pid=launch['pid'];stem=Path(checkpoint_path).stem
     title=win32gui.GetWindowText(hwnd)
     pattern=rf'(?:Marvelous Designer(?: Personal)? - )?{re.escape(stem)}(?:\.zprj)?(?: - Marvelous Designer(?: Personal)?)?'
-    require(re.fullmatch(pattern,title) is not None,'CLOSE_MAIN_TITLE_NOT_EXACT_CHECKPOINT')
+    if terminal is None:
+        require(re.fullmatch(pattern,title) is not None,'CLOSE_MAIN_TITLE_NOT_EXACT_CHECKPOINT')
+    else:
+        from marvd_mcp.broker.terminal_inspection import _ValidatedTerminalAdmission
+        require(type(terminal) is _ValidatedTerminalAdmission,'CLOSE_TYPED_TERMINAL_ADMISSION_REQUIRED')
+        # Generic application caption proves only UI readiness. The independently
+        # authenticated terminal read, not this caption, supplies document freshness.
+        require(title=='Marvelous Designer Personal' or re.fullmatch(pattern,title) is not None,
+                'CLOSE_APPLICATION_WINDOW_TITLE_CHANGED')
     require(win32gui.IsWindow(hwnd) and win32gui.IsWindowVisible(hwnd) and win32gui.IsWindowEnabled(hwnd)
         and not win32gui.GetWindow(hwnd,win32con.GW_OWNER) and win32gui.GetAncestor(hwnd,win32con.GA_ROOT)==hwnd
         and win32process.GetWindowThreadProcessId(hwnd)[1]==pid,'CLOSE_MAIN_WINDOW_NOT_OWNED_READY')
@@ -87,25 +95,35 @@ def _normal_close(launch):
 
 class _CloseAdmission:
     """Internal result of fresh verification, never constructed from a JSON pass token."""
-    def __init__(self,launch,install,anchors,restoration,state,service):
+    def __init__(self,launch,install,anchors,restoration,state,service,terminal=None):
         self.launch,self.install,self.anchors=launch,install,anchors
         self.restoration,self.state,self.service=restoration,state,service
+        self.terminal=terminal
 
 
-def _admit(*,run_root,run_id,session,client,ownership,verification_ref,verification_inputs):
+def _admit(*,run_root,run_id,session,client,ownership,verification_ref,verification_inputs,terminal_ref=None):
     baseline=_ref_value(verification_ref)
     launch,install,anchors=teardown._abort_anchors(run_root,run_id,client,ownership)
-    current=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,**verification_inputs)
+    terminal=None
+    if terminal_ref is not None:
+        from marvd_mcp.broker.terminal_inspection import verify_terminal_inspection
+        terminal=verify_terminal_inspection(session=session,client=client,ownership=ownership,terminal_ref=terminal_ref)
+        require(terminal.verification_inputs==verification_inputs,'CLOSE_TERMINAL_VERIFICATION_INPUTS_CHANGED')
+        current=terminal.restoration
+    else:
+        current=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,**verification_inputs)
     require(current['status']=='verified_observed_restoration','CLOSE_RESTORATION_NOT_VERIFIED')
     # The earlier report is only a pinned freshness boundary. All authority is recomputed above.
     for key in ('native_receipts','host_revoked_controls','readback_ref','authority_ref','current_instance'):
-        require(current[key]==baseline[key],'CLOSE_HISTORY_CHANGED_SINCE_VERIFICATION:'+key)
+        observed=current[key]
+        if terminal is not None and key=='native_receipts':observed=observed[:-5]
+        require(observed==baseline[key],'CLOSE_HISTORY_CHANGED_SINCE_VERIFICATION:'+key)
     service=ServiceAcquisition(run_root,run_id)
     require(service.recorded() is not None,'CLOSE_ORIGINAL_SERVICE_ACQUISITION_REQUIRED')
-    return _CloseAdmission(launch,install,anchors,current,_state_fingerprint(session,ownership),service)
+    return _CloseAdmission(launch,install,anchors,current,_state_fingerprint(session,ownership),service,terminal)
 
 
-def close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,verification_ref,verification_inputs):
+def _close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,verification_ref,verification_inputs,_terminal_ref=None):
     """Close-only new admission; global document trust and historical jobs are never edited."""
     import psutil
     guard=InstanceGuard.for_instance(session.instance.to_dict(),timeout_ms=0)
@@ -114,15 +132,15 @@ def close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,v
     try:
         require(not acquired.abandoned,'CLOSE_ABANDONED_GUARD')
         admission=_admit(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
-            verification_ref=verification_ref,verification_inputs=verification_inputs)
-        _fresh_window(admission.launch,admission.restoration['saved_alias_expectation']['checkpoint_path'])
+            verification_ref=verification_ref,verification_inputs=verification_inputs,terminal_ref=_terminal_ref)
+        _fresh_window(admission.launch,admission.restoration['saved_alias_expectation']['checkpoint_path'],admission.terminal)
         owners=admission.service.cleanup_owners()
         broker=teardown.shutdown_run_broker(admission.install['authority_root'],owners)
         teardown._require_broker_absent(admission.install['authority_root'])
         fresh=_admit(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
-            verification_ref=verification_ref,verification_inputs=verification_inputs)
+            verification_ref=verification_ref,verification_inputs=verification_inputs,terminal_ref=_terminal_ref)
         require(fresh.anchors==admission.anchors and fresh.state==admission.state,'CLOSE_STATE_CHANGED_DURING_SHUTDOWN')
-        window=_fresh_window(fresh.launch,fresh.restoration['saved_alias_expectation']['checkpoint_path'])
+        window=_fresh_window(fresh.launch,fresh.restoration['saved_alias_expectation']['checkpoint_path'],fresh.terminal)
         process=psutil.Process(fresh.launch['pid'])
         _normal_close(fresh.launch);posted=True
         try:process.wait(timeout=15)
@@ -131,11 +149,11 @@ def close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,v
         teardown._require_broker_absent(fresh.install['authority_root'])
         require(_state_fingerprint(session,ownership)==fresh.state,'CLOSE_HISTORY_CHANGED_DURING_EXIT')
         # Reauthenticate every native receipt and both controls once more after normal exit.
-        _recheck_history(client,ownership,fresh.restoration)
+        _recheck_history(client,ownership,fresh.restoration,session=session,terminal_ref=_terminal_ref)
         value={'purpose':PURPOSE,'status':'closed_normally','run_root':str(Path(run_root).resolve()),'run_id':run_id,
             'instance':session.instance.to_dict(),'launch':fresh.launch,'installation':fresh.install,'anchors':fresh.anchors,
             'state_fingerprint':fresh.state,'restoration':fresh.restoration,'verification_ref':verification_ref,
-            'verification_inputs':verification_inputs,'window_before_close':window,'broker':broker,
+            'verification_inputs':verification_inputs,'terminal_ref':_terminal_ref,'window_before_close':window,'broker':broker,
             'normal_close_posts':1,'document_trust_unchanged':True,'historical_jobs_unchanged':True,
             'source_sha256':hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
         ref=persist_envelope(ownership.store.root/'fixture-recovery','verified_disposable_fixture_closed',value,client.secret)
@@ -146,13 +164,17 @@ def close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,v
     finally:guard.release()
 
 
-def _recheck_history(client,ownership,restoration):
+def _recheck_history(client,ownership,restoration,*,session=None,terminal_ref=None):
     refs=restoration['host_revoked_controls']
     require(len(refs)==2,'CLOSE_TWO_CONTROL_REFS_REQUIRED')
     first=_recorded_cancellation(client,ownership,refs[0]);second=_recorded_cancellation(client,ownership,refs[1])
     authority=loads(Path(restoration['authority_ref']['path']).read_bytes())
     require(verify(authority,client.secret),'CLOSE_AUTHORITY_SIGNATURE_CHANGED')
-    history,_=_final_history(client,first,second,new_job_id=authority['value']['new_job_id'])
+    hc=None
+    if terminal_ref is not None:
+        from marvd_mcp.broker.terminal_inspection import terminal_history_context
+        hc,_,_=terminal_history_context(session=session,client=client,ownership=ownership,terminal_ref=terminal_ref,require_fresh=False)
+    history,_=_final_history(client,first,second,new_job_id=authority['value']['new_job_id'],_terminal_context=hc)
     from marvd_mcp.broker.checkpoint_authority import pin
     require([pin(r) for r in history]==restoration['native_receipts'],'CLOSE_NATIVE_HISTORY_CHANGED')
     _ref_value(restoration['readback_ref']);_ref_value(restoration['authority_ref'])
@@ -179,8 +201,20 @@ def rollback_closed_verified_fixture(*,run_root,run_id,session,client,ownership,
         require(launch==value['launch'] and install==value['installation'] and anchors==value['anchors'],'CLOSE_ORIGINAL_ANCHORS_CHANGED')
         teardown._require_broker_absent(install['authority_root'])
         require(_state_fingerprint(session,ownership)==value['state_fingerprint'],'CLOSE_HISTORY_CHANGED_AFTER_EXIT')
-        _recheck_history(client,ownership,value['restoration'])
+        _recheck_history(client,ownership,value['restoration'],session=session,terminal_ref=value.get('terminal_ref'))
         return rollback_registration(install,run_id=run_id,private_root=private_root,settings_path=settings_path)
     except Exception as error:
         return {'status':'residual','reason_code':str(error),'registration_retained':True,'document_trust_unchanged':True}
     finally:guard.release()
+
+
+def close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,verification_ref,verification_inputs):
+    return _close_verified_restored_fixture(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
+        verification_ref=verification_ref,verification_inputs=verification_inputs)
+
+
+def close_after_terminal_inspection(*,run_root,run_id,session,client,ownership,verification_ref,verification_inputs,terminal_ref):
+    """Separate typed admission using exactly five fresh signed reads, never a generic title flag."""
+    require(isinstance(terminal_ref,dict) and set(terminal_ref)=={'path','sha256','size'},'CLOSE_TERMINAL_REFERENCE_REQUIRED')
+    return _close_verified_restored_fixture(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
+        verification_ref=verification_ref,verification_inputs=verification_inputs,_terminal_ref=terminal_ref)

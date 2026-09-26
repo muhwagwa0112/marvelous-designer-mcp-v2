@@ -535,7 +535,7 @@ class _ValidatedRawResume:
 _RAW_RESUME_TOKEN = object()
 
 
-def _resume_history(client, control, *, new_job_id=None, _pending_second_read=None, _paired_control=None):
+def _resume_history(client, control, *, new_job_id=None, _pending_second_read=None, _paired_control=None, _terminal_context=None):
     """Exhaustive history: authenticate every native receipt and account for exactly one host revoke."""
     import sqlite3
     from ..shared.command_v4 import parse_command
@@ -543,6 +543,11 @@ def _resume_history(client, control, *, new_job_id=None, _pending_second_read=No
     from .no_entry_settlement import _authenticated_stored
     rid=control['request_id']; instance=client.paths.instance
     paired_id = _paired_control['request_id'] if _paired_control else None
+    terminal_job_id = None
+    if _terminal_context is not None:
+        from .terminal_inspection import _TerminalHistory
+        require(type(_terminal_context) is _TerminalHistory, 'TERMINAL_PRIVATE_HISTORY_REQUIRED')
+        terminal_job_id = _terminal_context.job_id
     with sqlite3.connect(Path(client.execution.database.path).resolve().as_uri()+'?mode=ro',uri=True) as db:
         db.row_factory=sqlite3.Row; db.execute('BEGIN')
         for table in ('requests','actions','journal'):
@@ -598,7 +603,7 @@ def _resume_history(client, control, *, new_job_id=None, _pending_second_read=No
                 and commands[-1]['state']=='issued', 'SECOND_CANCEL_HISTORY_NOT_EXACT')
         excluded={rid} | ({_pending_second_read} if _pending_second_read else set()) | ({paired_id} if paired_id else set())
         tail=history[len(original):]
-        require((not tail if new_job_id is None else all(r['receipt']['job_id']==new_job_id for r in tail)),
+        require((not tail if new_job_id is None else all(r['receipt']['job_id'] in {new_job_id,terminal_job_id} for r in tail)),
                 'RAW_RESUME_ADDITIONAL_HISTORY')
         ids={r['request_id'] for r in commands}
         require({p.stem for p in client.paths.commands.glob('*.json')}==ids and
@@ -715,11 +720,11 @@ class _ValidatedFinalRaw(_ValidatedRawResume):
             legacy_execution_limit=3, harness_correction=harness_evidence)
 
 
-def _final_history(client, first, second, *, new_job_id=None):
+def _final_history(client, first, second, *, new_job_id=None, _terminal_context=None):
     require(first['request_id']!=second['request_id'] and first['recovery_job_id']!=second['recovery_job_id']
         and first['original_receipts']==second['original_receipts'], 'FINAL_CANCEL_CHAIN_SCOPE_MISMATCH')
-    history,wire1=_resume_history(client,first,new_job_id=new_job_id,_paired_control=second)
-    second_history,wire2=_resume_history(client,second,new_job_id=new_job_id,_paired_control=first)
+    history,wire1=_resume_history(client,first,new_job_id=new_job_id,_paired_control=second,_terminal_context=_terminal_context)
+    second_history,wire2=_resume_history(client,second,new_job_id=new_job_id,_paired_control=first,_terminal_context=_terminal_context)
     require([pin(r) for r in history]==[pin(r) for r in second_history],'FINAL_HISTORY_CHANGED_DURING_READ')
     return history,(wire1,wire2)
 
