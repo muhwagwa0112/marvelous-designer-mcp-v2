@@ -1185,6 +1185,8 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                     check_focus(allow_owned_popup=True)
                     nested_open.click_input()
                     time.sleep(min(0.15, max(0.0, deadline - time.monotonic())))
+                    check_focus(allow_owned_popup=True)
+                    target = resolve_entry()  # live submenu leaf, or refuse without toggling top
             if target is None:
                 check_focus(allow_owned_popup=True)
                 _diagnostic_stage("plugin_menu_input")
