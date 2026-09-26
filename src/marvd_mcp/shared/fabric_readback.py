@@ -8,17 +8,21 @@ from .bootstrap import file_digest
 from .codec import digest, loads
 
 ADAPTER = "fabric_material_properties_changed"
+PATH_STEM_NAME_BASIS = "source_path_stem_candidate_preimage_not_native_name_observation"
 
 
 def validate_source_expectation(expected, source):
     """Validate unsigned historical data as pinned expected input, never native proof."""
     required = {'kind', 'native_verified', 'asset_path', 'asset_sha256', 'name', 'properties',
                 'capture_ref', 'capture_index'}
-    if (not isinstance(expected, dict) or set(expected) != required
+    if (not isinstance(expected, dict) or set(expected) not in (required, required | {'target_name', 'target_name_basis'})
             or expected['kind'] != 'historical_capture_expected_input' or expected['native_verified'] is not False
             or Path(expected['asset_path']).resolve() != Path(source).resolve()
             or not isinstance(expected['name'], str) or not expected['name']):
         raise ValueError('FABRIC_SOURCE_EXPECTATION_INVALID')
+    if 'target_name' in expected and (expected['target_name'] != Path(source).stem
+            or expected['target_name_basis'] != PATH_STEM_NAME_BASIS):
+        raise ValueError('FABRIC_SOURCE_TARGET_NAME_INVALID')
     ref = expected['capture_ref']
     if type(ref) is not dict or set(ref) != {'path', 'size', 'sha256'}:
         raise ValueError('FABRIC_SOURCE_CAPTURE_REF_INVALID')
@@ -127,7 +131,7 @@ def prepare_replace_readback(operation, guard, load_module):
         catalog_preserved = same_catalog
         if expectation is not None:
             expected_matched = index < len(after) and after[index] == expectation['properties']
-            expected_name_matched = index < len(after_catalog) and after_catalog[index]['name'] == expectation['name']
+            expected_name_matched = index < len(after_catalog) and after_catalog[index]['name'] == expectation.get('target_name', expectation['name'])
             catalog_preserved = len(after_catalog) == len(before_catalog) and all(
                 row == after_catalog[i] for i, row in enumerate(before_catalog) if i != index)
             reference_preserved = file_digest(Path(expectation['capture_ref']['path'])) == expectation['capture_ref']['sha256']
@@ -137,6 +141,9 @@ def prepare_replace_readback(operation, guard, load_module):
         return {'matched': matched,
                 'changed': before != after or not same_catalog,
                 'observation': {'adapter': ADAPTER, 'target': before_catalog[index],
+                    'target_after': after_catalog[index] if index < len(after_catalog) else None,
+                    'expected_target_name': expectation.get('target_name', expectation['name']) if expectation else None,
+                    'expected_target_name_basis': expectation.get('target_name_basis', 'historical_capture_name') if expectation else None,
                     'source_sha256_before': expected_hash, 'source_sha256_after': after_hash,
                     'source_preserved': source_preserved, 'catalog_preserved': same_catalog,
                     'non_target_catalog_preserved': catalog_preserved,

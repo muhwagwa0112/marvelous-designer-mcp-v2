@@ -223,6 +223,8 @@ class ScriptedCandidateSession:
             self.fabrics = [dict(row, name=name) if row["index"] == index else row
                             for row in self.fabrics]
         elif function == "CreatePatternWithPoints":
+            records = list((self.test_transport.store.root / 'fixture-checkpoints').glob('*.json'))
+            assert len(records) == 1, 'first mutation before durable checkpoint registration'
             index = len(self.patterns)
             # 100x150 mm in the native unit, which is what the readback area has to measure.
             self.patterns.append({"index": index, "name": "", "fabric_index": None,
@@ -326,12 +328,26 @@ def _fixture_factory(bridge):
 
 
 @pytest.mark.parametrize('replacement', ['change', 'unchanged', 'source_drift',
-                                       'declared_change', 'declared_unchanged', 'declared_source_drift'])
+                                       'declared_change', 'declared_unchanged', 'declared_source_drift',
+                                       'pre_name', 'pre_assignment', 'pre_count'])
 def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypatch, replacement):
     """The M07 seam: a successful fixture job leaves an owned fixture the next job can bind."""
     store, session, staging = fixture_worker(tmp_path, monkeypatch)
     session.test_transport.replace_changes = not replacement.endswith('unchanged')
     session.test_transport.drift_before_replace = replacement.endswith('source_drift')
+    if replacement.startswith('pre_'):
+        original_call = session.call
+        assigned = []
+        def corrupted(operation, **kwargs):
+            result = original_call(operation, **kwargs)
+            if operation.get('function') == 'AssignFabricToPattern':
+                assigned.append(operation)
+                if len(assigned) == 2:
+                    if replacement == 'pre_name': session.patterns[0]['name'] = 'foreign'
+                    if replacement == 'pre_assignment': session.patterns[0]['fabric_index'] = 99
+                    if replacement == 'pre_count': session.patterns.append(dict(session.patterns[0], index=2))
+            return result
+        session.call = corrupted
     policy = load_installation_policy(store.root)
     assets = [tmp_path / f"fabric-{i}.zfab" for i in range(3)]
     for i, asset in enumerate(assets):
@@ -346,6 +362,8 @@ def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypa
         session.bridge.domain_profiles['qualification']['candidate'].update(require_declared_fabric_source=True,
             first_fabric_source={'kind': 'historical_capture_expected_input', 'native_verified': False,
                 'asset_path': str(assets[0]), 'asset_sha256': checksum, 'name': 'Fusible (Common)',
+                'target_name': assets[0].stem,
+                'target_name_basis': 'source_path_stem_candidate_preimage_not_native_name_observation',
                 'properties': properties, 'capture_index': 1, 'capture_ref': {'path': str(capture),
                     'sha256': hashlib.sha256(capture.read_bytes()).hexdigest(), 'size': capture.stat().st_size}})
     def geometry_observation(session, reference):
@@ -375,7 +393,10 @@ def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypa
         assert settled['state'] != 'completed'
         assert any(event['kind'] == 'fixture_checkpoint_registered' for event in store.events(job_id))
         assert not any(call['capability_id'] == 'api.fabric_api.AddFabric' for call in session.calls)
-        if replacement.endswith('unchanged'):
+        if replacement.startswith('pre_'):
+            assert not any(call['capability_id'] == 'api.fabric_api.ReplaceFabric' for call in session.calls)
+            assert 'FIXTURE_PRE_REPLACE_' in json.dumps(settled)
+        elif replacement.endswith('unchanged'):
             assert session.test_transport.registration_before_replace is not None
             from marvd_mcp.broker.checkpoint_authority import authenticated_history
             receipt = authenticated_history(session.test_transport.h.client)[-1]['receipt']
@@ -388,6 +409,13 @@ def test_fixture_job_registers_the_artifact_the_broker_hashed(tmp_path, monkeypa
     assert settled["state"] == "completed", (settled["state"], settled.get("result"))
     result = settled["result"]
     assert result["fixture"]["action"] == "create"
+    pre = result['fixture']['pre_replace_patterns']
+    assert len(pre) == 2 and {row['fabric_index'] for row in pre} == {0}
+    assert {row['name'] for row in pre} == {p['name'] for p in FIXTURE_PROFILE['patterns']}
+    functions = [row['capability_id'].split('.')[-1] for row in session.calls]
+    boundary = functions.index('ReplaceFabric')
+    assert functions[:boundary].count('CreatePatternWithPoints') == 2
+    assert functions[:boundary].count('AssignFabricToPattern') == 2
     original = session.test_transport.registration_before_replace
     assert original['kind'] == 'fixture_checkpoint_registered_before_mutation'
     checkpoint = original['value']['checkpoint']

@@ -98,14 +98,17 @@ class FixtureCheckpointTransport:
             assert len(records) == 1, 'mutation reached before durable checkpoint registration'
             envelope = json.loads(records[0].read_bytes())
             assert verify(envelope, SECRET)
+            assert len(self.session.patterns) == 2
+            assert all(row['fabric_index'] == args[0] and row['name'] for row in self.session.patterns)
             self.registration_before_replace = envelope
             assert guard['fabric_source_sha256'] == hashlib.sha256(Path(args[1]).read_bytes()).hexdigest()
             if self.replace_changes:
                 asset = Path(args[1]).read_bytes()
                 if asset.startswith(b'{'):
                     source = json.loads(asset)
-                    self.session.fabrics[args[0]]['name'] = source['name']
-                    self.properties[source['name']] = source['information']
+                    name = Path(args[1]).stem
+                    self.session.fabrics[args[0]]['name'] = name
+                    self.properties[name] = source['information']
                 else:
                     self.properties[self.session.fabrics[args[0]]['name']]['rollWidth'] = 60.0
             return True

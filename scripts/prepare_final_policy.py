@@ -194,6 +194,9 @@ def _materialize_assets(discovery, fixture_root):
             with capture.open('rb') as reader, target.open('xb') as writer:
                 shutil.copyfileobj(reader, writer)
             expected['asset_path'] = str(destination)
+            expected['target_name'] = destination.stem
+            from marvd_mcp.shared.fabric_readback import PATH_STEM_NAME_BASIS
+            expected['target_name_basis'] = PATH_STEM_NAME_BASIS
             expected['capture_ref']['path'] = str(target)
             from marvd_mcp.shared.fabric_readback import validate_source_expectation
             validate_source_expectation(expected, destination)

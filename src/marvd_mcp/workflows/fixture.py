@@ -197,6 +197,41 @@ class FixtureRunner:
             record["document_before"] = {"document_id": self.session.document_id,
                                          "pattern_count": len(before["patterns"]),
                                          "fabric_count": len(before["fabrics"])}
+            created = []
+            for declared in self.patterns:
+                index = self._call(self._creation_operation(declared),
+                                   preconditions=("owned_fixture_checkpoint",),
+                                   reason_code="FIXTURE_PATTERN_NOT_CREATED")
+                snapshot = self.session.inspect().value
+                row = self._pattern_row(snapshot, index, reason="FIXTURE_PATTERN_UNRESOLVED")
+                self._call(self._api("pattern_api", "SetPatternPieceName", [index, declared["name"]]),
+                           preconditions=("target_resolved",),
+                           guard=self.session.target_guard(row, snapshot))
+                created.append({"declared": declared, "native_index": index})
+            record["patterns"] = [{**entry["declared"], "native_index": entry["native_index"]}
+                                  for entry in created]
+            # Populate the current colorway through reviewed assignment calls before
+            # replacing its default fabric. This does not assert material visibility.
+            default_index = before["fabrics"][0]["index"]
+            for entry in created:
+                snapshot = self.session.inspect().value
+                row = self._pattern_row(snapshot, entry["native_index"], reason="FIXTURE_PATTERN_UNRESOLVED")
+                material = self._fabric_row(snapshot, default_index)
+                self._call(self._api("fabric_api", "AssignFabricToPattern",
+                                    [default_index, entry["native_index"], 1]),
+                           preconditions=("target_resolved", "colorway_scope_resolved"),
+                           guard=self.session.target_guard(row, snapshot, material),
+                           reason_code="FIXTURE_FABRIC_NOT_ASSIGNED")
+            observed = self.session.inspect().value
+            if (len(observed["patterns"]) != len(created)
+                    or len({entry["native_index"] for entry in created}) != len(created)):
+                raise ValueError("FIXTURE_PRE_REPLACE_PATTERN_COUNT_MISMATCH")
+            for entry in created:
+                row = self._pattern_row(observed, entry["native_index"], reason="FIXTURE_PATTERN_UNRESOLVED")
+                if row.get("name") != entry["declared"]["name"] or row.get("fabric_index") != default_index:
+                    raise ValueError("FIXTURE_PRE_REPLACE_ASSIGNMENT_UNCONFIRMED")
+            record["pre_replace_patterns"] = [{"index": row["index"], "name": row["name"],
+                "fabric_index": row["fabric_index"]} for row in observed["patterns"]]
             added = []
             for position, (asset, declared) in enumerate(zip(assets, self.fabrics)):
                 if position == 0:
@@ -229,19 +264,6 @@ class FixtureRunner:
                 added.append({"declared_index": declared["index"], "native_index": index,
                               "name": declared["name"]})
             record["fabrics"] = added
-            created = []
-            for declared in self.patterns:
-                index = self._call(self._creation_operation(declared),
-                                   preconditions=("owned_fixture_checkpoint",),
-                                   reason_code="FIXTURE_PATTERN_NOT_CREATED")
-                snapshot = self.session.inspect().value
-                row = self._pattern_row(snapshot, index, reason="FIXTURE_PATTERN_UNRESOLVED")
-                self._call(self._api("pattern_api", "SetPatternPieceName", [index, declared["name"]]),
-                           preconditions=("target_resolved",),
-                           guard=self.session.target_guard(row, snapshot))
-                created.append({"declared": declared, "native_index": index})
-            record["patterns"] = [{**entry["declared"], "native_index": entry["native_index"]}
-                                  for entry in created]
             for entry in created:
                 fabric = added[entry["declared"]["fabric_index"]]
                 snapshot = self.session.inspect().value

@@ -7,7 +7,7 @@ import pytest
 
 from scripts import prepare_final_policy as policy
 from marvd_mcp.qualification import fabric_inputs
-from marvd_mcp.shared.fabric_readback import validate_source_expectation
+from marvd_mcp.shared.fabric_readback import validate_source_expectation, PATH_STEM_NAME_BASIS
 from marvd_mcp.shared.codec import NativeCodec, digest
 from test_final_policy import asset_tree, missing_consumers
 from test_final_policy_namespace import complete_contract_runtime
@@ -28,18 +28,22 @@ def add_expectation(case):
     return expected
 
 
+@pytest.mark.parametrize('path_name', [False, True])
 @pytest.mark.parametrize('fault', [None, 'no_change', 'name_only', 'wrong_name', 'wrong_properties',
                                   'other_name', 'other_properties', 'count', 'source_ref'])
-def test_declared_projection_and_only_expected_target_rename(scenario, fault):
+def test_declared_projection_and_only_expected_target_rename(scenario, fault, path_name):
     expected = add_expectation(scenario)
+    if path_name:
+        expected.update(target_name=scenario.source.stem, target_name_basis=PATH_STEM_NAME_BASIS)
+    target_name = expected.get('target_name', expected['name'])
     if fault == 'no_change':
         scenario.properties[0] = deepcopy(expected['properties'])
-        scenario.rows[0]['name'] = expected['name']
+        scenario.rows[0]['name'] = target_name
         scenario.guard['fabric'] = dict(scenario.rows[0])
         scenario.guard['fabric_catalog_sha256'] = digest(scenario.rows)
     def sdk():
         if fault != 'name_only': scenario.properties[0] = deepcopy(expected['properties'])
-        scenario.rows[0]['name'] = expected['name']
+        scenario.rows[0]['name'] = target_name
         if fault == 'wrong_name': scenario.rows[0]['name'] = 'unapproved'
         if fault == 'wrong_properties': scenario.properties[0]['rollWidth'] = 99
         if fault == 'other_name': scenario.rows[1]['name'] = 'unapproved'
@@ -52,6 +56,8 @@ def test_declared_projection_and_only_expected_target_rename(scenario, fault):
     assert (result['postcondition_state'] == 'passed') is (fault is None)
     assert (result['effect_state'] == 'applied') is (fault is None)
     observation = NativeCodec().decode(result['result'])['postcondition']
+    assert observation['target_after'] == scenario.rows[0]
+    assert observation['expected_target_name'] == target_name
     assert not observation['hidden_properties_verified'] and not observation['texture_identity_verified']
     if fault is None:
         assert observation['declared_projection_matched'] and observation['expected_target_name_matched']
@@ -80,6 +86,9 @@ def test_declared_three_assets_preserve_tail_and_copy_capture_bytes(asset_tree, 
     raw = Path(entries[0]['expected_input']['capture_ref']['path']).read_bytes()
     copied = policy._materialize_assets(selected, tmp_path / 'outputs/fixtures')
     expected = copied['fabric_assets']['entries'][0]['expected_input']
+    assert expected['target_name'] == Path(expected['asset_path']).stem
+    assert expected['target_name_basis'] == PATH_STEM_NAME_BASIS
+    assert expected['name'] == 'Fusible (Common)'
     assert Path(expected['capture_ref']['path']).read_bytes() == raw
     assert validate_source_expectation(expected, expected['asset_path']) == expected
 
@@ -125,3 +134,12 @@ def test_final_prepare_loader_and_native_asset_selector_use_same_sealed_inputs(a
     assert driver._fabric_assets() == [Path(e['path']) for e in admitted['fabric_assets']['entries']]
     Path(profile['first_fabric_source']['capture_ref']['path']).write_bytes(b'changed')
     with pytest.raises(ValueError): policy.load_sealed_policy(root, build, observed, tmp_path / 'private')
+
+
+@pytest.mark.parametrize('field,value', [('target_name', 'arbitrary'), ('target_name_basis', 'native_observed')])
+def test_path_name_declaration_drift_refused(scenario, field, value):
+    expected = add_expectation(scenario)
+    expected.update(target_name=scenario.source.stem, target_name_basis=PATH_STEM_NAME_BASIS)
+    expected[field] = value
+    with pytest.raises(ValueError, match='TARGET_NAME_INVALID'):
+        validate_source_expectation(expected, scenario.source)

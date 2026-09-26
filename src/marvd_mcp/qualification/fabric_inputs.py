@@ -86,7 +86,10 @@ def verify_declared_fabrics(declaration, outputs):
     expected = entries[0]['expected_input']
     first = selection['first']
     capture = Path(outputs) / 'fixtures/assets' / ('capture-' + first['capture_sha256'] + '.json')
-    if (expected['capture_ref']['sha256'] != first['capture_sha256'] or Path(expected['capture_ref']['path']) != capture
+    from ..shared.fabric_readback import PATH_STEM_NAME_BASIS
+    if (expected.get('target_name') != Path(entries[0]['path']).stem
+            or expected.get('target_name_basis') != PATH_STEM_NAME_BASIS
+            or expected['capture_ref']['sha256'] != first['capture_sha256'] or Path(expected['capture_ref']['path']) != capture
             or expected['name'] != first['name'] or expected['capture_index'] != first['capture_index']):
         raise ValueError('SEALED_FABRIC_EXPECTATION_CHANGED')
     return validate_source_expectation(expected, entries[0]['path'])
