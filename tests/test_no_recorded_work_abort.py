@@ -110,7 +110,7 @@ def owned(tmp_path, monkeypatch):
     monkeypatch.setattr(driver, "_abort_close_owned_main_window", normal_close)
     return SimpleNamespace(h=h, root=root, run_id=run_id, private=private, settings=settings,
                            install=install, states=states, calls=calls, guards=guards, launch=launch,
-                           secret=secret, instance=instance)
+                           secret=secret, instance=instance, service=broker)
 
 
 def abort(owned):
@@ -253,3 +253,22 @@ def test_actual_normal_close_callback_never_saves_discards_or_closes_prompt(owne
     else:
         with pytest.raises(ValueError, match="ABORT_"): NORMAL_CLOSE(launch)
         assert not messages
+
+
+@pytest.mark.parametrize("service_changed", [False, True])
+def test_service_descriptor_is_independent_of_authenticated_publisher(owned, service_changed):
+    publisher = (owned.h.client.broker_id, owned.h.client.epoch)
+    owned.service.update(instance_id=str(uuid4()), epoch=42)
+    write_attempt(owned.root, owned.run_id, "read", {"status": "stopped", "broker": dict(owned.service)})
+    if service_changed:
+        owned.service["instance_id"] = str(uuid4())
+    result = abort(owned)
+    assert (owned.h.client.broker_id, owned.h.client.epoch) == publisher
+    if service_changed:
+        assert result["status"] == "residual" and result["reason_code"] == "BROKER_NOT_OWNED_BY_RUN"
+        assert owned.calls == [] and owned.states["md_alive"] and owned.states["broker_alive"]
+    else:
+        assert result["status"] == "aborted_no_recorded_work", result
+        assert owned.calls == ["bound_broker_shutdown", "normal_WM_CLOSE"]
+        assert result["proof"]["broker_instance_id"] == publisher[0]
+        assert result["proof"]["broker_epoch"] == publisher[1] != owned.service["epoch"]

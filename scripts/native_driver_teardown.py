@@ -415,8 +415,9 @@ def abort_no_recorded_work(*, run_root, run_id, dispatcher, ownership):
                 except FileNotFoundError:
                     continue
                 owner = record.get(key)
-                if isinstance(owner, dict) and owner.get("instance_id") == dispatcher.broker_id \
-                        and owner.get("epoch") == dispatcher.epoch:
+                # Service identity/epoch belongs to the run's transport, not to the native
+                # command publisher. BoundClient independently checks the actual service.
+                if isinstance(owner, dict):
                     owner_ids.append(owner)
             broker = shutdown_run_broker(scope.install["authority_root"], owner_ids)
             _require_broker_absent(scope.install["authority_root"])
