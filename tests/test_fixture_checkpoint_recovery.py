@@ -84,6 +84,7 @@ def sample(tmp_path, monkeypatch, request):
         return result
     mode=getattr(request,'param',{})
     scene={'project_path':None,'pattern_count':0,'fabric_count':1}
+    if mode.get('saved_alias'):scene.update(project_name='Untitled_MD',project_path=str(tmp_path/'Untitled_MD.zprj'),version=None)
     if mode.get('cold'):
         bad=mode.get('bad'); ephemeral=str(uuid4())
         cold_doc={'document_id':ephemeral,'generation':0}
@@ -107,9 +108,10 @@ def sample(tmp_path, monkeypatch, request):
         'sha256':hashlib.sha256(fabric.read_bytes()).hexdigest(),'information':info,'properties':info,'information_receipt':ir,'export_receipt':er}]}
     catpath=catdir/'capture.json'; catpath.write_bytes(canonical_bytes(catalog))
     if getattr(request,'param',{}).get('raw'):
-        send('workflow.scene_info',{'project_path':None,'pattern_count':0,'fabric_count':1})
-    cr=send('workflow.checkpoint',str(cp_path),kwargs={'path':str(cp_path)},effect='applied',post='passed',
+        send('workflow.scene_info',scene)
+    cr=send('workflow.checkpoint',({'native_return':str(cp_path),'postcondition':{'active_path':str(cp_path)}} if mode.get('saved_alias') else str(cp_path)),kwargs={'path':str(cp_path)},effect='applied',post='passed',
         artifacts=[{'path':str(cp_path),'sha256':hashlib.sha256(cp_path.read_bytes()).hexdigest(),'verification_level':'presence'}])
+    if mode.get('saved_alias'):send('workflow.scene_info',{**scene,'project_name':cp_path.stem,'project_path':str(cp_path)})
     snapshot=collect_snapshot(document_id=doc,instance=h.identity.to_dict(),runtime_fingerprint=runtime_fingerprint(runtime),
         read=lambda name:[] if name=='list_patterns' else fabrics,observed_at='test',source=session).value
     cp={'valid':True,'path':str(cp_path),'sha256':hashlib.sha256(cp_path.read_bytes()).hexdigest(),'instance':h.identity.to_dict(),
