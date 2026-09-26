@@ -6,11 +6,11 @@ ambiguous catalogs fail before the project import, never silently lose entries.
 """
 from __future__ import annotations
 
-from copy import deepcopy
 from pathlib import Path
 
 from .atomic import sha256_file
 from .shared.codec import NativeCodec, digest, loads
+from .shared.fabric_readback import material_properties
 
 
 REQUIRED_BINDINGS = {'api.fabric_api.ExportZFabW', 'api.fabric_api.GetFabricInfo',
@@ -29,29 +29,6 @@ def returned(result):
         raise ValueError('FABRIC_CHECKPOINT_NATIVE_OUTCOME_UNSETTLED')
     value = NativeCodec().decode(result['result'])
     return value['native_return'] if isinstance(value, dict) and 'native_return' in value else value
-
-
-def material_properties(raw):
-    """Keep all observed properties; exclude only native IDs and generated previews.
-
-    Schema paths are taken from actual MD2026 GetFabricInfo observations. Raw data
-    is retained alongside this projection; it does not claim hidden physical or
-    texture properties are observable through this getter.
-    """
-    value = loads(raw) if isinstance(raw, str) else deepcopy(raw)
-    if not isinstance(value, dict) or type(value.get('styleChipList')) is not list:
-        raise ValueError('FABRIC_INFORMATION_SCHEMA_UNSUPPORTED')
-    for chip in value['styleChipList']:
-        if not isinstance(chip, dict):
-            raise ValueError('FABRIC_INFORMATION_SCHEMA_UNSUPPORTED')
-        chip.pop('id', None)
-        chip.pop('thumbnail', None)
-        for face in ('materialFront', 'materialBack', 'materialSide'):
-            if face in chip:
-                if not isinstance(chip[face], dict):
-                    raise ValueError('FABRIC_INFORMATION_SCHEMA_UNSUPPORTED')
-                chip[face].pop('id', None)
-    return value
 
 
 def checked_catalog(rows):

@@ -419,6 +419,9 @@ def _prepare_postcondition(operation: dict[str, Any], binding: dict[str, Any], c
         adapter = required[0]
     if adapter is None:
         return None
+    if adapter == 'fabric_material_properties_changed':
+        from .shared.fabric_readback import prepare_replace_readback
+        return prepare_replace_readback(operation, execution_guard, importlib.import_module)
     if adapter == 'pattern_point_absolute_moved':
         from .shared.pattern_dimension import prepare_point_move
         return prepare_point_move(operation, execution_guard, importlib.import_module)
@@ -942,7 +945,7 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
     if not set(binding["effects"]) - {"scene_read"}:
         return
     guard = request["operation"]["kwargs"].get("__marvd_guard_v3")
-    if not isinstance(guard, dict) or set(guard) - {"project_path", "pattern", "fabric", "fabric_catalog_sha256", "pattern_input_sha256", "arrangement", "patterns", "seam_lines"}:
+    if not isinstance(guard, dict) or set(guard) - {"project_path", "pattern", "fabric", "fabric_catalog_sha256", "fabric_source_sha256", "pattern_input_sha256", "arrangement", "patterns", "seam_lines"}:
         raise ValueError("EXECUTION_PRECONDITION_REQUIRED")
     expected_path = guard.get("project_path")
     scene = helpers["_scene_snapshot"]()
@@ -1029,7 +1032,8 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
                 if type(observed) not in (int, float) or float(observed) <= 0:
                     raise ValueError("SEAM_LINE_STALE")
     fabric_positions = {'api.fabric_api.AssignFabricToPattern': 0,
-                        'api.fabric_api.ExportZFabW': 1, 'api.fabric_api.SetFabricNameW': 0}
+                        'api.fabric_api.ExportZFabW': 1, 'api.fabric_api.SetFabricNameW': 0,
+                        'api.fabric_api.ReplaceFabric': 0}
     if operation['capability_id'] in fabric_positions and 'fabric' not in guard:
         raise ValueError("FABRIC_PRECONDITION_REQUIRED")
     if "fabric" in guard:

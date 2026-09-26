@@ -19,7 +19,7 @@ def fixture_bindings(runtime: dict, *, profile_id: str) -> dict:
          [{"position": 0, "name": "arg0", "direction": "input"}],
          "https://developer.marvelousdesigner.com/list.html"),
         ("fabric_api", "ReplaceFabric", "ReplaceFabric(arg0: int, arg1: str) -> bool",
-         "BooleanSuccess", ["scene_write"], None,
+         "BooleanSuccess", ["scene_write"], "fabric_material_properties_changed",
          [{"position": 1, "name": "arg1", "direction": "input"}],
          "https://developer.marvelousdesigner.com/list.html#fabric-api"),
         ("pattern_api", "GetPatternInformation", "GetPatternInformation(arg0: int) -> str",
@@ -54,6 +54,9 @@ def fixture_bindings(runtime: dict, *, profile_id: str) -> dict:
             "source": source, "scope": "fixture preparation and native observation; not sewing qualification"}
         if name == 'CreatePatternWithPoints':
             binding['invalidates_topology'] = True
+        if name == 'ReplaceFabric':
+            binding['scope'] = ('same-call GetFabricInfo projected change with source hash, target/catalog '
+                                'and non-target properties guarded; not full source material/texture equivalence')
         binding["contract_sha256"] = digest(binding)
         bindings[capability] = binding
     return bindings
