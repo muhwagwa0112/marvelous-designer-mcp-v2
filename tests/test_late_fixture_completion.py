@@ -51,7 +51,7 @@ def complete(tmp_path,monkeypatch):
         'fixture':{},'request':request,'job':{'job_id':h.job_id},'settled':{'job_id':h.job_id,'state':'running'},'dependencies':refs})
     s.timeout_bytes=s.timeout.read_bytes();target.write_bytes(b'actual scripted fixture')
     artifact=late.file_ref(target)
-    s.send('workflow.save_project',str(target),effect='applied',post='passed',artifacts=[{**artifact,'verification_level':'presence'}])
+    s.send('workflow.save_project',str(target),effect='applied',post='passed',artifacts=[{'path':artifact['path'],'sha256':artifact['sha256'],'verification_level':'presence'}])
     s.send('api.import_api.ImportZprjW',True,[str(target)],effect='applied',post='passed')
     fabrics=[{'index':i,'name':n} for i,n in enumerate(['FA','FB','FC'])]
     s.send('workflow.list_fabrics',fabrics)
@@ -59,7 +59,7 @@ def complete(tmp_path,monkeypatch):
     for f in fabrics:
         p=directory/(str(f['index'])+'.zfab');p.write_bytes(('fabric'+f['name']).encode())
         info={'rollWidth':44.0,'styleChipList':[]};ir=s.send('api.fabric_api.GetFabricInfo',info,[f['index']])
-        er=s.send('api.fabric_api.ExportZFabW',str(p),[str(p),f['index']],effect='applied',post='passed',artifacts=[{**late.file_ref(p),'verification_level':'presence'}])
+        er=s.send('api.fabric_api.ExportZFabW',str(p),[str(p),f['index']],effect='applied',post='passed',artifacts=[{'path':str(p),'sha256':late.file_ref(p)['sha256'],'verification_level':'presence'}])
         entries.append({**f,'path':str(p),'sha256':late.file_ref(p)['sha256'],'information':info,'properties':info,'information_receipt':ir,'export_receipt':er})
     catalog={'schema_version':1,'complete':True,'directory':str(directory),'entries':entries};(directory/'capture.json').write_bytes(canonical_bytes(catalog))
     patterns=[{'index':i,'name':n,'fabric_index':i,'area':200.0} for i,n in enumerate(['A','B'])]
