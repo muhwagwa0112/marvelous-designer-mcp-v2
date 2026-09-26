@@ -10,6 +10,7 @@ import importlib.resources
 import os
 import shutil
 import tempfile
+import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -118,6 +119,8 @@ for _name, _hash in _manifest["files"].items():
     _path = (_root / _name).resolve()
     if _root not in _path.parents or _h.sha256(_path.read_bytes()).hexdigest() != _hash:
         raise RuntimeError("Bundle file mismatch")
+_entry_diagnostic("bundle_verified")
+_diagnostic_stage = "entry_import"
 _package_name = "_marvd_v3_" + BUNDLE_ID
 if _package_name not in _s.modules:
     _spec = _u.spec_from_file_location(_package_name, _root / "__init__.py", submodule_search_locations=[str(_root)])
@@ -134,8 +137,21 @@ if _entry_name not in _s.modules:
     except BaseException:
         _s.modules.pop(_entry_name, None)
         raise
+_entry_diagnostic("entry_imported")
+_diagnostic_stage = "main_start"
+_entry_diagnostic("main_start")
 _s.modules[_entry_name].main(SIDECAR_PATH, BUNDLE_ID, __file__)
+_entry_diagnostic("main_return")
 '''
+    header, body = text.split('_root = ', 1)
+    diagnostic = importlib.resources.files("marvd_mcp").joinpath(
+        "_wrapper_diagnostic.py").read_text(encoding="utf-8")
+    text = (header + diagnostic + '\n_entry_diagnostic("wrapper_entry")\n'
+            + '_diagnostic_stage = "bundle_verify"\ntry:\n'
+            + textwrap.indent('_root = ' + body, '    ')
+            + 'except BaseException as _entry_error:\n'
+            + '    _entry_diagnostic(_diagnostic_stage, _entry_error)\n'
+            + '    raise\n')
     return text.encode("utf-8")
 
 
