@@ -6,10 +6,52 @@ import argparse
 import hashlib
 import json
 import re
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+
+# This builder also runs under python -I before installing the candidate wheel.
+# Use the checkout's authoritative manifest implementation, not an older wheel.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+from marvd_mcp.qualification.source_identity import (
+    content_digest, file_reference, require_same_content, source_manifest,
+)
+from marvd_mcp.artifacts.paths import checked_path
+
+
+def write_source_snapshot(root: Path, snapshot: Path, manifest: dict):
+    """Copy precisely the original manifest's bytes; retain provenance separately.
+
+    Selection belongs exclusively to source_manifest (Git inventory plus its report
+    allowlist). No extension/folder policy or repository fabrication lives here.
+    """
+    root = root.resolve(strict=True)
+    require_same_content(manifest, source_manifest(root))
+    reserved = {'input-inventory.json', 'original-source-manifest.json'}
+    if any(row['path'] in reserved for row in manifest['files']):
+        raise ValueError('SOURCE_SNAPSHOT_METADATA_PATH_COLLISION')
+    snapshot = checked_path(snapshot.absolute(), (snapshot.parent.resolve(),), must_exist=False)
+    snapshot.mkdir(exist_ok=False)
+    copied = []
+    for record in manifest['files']:
+        source = checked_path(root / record['path'], (root,))
+        data = source.read_bytes()
+        if len(data) != record['size'] or hashlib.sha256(data).hexdigest() != record['sha256']:
+            raise ValueError('SOURCE_CHANGED_DURING_SNAPSHOT:' + record['path'])
+        target = snapshot / record['path']
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target = checked_path(target, (snapshot,), must_exist=False)
+        with target.open('xb') as output:
+            output.write(data)
+        copied.append(file_reference(target, snapshot))
+    require_same_content(manifest, {'files': copied, 'content_sha256': content_digest(copied)})
+    require_same_content(manifest, source_manifest(root))
+    inventory = {row['path']: row['sha256'] for row in manifest['files']}
+    for name, value in (('input-inventory.json', inventory), ('original-source-manifest.json', manifest)):
+        with (snapshot / name).open('x', encoding='utf-8') as output:
+            json.dump(value, output, indent=2)
+    return inventory
 
 
 def build(label: str, environment_root: Path, extras=()):
@@ -19,26 +61,14 @@ def build(label: str, environment_root: Path, extras=()):
     extras = sorted(set(extras))
     if set(extras) - {'usd'}:
         raise ValueError('Unsupported candidate extra')
-    files = sorted([p for p in (root / 'src').rglob('*')
-                    if p.is_file() and p.suffix in {'.py', '.json'} and '__pycache__' not in p.parts]
-                   + list((root / 'plugin').glob('*.py'))
-                   + [root / name for name in ('pyproject.toml', 'uv.lock', 'README.md', 'LICENSE', '.gitignore')])
-    # The snapshot must carry the exact execution contracts and runners too.
-    files = sorted(set(files) | {p for folder in ('scripts', 'tests', 'docs')
-        for p in (root / folder).rglob('*') if p.is_file()
-        and '__pycache__' not in p.parts and p.suffix in {'.py', '.json', '.md', '.toml'}})
-    inventory = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
+    manifest = source_manifest(root)
+    inventory = {row['path']: row['sha256'] for row in manifest['files']}
     key = hashlib.sha256(json.dumps({'files': inventory, 'extras': extras}, sort_keys=True).encode()).hexdigest()[:10]
     snapshot = root / 'artifacts' / (label + '-build-' + key)
     environment = environment_root.resolve() / ('MarvD-v3-' + label + '-' + key)
     if snapshot.exists() or environment.exists() or environment.is_relative_to(root):
         raise ValueError('Candidate must be fresh and environment outside the checkout')
-    snapshot.mkdir()
-    for path in files:
-        target = snapshot / path.relative_to(root)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(path, target)
-    (snapshot / 'input-inventory.json').write_text(json.dumps(inventory, indent=2), encoding='utf-8')
+    write_source_snapshot(root, snapshot, manifest)
     extra_options = [argument for extra in extras for argument in ('--extra', extra)]
     commands = [(['uv', 'build'], 'build.log'),
                 (['uv', 'export', '--frozen', '--no-dev', '--no-emit-project', '--no-hashes',

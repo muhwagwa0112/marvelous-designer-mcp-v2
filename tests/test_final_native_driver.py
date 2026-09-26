@@ -340,6 +340,12 @@ def snapshot_pair(tmp_path):
             path.write_text(data, encoding="utf-8")
         inventory[name] = hashlib.sha256(data.encode()).hexdigest()
     (snapshot / "input-inventory.json").write_text(json.dumps(inventory), encoding="utf-8")
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=Test", "-c",
+                    "user.email=test@example.invalid", "commit", "-qm", "snapshot-source"],
+                   check=True, capture_output=True)
     return repo, snapshot
 
 
@@ -363,7 +369,12 @@ def test_driver_build_reuses_explicit_result_and_external_environment(snapshot_p
         "wheel": str(wheel), "wheel_sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()}))
     driver.configure(DriverConfig(repo, repo / "artifacts", "run", build_result=build_result))
     assert not driver.CANDIDATE_ENVIRONMENT_ROOT.is_relative_to(repo)
-    monkeypatch.setattr(driver.subprocess, "run", lambda *a, **k: pytest.fail("must not rebuild"))
+    original_run = driver.subprocess.run
+    def no_build(command, *args, **kwargs):
+        if command[0] != "git":
+            pytest.fail("must not build/install or run a candidate")
+        return original_run(command, *args, **kwargs)
+    monkeypatch.setattr(driver.subprocess, "run", no_build)
     result = driver.stage_build(force=False, label="unused")
     assert result["rebuild_performed"] is False and result["snapshot"] == str(snapshot)
     assert driver._candidate_snapshot() == snapshot

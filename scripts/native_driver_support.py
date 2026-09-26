@@ -100,14 +100,10 @@ def snapshot_matches(snapshot: Path, repo: Path) -> bool:
     """Match the builder's full execution inventory, including additions and deletions."""
     try:
         inventory = json.loads((snapshot / "input-inventory.json").read_text(encoding="utf-8"))
-        files = {p for p in (repo / "src").rglob("*") if p.is_file()
-                 and p.suffix in {".py", ".json"} and "__pycache__" not in p.parts}
-        files.update((repo / "plugin").glob("*.py"))
-        files.update(repo / name for name in ("pyproject.toml", "uv.lock", "README.md", "LICENSE", ".gitignore"))
-        files.update(p for folder in ("scripts", "tests", "docs") for p in (repo / folder).rglob("*")
-                     if p.is_file() and "__pycache__" not in p.parts
-                     and p.suffix in {".py", ".json", ".md", ".toml"})
-        if set(inventory) != {p.relative_to(repo).as_posix() for p in files}:
+        from marvd_mcp.qualification.source_identity import source_manifest
+        manifest = source_manifest(repo)
+        expected_inventory = {row["path"]: row["sha256"] for row in manifest["files"]}
+        if not expected_inventory or inventory != expected_inventory:
             return False
         for name, expected in inventory.items():
             for root in (repo, snapshot):
@@ -117,7 +113,7 @@ def snapshot_matches(snapshot: Path, repo: Path) -> bool:
                 if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
                     return False
         return True
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, subprocess.CalledProcessError):
         return False
 
 
