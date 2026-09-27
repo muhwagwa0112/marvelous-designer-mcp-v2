@@ -99,16 +99,24 @@
 
 1. r3g 인스턴스의 중단된 fixture create를 기존 raw checkpoint 복구 경로(`owned_fixture_preparation`
    checkpoint → `raw_checkpoint_only` 복원, 신규 job)로 정리해 문서 trust를 확립한 뒤 정상 종료·등록 해제한다.
-## 현재 남은 blocker 하나 (사용자 결정 필요)
+## 현재 남은 blocker (사용자 데스크톱 조작 필요)
 
-r3g 인스턴스는 이제 정산·broker 종료까지 끝났고 teardown이 실제 WM_CLOSE까지 보냈으나, MD가 스스로 띄운
-"변경 내용을 저장하지 않았습니다. 저장하시겠습니까?" 창(버튼: 다른 이름으로 저장 / 아니요 / 예)에서 멈춰 있다.
-제품은 여러 모듈에서 **dialog에 답하지 않는다**는 정책을 지키므로(abort/close 경로가 명시적으로 그렇게
-문서화되어 있다) 이 창을 자동으로 닫지 않았다. 그 문서는 이번 run이 만든 untitled fixture 장면이고,
-같은 job의 원 서명 receipt(생성 전 list_patterns=[]/list_fabrics≤1)가 비어 있던 장면임을 증명한다.
+r3g는 정리됐다(등록 해제 + MD 종료). 새 후보 `mdfc-r3h-67ccd56`을 seal·install·launch까지 진행했지만
+bootstrap이 `UI_WORKER_TIMEOUT`으로 끝났고(worker trace: identity→owner_resolution→owner_wrapper에서 정지),
+그 인스턴스(MD pid 10944)는 지금 **UIA tree가 응답하지 않는다**: UIA window/child 조회가 끝나지 않고,
+visible top-level window는 hwnd 460764 `Qt6103QWindowIcon` 하나뿐이며, WM_CLOSE를 두 번 보내도 종료하지 않는다
+(Responding=True, 저장 prompt는 관측되지 않음). 제품은 dialog를 대신 답하지 않고 process kill도 하지 않으므로
+이 인스턴스는 제품 경로로 닫을 수 없다.
 
-`아니요`를 누르면 우리 fixture 변경만 버리고 MD가 종료되어 다음 후보 준비가 가능해진다(`예`는 저장).
-MD가 열려 있는 동안에는 preflight가 새 후보 launch를 거부한다.
+이번 턴에 제품 쪽에서 실제로 고친 것:
+- bootstrap이 cold-start 중 UIA로 창을 만들지 못해 실패하던 문제 → `_await_owned_window_ready`(bounded, read-only)
+  로 창이 UIA-resolvable 해질 때까지 기다린 뒤 클릭을 시작한다.
+- bootstrap receipt가 없는 인스턴스(플러그인 세션이 시작되지 않아 요청이 들어올 수 없음)도 launch identity만으로
+  닫을 수 있게 했다. job이 하나라도 기록된 경우는 계속 거부한다.
+- 저장 prompt 관측을 daemon thread + timeout으로 묶어 UIA hang이 close 영수증을 막지 않게 했다(관측만, 클릭 없음).
+
+**필요한 사용자 동작:** 데스크톱에서 이 MD 창(Marvelous Designer Personal, pid 10944)을 닫아 달라.
+닫히면 곧바로 새 후보 seal → P02 여정 A → P03 관측기 구현으로 이어간다.
 
 ## 이번 턴에 진행한 독립 작업
 
