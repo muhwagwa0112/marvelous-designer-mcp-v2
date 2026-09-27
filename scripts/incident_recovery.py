@@ -226,6 +226,11 @@ def run(args):
     if args.command == 'prepare-candidate':
         from incident_candidate import prepare_candidate
         return prepare_candidate(args, control_for(args))
+    if args.command == 'retire-registered-candidate':
+        from incident_candidate import retire_registered_candidate
+        result = retire_registered_candidate(args)
+        write_attempt(args.run_root, run_identifier(args), args.command, result)
+        return {**result, 'goal_status': 'ACTIVE', 'product_ready': False}
     control = control_for(args)
     if args.command == 'probe':
         observed = observe_existing_campaign(args, control)
@@ -377,7 +382,7 @@ class IncidentParser(argparse.ArgumentParser):
 def parser():
     result = IncidentParser(description=__doc__)
     commands = result.add_subparsers(dest='command', required=True)
-    for name in ('inventory', 'settle', 'inspect-original', 'settle-original', 'prepare-candidate', 'probe', 'fixture-create-saved', 'fixture-resume', 'report'):
+    for name in ('inventory', 'settle', 'inspect-original', 'settle-original', 'prepare-candidate', 'retire-registered-candidate', 'probe', 'fixture-create-saved', 'fixture-resume', 'report'):
         command = commands.add_parser(name)
         for arg in ('repo', 'run-root', 'package-root'):
             command.add_argument('--' + arg, type=Path, required=True)
@@ -388,7 +393,7 @@ def parser():
         command.add_argument('--sealed-runtime', type=Path)
         command.add_argument('--legacy-package-budget', action='store_true',
                              help='Read a past package ROOT_CONTRACT/BUDGET ledger instead of the repository ledger')
-        if name not in {'inventory', 'report', 'inspect-original', 'settle-original', 'settle', 'prepare-candidate'}:
+        if name not in {'inventory', 'report', 'inspect-original', 'settle-original', 'settle', 'prepare-candidate', 'retire-registered-candidate'}:
             command.add_argument('--deployment', type=Path, required=True)
         if name in {'inspect-original', 'settle-original', 'settle', 'prepare-candidate'}:
             command.add_argument('--source-run-id', required=name != 'prepare-candidate')
@@ -401,6 +406,12 @@ def parser():
             command.add_argument('--md-exe', type=Path, required=True)
             command.add_argument('--environment-root', type=Path, required=True)
             command.add_argument('--original-request-id')
+        if name == 'retire-registered-candidate':
+            command.add_argument('--registered-run-root', type=Path, required=True)
+            command.add_argument('--registered-run-id', required=True)
+            command.add_argument('--registered-private-root', type=Path, required=True)
+            command.add_argument('--settings-path', type=Path,
+                                 help='Registered plugin settings; defaults to the public MarvD plug-in settings')
         if name in {'settle', 'inspect-original', 'settle-original'}:
             command.add_argument('--request-id', required=True)
         if name == 'probe':

@@ -111,6 +111,46 @@ def close_readonly_candidate(args, *, rollback=False):
     return close_owned_readonly(**shared)
 
 
+def retire_registered_candidate(args):
+    """Retire an applied candidate registration whose run never reached the registry.
+
+    The registration wrote its own rollback receipt beside the deployment, so the exact
+    entry inverse is authenticated from the candidate's immutable install receipt rather
+    than from a source-registry entry. Nothing else is changed: no job is settled, no
+    trust is promoted and no broker is started. A live MD instance or this run's live
+    broker refuses the retirement instead of racing it.
+    """
+    import psutil
+    from marvd_mcp.artifacts.paths import checked_path
+    from marvd_mcp.broker.service import read_descriptor
+    from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
+    from marvd_mcp.qualification.host_runner import discover_host
+    from scripts.native_driver_installation import rollback_registration
+
+    run_root = Path(args.registered_run_root).resolve(strict=True)
+    run_id = args.registered_run_id
+    installation = loads(latest_attempt(run_root, run_id, 'install').read_bytes())
+    if installation.get('run_id') != run_id or installation.get('status') != 'installed':
+        raise ValueError('REGISTERED_CANDIDATE_INSTALL_SCOPE_MISMATCH')
+    private_root = Path(args.registered_private_root).resolve(strict=True)
+    deployment = checked_path(Path(installation['deployment_path']), (private_root,))
+    record = loads(deployment.read_bytes())
+    for key in ('bundle_id', 'wrapper_path', 'wrapper_sha256', 'sidecar_path'):
+        if record[key] != installation[key]:
+            raise ValueError('REGISTERED_CANDIDATE_DEPLOYMENT_MISMATCH')
+    observation = discover_host()
+    if observation['instances']:
+        raise ValueError('UNOWNED_RUNNING_MD')
+    descriptor = read_descriptor(Path(installation['authority_root']))
+    if descriptor and psutil.pid_exists(descriptor['pid']):
+        raise ValueError('REGISTERED_BROKER_STILL_RUNNING')
+    settings_path = Path(getattr(args, 'settings_path', None) or PUBLIC_PLUGIN_SETTINGS)
+    result = rollback_registration(installation, run_id=run_id, private_root=private_root,
+                                   settings_path=settings_path)
+    return {**result, 'registered_run_id': run_id, 'settings_path': str(settings_path),
+            'native_calls': 0}
+
+
 def prepare_candidate(args, control):
     """Fresh exact run IDs; every stage uses the immutable wheel interpreter once built."""
     from scripts.closeout_common import command, read

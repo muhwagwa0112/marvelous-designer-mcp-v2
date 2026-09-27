@@ -5,6 +5,8 @@ shared refusal predicate, not the complete WM_CLOSE/rollback orchestration.
 No full prepare/install/build or physical process exit is covered here.
 """
 from copy import deepcopy
+import hashlib
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -16,10 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from scripts.native_driver_installation import validate_cached_registration, validate_candidate_preflight
 from scripts.native_driver_teardown import require_original_broker_exited
-from scripts.incident_candidate import prepare_candidate
+from scripts.incident_candidate import prepare_candidate, retire_registered_candidate
 from marvd_mcp.atomic import atomic_write_json, sha256_file
 from marvd_mcp.shared.codec import digest
 from marvd_mcp.shared.bootstrap import FINAL_CANDIDATE_PROFILE_TITLE, BootstrapMismatch
+from native_driver_support import write_attempt
 
 
 @pytest.mark.parametrize('changed', ['absent', 'other_wrapper'])
@@ -132,3 +135,82 @@ def test_missing_broker_descriptor_cannot_substitute_for_original_exit(tmp_path,
     with pytest.raises(ValueError, match='ORIGINAL_BROKER_PROCESS_DID_NOT_EXIT:' + alive_role):
         require_original_broker_exited(tmp_path, record, processes={alive_role: handle}, timeout=0)
     assert waits == [0.0]
+
+def registered_candidate(tmp_path, *, later_edit=False):
+    """Real add-only registration receipts for a candidate whose run is not in the registry."""
+    run_root = tmp_path / 'native' / 'runs' / 'run-1'
+    private_root = tmp_path / 'native' / 'private' / 'run-1'
+    deployment_dir = private_root / 'deployments' / 'dep-1'
+    backup = deployment_dir / 'backup'
+    bundle = private_root / 'bundles' / 'v3-test'
+    bundle.mkdir(parents=True)
+    backup.mkdir(parents=True)
+    wrapper = bundle / 'marvd_mcp_v3.py'
+    wrapper.write_bytes(b'inert candidate wrapper')
+    settings = tmp_path / 'pluginSettings.json'
+    before = {'plugins': [{'m_PlugInTitle': 'MarvD MCP Dispatcher', 'm_SourceType': 'script',
+                           'm_SourcePath': 'D:/other.py', 'm_PlugInFileName': 'D:/other.py'}]}
+    settings.write_text(json.dumps(before, ensure_ascii=False), encoding='utf-8')
+    before_raw = settings.read_bytes()
+    post = {'plugins': [*before['plugins'], {
+        'm_PlugInTitle': FINAL_CANDIDATE_PROFILE_TITLE, 'm_SourceType': 'script',
+        'm_SourcePath': str(wrapper), 'm_PlugInFileName': str(wrapper)}]}
+    (backup / 'pluginSettings.json').write_bytes(before_raw)
+    post_raw = json.dumps(post, ensure_ascii=False).encode('utf-8')
+    (backup / 'pluginSettings.post.json').write_bytes(post_raw)
+    rollback = {'mode': 'shadow_v3', 'shadow_name': 'marvelous-designer-final-candidate',
+        'run_id': 'run-1', 'bundle_id': 'b' * 64, 'wrapper_path': str(wrapper), 'plugin_only': True,
+        'targets': [{'path': str(settings), 'backup': str(backup / 'pluginSettings.json'),
+                     'post_backup': str(backup / 'pluginSettings.post.json'),
+                     'pre_sha256': hashlib.sha256(before_raw).hexdigest(),
+                     'post_sha256': hashlib.sha256(post_raw).hexdigest()}]}
+    atomic_write_json(backup / 'rollback.json', rollback)
+    settings.write_bytes(post_raw)
+    if later_edit:
+        edited = {'plugins': [*post['plugins'], {'m_PlugInTitle': 'User Later',
+                                                'm_SourcePath': 'D:/later.py'}]}
+        settings.write_text(json.dumps(edited, ensure_ascii=False), encoding='utf-8')
+    deployment = {'run_id': 'run-1', 'bundle_id': 'b' * 64, 'wrapper_path': str(wrapper),
+        'wrapper_sha256': sha256_file(wrapper), 'sidecar_path': str(deployment_dir / 'bridge-v3.json'),
+        'deployment_path': str(deployment_dir / 'deployment.json')}
+    atomic_write_json(deployment_dir / 'deployment.json', deployment)
+    installation = {'run_id': 'run-1', 'status': 'installed',
+        'deployment_path': deployment['deployment_path'], 'bundle_id': deployment['bundle_id'],
+        'wrapper_path': str(wrapper), 'wrapper_sha256': sha256_file(wrapper),
+        'sidecar_path': deployment['sidecar_path'], 'plugin_title': FINAL_CANDIDATE_PROFILE_TITLE,
+        'authority_root': str(private_root / 'authority'),
+        'registration': {'settings_path': str(settings),
+            'rollback_receipt_path': str(backup / 'rollback.json'),
+            'rollback_receipt_sha256': sha256_file(backup / 'rollback.json'),
+            'pre_sha256': rollback['targets'][0]['pre_sha256'],
+            'post_sha256': rollback['targets'][0]['post_sha256']}}
+    write_attempt(run_root, 'run-1', 'install', installation)
+    args = SimpleNamespace(registered_run_root=run_root, registered_run_id='run-1',
+                           registered_private_root=private_root, settings_path=settings)
+    return args, settings, before
+
+
+def test_registered_candidate_without_registry_entry_can_be_retired(tmp_path, monkeypatch):
+    args, settings, before = registered_candidate(tmp_path)
+    monkeypatch.setattr('marvd_mcp.qualification.host_runner.discover_host',
+                        lambda: {'instances': []})
+    monkeypatch.setattr('marvd_mcp.broker.service.read_descriptor', lambda root: None)
+    result = retire_registered_candidate(args)
+    assert result['status'] == 'rolled_back' and result['plugin_only'] is True
+    assert result['method'] == 'exact_post_hash_restore'
+    assert json.loads(settings.read_text(encoding='utf-8-sig')) == before
+
+
+def test_retirement_refuses_live_md_and_preserves_later_edits(tmp_path, monkeypatch):
+    args, settings, _ = registered_candidate(tmp_path, later_edit=True)
+    monkeypatch.setattr('marvd_mcp.qualification.host_runner.discover_host',
+                        lambda: {'instances': [{'pid': 4242}]})
+    monkeypatch.setattr('marvd_mcp.broker.service.read_descriptor', lambda root: None)
+    with pytest.raises(ValueError, match='UNOWNED_RUNNING_MD'):
+        retire_registered_candidate(args)
+    monkeypatch.setattr('marvd_mcp.qualification.host_runner.discover_host',
+                        lambda: {'instances': []})
+    result = retire_registered_candidate(args)
+    assert result['method'] == 'exact_entry_inverse_preserving_unrelated_edits'
+    surviving = json.loads(settings.read_text(encoding='utf-8-sig'))['plugins']
+    assert [entry['m_PlugInTitle'] for entry in surviving] == ['MarvD MCP Dispatcher', 'User Later']
