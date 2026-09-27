@@ -60,14 +60,19 @@ def settled_scope(identity, state_database, job_database, *, allow_unclaimed=Fal
                 include(row["instance_key"], row["payload"])
             for row in commands:
                 include(row["instance_process_key"], row["raw_bytes"])
+    def settled_row(row):
+        """A request is accounted for when it is receipted with known effects or revoked."""
+        return row["state"] == "revoked" or (
+            row["state"] == "receipted" and row["conflicting"] == 0
+            and row["receipt_command_sha256"] == row["command_sha256"]
+            and row["api_outcome"] != "unknown" and row["effect_state"] != "unknown")
+
     unsettled = [{"wire": "v3", "request_id": row["id"], "state": row["state"]}
                  for row in requests if row["instance_key"] in keys
                  and row["state"] not in {"responded", "cancelled"}]
     unsettled.extend({"wire": "v4", "request_id": row["request_id"], "state": row["state"]}
-                     for row in commands if row["instance_process_key"] in keys and (
-                         row["state"] != "receipted" or row["conflicting"] != 0
-                         or row["receipt_command_sha256"] != row["command_sha256"]
-                         or row["api_outcome"] == "unknown" or row["effect_state"] == "unknown"))
+                     for row in commands if row["instance_process_key"] in keys
+                     and not settled_row(row))
     with sqlite3.connect(Path(job_database).resolve().as_uri() + "?mode=ro", uri=True) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
@@ -76,12 +81,6 @@ def settled_scope(identity, state_database, job_database, *, allow_unclaimed=Fal
         job_count = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
         job_rows = [dict(row) for row in db.execute("SELECT id,kind,state FROM jobs")]
         owners = [dict(row) for row in db.execute("SELECT * FROM ownership") if row["instance_key"] in keys]
-    def settled_row(row):
-        return row["state"] == "revoked" or (
-            row["state"] == "receipted" and row["conflicting"] == 0
-            and row["receipt_command_sha256"] == row["command_sha256"]
-            and row["api_outcome"] != "unknown" and row["effect_state"] != "unknown")
-
     by_job = {}
     for row in commands:
         by_job.setdefault(row["job_id"], []).append(row)
