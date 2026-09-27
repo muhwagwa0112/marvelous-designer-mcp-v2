@@ -736,6 +736,14 @@ def stage_bootstrap() -> dict:
     _await_owned_window_ready(pid)
     hwnd = _focus_window(pid)
     time.sleep(2.0)
+    # The reviewed click needs a live UIA element for this window. Measured 2026-09-27: MD's
+    # provider can vanish after a successful first read, and then every click attempt burns the
+    # full budget. Refuse with the exact reason instead of paying that budget.
+    try:
+        _await_owned_window_ready(pid, timeout=5.0)
+    except ValueError as error:
+        fail("bootstrap", "UI_PROVIDER_UNAVAILABLE", detail=str(error),
+             focused_hwnd=hwnd)
     try:
         entry_identity = shadow_entry_identity(PUBLIC_PLUGIN_SETTINGS, title=install["plugin_title"],
                                               expected_source=install["wrapper_path"],
