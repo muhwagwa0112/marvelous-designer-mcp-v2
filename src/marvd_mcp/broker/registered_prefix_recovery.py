@@ -23,6 +23,7 @@ class _PrefixStop:
     def __init__(self,token,history,command,ref):
         require(token is _TOKEN,'PREFIX_PRIVATE_PROOF_REQUIRED')
         self.history,self.command,self.ref=history,command,ref
+        self.observation=None
 
 
 def _history(client,request_id,*,control_ref=None):
@@ -91,14 +92,28 @@ def _history(client,request_id,*,control_ref=None):
         return history,{'wire':wire,'scope':scope,'events':events,'deadline':deadline,'control':control}
 
 
-def _proof(session,client,ownership,registration_ref,request_id,control_ref=None):
+def _proof(session,client,ownership,registration_ref,request_id,control_ref=None,observation_ref=None):
     from .registered_recovery_evidence import authenticate_registered_checkpoint
     history,stop=_history(client,request_id,control_ref=control_ref)
+    observation=None;original_history=history
     if control_ref:
-        require(len(history)==len(stop['control']['native_receipts']) and stop['control']['registration_ref']==registration_ref,
-                'PREFIX_ADDITIONAL_HISTORY_OR_REGISTRATION_CHANGED')
-    return authenticate_registered_checkpoint(session=session,client=client,ownership=ownership,registration_ref=registration_ref,
-        _prefix=_PrefixStop(_TOKEN,history,stop,control_ref))
+        require(stop['control']['registration_ref']==registration_ref,'PREFIX_ADDITIONAL_HISTORY_OR_REGISTRATION_CHANGED')
+        count=len(stop['control']['native_receipts'])
+        if observation_ref is None:
+            require(len(history)==count,'PREFIX_ADDITIONAL_HISTORY_OR_REGISTRATION_CHANGED')
+        else:
+            from .prefix_material_observation import validate_observation_suffix
+            observation=validate_observation_suffix(session=session,client=client,ownership=ownership,
+                registration_ref=registration_ref,host_control_ref=control_ref,observation_ref=observation_ref,history=history)
+            original_history=history[:count]
+    else:require(observation_ref is None,'PREFIX_OBSERVATION_REQUIRES_REVOCATION')
+    typed=_PrefixStop(_TOKEN,original_history,stop,control_ref);typed.observation=observation
+    proof=authenticate_registered_checkpoint(session=session,client=client,ownership=ownership,registration_ref=registration_ref,_prefix=typed)
+    if observation is not None:
+        require(proof==observation['prefix_proof'],'PREFIX_OBSERVATION_ORIGINAL_PROOF_CHANGED')
+        proof={**proof,'original_receipts':[pin(r) for r in history], 'material_observation_ref':observation_ref,
+            'material_observation_comparison':observation['observed']}
+    return proof
 
 
 def compile_prefix_proof(session,client,ownership,registration_ref,envelope,history,tail,cp,policy,config,creation,stop):
@@ -175,9 +190,9 @@ def cancel_expired_registered_prefix_read(*,session,client,ownership,registratio
     finally:guard.release()
 
 
-def prepare_registered_prefix_recovery(*,session,client,ownership,registration_ref,host_control_ref):
+def prepare_registered_prefix_recovery(*,session,client,ownership,registration_ref,host_control_ref,observation_ref=None):
     control=read_registered_ref(host_control_ref,client.secret,ownership.store.root/'registered-prefix-recovery',KIND)['value']
-    return _proof(session,client,ownership,registration_ref,control['request_id'],host_control_ref)
+    return _proof(session,client,ownership,registration_ref,control['request_id'],host_control_ref,observation_ref)
 
 
 def prefix_history(client,proof):
@@ -185,10 +200,10 @@ def prefix_history(client,proof):
     return history
 
 
-def recover_registered_prefix_checkpoint(*,session,client,ownership,registration_ref,host_control_ref):
+def recover_registered_prefix_checkpoint(*,session,client,ownership,registration_ref,host_control_ref,observation_ref=None):
     from .registered_recovery import _recover_registered
     return _recover_registered(session=session,client=client,ownership=ownership,registration_ref=registration_ref,
-        _prefix_control=host_control_ref)
+        _prefix_control=host_control_ref,_prefix_observation=observation_ref)
 
 
 def inspect_registered_prefix_stop(*,session,client,ownership,registration_ref,request_id):

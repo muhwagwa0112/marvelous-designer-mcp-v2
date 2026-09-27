@@ -159,3 +159,29 @@ def build_registered_prefix_guards(*,phase,session,client,ownership,registration
     return _build_registered_guards(phase=phase,session=session,client=client,ownership=ownership,
         registration_ref=registration_ref,expected_python=expected_python,expected_package_root=expected_package_root,
         prefix_request_id=request_id,prefix_control_ref=host_control_ref)
+
+
+def build_registered_prefix_material_guards(*,phase,session,client,ownership,registration_ref,request_id,
+                                            host_control_ref,expected_python,expected_package_root):
+    """Independent acquisition phase: original signed inputs, exactly five reads, no restore."""
+    from marvd_mcp.native_runtime import NativeSession,NativeBridge
+    from marvd_mcp.broker.prefix_material_observation import operations
+    class ReadPhase:
+        def get(self,key,default=None):
+            if key=='name':
+                return 'recover_registered_prefix' if phase.get('name')=='observe_prefix_material' else 'prepare_registered_prefix'
+            return default
+    audit,_,provenance=build_registered_prefix_guards(phase=ReadPhase(),session=session,client=client,ownership=ownership,
+        registration_ref=registration_ref,request_id=request_id,host_control_ref=host_control_ref,
+        expected_python=expected_python,expected_package_root=expected_package_root)
+    expected=operations();position=0;call_code=NativeSession.call.__code__
+    forbidden=(NativeBridge.session.__code__,NativeSession.restore.__code__,NativeSession.checkpoint.__code__,NativeSession.save_copy.__code__)
+    def profile(frame,event,arg):
+        nonlocal position
+        if event!='call':return
+        if frame.f_code in forbidden:raise RuntimeError('PREFIX_MATERIAL_BOOTSTRAP_OR_MUTATION_FORBIDDEN')
+        if frame.f_code is call_code:
+            if phase.get('name')!='observe_prefix_material' or position>=len(expected) or frame.f_locals.get('operation')!=expected[position]:
+                raise RuntimeError('PREFIX_MATERIAL_UNREVIEWED_OR_EXTRA_SDK_CALL')
+            position+=1
+    return audit,profile,{**provenance,'phase':'independent_prefix_material_acquisition','restore_allowed':False,'sdk_read_budget':5}

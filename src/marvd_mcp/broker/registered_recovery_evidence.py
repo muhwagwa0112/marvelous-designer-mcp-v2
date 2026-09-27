@@ -178,7 +178,8 @@ def authenticate_registered_checkpoint(*,session,client,ownership,registration_r
     with ownership.store.connect() as db:
         jobs=db.execute('SELECT id,state FROM jobs').fetchall()
         require(all(r['state'] in {'completed','failed','unknown'} for r in jobs),'REGISTERED_OTHER_JOB_ACTIVE')
-        require({r['id'] for r in jobs}=={r['receipt']['job_id'] for r in history},'REGISTERED_UNBOUND_JOB_HISTORY')
+        observed_job={_prefix.observation['job_id']} if _prefix is not None and _prefix.observation is not None else set()
+        require({r['id'] for r in jobs}=={r['receipt']['job_id'] for r in history}|observed_job,'REGISTERED_UNBOUND_JOB_HISTORY')
         owners=db.execute('SELECT * FROM ownership').fetchall()
         require(len(owners)==1 and owners[0]['instance_key']==i.key and owners[0]['native_state']==('idle' if _prefix is not None else 'unknown')
             and owners[0]['workflow_job_id'] is None and owners[0]['broker_instance_id']==client.broker_id

@@ -109,7 +109,7 @@ def _verify_restore_receipts(session,client,proof,recovery_job_id,restored,after
         'scope':'full_observed_snapshot_and_GetFabricInfo_projection_no_hidden_physical_or_texture'}
 
 
-def _recover_registered(*,session,client,ownership,registration_ref,_prefix_control=None):
+def _recover_registered(*,session,client,ownership,registration_ref,_prefix_control=None,_prefix_observation=None):
     from ..native_runtime import NativeSession
     from .worker import issue_job_restore_grant
     require(isinstance(session,NativeSession) and session.bridge.job_context is None,'REGISTERED_EXISTING_IDLE_SESSION_REQUIRED')
@@ -123,7 +123,11 @@ def _recover_registered(*,session,client,ownership,registration_ref,_prefix_cont
         else:
             from .registered_prefix_recovery import prepare_registered_prefix_recovery
             proof=prepare_registered_prefix_recovery(session=session,client=client,ownership=ownership,
-                registration_ref=registration_ref,host_control_ref=_prefix_control)
+                registration_ref=registration_ref,host_control_ref=_prefix_control,observation_ref=_prefix_observation)
+        if proof.get('material_observation_ref') is not None:
+            observed=proof['material_observation_comparison']
+            require(observed['scope_comparison']['matches'],'PREFIX_OBSERVATION_SCOPE_DRIFT')
+            require(observed['checkpoint_material_comparison']['equal'], 'PREFIX_INDEPENDENT_MATERIAL_EXPECTATION_REQUIRED')
         stack.enter_context(session.writer());job_id=str(uuid4());now=time.time()
         with ownership.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
