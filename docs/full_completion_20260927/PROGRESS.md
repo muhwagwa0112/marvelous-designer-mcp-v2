@@ -111,6 +111,22 @@
   `CONSUMER_MESH_POINTS_MISSING`으로 거부한다(이 consumer는 mesh export 전용이며 point cache는
   대상이 아님) — 실제 USD mesh export 판독은 다음 후보의 export 여정에서 수행한다.
 
+## P06 설치·이동 재설치(오프라인 완료분)
+
+- `verify_final_installation.py --execute`가 r3p 빌드(wheel sha256 `655b5aab…`, source `33a9588`)에 대해
+  `status=passed`를 냈다. clean 설치와 relocated path 설치가 모두 passed이고, 두 설치의 identity
+  key(`server_bundle_sha256 302abe95…`, `runtime_fingerprint 0e0de139…`, native/installed bindings,
+  domain profiles, `bundle_files`)가 일치했다.
+- 그 보고는 스스로를 `artifact_installation_and_non_native_stdio_only`로 제한한다:
+  `registration_performed=false`, `production_unchanged=true`
+  (`pluginSettings.json f9e59d61…`, `~/.codex/config.toml bb3b89fb…` 불변),
+  `rollback_scope=sandbox_only_no_production_registration`, residue 보존(0이 아님을 명시),
+  `runtime_observation=provided_existing_manifest_not_live_MD`,
+  `native_read/native_plan_job=NOT_RUN(ARTIFACT_INSTALL_CHECK_DOES_NOT_RUN_MD)`.
+- portable bundle `candidate-bundle.zip` sha256 `940911768abae8a1840d4341311262de131b3d45414237e1cbf47c2a78ed655e`.
+  증거 파일: `D:\mdfc-r3p-33a9588\execution-inputs\fixture-authority\outputs\install-check-20260928\relocated-reinstall.json`.
+  최종 후보에서 같은 명령을 다시 실행해야 P06의 동일 후보 증거가 된다.
+
 ## 바로 다음 동작
 
 1. MD UIA가 이 세션에서 다시 응답하는지 최소 probe로 확인한다(`wrapper_object`+menu bar).
