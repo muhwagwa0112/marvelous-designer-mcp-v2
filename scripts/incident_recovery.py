@@ -338,7 +338,13 @@ def run(args):
     if args.command == 'fixture-create-saved':
         request = json.loads(args.fixture_spec.read_text(encoding='utf-8'))
         payload = request.pop('payload')
-        request.update(base, domain='qualification', profile_id='candidate', payload={
+        # A mutation job is admitted only against an owned fixture and the installation policy
+        # that recorded it; the raw spec carries the fixture construction, not the grant.
+        from marvd_mcp.workorder.policy import load_installation_policy
+        policy = load_installation_policy(bridge.verify_authority_root())
+        request.update(base, domain='qualification', profile_id='candidate',
+                       owned_fixture_ref=args.owned_fixture_ref,
+                       execution_policy_id=str(policy['policy_id']), payload={
             'action': 'run_stage', 'fixture_execution_id': str(uuid4()), 'stage': 'create_and_save',
             'previous_stage_ref': None, 'create_payload': payload})
         action, charges = 'fixture-create-saved', {'fixture_create_jobs': 1, 'intentional_boundary_detaches': 1}
@@ -442,6 +448,8 @@ def parser():
                                  help='Recorded historical authorization, validated only when supplied')
         if name == 'fixture-create-saved':
             command.add_argument('--fixture-spec', type=Path, required=True)
+            command.add_argument('--owned-fixture-ref', default='cdwo-source',
+                                 help='Owned fixture recorded by the candidate prepare stage')
         if name == 'fixture-resume':
             command.add_argument('--stage-ref', type=Path, required=True)
     return result

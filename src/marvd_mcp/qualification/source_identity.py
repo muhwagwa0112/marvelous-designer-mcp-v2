@@ -89,21 +89,20 @@ def require_same_content(expected: dict[str, Any], actual: dict[str, Any]) -> No
         raise ValueError("EXECUTION_INPUTS_CHANGED_RESEAL_REQUIRED")
 
 
-CODE_TREES = ("src/", "scripts/", "plugin/", "tests/")
-REPOSITORY_METADATA = frozenset({"LICENSE", ".gitignore", ".intake_dir.txt"})
+PRODUCT_RUNTIME_PREFIXES = ("src/", "plugin/")
+PRODUCT_RUNTIME_FILES = frozenset({"pyproject.toml", "uv.lock"})
 
 
 def is_execution_input(path: str) -> bool:
-    """Prose and repository metadata are not execution inputs; data files are.
+    """The product runtime, not the tooling and documents that describe it.
 
-    A progress report, README or authority prose edit must not force a native reseal,
-    while every code tree file and every machine-readable authority/data file still
-    does. Excluded paths stay inside the recorded manifests, so report readback can
-    still show exactly what differed.
+    src/ and plugin/ are what the wheel and the installed plugin bundle are built from,
+    and the lock/pyproject pin how they are built; a change there requires a new sealed
+    candidate. Work-order tooling (scripts/), tests, examples and documents may change
+    while the same candidate runs; every difference stays visible in the recorded
+    manifests and in the returned delta.
     """
-    if path.startswith(CODE_TREES):
-        return True
-    return not (path.endswith(".md") or path in REPOSITORY_METADATA)
+    return path.startswith(PRODUCT_RUNTIME_PREFIXES) or path in PRODUCT_RUNTIME_FILES
 
 
 def execution_input_files(manifest: dict[str, Any]) -> list[dict[str, Any]]:
