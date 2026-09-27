@@ -134,6 +134,23 @@ MD를 새로 띄우면서 **하나의 UIA 클라이언트를 프로세스 수명
 Qt 접근성 강제 — 셋 다 이 세션에는 효과가 없다. 남은 조치는 Windows 세션 새로 고침뿐이며, 그 뒤 위 재개 순서를
 그대로 실행하면 된다. (호스트는 다시 정리됨: MD 프로세스 0개.)
 
+### 재부팅 후 재측정 (2026-09-27 22:34 재부팅, 22:35~22:50)
+
+호스트를 재부팅한 뒤 같은 흐름을 다시 실행했다. 결과: **재부팅으로도 해소되지 않는다.**
+```
+- r3k 시도: launch 직후 소유 창에 UIA element가 없어 새 fail-fast 가드가 `UI_PROVIDER_UNAVAILABLE`
+  (detail `OWNED_WINDOW_NOT_READY:COMError`)로 즉시 종료.
+- r3l 시도(클릭을 창 준비 즉시로 앞당긴 수정 `5b1c3cf`): worker가 identity→owner→wrapper→input_lock→focus까지
+  도달(2.4초)한 뒤 메뉴 walk 단계에서 25초 예산을 다 쓰고 `UI_WORKER_TIMEOUT`, 영수증 45초 대기 후에도
+  bootstrap receipt 없음 → `BOOTSTRAP_NOT_VERIFIED`.
+- 독립 실측: MD 창이 뜨고 **아무 UIA 접촉 없이** 12초 뒤 이 프로세스에서 처음 attach → `UIA_E_ELEMENTNOTAVAILABLE`.
+  또 다른 인스턴스는 창이 뜬 지 8분 뒤에도 UIA 호출이 응답하지 않아 조회가 hang.
+```
+따라서 실패 원인은 우리 코드(접촉/예산/순서)가 아니라 **이 호스트 MD의 접근성(UIA provider) 자체**이며,
+재부팅으로도 복구되지 않는다. 남은 사용자 조치: Marvelous Designer 복구 설치/재설치, Windows 접근성 스택 점검,
+또는 실제 화면 읽기 프로그램(Narrator 등)을 켠 상태에서 접근성이 살아나는지 확인. 회복되면 위 재개 순서를
+그대로 실행하면 된다(현재 호스트는 정리됨: MD 0개, plugin 등록은 사용자 원래 2개).
+
 **재개 시 실행 순서(호스트 새로 고침 후):**
 1. `incident_recovery.py prepare-candidate --repo <fc> --candidate-root D:\mdfc-r3k-<head> --run-root <같은>/native/runs/<같은> --runtime-manifest D:\MarvD\artifacts\full-completion-20260927-r2\CURRENT_RUNTIME_fd5a4a8.json --md-exe "C:\Program Files\Marvelous Designer Personal\MarvelousDesigner_Personal.exe" --environment-root D:\MarvD-full-environments --source-registry D:\MarvD\artifacts\full-completion-20260927-r3\SOURCE_RUN_REGISTRY.json --run-id <같은>`
 2. driver `prepare` 단계(owned fixture 등록) → `probe --campaign 1..3` → `fixture-create-saved` → `fixture-resume`.
