@@ -27,6 +27,8 @@
   그런데 같은 창에 대한 `IUIAutomation.ElementFromHandle`은 45초 넘게 반환하지 않는다.
   즉 MD 메시지 처리·MSAA provider는 살아 있고 UIA client가 provider를 연결하는 단계가
   이 Windows 세션에서 막혀 있다(MD 재실행으로 회복되지 않음).
+  재측정(2026-09-28 08:56, pid 15928, session 2 유지): 같은 창에서 `ElementFromHandle`이
+  30초 안에 반환하지 않아 동일 조건이 5회 연속 확인됐다. 프로브 인스턴스는 모두 닫았다.
   즉 지금 Windows 세션에서 MD의 UIA provider만 응답하지 않아 reviewed click 경로 전체
   (bootstrap·read·plan·export)를 진행할 수 없다. 두 프로브 인스턴스는 모두 닫았다.
   복구는 세션 수준 조치(로그오프/재부팅)가 필요하며, 이는 사용자 승인 없이는 수행하지 않는다.
@@ -126,6 +128,18 @@
 - portable bundle `candidate-bundle.zip` sha256 `940911768abae8a1840d4341311262de131b3d45414237e1cbf47c2a78ed655e`.
   증거 파일: `D:\mdfc-r3p-33a9588\execution-inputs\fixture-authority\outputs\install-check-20260928\relocated-reinstall.json`.
   최종 후보에서 같은 명령을 다시 실행해야 P06의 동일 후보 증거가 된다.
+
+## 감사와 집중 회귀(오프라인 완료분)
+
+- 02_SUPERSESSION 항목이 실제로 개발 경로를 막고 있지 않음을 확인했다:
+  `presets/`·`adapters/`에 5/20mm/s·3/10mm·quad≥0.9 같은 고정 수치 게이트가 없고,
+  `scripts/`·`tests/`에 test-setup 보수를 조건으로 하는 AST 동일성 요구가 없으며,
+  `final_closeout.py release`는 `--external-dispatch`/주입 controller가 없으면 로컬 납품을 기본으로 하고,
+  외부 승인 코드는 외부 서비스 도메인(`external_runtime.py`, local explicit-operator grant)에만 남아 있다.
+  incident ledger도 저장소 원장을 읽어 과거 패키지 승인 파일 없이 진행한다(P00 요구 충족).
+- 이번 목표에서 만진 모듈의 집중 회귀: `test_motion_source_sampler`, `test_animation_motion_observer`,
+  UI menu/wake 4종, bootstrap authority, plugin entry, read failure diagnostics, native fence v4 →
+  **121 passed**.
 
 ## 바로 다음 동작
 
