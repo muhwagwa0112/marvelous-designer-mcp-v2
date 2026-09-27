@@ -151,6 +151,20 @@ Qt 접근성 강제 — 셋 다 이 세션에는 효과가 없다. 남은 조치
 또는 실제 화면 읽기 프로그램(Narrator 등)을 켠 상태에서 접근성이 살아나는지 확인. 회복되면 위 재개 순서를
 그대로 실행하면 된다(현재 호스트는 정리됨: MD 0개, plugin 등록은 사용자 원래 2개).
 
+### 정정 — 원인은 "조기 UIA 접촉"이었다 (2026-09-27 22:4x)
+
+사용자가 직접 띄운 MD 인스턴스(pid 9928, 22:46:51)를 **읽기만** 관측한 결과, UIA가 25초 이상 안정적으로
+유지됐고 `.MVTitleBar` group도 1개 있었다(클릭 경로가 쓰는 fallback root). 반면 우리가 launch한 인스턴스들은
+창이 뜬 1.5초에 우리가(내가 추가한 `_await_owned_window_ready` 준비 대기가) 먼저 UIA를 건드렸고, 그 뒤
+provider가 죽어 9초 이후 전부 실패했다. 성공한 4회(r3b/r3d/r3e/r3g)는 이 준비 대기가 **없던** 코드였다.
+
+즉 원인은 호스트가 아니라 **내가 넣은 조기 UIA 접촉**이다. 수정(커밋 `c09c97c`): 드라이버는 클릭 전에
+UIA를 전혀 읽지 않고(대기 helper 삭제), 원래 성공 경로처럼 6초 settle → Win32 focus → 2초 → 첫 UIA 접촉은
+worker의 클릭 자체가 하도록 되돌렸다. worker 예산 25초는 유지.
+
+**다음 동작(확인 실행):** 사용자의 MD 창이 닫혀 있는 상태에서 새 후보(r3m)를 seal→install→launch→bootstrap으로
+실행해 bootstrap이 `ready`가 되는지 확인한다(preflight는 실행 중인 MD가 있으면 launch를 거부한다).
+
 **재개 시 실행 순서(호스트 새로 고침 후):**
 1. `incident_recovery.py prepare-candidate --repo <fc> --candidate-root D:\mdfc-r3k-<head> --run-root <같은>/native/runs/<같은> --runtime-manifest D:\MarvD\artifacts\full-completion-20260927-r2\CURRENT_RUNTIME_fd5a4a8.json --md-exe "C:\Program Files\Marvelous Designer Personal\MarvelousDesigner_Personal.exe" --environment-root D:\MarvD-full-environments --source-registry D:\MarvD\artifacts\full-completion-20260927-r3\SOURCE_RUN_REGISTRY.json --run-id <같은>`
 2. driver `prepare` 단계(owned fixture 등록) → `probe --campaign 1..3` → `fixture-create-saved` → `fixture-resume`.
