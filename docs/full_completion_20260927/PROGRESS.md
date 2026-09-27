@@ -129,10 +129,15 @@
 
 ## 바로 다음 동작
 
-1. MD UIA가 이 세션에서 다시 응답하는지 최소 probe로 확인한다(`wrapper_object`+menu bar).
-   응답하면 r3p에서 bootstrap → P01 최소 서명 read → `dimension-request.json` 계획 여정 제출
-   (`run_native_host_cases.py submit-detached`) → 저장/재개·OBJ consumer까지 이어서 끝낸다.
-   응답하지 않으면 세션/호스트 복구(로그아웃·재부팅 등) 전까지 MD 실행이 필요한 단계만 멈춘다.
+1. MD UIA가 이 세션에서 다시 응답하는지 최소 probe로 확인한다(`ElementFromHandle` 또는
+   `wrapper_object`+menu bar). 응답하지 않으면 세션/호스트 복구(로그아웃·재부팅 등) 전까지
+   MD가 필요한 단계만 멈추고 오프라인 항목을 계속한다.
+2. 응답하면 **새 후보로** 한 사이클을 시작한다(r3p 등록은 이미 퇴역해 재사용할 수 없다):
+   `prepare-candidate`(새 루트, 예: `D:\mdfc-r3q-<sha>`)로 build→install→preflight→launch→bootstrap
+   → setup-broker-service. 이 후보의 정책은 해결된 USD export consumer를 싣는다.
+   이어서 P01 최소 서명 read → `dimension-request.json` 계획 여정 제출
+   (`run_native_host_cases.py submit-detached`) → 저장/재개·OBJ consumer까지 끝낸다.
+   사이클 끝에는 r3o/r3p와 같이 등록을 hash-guarded inverse로 복원한다.
 2. P02 남은 범위: 편집 저장본 재개방, MD OBJ export와 실제 consumer 비교, 나머지 기본 편집/재봉 기능.
 3. P03 `motion_loaded_v1` 관측기(설치 runtime의 ImportFBXW·utility_api frame getter·export 경로 기반),
    P04 물리/기록/cache 관측, P05 고급 도메인, P06 같은 최종 후보 회귀·설치/복원·이동 재설치·최종 납품.
