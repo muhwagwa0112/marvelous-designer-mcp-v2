@@ -118,6 +118,42 @@ def existing_job_observation(args, control, action_id):
             'native_calls': 0, 'new_submission': False}
 
 
+def campaign_size(number):
+    if type(number) is not int or number < 1:
+        raise ValueError('INVALID_CAMPAIGN_NUMBER')
+    return 1 if number <= 2 else 5
+
+
+def record_probe_evidence(args, control, result, *, recovered=False):
+    """Pin original jobs/installation; publish a reference, never a product verdict."""
+    from marvd_mcp.atomic import sha256_file
+    run_id = run_identifier(args)
+    stage_name = 'campaign-' + str(args.campaign) + ('-reobserved' if recovered else '')
+    record = dict(result)
+    if record.get('passed') is True and len(record.get('jobs', [])) == 5:
+        launch = json.loads(latest_attempt(args.run_root, run_id, 'launch').read_text(encoding='utf-8'))
+        install = json.loads(latest_attempt(args.run_root, run_id, 'install').read_text(encoding='utf-8'))
+        action = run_id + ':campaign-' + str(args.campaign)
+        bindings = []
+        for number, job in enumerate(record['jobs'], 1):
+            binding = control.job(action + ':read-' + str(number))
+            if (binding is None or binding['job_id'] != job['job_id'] or job.get('state') != 'completed'
+                    or binding['request'].get('deployment') != install['deployment_path']
+                    or binding['request'].get('pid') != launch['pid']
+                    or binding['request'].get('workflows') != ['scene_info']
+                    or binding['request'].get('max_calls') != 1):
+                raise ValueError('ORIGINAL_CAMPAIGN_JOB_BINDING_CHANGED')
+            bindings.append({k: binding[k] for k in ('action', 'job_id', 'request_sha256')})
+        record.update(candidate_id=launch['candidate_id'], campaign_action=action, original_jobs=bindings)
+    path = write_attempt(args.run_root, run_id, stage_name, record)
+    if record.get('passed') is True and len(record.get('jobs', [])) == 5:
+        write_attempt(args.run_root, run_id, 'final-probes', {
+            'candidate_id': record['candidate_id'], 'campaign_action': record['campaign_action'],
+            'campaign': args.campaign, 'campaign_ref': {
+                'path': path.relative_to(args.run_root).as_posix(), 'sha256': sha256_file(path)}})
+    return record
+
+
 def observe_existing_campaign(args, control):
     """Recover observations after interrupted submission, never refill a campaign."""
     if not hasattr(control, 'job'):
@@ -126,7 +162,7 @@ def observe_existing_campaign(args, control):
     original = control.action(action_id)
     if original is None:
         return None
-    count = (1, 1, 5)[args.campaign - 1]
+    count = campaign_size(args.campaign)
     jobs, missing = [], []
     for number in range(1, count + 1):
         child = action_id + ':read-' + str(number)
@@ -184,8 +220,7 @@ def run(args):
     if args.command == 'probe':
         observed = observe_existing_campaign(args, control)
         if observed is not None:
-            write_attempt(args.run_root, run_identifier(args), 'campaign-' + str(args.campaign) + '-reobserved', observed)
-            return observed
+            return record_probe_evidence(args, control, observed, recovered=True)
     status = control.status()
     if status['status'] != 'ACTIVE' or status['wall_budget_exhausted']:
         raise ValueError('INCIDENT_CLOSED_OR_EXPIRED')
@@ -214,9 +249,11 @@ def run(args):
         raise ValueError('INCIDENT_BROKER_UNAVAILABLE')
     base = {'deployment': str(args.deployment), 'pid': launch['pid']}
     if args.command == 'probe':
+        if args.campaign > 3:
+            control.require_campaign_extension(args.campaign_extension, args.campaign)
         if args.campaign != status['used'].get('transport_campaigns', 0) + 1 or any(a.get('outcome') in {None, 'uncertain'} and not a.get('settlement_resolved') for a in status['actions']):
             raise ValueError('INCIDENT_CAMPAIGN_ORDER_OR_UNSETTLED_ACTION')
-        count = (1, 1, 5)[args.campaign - 1]
+        count = campaign_size(args.campaign)
         stage_name = 'campaign-' + str(args.campaign)
         action = run_identifier(args) + ':' + stage_name
         control.reserve(action, {'transport_campaigns': 1, 'transport_probe_requests': count})
@@ -255,8 +292,7 @@ def run(args):
             raise
         result = {'campaign': args.campaign, 'candidate_id': launch['candidate_id'], 'jobs': results,
                   'passed': good, 'native_receipts_not_yet_exported': True}
-        write_attempt(args.run_root, run_identifier(args), stage_name, result)
-        return result
+        return record_probe_evidence(args, control, result)
     # A job completion counter is not the five authentic receipts needed to admit mutations.
     from marvd_mcp.workflows.fixture_stages import require_final_probes
     require_final_probes(args.run_root, bridge, launch)
@@ -318,8 +354,17 @@ def run(args):
         raise
 
 
+class IncidentParser(argparse.ArgumentParser):
+    def parse_args(self, *args, **kwargs):
+        result = super().parse_args(*args, **kwargs)
+        if result.command == 'probe' and (result.campaign < 1
+                or result.campaign > 3 and not result.campaign_extension):
+            self.error('Campaigns beyond 3 require an explicit recorded --campaign-extension')
+        return result
+
+
 def parser():
-    result = argparse.ArgumentParser(description=__doc__)
+    result = IncidentParser(description=__doc__)
     commands = result.add_subparsers(dest='command', required=True)
     for name in ('inventory', 'settle', 'inspect-original', 'settle-original', 'prepare-candidate', 'probe', 'fixture-create-saved', 'fixture-resume', 'report'):
         command = commands.add_parser(name)
@@ -346,7 +391,8 @@ def parser():
         if name in {'settle', 'inspect-original', 'settle-original'}:
             command.add_argument('--request-id', required=True)
         if name == 'probe':
-            command.add_argument('--campaign', type=int, choices=(1, 2, 3), required=True)
+            command.add_argument('--campaign', type=int, required=True)
+            command.add_argument('--campaign-extension')
         if name == 'fixture-create-saved':
             command.add_argument('--fixture-spec', type=Path, required=True)
         if name == 'fixture-resume':

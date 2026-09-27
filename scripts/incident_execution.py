@@ -41,7 +41,10 @@ class ActionLedger:
                 successor_action TEXT NOT NULL UNIQUE);
                 CREATE TABLE IF NOT EXISTS repair_extensions (
                 authorization_id TEXT PRIMARY KEY, defect TEXT NOT NULL,
-                additional_repairs INTEGER NOT NULL, instruction TEXT NOT NULL, at REAL NOT NULL);''')
+                additional_repairs INTEGER NOT NULL, instruction TEXT NOT NULL, at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS campaign_extensions (
+                authorization_id TEXT PRIMARY KEY, defect TEXT NOT NULL,
+                additional_campaigns INTEGER NOT NULL, instruction TEXT NOT NULL, at REAL NOT NULL);''')
             old = db.execute('SELECT hypothesis FROM defects WHERE id=?', (defect_id,)).fetchone()
             if old is not None and old[0] != hypothesis:
                 raise ValueError('DEFECT_HYPOTHESIS_CHANGED_REQUIRES_INDEPENDENT_EPOCH_REVIEW')
@@ -229,7 +232,27 @@ class ActionLedger:
     def _limits(self, db):
         additional = db.execute('SELECT COALESCE(SUM(additional_repairs),0) FROM repair_extensions WHERE defect=?',
                                 (self.defect_id,)).fetchone()[0]
-        return {'repair_cycles': 2 + additional, 'transport_campaigns': 3}
+        campaigns = db.execute('SELECT COALESCE(SUM(additional_campaigns),0) FROM campaign_extensions WHERE defect=?',
+                               (self.defect_id,)).fetchone()[0]
+        return {'repair_cycles': 2 + additional, 'transport_campaigns': 3 + campaigns}
+
+    def authorize_additional_campaigns(self, authorization_id, count, instruction):
+        """Explicit user amendment only; never resets existing campaign charges."""
+        if not authorization_id or type(count) is not int or count <= 0 or not instruction.strip():
+            raise ValueError('EXPLICIT_CAMPAIGN_AUTHORIZATION_REQUIRED')
+        with self.connect() as db:
+            db.execute('INSERT INTO campaign_extensions VALUES(?,?,?,?,?)',
+                       (authorization_id, self.defect_id, count, instruction, time.time()))
+
+    def require_campaign_extension(self, authorization_id, campaign):
+        with self.connect() as db:
+            end = 3
+            for row in db.execute('SELECT * FROM campaign_extensions WHERE defect=? ORDER BY at,authorization_id',
+                                  (self.defect_id,)):
+                start, end = end + 1, end + row['additional_campaigns']
+                if row['authorization_id'] == authorization_id and start <= campaign <= end:
+                    return
+        raise ValueError('CAMPAIGN_EXTENSION_NOT_AUTHORIZED')
 
     def _used(self, db):
         used = {}
@@ -251,4 +274,6 @@ class ActionLedger:
                     'limits': self._limits(db),
                     'repair_extensions': [dict(r) for r in db.execute('SELECT * FROM repair_extensions WHERE defect=?',
                                                                      (self.defect_id,))],
+                    'campaign_extensions': [dict(r) for r in db.execute('SELECT * FROM campaign_extensions WHERE defect=?',
+                                                                       (self.defect_id,))],
                     'defect_id': self.defect_id, 'ledger_path': str(self.path)}

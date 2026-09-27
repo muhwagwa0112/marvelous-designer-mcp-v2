@@ -70,15 +70,39 @@ def require_final_probes(run_root, bridge, launch):
     from ..state.execution import ExecutionStore
     import time
     root = Path(run_root).resolve()
-    pointer = loads((root / 'stages/campaign-3/latest.json').read_bytes())
+    reference_path = root / 'stages/final-probes/latest.json'
+    pointer = loads((reference_path if reference_path.exists() else root / 'stages/campaign-3/latest.json').read_bytes())
     path = checked_path(root / pointer['path'], (root,))
     require(sha256_file(path) == pointer['sha256'], 'INCIDENT_CAMPAIGN_CHANGED')
     campaign = loads(path.read_bytes())
+    reference = None
+    if reference_path.exists():
+        reference = campaign
+        require(reference['candidate_id'] == launch['candidate_id']
+                and reference['stage'] == 'final-probes', 'INCIDENT_CAMPAIGN_REFERENCE_CHANGED')
+        campaign_path = checked_path(root / reference['campaign_ref']['path'], (root,))
+        require(sha256_file(campaign_path) == reference['campaign_ref']['sha256'], 'INCIDENT_CAMPAIGN_CHANGED')
+        campaign = loads(campaign_path.read_bytes())
+        action = campaign['run_id'] + ':campaign-' + str(reference['campaign'])
+        require(campaign['campaign'] == reference['campaign']
+                and campaign['campaign_action'] == reference['campaign_action'] == action
+                and campaign['run_id'] == reference['run_id']
+                and len(campaign['original_jobs']) == 5, 'INCIDENT_CAMPAIGN_REFERENCE_CHANGED')
     require(campaign['candidate_id'] == launch['candidate_id'] and campaign.get('passed') is True
             and len(campaign['jobs']) == 5, 'INCIDENT_FINAL_FIVE_REQUIRED')
     ids, instances = set(), set()
     execution = ExecutionStore(bridge.database)
-    for job in campaign['jobs']:
+    for number, job in enumerate(campaign['jobs'], 1):
+        if reference is not None:
+            import sqlite3
+            binding = campaign['original_jobs'][number - 1]
+            require(binding['job_id'] == job['job_id']
+                    and binding['action'] == action + ':read-' + str(number), 'INCIDENT_PROBE_JOB_BINDING_CHANGED')
+            database = Path(bridge.verify_authority_root()) / 'jobs.sqlite3'
+            with sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True) as jobs:
+                original = jobs.execute('SELECT state,request_json FROM jobs WHERE id=?', (job['job_id'],)).fetchone()
+            require(original is not None and original[0] == 'completed'
+                    and digest(loads(original[1])) == binding['request_sha256'], 'INCIDENT_PROBE_JOB_BINDING_CHANGED')
         with bridge.database.connection() as db:
             rows = db.execute('SELECT * FROM commands_v4 WHERE job_id=?', (job['job_id'],)).fetchall()
             require(len(rows) == 1, 'INCIDENT_PROBE_FANOUT')
@@ -87,6 +111,9 @@ def require_final_probes(run_root, bridge, launch):
             identity = InstanceIdentity.from_mapping(wire['instance'])
             require(identity.pid == launch['pid'] and identity.process_created_at == launch['creation_time']
                     and identity.executable_identity == launch['md_exe_sha256'], 'INCIDENT_PROBE_INSTANCE_CHANGED')
+            current = getattr(bridge, '_incident_context', None)
+            require(current is not None and identity.to_dict() == current['instance'],
+                    'INCIDENT_PROBE_INSTANCE_CHANGED')
             client = DispatcherClientV4(CommandPaths(bridge.root / 'queue', identity), execution,
                 secret=bridge.secret, broker_id=row['broker_id'], epoch=row['epoch'],
                 authority_root=str(bridge.verify_authority_root()), trigger=None,
