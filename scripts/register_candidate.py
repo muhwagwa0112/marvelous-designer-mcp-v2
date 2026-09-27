@@ -140,9 +140,9 @@ def _fbx_unit_calibration_profile(runtime, blender_exe, fbx_addon, output_root):
 def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
     """Non-fixture export profiles: explicit options, axes and measured scale.
 
-    They carry no fixture-specific geometry expectation, so they stop at dependency
-    closure. OBJ also requires UV and material references; FBX keeps those unrequired
-    because its UV and material values are not qualified yet.
+    OBJ compares native pattern identities and the actual exported groups with
+    Blender's imported meshes. FBX stops at dependency closure until its consumer
+    mapping is qualified.
     """
     from marvd_mcp.artifacts.blender_fbx import addon_digest
     from marvd_mcp.atomic import sha256_file
@@ -173,7 +173,7 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
             value['fbx_inspector'] = fbx_inspector
         return value
 
-    return {
+    profiles = {
         'obj_export': entry('obj_export', 'obj', 0.001, 'export-consumer-calibration-0ec519b8-objectives',
                             'garment.obj', True, True),
         'fbx_export': entry('fbx_export', 'fbx', 0.1, 'export-consumer-calibration-0ec519b8-fbx',
@@ -182,6 +182,17 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
                              'executable_sha256': sha256_file(blender_exe),
                              'addon_path': str(fbx_addon), 'addon_sha256': addon_digest(fbx_addon),
                              'timeout': 90.0})}
+    # MD writes named g records for bSingleObject=False. The measured Blender 4.5
+    # route needs split_groups to retain those pattern identities. At 0.1/0.15 m
+    # dimensions observed float32 error was below 2e-8; 1e-6 also covers OBJ's
+    # six-decimal representation. Axis permutations are deliberately not certified.
+    profiles['obj_export']['profile'].update(required_level='consumer',
+        consumer_id='blender-obj-pattern-groups',
+        consumer_expectation={'kind': 'obj_group_meshes', 'tolerance': 1e-6})
+    profiles['obj_export']['consumer'] = {'kind': 'blender_mesh_import', 'format': 'obj',
+        'executable': str(blender_exe), 'executable_sha256': sha256_file(blender_exe),
+        'import_axes': {'forward': 'NEGATIVE_Y', 'up': 'Z'}, 'split_groups': True}
+    return profiles
 
 
 def _usd_calibration_profile(runtime, output_root):

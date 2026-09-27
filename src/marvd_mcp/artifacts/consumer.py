@@ -13,6 +13,10 @@ def _number(value, *, positive=False):
 
 
 def validate_consumer_expectation(expectation: dict) -> None:
+    if type(expectation) is dict and expectation.get('kind') == 'obj_group_meshes':
+        from .obj_groups import validate_expectation
+        validate_expectation(expectation)
+        return
     # The extent contract is consumer-independent: OBJ/FBX measure it through Blender, USD
     # through OpenUSD. Only the measurement path differs, never the comparison.
     if type(expectation) is dict and expectation.get('kind') in {'fbx_mesh_extents', 'usd_mesh_extents'}:
@@ -79,6 +83,9 @@ def _basis(value):
 
 def compare_consumer_measurements(observation: dict, expectation: dict, *,
                                   require_materials: bool) -> dict:
+    if type(expectation) is dict and expectation.get('kind') == 'obj_group_meshes':
+        from .obj_groups import compare_groups
+        return compare_groups(observation, expectation, require_materials=require_materials)
     if type(expectation) is dict and expectation.get('kind') in {'fbx_mesh_extents', 'usd_mesh_extents'}:
         return _compare_extent_measurements(observation, expectation, require_materials=require_materials)
     validate_consumer_expectation(expectation)

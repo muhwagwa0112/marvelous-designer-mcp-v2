@@ -26,7 +26,7 @@ def _import_mesh(bpy, source, request):
     elif request['format'] == 'obj':
         bpy.ops.wm.obj_import(filepath=str(source), global_scale=1.0,
                               forward_axis=axes['forward'], up_axis=axes['up'],
-                              use_split_objects=True, use_split_groups=False,
+                              use_split_objects=True, use_split_groups=request.get('split_groups', False),
                               validate_meshes=True)
     else:
         raise ValueError('CONSUMER_FORMAT_UNSUPPORTED')

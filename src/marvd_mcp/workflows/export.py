@@ -129,6 +129,19 @@ class ExportRunner:
         native_submitted = False
         try:
             with self.session.writer():
+                if (metadata.get('consumer_expectation') or {}).get('kind') == 'obj_group_meshes':
+                    from ..scene.snapshots import ObservedSnapshot, snapshot_hash
+                    observed = self.session.inspect()
+                    if not isinstance(observed, ObservedSnapshot) or observed.source is not self.session:
+                        raise ExportError('LIVE_EXPORT_TARGETS_REQUIRED')
+                    patterns = observed.value['patterns']
+                    targets = {p['name']: p['fabric_index'] for p in patterns}
+                    if (not targets or len(targets) != len(patterns)
+                            or any(type(k) is not str or not k or type(v) is not int or v < 0
+                                   for k,v in targets.items())):
+                        raise ExportError('EXPORT_PATTERN_FABRIC_MAPPING_UNAVAILABLE')
+                    metadata['source_pattern_fabrics'] = targets
+                    metadata['source_snapshot_sha256'] = snapshot_hash(observed.value)
                 originals = []
                 for path in self.protected_paths:
                     checked_path(path, (path.parent,))
@@ -161,6 +174,10 @@ class ExportRunner:
                                             observed_preconditions=observed_preconditions)
                 record["native_result"] = receipt
                 record["effect_state"] = receipt.get("effect_state", "unknown")
+                # The broker classifies the workflow envelope, not its nested receipt.
+                # Project the actual receipt axes; a status string is not entry evidence.
+                record["native_started"] = receipt.get("native_started")
+                record["postcondition_state"] = receipt.get("postcondition_state", "unavailable")
                 if (receipt.get("transport_state") != "responded" or
                         receipt.get("api_outcome") != "success" or
                         receipt.get("postcondition_state") != "passed" or

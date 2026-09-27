@@ -23,7 +23,7 @@ AXIS_ENUMS = {
 class MeshImportConsumer:
     def __init__(self, *, format: str, executable: str, executable_sha256: str, consumer_id: str,
                  evidence_root: Path, import_axes: dict, timeout: float = 60,
-                 normalize_uv: bool = False):
+                 normalize_uv: bool = False, split_groups: bool = False):
         sha256(executable_sha256)
         if format not in AXIS_ENUMS:
             raise ValueError('CONSUMER_FORMAT_UNSUPPORTED')
@@ -38,10 +38,10 @@ class MeshImportConsumer:
         self.executable = Path(executable).resolve()
         self.expected_executable_hash = executable_sha256
         self.consumer_id, self.evidence_root, self.timeout = consumer_id, Path(evidence_root), timeout
-        if type(normalize_uv) is not bool:
+        if type(normalize_uv) is not bool or type(split_groups) is not bool:
             raise ValueError('CONSUMER_UV_POLICY_INVALID')
         self.configuration = loads(canonical_bytes({'format': format, 'import_axes': import_axes,
-                                                   'normalize_uv': normalize_uv}))
+                                                   'normalize_uv': normalize_uv, 'split_groups': split_groups}))
 
     def __call__(self, source: Path, context: dict) -> dict:
         identifier = str(uuid4())
@@ -56,6 +56,13 @@ class MeshImportConsumer:
         directory.mkdir(parents=True, exist_ok=False)
         request_path, response_path = directory / 'request.json', directory / 'response.json'
         before_hash = sha256_file(source)
+        group_context = {}
+        if (context.get('consumer_expectation') or {}).get('kind') == 'obj_group_meshes':
+            if self.format != 'obj' or not self.configuration['split_groups']:
+                raise ValueError('OBJ_GROUP_CONSUMER_CONFIGURATION_INVALID')
+            from .obj_groups import source_groups
+            group_context = {'source_groups': source_groups(source),
+                             'source_pattern_fabrics': context.get('source_pattern_fabrics')}
         request = {**self.configuration, 'nonce': identifier, 'source': str(source),
                    'source_sha256': before_hash}
         request_path.write_bytes(canonical_bytes(request))
@@ -80,7 +87,7 @@ class MeshImportConsumer:
             return {**base, 'state': 'passed',
                 'measurements': {'format': response['format'], 'mesh_count': response['mesh_count'],
                                  'meshes': response['meshes'], 'import_axes': response['import_axes'],
-                                 'scene_meters_per_unit': response['scene_meters_per_unit']},
+                                 'scene_meters_per_unit': response['scene_meters_per_unit'], **group_context},
                 'evidence_path': str(response_path), 'response_sha256': sha256_file(response_path),
                 'consumer_version': response['blender_version'],
                 'material_scope': response['material_scope'], 'expectation_comparison_pending': True}
