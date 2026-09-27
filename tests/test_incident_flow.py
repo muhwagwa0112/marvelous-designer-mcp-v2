@@ -45,6 +45,23 @@ def test_package_file_presence_no_longer_selects_ledger_mode(tmp_path, monkeypat
     assert seen == {'repo': tmp_path, 'defect_id': 'C03', 'hypothesis': 'h'}
 
 
+def test_historical_uncertain_action_does_not_block_the_current_run_campaign():
+    """Recorded history is preserved; only this run's own unsettled mutation gates."""
+    status = {'actions': [
+        {'id': 'old-run:campaign-3', 'charges': '{"transport_campaigns": 1}',
+         'outcome': 'uncertain', 'settlement_resolved': False},
+        {'id': 'new-run:build', 'charges': '{"candidate_builds": 1}',
+         'outcome': 'completed', 'settlement_resolved': False}]}
+    assert cli.campaign_admission(status, 'new-run', 1) == {
+        'used_campaigns': 0, 'unsettled_actions': [], 'accepted': True}
+    unsettled = {'actions': [*status['actions'],
+        {'id': 'new-run:campaign-1', 'charges': '{"transport_campaigns": 1}',
+         'outcome': 'uncertain', 'settlement_resolved': False}]}
+    second = cli.campaign_admission(unsettled, 'new-run', 2)
+    assert second['accepted'] is False and second['unsettled_actions'] == ['new-run:campaign-1']
+    assert cli.campaign_admission(unsettled, 'new-run', 1)['accepted'] is False
+
+
 def test_cli_has_exact_bounded_commands_and_no_count_override():
     parser = cli.parser()
     parsed = parser.parse_args(['probe', '--repo', '.', '--run-root', '.', '--package-root', '.',

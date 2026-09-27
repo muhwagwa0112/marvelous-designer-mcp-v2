@@ -134,6 +134,28 @@ def campaign_size(number):
     return 1 if number <= 2 else 5
 
 
+def campaign_admission(status, run_id, campaign):
+    """Same-run campaign order; only this run's own mutations must be settled.
+
+    Recorded actions of older runs stay in the ledger, but an older uncertain request
+    no longer blocks the current run's development. Within this run a mutation whose
+    effect is unknown must be settled before the next campaign, and a campaign number
+    is never reused.
+    """
+    prefix = run_id + ':'
+    current = [a for a in status.get('actions', []) if str(a.get('id', '')).startswith(prefix)]
+    used = 0
+    for action in current:
+        try:
+            used += int(json.loads(action.get('charges') or '{}').get('transport_campaigns', 0))
+        except (TypeError, ValueError):
+            raise ValueError('INCIDENT_LEDGER_CHARGES_INVALID')
+    unsettled = sorted(a['id'] for a in current
+                       if a.get('outcome') in {None, 'uncertain'} and not a.get('settlement_resolved'))
+    return {'used_campaigns': used, 'unsettled_actions': unsettled,
+            'accepted': campaign == used + 1 and not unsettled}
+
+
 def record_probe_evidence(args, control, result, *, recovered=False):
     """Pin original jobs/installation; publish a reference, never a product verdict."""
     from marvd_mcp.atomic import sha256_file
@@ -268,7 +290,7 @@ def run(args):
         # no longer a prerequisite for running the next campaign.
         if args.campaign > 3 and args.campaign_extension and hasattr(control, 'require_campaign_extension'):
             control.require_campaign_extension(args.campaign_extension, args.campaign)
-        if args.campaign != status['used'].get('transport_campaigns', 0) + 1 or any(a.get('outcome') in {None, 'uncertain'} and not a.get('settlement_resolved') for a in status['actions']):
+        if not campaign_admission(status, run_identifier(args), args.campaign)['accepted']:
             raise ValueError('INCIDENT_CAMPAIGN_ORDER_OR_UNSETTLED_ACTION')
         count = campaign_size(args.campaign)
         stage_name = 'campaign-' + str(args.campaign)
