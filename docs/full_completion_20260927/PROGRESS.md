@@ -32,6 +32,14 @@
   복구는 세션 수준 조치(로그오프/재부팅)가 필요하며, 이는 사용자 승인 없이는 수행하지 않는다.
 - 후보 등록: r3p 번들이 `C:\Users\Public\Documents\MarvelousDesigner\Plugins\pluginSettings.json`에
   추가되어 있다(add-only, 제목 `MarvD MCP Final Candidate`). exact-entry inverse로 되돌릴 수 있다.
+  → 2026-09-28 08:5x 퇴역 완료: `retire-registered-candidate`가 `exact_post_hash_restore`로
+  `f9e59d6165e04265a7839019975126ae25857d18134a9b58037ca45faf69d71d`를 복원했다(native 호출 0,
+  번들·증거 보존). 이제 등록 항목은 원래 2개뿐이므로 다음 사이클은 새 후보로 시작한다.
+- 설치본 stdio 확인(2026-09-28 08:49): 설치 환경 python으로 `scripts/mcp_invoke.py md_status`가
+  실제 설치 wheel(`D:\MarvD-full-environments\MarvD-v3-final-48dbbca9-a5b64abc47\Lib\site-packages\marvd_mcp`,
+  `marvd_mcp 3.0.0a1`, 242 files)에서 ok를 반환하고 실행 중 MD 인스턴스(pid 26784, responsive),
+  의존성(MD 2026.1.149.58486, Blender 4.5.8, ZBrush input_required, scanner unavailable)과 coverage를 보고했다.
+  native 작업은 포함하지 않는다.
 - r3o(`D:\mdfc-r3o-4e88e01`, 소스 4e88e01)는 이번 턴에 정리했다. 미진입 getter
   `c253eb4b-3564-486a-80e9-22315a247f87`를 원 서명·permit·CAS로 `ISSUED_REVOKED` 정산했고
   (native 호출 0, `future_entry_blocked=true`), 등록은 `exact_post_hash_restore`로
