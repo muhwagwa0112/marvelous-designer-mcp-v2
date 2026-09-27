@@ -680,6 +680,39 @@ def stage_launch() -> dict:
     return payload
 
 
+def _await_owned_window_ready(pid: int, *, timeout: float = 90.0) -> int:
+    """Wait until this owned process exposes a visible, UIA-resolvable top-level window.
+
+    Read-only and bounded: no click, no input, no other process. The bootstrap click keeps
+    its own independent budget once the window is actually ready to be walked.
+    """
+    import win32gui
+    import win32process
+    from pywinauto import Desktop
+
+    desktop = Desktop(backend="uia")
+    deadline = time.monotonic() + timeout
+    last_error = None
+    while time.monotonic() < deadline:
+        handles = []
+
+        def collect(hwnd, _):
+            _, owner = win32process.GetWindowThreadProcessId(hwnd)
+            if (owner == pid and win32gui.IsWindowVisible(hwnd)
+                    and not win32gui.GetWindow(hwnd, 4)):
+                handles.append(hwnd)
+
+        win32gui.EnumWindows(collect, None)
+        for hwnd in handles:
+            try:
+                desktop.window(handle=hwnd).wrapper_object()
+                return hwnd
+            except Exception as error:  # noqa: BLE001 - an unreadable window is not ready
+                last_error = type(error).__name__
+        time.sleep(0.5)
+    raise ValueError("OWNED_WINDOW_NOT_READY:" + str(last_error))
+
+
 def stage_bootstrap() -> dict:
     from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
     from marvd_mcp.plugin_entry import shadow_entry_identity
@@ -694,7 +727,9 @@ def stage_bootstrap() -> dict:
     pid = int(launch["pid"])
     # The reviewed click targets the title the candidate bundle's own profile declares.
     client = UIWorkerClient(pid, timeout=8.0, plugin_title=install["plugin_title"])
-    time.sleep(6.0)
+    # A cold start can still be initialising when the click budget begins: wait, bounded and
+    # read-only, until this owned process exposes a visible top-level window UIA can resolve.
+    _await_owned_window_ready(pid)
     hwnd = _focus_window(pid)
     time.sleep(2.0)
     try:
