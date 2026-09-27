@@ -39,6 +39,27 @@
 - 집중 시험 결과: 관련 노드 67 passed(1 deselected: 실제 설치 build 결과가 필요한
   `test_incident_flow.py::test_built_wheel_imports_exact_candidate_modules`) + 직접 호출자 묶음.
 
+## P01 — 소유 후보와 최소 호출 (완료)
+
+- 시작 시 MD 프로세스 없음(exit observed; cause unknown). 마지막 후보 `mdfc-r2-pathfixed`의 등록만 남아 있었고,
+  그 run은 source registry에 없어 기존 retire 경로로 인증할 수 없었다. 등록 자체의 install/rollback 영수증으로
+  exact inverse를 검증하는 `retire-registered-candidate`를 추가해 제거했고, pluginSettings는 사용자 항목 2개
+  (`MarvD MCP Dispatcher`, `MarvD MCP Candidate CDWO`)만 남은 hash `f9e59d61…`로 복원됐다.
+- 새 후보 `mdfc-r3d-290c6cb`(source `290c6cb`): install → preflight → launch(pid 5444, creation time·exe identity
+  기록) → bootstrap(plugin session nonce `d6d9197d…`, probe verified) → broker service(pid 28260,
+  authority root `D:\mdfc-r3d-290c6cb\execution-inputs\fixture-authority`)까지 실제 기록이 있다.
+- **최소 호출 성공**: campaign 1 = `domain.read` `scene_info`, `max_calls=1` → job
+  `0529f39a-f87d-406b-a23d-c61007ec6111` `completed`, 원 응답
+  `{pattern_count: 0, fabric_count: 0, project_name: Untitled_MD}`, `effect_state=observed`, 4109ms,
+  `passed=true`, `candidate_id=230d986f…`. 같은 후보에서 부작용 없는 조회가 가능하고 원 request ID를 잃지 않는다.
+- 남은 owned 자원: MD pid 5444 실행 중, broker pid 28260, plugin entry `MarvD MCP Final Candidate` 등록.
+  P02 여정에서 사용하고, 끝나면 `run_native_host_cases.py teardown --close-md` 후
+  `incident_recovery.py retire-registered-candidate`로 정리한다.
+- P01에서 실제로 고친 결함: (1) campaign>3 추가 승인 요구 제거, (2) 원장의 과거 uncertain 이력이 새 run의
+  campaign을 막던 전역 게이트 → 같은 run 기준으로 한정, (3) 새로 launch한 인스턴스에 job이 없을 때
+  teardown이 `NATIVE_OWNERSHIP_UNKNOWN`/OperationalError로 닫히지 못하던 문제(무 job 한정 허용, job이
+  기록되면 다시 거부), (4) 패키지 파일 존재로 실행 모드를 고르던 `ledger()` 분리.
+
 ## 남은 실제 기능 (필수 16개 도메인, `data/SCOPE.csv`)
 
 | 단계 | 남은 실제 결과 | 관련 도메인 |
@@ -52,7 +73,6 @@
 
 ## 바로 다음 동작
 
-P01: 현재 OS의 소유 MD 프로세스·설치본과 후보 코드의 일치를 확인하고(과거 PID·경로·영수증은 현재 소유권
-증거가 아니다), 일치하는 후보에서 `domain.read(workflows=['scene_info'], max_calls=1)` 한 요청을 실행해
-원 서명 응답과 job/request/instance를 관측한다. 그 뒤 P02의 저장·분리·재개 여정으로 이동한다.
-
+P02 여정 A: 현재 owned 후보(`mdfc-r3d-290c6cb`)에서 자체 2-pattern fixture 생성 → 서로 다른 원단 지정 →
+계획 compile/seal/apply로 이름·치수/할당 변경 → 자체 파일에 save copy(저장 경계 기록) → 제출자 프로세스 종료 →
+raw reopen 관측 → 누락 원단 sidecar 보충 → 실제 MD OBJ export를 consumer에서 다시 열어 대조.
