@@ -1,0 +1,61 @@
+"""Owned short motion fixture: a keyed armature built by the installed Blender.
+
+The rig is deliberately small and fixed (root/mid/tip). P03 asks for one reusable motion
+fixture instead of a new skeleton per attempt, so the same script and the same bone names are
+used for every source-side check. `--static` writes the rig without keys, `--constant` keys
+it at one pose so a static clip can be refused by its own samples.
+"""
+import math
+import sys
+from pathlib import Path
+
+import bpy
+from mathutils import Quaternion, Vector
+
+
+def _keyed(rig, bone_name, axis, amplitude, frames):
+    pose_bone = rig.pose.bones[bone_name]
+    pose_bone.rotation_mode = 'QUATERNION'
+    direction = Vector((1.0 if index == axis else 0.0 for index in range(3)))
+    for frame in (0, frames // 2, frames):
+        angle = amplitude * math.sin(math.pi * frame / frames)
+        pose_bone.rotation_quaternion = Quaternion((1.0, *direction)).copy()
+        pose_bone.rotation_quaternion.rotate(Quaternion(direction, angle))
+        pose_bone.keyframe_insert('rotation_quaternion', frame=frame)
+        pose_bone.keyframe_insert('location', frame=frame)
+
+
+def main():
+    flags = {'--static', '--constant'}
+    arguments = [value for value in sys.argv[sys.argv.index('--') + 1:] if value not in flags]
+    output = Path(arguments[0])
+    frames = int(arguments[1]) if len(arguments) > 1 else 24
+    static = '--static' in sys.argv
+    constant = '--constant' in sys.argv
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.fps = 24
+    scene.render.fps_base = 1.0
+    scene.frame_start, scene.frame_end = 0, frames
+    armature = bpy.data.armatures.new('MotionRig')
+    rig = bpy.data.objects.new('MotionRig', armature)
+    scene.collection.objects.link(rig)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode='EDIT')
+    previous = None
+    for index, name in enumerate(('root', 'mid', 'tip')):
+        bone = armature.edit_bones.new(name)
+        bone.head = (0.0, 0.0, 0.1 * index)
+        bone.tail = (0.0, 0.0, 0.1 * (index + 1))
+        bone.parent = previous
+        previous = bone
+    bpy.ops.object.mode_set(mode='OBJECT')
+    if not static:
+        for bone_name, axis, amplitude in (('root', 2, 0.0), ('mid', 0, 0.6), ('tip', 1, 0.35)):
+            _keyed(rig, bone_name, axis, 0.0 if constant else amplitude, frames)
+    bpy.ops.export_scene.fbx(filepath=str(output), use_selection=False, add_leaf_bones=False,
+                             bake_anim=not static, bake_anim_use_all_bones=True)
+    print('WROTE', output, 'static' if static else 'keyed')
+
+
+main()
