@@ -294,6 +294,12 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
     attempt("animation_bindings", "animation", lambda: builders.animation_bindings(
         runtime, profile_id="animation-final"), profile_id="animation-final",
         capabilities=("animation",))
+    from marvd_mcp.animation_motion import motion_load_profile
+    motion_load = attempt('animation_motion_load', 'animation', lambda:
+        motion_load_profile(runtime, profile_id='animation-final'), shape='simulation',
+        profile_id='animation-final', capabilities=('animation',))
+    if motion_load:
+        profiles['animation']['motion_load'] = motion_load['profile']
     attempt("sewing_bindings", "pattern_sewing", lambda: builders.sewing_bindings(
         runtime, profile_id="final", capabilities=frozenset({"pattern_sewing"})),
         capabilities=("pattern_sewing",))
@@ -375,7 +381,7 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
                      "native_profile_id": "bounded_native", "payload_schema": {"steps": "integer 1..max_call_steps"}},
         "scope": "existing synchronous bounded Simulate branch; settling and recording not inferred"})
     for domain, reason in (("simulation", "PHYSICAL_SETTLING_OBSERVER_UNQUALIFIED"),
-                           ("animation", "FINAL_ANIMATION_DELEGATES_TO_UNCONFIGURED_DOMAIN_FACTORY")):
+                           ("animation", "LOADED_MOTION_RECORDING_AND_CACHE_OBSERVERS_UNAVAILABLE")):
         inventory.append({"id": domain + "_full_lifecycle_profile", "domain": domain, "required": True,
             "status": "unresolved", "reason_code": reason, "native_verified": False})
 

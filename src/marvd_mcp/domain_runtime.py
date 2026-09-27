@@ -194,6 +194,13 @@ def build_domain_factories(bridge):
         from .workflows.animation import AnimationRunner
         from .workflows.export import ExportRunner
         config = configuration("animation", profile_id)
+        from .animation_motion import load_motion
+        if config.get('kind') == 'motion_load':
+            def execute_load(payload, *, cancel=lambda: False):
+                if type(payload) is not dict or set(payload) != {'motion'}:
+                    raise ValueError('ANIMATION_MOTION_LOAD_PAYLOAD_FIELDS_INVALID')
+                return load_motion(session, config, MotionSource(**payload['motion']), cancel=cancel)
+            return execute_load
         simulation_config = {**configuration("simulation", config["simulation_profile"]), "roles": config["roles"]}
         simulation, simulation_profile = make_simulation(session, simulation_config)
         recording_observer = bridge.observation_adapters.get(config["recording_observer"])
@@ -243,15 +250,28 @@ def build_domain_factories(bridge):
         def execute(payload, *, cancel=lambda: False):
             if set(payload) != {"avatar", "motion", "range"}:
                 raise ValueError("ANIMATION_PAYLOAD_FIELDS_INVALID")
-            plan = runner.prepare(avatar=AvatarSource(**payload["avatar"]),
-                                  motion=MotionSource(**payload["motion"]),
+            motion = MotionSource(**payload['motion'])
+            from .adapters.avatar import validate_source_files
+            from .adapters.animation import compile_animation_range
+            avatar = AvatarSource(**payload['avatar'])
+            validate_source_files(avatar)
+            compile_animation_range(**payload['range'])
+            if motion.rest_pose_sha256 != avatar.pose_sha256:
+                raise ValueError('MOTION_AVATAR_REST_POSE_MISMATCH')
+            load_config = configuration('animation', config['motion_load_profile'])
+            loaded = load_motion(session, load_config, motion, cancel=cancel)
+            if loaded.get('loaded_verified') is not True:
+                return loaded
+            plan = runner.prepare(avatar=avatar,
+                                  motion=motion,
                                   simulation_profile=simulation_profile, **payload["range"])
             recorded = runner.record_animation(plan["id"], cancel=cancel)
             if recorded["status"] != "completed":
-                return recorded
+                return {**recorded, 'motion_load': loaded}
             exported = runner.export(plan["id"], profile=export_config)
             return {"status": "completed" if exported.get("animation_complete") else "failed",
                     "recording": recorded, "export": exported,
+                    "motion_load": loaded,
                     "effect_state": exported.get("effect_state", "unknown")}
         return execute
 
