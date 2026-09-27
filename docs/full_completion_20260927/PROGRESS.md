@@ -10,6 +10,10 @@ Root goal ACTIVE; product_ready=false. 이 문서는 제품 완료나 승인 영
 - 독립 작성 StageEvidence 반례 7개 통과: 성공 Save의 geometry 오용, 대상/문서/세대/순서 불일치, catalog 저장 projection 변조. 정상 geometry 전체 경로는 미포함이다.
 - 기존 실제 stdio subprocess 시험 1개 통과: offline source 서버의 initialize/list/status/disconnect. 설치 후보와 MD mutation 여정의 증거는 아니다.
 
+후속 독립 geometry 사례 2개도 통과했다. 처음부터 일관된 합성 process identity와 서명된 runtime/getter 응답을 사용하며, 정상 사각형 검증 및 width-only 변조 거부를 확인한다. production parser·서명·단위 검증기는 대체하지 않았다. 이는 실제 MD geometry의 관측 증거가 아니다.
+
+별도 readonly history 진단에서 기존 7개 command/receipt/permit/job 관계 인증이 통과했고 현재 kernel process identity도 일치했다. preflight가 없는 close 경로 자체는 재실행하지 않았고 종료·등록 rollback·trust 변경도 하지 않았다. 이 부분 진단은 close eligibility를 부여하지 않는다.
+
 `raw_checkpoint_only`의 원단 한 개 제한은 원래 ReplaceFabric(index=0) 한 건의 전용 복구 계약과 함께 존재한다. zero-fabric 생성 지원만으로 이 복구 범위를 확장하지 않았다. 일반 SAVED 단계 재개와 구분하며 실앱 미확인은 유지한다. Pro는 4a14741 고정 SHA의 delta를 검토 중이므로 이 후속 CLI 변경은 해당 검토 범위에 포함되지 않는다.
 
 ## Pro 검토 후 수정 중간 기록
