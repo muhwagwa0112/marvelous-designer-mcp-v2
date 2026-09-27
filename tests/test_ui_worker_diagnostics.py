@@ -105,10 +105,11 @@ def test_dump_scheduled_before_existing_budget_once(budget, delay, monkeypatch):
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_worker_cancels_trace_after_single_action_on_return_or_error(monkeypatch, fails):
+@pytest.mark.parametrize("budget", [8, 25, 30])
+def test_worker_cancels_trace_after_single_action_on_return_or_error(monkeypatch, fails, budget):
     request_id = str(uuid.uuid4())
     payload = {"action": "dispatcher", "request_id": request_id, "instance": client().instance,
-               "owner_hwnd": None, "timeout": 8, "bootstrap": None}
+               "owner_hwnd": None, "timeout": budget, "bootstrap": None}
     output = io.BytesIO()
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(canonical_bytes(payload))))
     monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=output))
@@ -117,12 +118,14 @@ def test_worker_cancels_trace_after_single_action_on_return_or_error(monkeypatch
     monkeypatch.setattr(faulthandler, "cancel_dump_traceback_later", lambda: cancelled.append(True))
     def action(value):
         invoked.append(value)
+        context = worker._diagnostic_context
+        assert context['deadline_ns'] - context['start_ns'] == budget * 1_000_000_000
         if fails:
             raise ValueError("secret-payload")
         return worker.collect_action_evidence(request_id, None, attempted=True)
     monkeypatch.setattr(worker, "invoke_bounded_action", action)
     worker._worker_main()
-    assert len(invoked) == 1 and scheduled == [(7.0,)] and cancelled == [True]
+    assert len(invoked) == 1 and scheduled == [(budget - 1.0,)] and cancelled == [True]
     assert worker._diagnostic_active is False
     assert b"secret-payload" not in output.getvalue()
     reply = json.loads(output.getvalue())

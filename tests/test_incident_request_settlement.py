@@ -50,6 +50,35 @@ def test_another_sealed_read_workflow_can_be_revoked_before_entry(tmp_path):
     assert result['native_calls'] == result['ui_wakes'] == 0
 
 
+@pytest.mark.parametrize('change', [None, 'function', 'effects', 'contract_sha256'])
+def test_api_getter_revocation_requires_exact_sealed_read_binding(tmp_path, change):
+    h = RefusalHarness(tmp_path)
+    request = h.request()
+    request['operation'] = {'kind': 'api', 'capability_id': 'api.pattern_api.GetPatternLineInfo',
+        'workflow': None, 'module': 'pattern_api', 'function': 'GetPatternLineInfo',
+        'args': [1], 'kwargs': {}}
+    request = signed(request, SECRET)
+    h.client.trigger = lambda *a: None
+    h.publish(request, timeout=0.1, fence_fields={'job_id': h.job_id})
+    h.store.transition(h.job_id, 'unknown', result={'original': 'unknown'})
+    binding = {'kind': 'api', 'module': 'pattern_api', 'function': 'GetPatternLineInfo',
+               'workflow': None, 'effects': ['scene_read'], 'contract_sha256': 'd' * 64}
+    if change:
+        binding[change] = {'function': 'SetPatternPieceName', 'effects': ['scene_read', 'scene_write'],
+                           'contract_sha256': 'e' * 64}[change]
+        with pytest.raises(ValueError, match='EXACT_READ_REQUIRED|AUTHENTICATED_READ_BINDING_REQUIRED'):
+            settle_request(dispatcher=h.client, ownership=h.ownership, request_id=request['request_id'],
+                allow_revoke_issued=True, binding=binding, config_sha256='c' * 64)
+        assert h.execution.command(request['request_id'])['state'] == 'issued'
+    else:
+        result = settle_request(dispatcher=h.client, ownership=h.ownership, request_id=request['request_id'],
+            allow_revoke_issued=True, binding=binding, config_sha256='c' * 64)
+        assert result['classification'] == 'ISSUED_REVOKED' and result['future_entry_blocked']
+        assert result['native_calls'] == result['ui_wakes'] == 0
+    assert h.store.status(h.job_id)['result'] == {'original': 'unknown'}
+    assert h.native_calls == []
+
+
 def test_a_mutating_issued_request_is_still_not_revocable(tmp_path):
     h = RefusalHarness(tmp_path)
     request = signed(h.request(), SECRET)

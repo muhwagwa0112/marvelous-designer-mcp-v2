@@ -26,7 +26,10 @@ def returned(result):
     if (result.get('transport_state') != 'responded' or result.get('api_outcome') != 'success'
             or result.get('postcondition_state') not in {'passed', 'not_applicable'}
             or result.get('effect_state') not in {'none', 'applied'}):
-        raise ValueError('FABRIC_CHECKPOINT_NATIVE_OUTCOME_UNSETTLED')
+        error = ValueError('FABRIC_CHECKPOINT_NATIVE_OUTCOME_UNSETTLED')
+        from .read_failure_diagnostics import attach_read_failure
+        attach_read_failure(error, result, None)
+        raise error
     value = NativeCodec().decode(result['result'])
     return value['native_return'] if isinstance(value, dict) and 'native_return' in value else value
 

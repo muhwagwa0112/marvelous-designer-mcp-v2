@@ -81,7 +81,7 @@ def settle_original(args):
     if not (Path(client.authority_root) / 'jobs.sqlite3').is_file():
         raise FileNotFoundError('ORIGINAL_JOB_STORE_MISSING')
     ownership = OwnershipStore(JobStore(Path(client.authority_root)))
-    # The reviewed facade permits revocation only for the original exact scene_info read.
+    # The facade authenticates the original sealed read-only API/workflow binding.
     return settle_request(dispatcher=client, ownership=ownership, request_id=args.request_id,
         allow_revoke_issued=binding.get('effects') == ['scene_read'],
         binding=binding, config_sha256=config_hash)

@@ -52,6 +52,19 @@ def test_read_reason_type_and_unknown_classification_unchanged():
     assert not diagnostic['authoritative']
 
 
+def test_direct_native_return_failure_keeps_original_request_and_wake():
+    from marvd_mcp.fabric_checkpoint import returned
+    request_id = str(uuid4())
+    result = {**failed_result(request_id), 'transport_meta': {'wake': wake(request_id)}}
+    with pytest.raises(ValueError, match='FABRIC_CHECKPOINT_NATIVE_OUTCOME_UNSETTLED') as caught:
+        returned(result)
+    diagnostic = failure_fields(caught.value)['host_failure_diagnostic']
+    assert diagnostic['request_id'] == request_id
+    assert diagnostic['wake']['reason_code'] == 'UI_WORKER_TIMEOUT'
+    assert diagnostic['reported_result_axes']['effect_state'] == 'unknown'
+    assert 'PAYLOAD-SECRET' not in json.dumps(diagnostic)
+
+
 def test_partial_plan_persists_read_diagnostic_into_job_after_session_closes(tmp_path,wired,grant_mutation):
     backend,bridge,runtime=wired
     request_id=install_read(backend)

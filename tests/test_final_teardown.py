@@ -162,6 +162,28 @@ def test_policy_refused_job_never_reached_the_document(harness):
     assert scope["mutating_jobs"] == []
 
 
+def test_terminal_prebootstrap_refusal_is_accounted_without_promoting_job(harness):
+    h, _, _, _ = harness
+    jobs = h.store.root / 'jobs.sqlite3'
+    with h.store.connect() as db:
+        db.execute("UPDATE ownership SET document_trust='unknown' WHERE instance_key=?", (h.identity.key,))
+    job_id = str(uuid4())
+    h.store.submit('domain.plan', {'edits': []}, job_id=job_id)
+    h.store.claim_next()
+    h.store.transition(job_id, 'unknown', result={'error': 'ValueError',
+        'reason_code': 'INCIDENT_SETUP_REQUIRED_NO_IMPLICIT_BOOTSTRAP',
+        'error_message': 'INCIDENT_SETUP_REQUIRED_NO_IMPLICIT_BOOTSTRAP'})
+    scope = protection.settled_scope(h.identity, h.database.path, jobs,
+                                     allow_accounted_unknown_trust=True)
+    assert scope['mutating_jobs'] == []
+    assert h.store.status(job_id)['state'] == 'unknown'
+    h.job_id = job_id
+    h.v4_command(str(uuid4()))
+    with pytest.raises(ValueError, match='NATIVE_UNSETTLED'):
+        protection.settled_scope(h.identity, h.database.path, jobs,
+                                allow_accounted_unknown_trust=True)
+
+
 def test_identity_is_checked_again_after_bound_broker_shutdown(harness, monkeypatch):
     _, observed, closes, shutdowns = harness
     def stopped(*args):

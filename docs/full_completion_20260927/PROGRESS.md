@@ -11,7 +11,9 @@
 - 설치 후보: `D:\mdfc-r3m-76db6a7`, 빌드 소스 `76db6a7`.
 - 실행 루트: `D:\mdfc-r3m-76db6a7\native\runs\mdfc-r3m-76db6a7`.
 - 설치 Python: `D:\MarvD-full-environments\MarvD-v3-final-9a427759-fdb57b7147\Scripts\python.exe`.
-- 소유 MD pid 30904, 생성시각 `2026-09-27T13:52:54.162044+00:00`; broker pid 5504.
+- 마지막 소유 MD pid 30904, 생성시각 `2026-09-27T13:52:54.162044+00:00`; broker pid 5504.
+  현재 둘 다 기존 teardown으로 종료됐고 후보 등록은 exact-entry inverse로 복원됐다.
+  저장 파일·원 응답·실패 기록은 그대로 보존됐다.
 - 처음 bootstrap은 owner_wrapper UIA 조회에서 실패했다. 이후 같은 프로세스에서 Computer Use 접근성 조회,
   Python UIA 조회, 서명 bootstrap이 성공했다. 조기 UIA 접촉/호스트 고장이 원인이라는 과거 단정은 입증되지 않았다.
   별도 접근성 클라이언트 없이 cold startup이 안정적으로 되는지는 아직 미확인이다.
@@ -37,9 +39,22 @@
   계획 `56fb38fa-a3fd-4f55-827f-57a62eb301c7`의 이름/원단 변경 step-1·step-2 완료.
   원 Save `b7a643f8-e8f7-49c6-b585-ddce2e7ef108`로 `edited-copy.zprj` 저장, 원 fixture SHA256 불변.
   요청은 후보 루트 `edit-request.json`; 성공한 요청은 재제출하지 않는다.
-  **바로 다음 동작: 편집 저장본 재개방과 OBJ export/consumer 연결.** 현 obj_export 프로필은
+  현 obj_export 프로필은
   dependency_closure까지만 연결돼 consumer가 없다. 실제 fixture grant 출력 범위를 유지해야 한다.
   native 작업 전에 만료된 bootstrap은 기존 명시적 driver bootstrap으로 갱신한다.
+- 편집본 재개방 job `4f71361c-9fa6-4ff0-867b-94541c4e5ddb`는 Import 성공 후 geometry getter에서
+  `FABRIC_CHECKPOINT_NATIVE_OUTCOME_UNSETTLED`로 unknown 종료했다. 전체 재개방 성공으로 계산하지 않는다.
+  원 getter `cb700992-1aaf-4017-8d8f-14f2dc323161`는 미진입 issued였고, 실제 원 서명·binding·CAS를
+  검사해 ISSUED_REVOKED 정산(native 호출 0, future_entry_blocked=true)했다. 원 Import를 재발행하지 않았다.
+- 수정된 생산 코드: API getter의 정확한 sealed scene_read binding도 기존 회수 경로가 처리한다.
+  공통 returned() 오류가 요청 ID와 전달 실패 진단을 기존 broker 오류 투영으로 전달한다.
+  UI worker가 검증된 25/30초 요청 기한을 내부에서 8초로 자르지 않는다(기본 8초·최대 30초는 유지).
+  이 변경은 아직 r3m 설치본에 반영되지 않았다.
+- 종료 경로는 native 요청 0건인 정확한 사전 bootstrap 거부를 구분한다. 일반 unknown 및 발행 요청은
+  여전히 종료를 막고 원 job 결과는 변경하지 않는다. 직접 영향 시험: 정산/worker/오류 39, 종료 16 passed.
+- **바로 다음 동작:** 수정 후보에서 작은 bootstrap/getter 호출로 전달 경로를 먼저 확인한다.
+  같은 긴 fixture 생성 여정을 진단 없이 반복하지 않는다. 기존 자체 저장본과 실제 관측을 바탕으로
+  편집본 관측 재개와 OBJ native export/consumer 연결을 구현한다.
 - P02 남은 범위: 계획 경로의 치수 편집 통합, 편집 저장본 재개방,
   MD OBJ export와 실제 consumer 비교 및 나머지 기본 편집/재봉 기능.
 - P03 실제 motion_loaded_v1 관측기 구현, P04 물리/기록/cache 관측, P05 고급 도메인,

@@ -946,7 +946,7 @@ def _menu_roots(window: Any, *, owner: int, pid: int, handles: list[int],
 def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     _validate_worker_payload(payload)
     deadline = (_diagnostic_context["deadline_ns"] / 1e9 if _diagnostic_context is not None
-                else time.monotonic() + min(8.0, float(payload["timeout"])))
+                else time.monotonic() + float(payload["timeout"]))
     if os.name != "nt":
         raise UIWorkerError("WINDOWS_HOST_REQUIRED")
     # All UIA/Windows dependencies load inside the disposable child only.
@@ -1490,8 +1490,8 @@ def _worker_main() -> None:
     _diagnostic_active, _diagnostic_stage_count = True, 0
     start = time.monotonic_ns()
     _diagnostic_context = {"request_id": payload["request_id"], "start_ns": start,
-        "deadline_ns": start + int(min(8.0, float(payload["timeout"])) * 1e9), "events": []}
-    trace_armed = _arm_timeout_trace(min(8.0, float(payload["timeout"])))
+        "deadline_ns": start + int(float(payload["timeout"]) * 1e9), "events": []}
+    trace_armed = _arm_timeout_trace(float(payload["timeout"]))
     try:
         reply = invoke_bounded_action(payload)
     except UIWorkerError as error:

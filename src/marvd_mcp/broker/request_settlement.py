@@ -121,12 +121,18 @@ def settle_request(*, dispatcher, ownership, request_id, allow_revoke_issued=Fal
         if before['classification'] == 'ISSUED_REVOCABLE' and allow_revoke_issued:
             command, permit, parsed = _original(dispatcher, request_id)
             op = parsed.request_view['operation']
-            # Any sealed read-only workflow may be revoked before entry; the binding checked
-            # below is what proves this operation cannot change the document.
-            _require(op.get('kind') == 'workflow' and op.get('module') is None
+            # Authenticate API getters as well as workflows. Operation names alone are
+            # never read authority: the original sealed contract must match every selector.
+            workflow_read = (op.get('kind') == 'workflow' and op.get('module') is None
                      and op.get('function') is None
-                     and op.get('capability_id') == 'workflow.' + str(op.get('workflow')),
-                     'EXACT_READ_REQUIRED')
+                     and op.get('capability_id') == 'workflow.' + str(op.get('workflow')))
+            api_read = (isinstance(binding, dict) and op.get('kind') == binding.get('kind') == 'api'
+                        and op.get('workflow') is None and binding.get('workflow') is None
+                        and isinstance(op.get('module'), str) and isinstance(op.get('function'), str)
+                        and op['module'] == binding.get('module')
+                        and op['function'] == binding.get('function')
+                        and op.get('capability_id') == 'api.' + op['module'] + '.' + op['function'])
+            _require(workflow_read or api_read, 'EXACT_READ_REQUIRED')
             _require(isinstance(binding, dict) and binding.get('effects') == ['scene_read']
                 and binding.get('workflow') == op.get('workflow')
                 and binding.get('contract_sha256') == parsed.request_view['contract_sha256']

@@ -79,16 +79,27 @@ def settled_scope(identity, state_database, job_database, *, allow_unclaimed=Fal
         if state_database_absent and db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]:
             raise ValueError("TEARDOWN_STATE_DATABASE_MISSING_UNKNOWN")
         job_count = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
-        job_rows = [dict(row) for row in db.execute("SELECT id,kind,state FROM jobs")]
+        job_rows = [dict(row) for row in db.execute("SELECT id,kind,state,result_json FROM jobs")]
         owners = [dict(row) for row in db.execute("SELECT * FROM ownership") if row["instance_key"] in keys]
     by_job = {}
     for row in commands:
         by_job.setdefault(row["job_id"], []).append(row)
     # An unaccounted job: a non-read job with a request that is not settled, but never one
     # that failed or was cancelled without a single entry in the v4 command store.
+    def rejected_before_session(row):
+        # This exact NativeBridge.session refusal precedes writer acquisition and
+        # command publication. It leaves a terminal unknown job in old brokers.
+        # Do not promote that result, and never use it to excuse an issued command.
+        result = json.loads(row.get("result_json") or "null")
+        return (row.get("state") == "unknown" and isinstance(result, dict)
+                and result.get("error") == "ValueError"
+                and result.get("reason_code") == "INCIDENT_SETUP_REQUIRED_NO_IMPLICIT_BOOTSTRAP"
+                and result.get("error_message") == result["reason_code"])
+
     mutating = sorted(row["id"] for row in job_rows
                       if not str(row.get("kind", "")).startswith("domain.read")
-                      and not (row.get("state") in {"failed", "cancelled"} and row["id"] not in by_job)
+                      and not ((row.get("state") in {"failed", "cancelled"} or rejected_before_session(row))
+                               and row["id"] not in by_job)
                       and not (row["id"] in by_job and all(settled_row(r) for r in by_job[row["id"]])))
     if unsettled:
         raise ValueError("NATIVE_UNSETTLED:" + json.dumps(unsettled, sort_keys=True))
