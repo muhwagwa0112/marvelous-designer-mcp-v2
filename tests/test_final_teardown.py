@@ -131,6 +131,26 @@ def test_document_trust_is_required_only_after_a_non_read_job(harness):
                                  allow_readonly_unknown_trust=True)
 
 
+def test_policy_refused_job_never_reached_the_document(harness):
+    """A non-read job that failed without a v4 entry leaves the document untouched."""
+    h, _, _, _ = harness
+    jobs = h.store.root / "jobs.sqlite3"
+    with h.store.connect() as db:
+        db.execute("UPDATE ownership SET document_trust='unknown' WHERE instance_key=?",
+                   (h.identity.key,))
+        db.commit()
+    refused = str(uuid4())
+    h.store.submit("qualification.fixture", {"payload": {"action": "run_stage"}},
+                   job_id=refused)
+    h.store.claim_next()
+    h.store.transition(refused, "failed", result={"phase": "policy", "status": "failed"})
+    scope = protection.settled_scope(h.identity, h.database.path, jobs,
+                                     allow_readonly_unknown_trust=True)
+    assert scope["mutating_jobs"] == []
+    with pytest.raises(ValueError, match="NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN"):
+        protection.settled_scope(h.identity, h.database.path, jobs)
+
+
 def test_identity_is_checked_again_after_bound_broker_shutdown(harness, monkeypatch):
     _, observed, closes, shutdowns = harness
     def stopped(*args):

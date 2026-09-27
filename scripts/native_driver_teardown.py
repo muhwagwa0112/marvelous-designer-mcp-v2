@@ -51,7 +51,7 @@ def settled_scope(identity, state_database, job_database, *, allow_unclaimed=Fal
             for row in db.execute("SELECT instance_key, identity FROM writers"):
                 include(row["instance_key"], row["identity"])
             requests = db.execute("SELECT id, instance_key, payload, state FROM requests").fetchall()
-            commands = db.execute("SELECT c.request_id, c.instance_process_key, c.raw_bytes, c.state, "
+            commands = db.execute("SELECT c.request_id, c.job_id, c.instance_process_key, c.raw_bytes, c.state, "
                 "c.command_sha256, r.command_sha256 AS receipt_command_sha256, r.conflicting, "
                 "r.api_outcome, r.effect_state FROM commands_v4 c LEFT JOIN receipts_v4 r "
                 "ON r.request_id=c.request_id").fetchall()
@@ -73,10 +73,14 @@ def settled_scope(identity, state_database, job_database, *, allow_unclaimed=Fal
         if state_database_absent and db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]:
             raise ValueError("TEARDOWN_STATE_DATABASE_MISSING_UNKNOWN")
         job_count = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
-        job_rows = [dict(row) for row in db.execute("SELECT id,kind FROM jobs")]
+        job_rows = [dict(row) for row in db.execute("SELECT id,kind,state FROM jobs")]
         owners = [dict(row) for row in db.execute("SELECT * FROM ownership") if row["instance_key"] in keys]
+    # A non-read job that failed or was cancelled without a single entry in the v4 command
+    # store never reached the document; anything else may have changed it.
+    entered = {row["job_id"] for row in commands if row["job_id"]}
     mutating = sorted(row["id"] for row in job_rows
-                      if not str(row.get("kind", "")).startswith("domain.read"))
+                      if not str(row.get("kind", "")).startswith("domain.read")
+                      and not (row.get("state") in {"failed", "cancelled"} and row["id"] not in entered))
     if unsettled:
         raise ValueError("NATIVE_UNSETTLED:" + json.dumps(unsettled, sort_keys=True))
     if not owners:
