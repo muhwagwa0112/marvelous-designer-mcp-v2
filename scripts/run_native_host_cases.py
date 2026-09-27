@@ -726,7 +726,11 @@ def stage_bootstrap() -> dict:
     launch = _launch()
     pid = int(launch["pid"])
     # The reviewed click targets the title the candidate bundle's own profile declares.
-    client = UIWorkerClient(pid, timeout=8.0, plugin_title=install["plugin_title"])
+    # Measured 2026-09-27: the reviewed click walked trace_armed..focus inside 2.2s and then spent
+    # the remaining 8s budget in slow UIA resolution of the menu/entry wrappers on this host, with
+    # no refusal stage. The action itself is unchanged; only this caller's observation budget grows.
+    ui_budget_seconds = 25.0
+    client = UIWorkerClient(pid, timeout=ui_budget_seconds, plugin_title=install["plugin_title"])
     # A cold start can still be initialising when the click budget begins: wait, bounded and
     # read-only, until this owned process exposes a visible top-level window UIA can resolve.
     _await_owned_window_ready(pid)
@@ -780,7 +784,7 @@ def stage_bootstrap() -> dict:
             break
     payload = {"status": "ready" if probe["verified"] else "stopped",
                "owner_hwnd": None, "focused_hwnd": hwnd, "entry": entry_identity, "reply": reply,
-               "reason": reason, "probe": probe,
+               "reason": reason, "probe": probe, "ui_budget_seconds": ui_budget_seconds,
                "receipt_wait_seconds": round(time.monotonic() - started_wait, 3),
                "process": observe_process_identity(pid)}
     if not probe["verified"]:
