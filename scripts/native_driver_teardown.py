@@ -17,7 +17,7 @@ def require_process_match(launch, observed):
         raise ValueError("MD_PROCESS_IDENTITY_MISMATCH")
 
 
-def settled_scope(identity, state_database, job_database):
+def settled_scope(identity, state_database, job_database, *, allow_unclaimed=False):
     """Inspect the v3/v4 union for every recorded session of the same OS process.
 
     Open existing databases read-only. Missing schema/identity is unknown, never an empty
@@ -69,14 +69,23 @@ def settled_scope(identity, state_database, job_database):
         db.execute("BEGIN")
         if state_database_absent and db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]:
             raise ValueError("TEARDOWN_STATE_DATABASE_MISSING_UNKNOWN")
+        job_count = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
         owners = [dict(row) for row in db.execute("SELECT * FROM ownership") if row["instance_key"] in keys]
     if unsettled:
         raise ValueError("NATIVE_UNSETTLED:" + json.dumps(unsettled, sort_keys=True))
     if not owners:
-        raise ValueError("NATIVE_OWNERSHIP_UNKNOWN")
+        # A freshly launched instance that never received one job has no ownership row.
+        # Only a caller that already verified this exact launched process may treat that
+        # as "never used"; any recorded job keeps the ownership state unknown.
+        if not (allow_unclaimed and not job_count):
+            raise ValueError("NATIVE_OWNERSHIP_UNKNOWN")
+        return {"instance_keys": sorted(keys), "unsettled": [],
+                "ownership": [], "ownership_state": "unclaimed_no_jobs",
+                "state_database": "absent" if state_database_absent else "present"}
     if any(row["native_state"] != "idle" or row["document_trust"] != "trusted" for row in owners):
         raise ValueError("NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN")
     return {"instance_keys": sorted(keys), "unsettled": [], "ownership": owners,
+            "ownership_state": "recorded",
             "state_database": "absent" if state_database_absent else "present"}
 
 
@@ -152,10 +161,12 @@ def teardown(launch, install, owner_ids, *, close_md, close_window):
             raise ValueError("NATIVE_GUARD_BUSY")
         state = Path(install["state_root"]) / "state-v3.sqlite3"
         jobs = Path(install["authority_root"]) / "jobs.sqlite3"
-        md["scope"] = settled_scope(identity, state, jobs)
+        # This process is the one this run launched and bootstrapped (both receipts were
+        # matched above), so an instance that never received a job may be closed.
+        md["scope"] = settled_scope(identity, state, jobs, allow_unclaimed=True)
         broker = shutdown_run_broker(Path(install["authority_root"]), owner_ids)
         # Shutdown and OS observation may race queued work or a PID replacement: re-observe both.
-        md["scope"] = settled_scope(identity, state, jobs)
+        md["scope"] = settled_scope(identity, state, jobs, allow_unclaimed=True)
         require_process_match(launch, observe_process_identity(pid))
         if close_md:
             process = psutil.Process(pid)

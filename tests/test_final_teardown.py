@@ -95,6 +95,22 @@ def test_absent_state_database_is_settled_only_without_recorded_jobs(harness):
         protection.settled_scope(h.identity, missing, jobs)
 
 
+def test_unclaimed_ownership_is_settled_only_for_a_verified_launched_instance(harness):
+    """A never-used instance has no ownership row; any recorded job restores the refusal."""
+    h, _, _, _ = harness
+    from marvd_mcp.shared.protocol import InstanceIdentity
+    from uuid import uuid4
+    stranger = InstanceIdentity(65001, "2026-09-27T00:00:00+00:00", "e" * 64, str(uuid4()))
+    jobs = h.store.root / "jobs.sqlite3"
+    with pytest.raises(ValueError, match="NATIVE_OWNERSHIP_UNKNOWN"):
+        protection.settled_scope(stranger, h.database.path, jobs)
+    scope = protection.settled_scope(stranger, h.database.path, jobs, allow_unclaimed=True)
+    assert scope["ownership_state"] == "unclaimed_no_jobs" and scope["ownership"] == []
+    h.store.submit("qualification.fixture", {"payload": {}}, job_id=str(uuid4()))
+    with pytest.raises(ValueError, match="NATIVE_OWNERSHIP_UNKNOWN"):
+        protection.settled_scope(stranger, h.database.path, jobs, allow_unclaimed=True)
+
+
 def test_identity_is_checked_again_after_bound_broker_shutdown(harness, monkeypatch):
     _, observed, closes, shutdowns = harness
     def stopped(*args):
