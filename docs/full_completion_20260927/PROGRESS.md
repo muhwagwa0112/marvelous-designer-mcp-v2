@@ -141,6 +141,18 @@
   UI menu/wake 4종, bootstrap authority, plugin entry, read failure diagnostics, native fence v4 →
   **121 passed**.
 
+## 차단 선언(2026-09-28 08:57)
+
+- 같은 호스트 조건(MD에 대한 UIA client 연결 불가)이 **5회 연속** 확인됐다
+  (pid 13392 → 5132 → 12116(QT_ACCESSIBILITY=1) → 21456 → 15928). MD 재실행으로 회복되지 않는다.
+- 오프라인에서 진전시킬 수 있는 필수 항목은 모두 소진됐다: P00 지시 분리, 이번 목표의 코드 수정
+  (wake 재전달·motion source 관측·정확히 한 번 진입 시험), P03 소스 관측기와 측정 근거,
+  USD consumer 해결, 설치 stdio·rollback·이동 재설치 검증, 감사와 121개 집중 회귀.
+- 남은 필수 기능(P01 소유 확인 여정, P02 저장·재개·export, P03 MD 쪽 표본화·비교·관측기 등록,
+  P04 기록/물리/cache, P05 native, P06 동일 후보 여정)은 모두 라이브 MD 실행을 요구하며,
+  재개 조건은 이 Windows 세션의 UIA 복구(로그아웃 또는 재부팅) 하나다.
+- 재개 절차: 최소 probe로 연결 확인 → 위 "바로 다음 동작"의 새 후보 사이클.
+
 ## 바로 다음 동작
 
 1. MD UIA가 이 세션에서 다시 응답하는지 최소 probe로 확인한다(`ElementFromHandle` 또는
