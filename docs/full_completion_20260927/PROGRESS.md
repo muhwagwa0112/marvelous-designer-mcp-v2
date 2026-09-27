@@ -2,6 +2,16 @@
 
 Root goal ACTIVE; product_ready=false. 이 문서는 제품 완료나 승인 영수증이 아니다.
 
+## 추가 CLI 연결 및 집중 확인
+
+기존 `settle` 이름이 조회만 하던 분기를 제거하고 `settle-original`과 같은 원본 인증·정산 경로로 연결했다. 두 명령 모두 `--source-run-id`, `--source-registry`, `--request-id`를 요구하며 live deployment/bootstrap을 요구하지 않는다. 조회만 필요하면 `inspect-original`을 사용한다. 기존 `settle --deployment ...` 호출은 원본 식별 인자를 갖춘 호출로 변경해야 한다. 실제 운영 요청을 이 변경으로 다시 정산하지 않았다.
+
+- 독립 작성 CLI 분기/필수 입력 시험 12개 통과. 정산 facade는 대역이므로 DB/CAS 추가 검증이라는 뜻은 아니다.
+- 독립 작성 StageEvidence 반례 7개 통과: 성공 Save의 geometry 오용, 대상/문서/세대/순서 불일치, catalog 저장 projection 변조. 정상 geometry 전체 경로는 미포함이다.
+- 기존 실제 stdio subprocess 시험 1개 통과: offline source 서버의 initialize/list/status/disconnect. 설치 후보와 MD mutation 여정의 증거는 아니다.
+
+`raw_checkpoint_only`의 원단 한 개 제한은 원래 ReplaceFabric(index=0) 한 건의 전용 복구 계약과 함께 존재한다. zero-fabric 생성 지원만으로 이 복구 범위를 확장하지 않았다. 일반 SAVED 단계 재개와 구분하며 실앱 미확인은 유지한다. Pro는 4a14741 고정 SHA의 delta를 검토 중이므로 이 후속 CLI 변경은 해당 검토 범위에 포함되지 않는다.
+
 ## Pro 검토 후 수정 중간 기록
 
 9190694에 대한 인앱 ChatGPT Pro 소스 검토는 Changes requested였다. 이번 변경은 원 영수증의 함수·대상·문서 세대/순서와 실제 응답 투영을 검증하고, action/job 바인딩을 제출 전에 저장하며, 관측자 재진입 시 원래 job을 조회한다. 공개 pluginSettings의 UTF-8 BOM을 처리하고 cached 설치/프로세스/bootstrap을 재검증한다. 짧게 실행된 제출자의 종료 기록을 보존하며 release intent는 외부 전송 전에 저장한다. 재조회 결과는 불변 event와 최신 projection으로 나뉜다. concurrent release 호출 정산은 아직 검증하지 않았다.

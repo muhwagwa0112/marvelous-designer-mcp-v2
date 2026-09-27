@@ -127,7 +127,7 @@ def run(args):
         return result
     if args.command == 'report':
         return json.loads((args.run_root / 'INCIDENT_REPORT.json').read_text(encoding='utf-8'))
-    if args.command in {'inspect-original', 'settle-original'}:
+    if args.command in {'inspect-original', 'settle-original', 'settle'}:
         from incident_original import inspect_original, settle_original
         if args.command == 'inspect-original':
             result = inspect_original(args)
@@ -173,27 +173,6 @@ def run(args):
     if client.live() is None:
         raise ValueError('INCIDENT_BROKER_UNAVAILABLE')
     base = {'deployment': str(args.deployment), 'pid': launch['pid']}
-    if args.command == 'settle':
-        # Original instance only: obtaining a new session would bootstrap, so use stored wire.
-        from marvd_mcp.state.execution import ExecutionStore
-        from marvd_mcp.shared.codec import loads
-        from marvd_mcp.shared.protocol import InstanceIdentity
-        from marvd_mcp.ipc_v4 import CommandPaths, DispatcherClientV4
-        from marvd_mcp.broker.ownership import OwnershipStore
-        from marvd_mcp.broker.store import JobStore
-        from marvd_mcp.broker.request_settlement import inspect_request
-        execution = ExecutionStore(bridge.database)
-        row = execution.command(args.request_id)
-        if row is None:
-            raise ValueError('ORIGINAL_REQUEST_MISSING')
-        wire = loads(bytes(row['raw_bytes']))
-        identity = InstanceIdentity.from_mapping(wire['instance'])
-        dispatcher = DispatcherClientV4(CommandPaths(bridge.root / 'queue', identity), execution,
-            secret=bridge.secret, broker_id=row['broker_id'], epoch=row['epoch'],
-            authority_root=str(bridge.verify_authority_root()), trigger=None,
-            clock=time.time, monotonic=time.monotonic, sleep=time.sleep)
-        return inspect_request(dispatcher=dispatcher,
-            ownership=OwnershipStore(JobStore(dispatcher.authority_root)), request_id=args.request_id)
     if args.command == 'probe':
         if args.campaign != status['used'].get('transport_campaigns', 0) + 1 or any(a.get('outcome') in {None, 'uncertain'} and not a.get('settlement_resolved') for a in status['actions']):
             raise ValueError('INCIDENT_CAMPAIGN_ORDER_OR_UNSETTLED_ACTION')
@@ -309,12 +288,12 @@ def parser():
         command.add_argument('--defect-id', default='common-menu-transport')
         command.add_argument('--hypothesis', default='Scoped dispatcher wake lacks an authenticated terminal response')
         command.add_argument('--sealed-runtime', type=Path)
-        if name not in {'inventory', 'report', 'inspect-original', 'settle-original', 'prepare-candidate'}:
+        if name not in {'inventory', 'report', 'inspect-original', 'settle-original', 'settle', 'prepare-candidate'}:
             command.add_argument('--deployment', type=Path, required=True)
-        if name in {'inspect-original', 'settle-original', 'prepare-candidate'}:
+        if name in {'inspect-original', 'settle-original', 'settle', 'prepare-candidate'}:
             command.add_argument('--source-run-id', required=name != 'prepare-candidate')
             command.add_argument('--source-registry', type=Path, required=True)
-        if name == 'settle-original':
+        if name in {'settle-original', 'settle'}:
             command.add_argument('--original-action')
         if name == 'prepare-candidate':
             command.add_argument('--candidate-root', type=Path, required=True)
