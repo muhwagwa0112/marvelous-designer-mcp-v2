@@ -35,7 +35,10 @@ class ActionLedger:
                 PRIMARY KEY(action,request_id,proof_sha256));
                 CREATE TABLE IF NOT EXISTS action_jobs (action TEXT PRIMARY KEY, job_id TEXT NOT NULL UNIQUE,
                 request_sha256 TEXT NOT NULL, request_json TEXT NOT NULL,
-                fixture_execution_id TEXT, at REAL NOT NULL);''')
+                fixture_execution_id TEXT, at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS continuations (
+                predecessor_action TEXT PRIMARY KEY, predecessor_job_id TEXT NOT NULL,
+                successor_action TEXT NOT NULL UNIQUE);''')
             old = db.execute('SELECT hypothesis FROM defects WHERE id=?', (defect_id,)).fetchone()
             if old is not None and old[0] != hypothesis:
                 raise ValueError('DEFECT_HYPOTHESIS_CHANGED_REQUIRES_INDEPENDENT_EPOCH_REVIEW')
@@ -107,7 +110,8 @@ class ActionLedger:
                 (action_id, job_id, digest(request), json.dumps(request, sort_keys=True),
                  (request.get('payload') or {}).get('fixture_execution_id'), time.time()))
 
-    def reserve_job(self, action_id, charges, job_id, request, note=''):
+    def reserve_job(self, action_id, charges, job_id, request, note='', *,
+                    predecessor_action=None, predecessor_job_id=None):
         """One durable transaction closes the reservation-to-job crash window."""
         from marvd_mcp.shared.protocol import strict_uuid
         strict_uuid(job_id)
@@ -118,6 +122,23 @@ class ActionLedger:
             db.execute('BEGIN IMMEDIATE')
             if db.execute('SELECT 1 FROM actions WHERE id=?', (action_id,)).fetchone():
                 raise ValueError('ACTION_ALREADY_RESERVED_NO_REPLAY')
+            if predecessor_action is not None:
+                previous = db.execute('SELECT * FROM action_jobs WHERE action=?', (predecessor_action,)).fetchone()
+                if previous is None or previous['job_id'] != predecessor_job_id:
+                    raise ValueError('CONTINUATION_PREDECESSOR_CHANGED')
+                if db.execute('SELECT 1 FROM continuations WHERE predecessor_action=?', (predecessor_action,)).fetchone():
+                    raise ValueError('CONTINUATION_ALREADY_LINKED_OBSERVE_LATEST')
+                previous_request = json.loads(previous['request_json'])
+                execution_id = (request.get('payload') or {}).get('fixture_execution_id')
+                if (not execution_id or execution_id != previous['fixture_execution_id']
+                        or request.get('deployment') != previous_request.get('deployment')):
+                    raise ValueError('CONTINUATION_EXECUTION_OR_DEPLOYMENT_CHANGED')
+                requests = {r[0] for r in db.execute('SELECT request_id FROM requests WHERE action=?', (predecessor_action,))}
+                settled = {r[0] for r in db.execute('SELECT request_id FROM settlements WHERE action=?', (predecessor_action,))}
+                if not requests or not requests <= settled:
+                    raise ValueError('CONTINUATION_PREDECESSOR_UNSETTLED')
+            elif predecessor_job_id is not None:
+                raise ValueError('CONTINUATION_PREDECESSOR_REQUIRED')
             used = self._used(db)
             for key, limit in {'repair_cycles': 2, 'transport_campaigns': 3}.items():
                 if used.get(key, 0) + charges.get(key, 0) > limit:
@@ -127,8 +148,40 @@ class ActionLedger:
             db.execute('INSERT INTO action_jobs VALUES(?,?,?,?,?,?)',
                 (action_id, job_id, request_hash, json.dumps(request, sort_keys=True),
                  (request.get('payload') or {}).get('fixture_execution_id'), time.time()))
+            if predecessor_action is not None:
+                db.execute('INSERT INTO continuations VALUES(?,?,?)',
+                           (predecessor_action, predecessor_job_id, action_id))
         return {'accepted': True, 'action_id': action_id, 'job_id': job_id,
                 'goal_status': 'ACTIVE', 'product_ready': False}
+
+    def latest_job_action(self, root_action):
+        """Follow durable predecessors, independent of the caller's new parent file.
+
+        Historical unlinked descendants cannot be inferred from their names. Preserve
+        them and refuse a new submission instead of silently creating a second chain.
+        """
+        with self.connect() as db:
+            db.execute('BEGIN')
+            current, seen = root_action, set()
+            while True:
+                if current in seen:
+                    raise ValueError('CONTINUATION_CYCLE')
+                seen.add(current)
+                link = db.execute('SELECT * FROM continuations WHERE predecessor_action=?', (current,)).fetchone()
+                if link is None:
+                    break
+                previous = db.execute('SELECT * FROM action_jobs WHERE action=?', (current,)).fetchone()
+                child = db.execute('SELECT * FROM action_jobs WHERE action=?', (link['successor_action'],)).fetchone()
+                if (previous is None or child is None or previous['job_id'] != link['predecessor_job_id']
+                        or previous['fixture_execution_id'] != child['fixture_execution_id']):
+                    raise ValueError('CONTINUATION_CHAIN_INCOMPLETE')
+                current = link['successor_action']
+            prefix = root_action + ':after-'
+            historic = {r[0] for r in db.execute('SELECT action FROM action_jobs WHERE substr(action,1,?)=?',
+                                               (len(prefix), prefix))}
+            if not historic <= seen:
+                raise ValueError('CONTINUATION_UNLINKED_HISTORY_REQUIRES_SETTLEMENT')
+            return current
 
     def job(self, action_id):
         with self.connect() as db:

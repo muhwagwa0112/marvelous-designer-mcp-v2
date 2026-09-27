@@ -2,6 +2,14 @@
 
 Root goal ACTIVE; product_ready=false. 이 문서는 제품 완료나 승인 영수증이 아니다.
 
+## 4a14741 Pro delta 결과와 R2 후속 수정
+
+Pro는 R3(BOM)·R5(빠른 제출자 종료)의 원 지적을 소스상 해결로 판단했다. R1의 SAVED 최종 이름/할당 순서, R4의 현재 plugin 등록 검사, release 동시 호출의 중복 dispatch, close-only의 실제 broker/launcher 종료 확인 및 prospective preflight 누락은 잔여다. 실앱/HMAC 승인은 발행되지 않았다. 기존 R1·lifecycle·R6 수정 원장은 각각 2/2이며 추가 수정 허가를 요청한 상태다. 이름을 바꿔 예산을 초기화하지 않았다.
+
+R2는 기존 epoch의 마지막 수정으로 후속 action에 직전 action/job을 연결했다. 연결과 예약은 기존 원장 내 단일 transaction이며 직전 요청 전부의 정산, 같은 execution/deployment, 후속 하나만 허용하는 제약을 둔다. CLI는 전달된 parent보다 먼저 최신 연결 job을 관측한다. 과거 연결 없는 descendant는 추정해 이식하지 않고 거부한다. 중단된 probe는 campaign gate보다 먼저 기존 read job을 관측해 request 연결을 복구하며 미발행 read를 보충하지 않는다. 기존 uncertain 이력은 보존한다.
+
+독립 작성 chain/CAS/CLI/probe 사례 및 기존 예약 회귀: 18 passed. SQLite 경합은 실제지만 native settlement 입력과 CLI storage observer는 명시적 시험 대역이다. 실제 broker/MD 재개, 전체 suite, 외부 release 승인 증거는 아니다.
+
 ## 추가 CLI 연결 및 집중 확인
 
 기존 `settle` 이름이 조회만 하던 분기를 제거하고 `settle-original`과 같은 원본 인증·정산 경로로 연결했다. 두 명령 모두 `--source-run-id`, `--source-registry`, `--request-id`를 요구하며 live deployment/bootstrap을 요구하지 않는다. 조회만 필요하면 `inspect-original`을 사용한다. 기존 `settle --deployment ...` 호출은 원본 식별 인자를 갖춘 호출로 변경해야 한다. 실제 운영 요청을 이 변경으로 다시 정산하지 않았다.

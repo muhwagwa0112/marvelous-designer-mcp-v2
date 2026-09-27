@@ -118,6 +118,37 @@ def existing_job_observation(args, control, action_id):
             'native_calls': 0, 'new_submission': False}
 
 
+def observe_existing_campaign(args, control):
+    """Recover observations after interrupted submission, never refill a campaign."""
+    if not hasattr(control, 'job'):
+        return None
+    action_id = run_identifier(args) + ':campaign-' + str(args.campaign)
+    original = control.action(action_id)
+    if original is None:
+        return None
+    count = (1, 1, 5)[args.campaign - 1]
+    jobs, missing = [], []
+    for number in range(1, count + 1):
+        child = action_id + ':read-' + str(number)
+        observed = existing_job_observation(args, control, child)
+        if observed is None:
+            missing.append(child)
+            continue
+        jobs.append(observed['job'])
+        control.record_requests(action_id, observed['action']['request_ids'])
+        state = observed['job'].get('state')
+        if observed['action']['outcome'] is None and state in {'completed', 'failed', 'unknown', 'cancelled'}:
+            control.finish(child, 'completed' if state == 'completed' else 'uncertain')
+    passed = not missing and len(jobs) == count and all(row.get('state') == 'completed' for row in jobs)
+    if original['outcome'] is None and not any(row.get('state') in {'queued', 'running'} for row in jobs):
+        control.finish(action_id, 'completed' if passed else 'uncertain')
+    return {'campaign': args.campaign, 'jobs': jobs, 'missing_original_bindings': missing,
+            'action': control.action(action_id), 'passed': passed,
+            'reason_code': 'OBSERVED_ORIGINAL_CAMPAIGN_NO_RESUBMIT',
+            'native_receipts_not_yet_exported': True, 'native_calls': 0, 'new_submission': False,
+            'goal_status': 'ACTIVE', 'product_ready': False}
+
+
 def run(args):
     from marvd_mcp.atomic import atomic_write_json
     if args.command == 'inventory':
@@ -150,18 +181,27 @@ def run(args):
         from incident_candidate import prepare_candidate
         return prepare_candidate(args, ledger(args))
     control = ledger(args)
+    if args.command == 'probe':
+        observed = observe_existing_campaign(args, control)
+        if observed is not None:
+            write_attempt(args.run_root, run_identifier(args), 'campaign-' + str(args.campaign) + '-reobserved', observed)
+            return observed
     status = control.status()
     if status['status'] != 'ACTIVE' or status['wall_budget_exhausted']:
         raise ValueError('INCIDENT_CLOSED_OR_EXPIRED')
     previous = None
     if args.command in {'fixture-create-saved', 'fixture-resume'}:
         original_action = run_identifier(args) + ':' + args.command
+        if hasattr(control, 'latest_job_action'):
+            original_action = control.latest_job_action(original_action)
         previous = existing_job_observation(args, control, original_action)
         if previous is not None:
             row = previous['job']
             if row['state'] in {'queued', 'running', 'completed'}:
                 return {**previous, 'goal_status': 'ACTIVE', 'product_ready': False,
                         'reason_code': 'OBSERVED_ORIGINAL_JOB_NO_RESUBMIT'}
+            if row['state'] not in {'failed', 'unknown', 'cancelled'}:
+                raise ValueError('CONTINUATION_PREDECESSOR_NOT_TERMINAL')
             if not previous['action']['settlement_resolved']:
                 return {**previous, 'goal_status': 'ACTIVE', 'product_ready': False,
                         'execution_status': 'HOLD_UNCERTAIN', 'reason_code': 'ORIGINAL_REQUEST_SETTLEMENT_REQUIRED'}
@@ -258,7 +298,9 @@ def run(args):
             return {**continuation, 'goal_status': 'ACTIVE', 'product_ready': False}
     job_id = str(uuid4())
     if hasattr(control, 'reserve_job'):
-        control.reserve_job(action, charges, job_id, request)
+        predecessor = ({'predecessor_action': previous['binding']['action'],
+                        'predecessor_job_id': previous['binding']['job_id']} if previous is not None else {})
+        control.reserve_job(action, charges, job_id, request, **predecessor)
     else:
         control.reserve(action, charges)
     try:
