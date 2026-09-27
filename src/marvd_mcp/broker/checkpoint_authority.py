@@ -6,7 +6,7 @@ import sqlite3
 import time
 
 from ..shared.codec import canonical_bytes, digest, loads, sign, verify, NativeCodec
-from ..fabric_checkpoint import returned, material_properties, FabricCatalogCheckpoint
+from ..fabric_checkpoint import returned, material_properties, FabricCatalogCheckpoint, checked_catalog
 from .no_entry_settlement import _authenticated_stored
 
 
@@ -82,7 +82,9 @@ def checkpoint_row(history, request_id):
 def validate_catalog(catalog, history, checkpoint, *, durable=False):
     """Unsigned captures need signed content digests; durable broker capture pins replace that gap."""
     require(catalog.get('complete') is True and catalog.get('schema_version') == 1, 'RECOVERY_CATALOG_INCOMPLETE')
-    entries = catalog['entries']; require(len(entries) == 1 and entries[0]['index'] == 0, 'RECOVERY_ONLY_EMPTY_FIXTURE_SUPPORTED')
+    entries = checked_catalog(catalog['entries'])
+    require(len(entries) <= 1 and (not entries or entries[0]['index'] == 0),
+            'RECOVERY_ONLY_EMPTY_FIXTURE_SUPPORTED')
     before = history[:history.index(checkpoint)]
     by_id = {r['receipt']['request_id']: r for r in before}
     for entry in entries:
@@ -108,8 +110,36 @@ def validate_catalog(catalog, history, checkpoint, *, durable=False):
             require(assets[0]['sha256'] == entry['sha256'], 'RECOVERY_CATALOG_SIGNED_HASH_MISMATCH')
         require(path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == entry['sha256'], 'RECOVERY_FABRIC_ASSET_CHANGED')
     fabric_reads = [r for r in before if r['command']['operation']['capability_id'] == 'workflow.list_fabrics']
-    require(fabric_reads and [{'index': r['index'], 'name': r['name']} for r in returned(fabric_reads[-1]['receipt']['operation_result'])]
-            == [{'index': e['index'], 'name': e['name']} for e in entries], 'RECOVERY_CATALOG_NAMES_MISMATCH')
+    require(fabric_reads, 'RECOVERY_CATALOG_RECEIPTS_MISSING')
+    if not entries:
+        # In particular, [] in an unsigned capture is not evidence of an empty catalog.
+        # Retain the original signed observations in the registration history and bind
+        # the last read of each kind to this exact checkpoint's owner and document.
+        observations = {}
+        for capability in ('workflow.list_fabrics', 'workflow.list_patterns', 'workflow.scene_info'):
+            reads = [r for r in before if r['command']['operation']['capability_id'] == capability]
+            require(reads, 'RECOVERY_EMPTY_OBSERVATION_MISSING')
+            observed = reads[-1]
+            require(all(observed['receipt'][field] == checkpoint['receipt'][field]
+                        for field in ('job_id', 'document_id', 'document_generation',
+                                      'physical_instance_key', 'plugin_nonce', 'config_sha256')),
+                    'RECOVERY_CATALOG_SCOPE_MISMATCH')
+            require(observed['receipt']['native_entry_state'] == 'returned'
+                    and observed['receipt']['return_kind'] == 'synchronous'
+                    and observed['receipt']['effect_state'] == 'none',
+                    'RECOVERY_EMPTY_OBSERVATION_UNCONFIRMED')
+            observations[capability] = returned(observed['receipt']['operation_result'])
+        fabrics = checked_catalog(observations['workflow.list_fabrics'])
+        scene = observations['workflow.scene_info']
+        require(observations['workflow.list_patterns'] == []
+                and type(scene.get('pattern_count')) is int and scene['pattern_count'] == 0
+                and type(scene.get('fabric_count')) is int and scene['fabric_count'] == len(entries),
+                'RECOVERY_ONLY_EMPTY_FIXTURE_SUPPORTED')
+        require([{'index': r['index'], 'name': r['name']} for r in fabrics]
+                == [{'index': e['index'], 'name': e['name']} for e in entries], 'RECOVERY_CATALOG_NAMES_MISMATCH')
+    else:
+        require([{'index': r['index'], 'name': r['name']} for r in returned(fabric_reads[-1]['receipt']['operation_result'])]
+                == [{'index': e['index'], 'name': e['name']} for e in entries], 'RECOVERY_CATALOG_NAMES_MISMATCH')
 
 
 def persist_envelope(root, kind, value, secret):
@@ -138,11 +168,15 @@ def register_fixture_checkpoint(session, checkpoint):
     require(checkpoint['valid'] is True and checkpoint['sha256'] == sha and checkpoint['instance'] == session.instance.to_dict()
         and checkpoint['document_id'] == session.document_id, 'RECOVERY_CHECKPOINT_SCOPE_MISMATCH')
     require(path.parent == (session.bridge.root/'checkpoints').resolve(), 'RECOVERY_CHECKPOINT_ROOT_MISMATCH')
-    # This first adapter is limited to an empty document and its sole default fabric.
-    require(checkpoint['snapshot']['patterns'] == [] and len(checkpoint['snapshot']['fabrics']) == 1,
+    # A fresh owned document may have no fabric, or one native default fabric.
+    snapshot_fabrics = checked_catalog(checkpoint['snapshot']['fabrics'])
+    require(checkpoint['snapshot']['patterns'] == [] and len(snapshot_fabrics) <= 1,
             'RECOVERY_ONLY_EMPTY_FIXTURE_SUPPORTED')
     FabricCatalogCheckpoint(session).validate(checkpoint['fabric_catalog'])
     validate_catalog(checkpoint['fabric_catalog'], history, row, durable=True)
+    require([{'index': r['index'], 'name': r['name']} for r in snapshot_fabrics]
+            == [{'index': r['index'], 'name': r['name']} for r in checkpoint['fabric_catalog']['entries']],
+            'RECOVERY_CATALOG_NAMES_MISMATCH')
     for item in history:
         require(item['receipt']['api_outcome'] == 'success' and item['receipt']['effect_state'] in {'none','applied'}
             and item['receipt']['postcondition_state'] in {'passed','not_applicable'}, 'RECOVERY_REGISTRATION_PRIOR_UNKNOWN')

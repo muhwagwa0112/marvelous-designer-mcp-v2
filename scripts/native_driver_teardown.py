@@ -466,8 +466,10 @@ def _execute_abort(*, run_root, run_id, dispatcher, ownership, scope_factory, st
         with scope_factory(run_root=run_root, run_id=run_id,
                 dispatcher=dispatcher, ownership=ownership) as scope:
             owner_ids = []
-            for source_stage, key in (("read", "broker"), ("stdio-submitter", "broker_identity"),
-                               ("rw-052-late-receipt", "restarted")):
+            owner_provider = getattr(scope, "broker_owners", None)
+            for source_stage, key in (() if owner_provider is not None else
+                    (("read", "broker"), ("stdio-submitter", "broker_identity"),
+                     ("rw-052-late-receipt", "restarted"))):
                 try:
                     record = json.loads(latest_attempt(Path(run_root), run_id, source_stage).read_bytes())
                 except FileNotFoundError:
@@ -477,6 +479,8 @@ def _execute_abort(*, run_root, run_id, dispatcher, ownership, scope_factory, st
                 # command publisher. BoundClient independently checks the actual service.
                 if isinstance(owner, dict):
                     owner_ids.append(owner)
+            if owner_provider is not None:
+                owner_ids = owner_provider()
             broker = shutdown_run_broker(scope.install["authority_root"], owner_ids)
             _require_broker_absent(scope.install["authority_root"])
             proof = scope.recheck()
@@ -524,3 +528,179 @@ def rollback_aborted_no_recorded_work(*, run_root, run_id, dispatcher, ownership
         payload = {"status": "residual", "reason_code": str(error), "error_type": type(error).__name__,
                    "candidate_entry_retained": None if started else True, "md_close_attempted": False}
     return _abort_receipt(run_root, run_id, "rollback-aborted-no-recorded-work", payload)
+
+
+def _owned_readonly_history(dispatcher, ownership, install):
+    """All recorded history, not a caller-selected request list or a job-count exception.
+
+    Legacy v3 has no signed owner/epoch/permit fence. Any such history is therefore
+    rejected, not treated as no-entry. The v4 path admits arbitrarily many completed
+    read jobs/logical sessions, and plugin sessions of the same physical process,
+    only within the exact current publisher/epoch. No database writes occur here.
+    """
+    from types import SimpleNamespace
+    from marvd_mcp.broker.no_entry_settlement import _authenticated_stored
+    from marvd_mcp.ipc_v4 import CommandPaths
+    from marvd_mcp.shared.codec import loads, digest
+    from marvd_mcp.shared.protocol import InstanceIdentity, timestamp
+    from marvd_mcp.shared.config_codec import load_bridge_config, compute_config_digest
+
+    require = _abort_require
+    identity = dispatcher.paths.instance
+    bindings = loads((Path(install["bundle_root"]) / "native_bindings.json").read_bytes())
+    config = load_bridge_config(install["sidecar_path"])
+    config_hash = compute_config_digest(config)
+    with sqlite3.connect(Path(dispatcher.execution.database.path).resolve().as_uri() + "?mode=ro", uri=True) as db, \
+            sqlite3.connect(Path(ownership.store.path).resolve().as_uri() + "?mode=ro", uri=True) as jobs:
+        db.row_factory = jobs.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        jobs.execute("BEGIN")
+        # Inspect both wire histories. Absence is not a positive no-entry proof.
+        for table in ("requests", "actions", "journal", "recovery_decisions", "retired_instances"):
+            require(db.execute("SELECT COUNT(*) FROM " + table).fetchone()[0] == 0,
+                    "READONLY_LEGACY_OWNER_PERMIT_BINDING_UNAVAILABLE:" + table)
+        require(jobs.execute("SELECT COUNT(*) FROM permits").fetchone()[0] == 0,
+                "READONLY_LEGACY_PERMIT_BINDING_UNAVAILABLE")
+        commands = db.execute("SELECT * FROM commands_v4 ORDER BY rowid").fetchall()
+        require(bool(commands), "READONLY_AUTHENTICATED_HISTORY_REQUIRED")
+        job_rows = {r["id"]: dict(r) for r in jobs.execute("SELECT * FROM jobs")}
+        require(job_rows and all(r["state"] == "completed" for r in job_rows.values()),
+                "READONLY_COMPLETED_JOBS_REQUIRED")
+        receipts, sessions, instances, expected_files = [], {}, {}, set()
+        for command in commands:
+            wire = loads(bytes(command["raw_bytes"]))
+            instance = InstanceIdentity.from_mapping(wire["instance"])
+            require(all(instance.to_dict()[k] == identity.to_dict()[k] for k in
+                        ("pid", "process_created_at", "executable_identity")), "READONLY_OTHER_PHYSICAL_INSTANCE")
+            require(command["broker_id"] == dispatcher.broker_id and command["epoch"] == dispatcher.epoch,
+                    "READONLY_OTHER_OWNER_EPOCH")
+            paths = CommandPaths(dispatcher.paths.root, instance)
+            client = SimpleNamespace(paths=paths, secret=dispatcher.secret,
+                authority_root=dispatcher.authority_root, accepted_versions=dispatcher.accepted_versions)
+            receipt, receipt_hash = _authenticated_stored(db, client, command)
+            op = wire["operation"]
+            binding = bindings.get(op["capability_id"], {})
+            require(binding.get("contract_sha256") == digest({k: v for k, v in binding.items()
+                                                               if k != "contract_sha256"})
+                and receipt["contract_sha256"] == binding.get("contract_sha256")
+                and receipt["config_sha256"] == config_hash
+                and binding.get("profile_id") == config["profile_id"]
+                and bool(binding.get("runtime_fingerprint"))
+                and all(op[k] == binding.get(k) for k in ("kind", "module", "function", "workflow"))
+                and binding.get("effects") == ["scene_read"] and binding.get("paths") == []
+                and binding.get("return_rule") == "GetterValue"
+                and binding.get("required_postconditions") == []
+                and not binding.get("invalidates_topology"), "READONLY_ORIGINAL_BINDING_REQUIRED")
+            result = receipt["operation_result"]
+            require(receipt["native_entry_state"] == "returned" and receipt["return_kind"] == "synchronous"
+                and receipt["transport_state"] == "responded" and receipt["api_outcome"] == "success"
+                and receipt["effect_state"] == "none" and receipt["postcondition_state"] == "not_applicable"
+                and result.get("native_started") is True and result.get("evidence_origin") == "md_native"
+                and receipt["artifacts"] == [] and result.get("artifacts") == [],
+                "READONLY_AUTHENTICATED_RETURN_REQUIRED")
+            permit = db.execute("SELECT * FROM permits_v4 WHERE request_id=?", (command["request_id"],)).fetchone()
+            fence = wire["fence"]
+            require(permit["state"] == "entered" and permit["entered_at"] is not None
+                and permit["grant_hash"] == command["policy_hash"] == fence["policy_grant_sha256"]
+                and permit["document_generation"] == command["document_generation"] == fence["document_generation"]
+                and command["document_id"] == wire["document_id"]
+                and permit["expires_at"] == timestamp(wire["deadline_at"]), "READONLY_PERMIT_SCOPE_CHANGED")
+            job = job_rows.get(command["job_id"])
+            require(job is not None, "READONLY_COMMAND_JOB_MISSING")
+            request = loads(job["request_json"])
+            require(request.get("deployment") == install["deployment_path"] and request.get("pid") == identity.pid
+                and job["created_at"] <= command["created_at"] <= permit["entered_at"]
+                <= command["updated_at"] <= job["updated_at"], "READONLY_JOB_DEPLOYMENT_OR_TIME_MISMATCH")
+            command_file, receipt_file = paths.file("commands", command["request_id"]), paths.file("receipts", command["request_id"])
+            require(command_file.read_bytes() == bytes(command["raw_bytes"])
+                and hashlib.sha256(receipt_file.read_bytes()).hexdigest() == receipt_hash,
+                "READONLY_ORIGINAL_QUEUE_BYTES_CHANGED")
+            expected_files.update((command_file.resolve(), receipt_file.resolve()))
+            marker = paths.file("markers", command["request_id"])
+            # Entry markers are diagnostics; authority comes from authenticated fence/receipt.
+            if marker.exists():
+                expected_files.add(marker.resolve())
+            instances[instance.key] = instance.to_dict()
+            sessions.setdefault(instance.key, set()).add(wire["session_id"])
+            receipts.append({"request_id": command["request_id"], "sha256": receipt_hash,
+                "command_sha256": command["command_sha256"], "config_sha256": receipt["config_sha256"],
+                "job_id": command["job_id"], "instance_key": instance.key,
+                "session_id": wire["session_id"], "permit_id": command["permit_id"]})
+        require(identity.key in instances, "READONLY_CURRENT_SESSION_HISTORY_REQUIRED")
+        ids = {r["request_id"] for r in receipts}
+        require({r["job_id"] for r in receipts} == set(job_rows), "READONLY_UNBOUND_JOB_HISTORY")
+        for table in ("permits_v4", "receipts_v4", "execution_events_v4"):
+            require({r[0] for r in db.execute("SELECT request_id FROM " + table)} == ids,
+                    "READONLY_UNBOUND_EXECUTION_HISTORY:" + table)
+        owners = [dict(r) for r in jobs.execute("SELECT * FROM ownership")]
+        require({r["instance_key"] for r in owners} == set(instances), "READONLY_OWNERSHIP_HISTORY_MISMATCH")
+        require(all(r["native_state"] == "idle" and r["native_job_id"] is None and r["native_step_id"] is None
+            and r["workflow_job_id"] is None and r["broker_instance_id"] == dispatcher.broker_id
+            and r["leadership_epoch"] == dispatcher.epoch for r in owners), "READONLY_OWNER_NOT_QUIESCENT")
+        for writer in db.execute("SELECT * FROM writers"):
+            require(writer["instance_key"] in instances
+                and loads(writer["identity"]) == instances[writer["instance_key"]]
+                and writer["session_id"] in sessions[writer["instance_key"]]
+                and writer["recovery_required"] == 0, "READONLY_UNBOUND_WRITER")
+        for event in jobs.execute("SELECT * FROM ownership_events"):
+            require(event["instance_key"] in instances, "READONLY_OTHER_OWNERSHIP_HISTORY")
+            detail = loads(event["detail_json"]) if event["detail_json"] else {}
+            require(event["kind"] not in {"native_begin", "native_unknown"}
+                and not (event["kind"] == "native_end" and detail.get("outcome") != "completed"),
+                "READONLY_LEGACY_OR_UNKNOWN_NATIVE_HISTORY")
+            if event["kind"] == "native_enter_v4":
+                require(any(r["instance_key"] == event["instance_key"] and r["permit_id"] == detail.get("permit_id")
+                    and r["job_id"] == detail.get("job_id") and r["command_sha256"] == detail.get("command_sha256")
+                    for r in receipts), "READONLY_UNBOUND_NATIVE_ENTRY")
+            if event["kind"] == "leadership_claimed":
+                require(detail.get("epoch") == dispatcher.epoch and detail.get("broker_instance_id") == dispatcher.broker_id
+                    and detail.get("recovery") is None, "READONLY_OWNER_HISTORY_CHANGED")
+        files = list(dispatcher.paths.root.rglob("*"))
+        require(not any(p.is_symlink() for p in files)
+            and {p.resolve() for p in files if p.is_file()} == expected_files, "READONLY_UNBOUND_QUEUE_HISTORY")
+        return {"kind": "authenticated_owned_readonly_close_only", "receipts": receipts,
+            "instances": instances, "ownership": owners,
+            "jobs": [{"job_id": k, "state": v["state"]} for k, v in sorted(job_rows.items())],
+            "broker_instance_id": dispatcher.broker_id, "broker_epoch": dispatcher.epoch,
+            "document_trust_unchanged": True, "job_outcomes_preserved": True,
+            "restored": False, "trusted_document_proof": False}
+
+
+class _OwnedReadonlyScope(_AbortScope):
+    def work_proof(self):
+        from marvd_mcp.shared.codec import digest
+        proof = _owned_readonly_history(self.dispatcher, self.ownership, self.install)
+        fingerprint = digest(proof)
+        _abort_require(getattr(self, "history_fingerprint", fingerprint) == fingerprint,
+                       "READONLY_HISTORY_CHANGED_DURING_CLOSE")
+        self.history_fingerprint = fingerprint
+        return proof
+
+    def broker_owners(self):
+        from scripts.native_driver_broker import ServiceAcquisition
+        owners = ServiceAcquisition(self.run_root, self.run_id).cleanup_owners()
+        _abort_require(bool(owners), "READONLY_ORIGINAL_SERVICE_LINEAGE_REQUIRED")
+        return owners
+
+
+@contextmanager
+def owned_readonly_scope(*, run_root, run_id, dispatcher, ownership, exited=False):
+    """Close-only authority under the ordinary physical guard; never restores trust."""
+    from marvd_mcp.shared.fence import InstanceGuard
+    guard = InstanceGuard.for_instance(dispatcher.paths.instance.to_dict(), timeout_ms=0)
+    admission = guard.acquire()
+    _abort_require(admission.acquired, "READONLY_NATIVE_GUARD_BUSY")
+    try:
+        _abort_require(not admission.abandoned, "READONLY_NATIVE_GUARD_ABANDONED")
+        scope = _OwnedReadonlyScope(Path(run_root), run_id, dispatcher, ownership, guard)
+        scope.recheck(exited=exited)
+        scope.broker_owners()
+        yield scope
+    finally:
+        guard.release()
+
+
+def close_owned_readonly(*, run_root, run_id, dispatcher, ownership):
+    """Ordinary modal-aware WM_CLOSE and original broker shutdown, with registration retained."""
+    return _execute_abort(run_root=run_root, run_id=run_id, dispatcher=dispatcher, ownership=ownership,
+        scope_factory=owned_readonly_scope, stage="close-owned-readonly", success_status="closed_owned_readonly")

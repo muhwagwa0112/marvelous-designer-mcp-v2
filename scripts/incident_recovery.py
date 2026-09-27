@@ -80,13 +80,42 @@ def owned_context(args):
     return install, launch, bridge
 
 
-def observe_job(client, job_id):
+def observe_job(client, job_id, on_observe=None):
     deadline = time.monotonic() + 300
     while True:
         row = client.status(job_id)
+        if on_observe is not None:
+            on_observe()
         if row.get('state') in {'completed', 'failed', 'unknown', 'cancelled'} or time.monotonic() >= deadline:
             return row
         time.sleep(min(0.25, max(0, deadline - time.monotonic())))
+
+
+def record_job_requests(control, action_id, bridge, job_id):
+    if hasattr(control, 'record_requests'):
+        import sqlite3
+        database = bridge.root / 'state-v3.sqlite3'
+        if not database.is_file():
+            return  # Not proof of no entry; leave the original action unresolved.
+        with sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True) as db:
+            ids = [r[0] for r in db.execute('SELECT request_id FROM commands_v4 WHERE job_id=?', (job_id,))]
+        control.record_requests(action_id, ids)
+
+
+def existing_job_observation(args, control, action_id):
+    """Reading the original job does not require a fresh MD bootstrap or a new submit."""
+    binding = control.job(action_id) if hasattr(control, 'job') else None
+    if binding is None:
+        return None
+    from marvd_mcp.native_runtime import NativeBridge
+    from marvd_mcp.broker.store import JobStore
+    bridge = NativeBridge(Path(binding['request']['deployment']))
+    if not (bridge.authority_root / 'jobs.sqlite3').is_file():
+        raise FileNotFoundError('ORIGINAL_JOB_STORE_MISSING')
+    row = JobStore(bridge.authority_root).status(binding['job_id'])
+    record_job_requests(control, action_id, bridge, binding['job_id'])
+    return {'job': row, 'binding': binding, 'action': control.action(action_id),
+            'native_calls': 0, 'new_submission': False}
 
 
 def run(args):
@@ -124,6 +153,20 @@ def run(args):
     status = control.status()
     if status['status'] != 'ACTIVE' or status['wall_budget_exhausted']:
         raise ValueError('INCIDENT_CLOSED_OR_EXPIRED')
+    previous = None
+    if args.command in {'fixture-create-saved', 'fixture-resume'}:
+        original_action = run_identifier(args) + ':' + args.command
+        previous = existing_job_observation(args, control, original_action)
+        if previous is not None:
+            row = previous['job']
+            if row['state'] in {'queued', 'running', 'completed'}:
+                return {**previous, 'goal_status': 'ACTIVE', 'product_ready': False,
+                        'reason_code': 'OBSERVED_ORIGINAL_JOB_NO_RESUBMIT'}
+            if not previous['action']['settlement_resolved']:
+                return {**previous, 'goal_status': 'ACTIVE', 'product_ready': False,
+                        'execution_status': 'HOLD_UNCERTAIN', 'reason_code': 'ORIGINAL_REQUEST_SETTLEMENT_REQUIRED'}
+            if args.command != 'fixture-resume':
+                return {**previous, 'reason_code': 'ORIGINAL_CREATION_REQUIRES_BOUNDARY_CONTINUATION'}
     install, launch, bridge = owned_context(args)
     from marvd_mcp.broker.client import BrokerClient
     client = BrokerClient(Path(install['authority_root']), expected_service=bridge._incident_service)
@@ -166,9 +209,19 @@ def run(args):
             for _ in range(count):
                 # No inspection payload: the existing read runner issues exactly this workflow.
                 job_id = str(uuid4())
-                job = client.request('submit', {'kind': 'domain.read', 'request': {**base, 'workflows': ['scene_info'], 'max_calls': 1}, 'job_id': job_id}, ensure=False)
+                request = {**base, 'workflows': ['scene_info'], 'max_calls': 1}
+                job_action = action + ':read-' + str(len(results) + 1)
+                if hasattr(control, 'bind_job'):
+                    control.reserve_job(job_action, {'read_submissions': 1}, job_id, request)
+                job = client.request('submit', {'kind': 'domain.read', 'request': request, 'job_id': job_id}, ensure=False)
                 write_attempt(args.run_root, run_identifier(args), stage_name + '-submit', {'job': job, 'job_id': job_id})
-                row = observe_job(client, job_id)
+                def capture_requests():
+                    record_job_requests(control, action, bridge, job_id)
+                    if hasattr(control, 'bind_job'):
+                        record_job_requests(control, job_action, bridge, job_id)
+                row = observe_job(client, job_id, capture_requests)
+                if hasattr(control, 'bind_job') and row.get('state') not in {'queued', 'running'}:
+                    control.finish(job_action, 'completed' if row.get('state') == 'completed' else 'uncertain')
                 if hasattr(control, 'record_requests'):
                     with bridge.database.connection() as db:
                         request_ids = [r[0] for r in db.execute('SELECT request_id FROM commands_v4 WHERE job_id=?', (job_id,))]
@@ -206,9 +259,11 @@ def run(args):
         if sha256_file(path) != ref['sha256']:
             raise ValueError('STAGE_HASH_CHANGED')
         stage = loads(path.read_bytes())
-        if not verify(stage, bridge.secret) or stage.get('kind') != 'fixture_stage_completed' or stage['value']['stage'] != 'SAVED':
+        if not verify(stage, bridge.secret) or stage.get('kind') != 'fixture_stage_completed' or stage['value']['stage'] not in {'SAVED', 'RAW_OBSERVED', 'RESTORED', 'VERIFIED'}:
             raise ValueError('INCIDENT_SAVED_BOUNDARY_REQUIRED')
         value = stage['value']
+        if previous is not None and value['fixture_execution_id'] != previous['binding']['fixture_execution_id']:
+            raise ValueError('CONTINUATION_EXECUTION_CHANGED')
         original = JobStore(authority).status(value['origin']['job_id'])
         request = dict(original['request'])
         request.update(base, payload={'action': 'resume_stages',
@@ -216,15 +271,25 @@ def run(args):
         action, charges = 'fixture-resume', {'fixture_resume_jobs': 1}
     stage_name = action
     action = run_identifier(args) + ':' + action
-    control.reserve(action, charges)
+    if previous is not None:
+        from marvd_mcp.shared.codec import digest
+        action += ':after-' + digest({'job_id': previous['binding']['job_id'], 'parent': request['payload']['previous_stage_ref']})[:20]
+        continuation = existing_job_observation(args, control, action)
+        if continuation is not None:
+            return {**continuation, 'goal_status': 'ACTIVE', 'product_ready': False}
     job_id = str(uuid4())
+    if hasattr(control, 'reserve_job'):
+        control.reserve_job(action, charges, job_id, request)
+    else:
+        control.reserve(action, charges)
     try:
         from incident_submitter import submit_detached
         submitted = submit_detached(bridge=bridge, request=request, job_id=job_id,
             run_root=args.run_root, run_id=run_identifier(args), python=bridge._incident_python)
         write_attempt(args.run_root, run_identifier(args), stage_name + '-submit', {'job_id': job_id, 'job': submitted})
-        result = observe_job(client, job_id)
-        control.finish(action, 'completed' if result.get('state') == 'completed' else 'uncertain')
+        result = observe_job(client, job_id, lambda: record_job_requests(control, action, bridge, job_id))
+        if result.get('state') not in {'queued', 'running'}:
+            control.finish(action, 'completed' if result.get('state') == 'completed' else 'uncertain')
         write_attempt(args.run_root, run_identifier(args), stage_name, result)
         return result
     except BaseException:

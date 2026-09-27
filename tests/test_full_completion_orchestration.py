@@ -1,0 +1,196 @@
+"""Fixed-contract orchestration regressions; offline ports, real durable stores.
+
+No test in this module constitutes real child/MD execution or release approval.
+"""
+from copy import deepcopy
+from dataclasses import asdict
+import json
+from pathlib import Path
+import sqlite3
+import sys
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from test_no_entry_settlement import RefusalHarness
+from test_ipc_v4 import SECRET
+from marvd_mcp.atomic import sha256_file
+from marvd_mcp.broker.request_settlement import settle_request
+from marvd_mcp.broker.store import JobStore
+from marvd_mcp.shared.codec import digest, loads, verify
+from marvd_mcp.shared.protocol import signed
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'scripts'))
+sys.path.insert(0, str(ROOT))
+import incident_execution
+import incident_recovery
+import incident_submitter
+from native_driver_support import latest_attempt, write_attempt
+from scripts.closeout_release import release
+
+
+@pytest.fixture
+def ledger(tmp_path, monkeypatch):
+    # Only git's subprocess discovery is scripted, not ledger operations or SQLite.
+    common = tmp_path / 'git-common'
+    def git(argv, **kwargs):
+        assert argv == ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir']
+        return str(common) + '\n'
+    monkeypatch.setattr(incident_execution.subprocess, 'check_output', git)
+    return incident_execution.ActionLedger(tmp_path, defect_id='C03-R2',
+        hypothesis='Original job identity survives observer restart without resubmission')
+
+
+def request():
+    return {'domain': 'qualification', 'payload': {'action': 'resume_stages',
+        'fixture_execution_id': str(uuid4()), 'previous_stage_ref': {'path': 'saved.json', 'sha256': 'a' * 64}}}
+
+
+def test_reserve_job_is_durable_and_duplicate_job_rolls_back_whole_reservation(ledger):
+    original = request()
+    job_id = str(uuid4())
+    ledger.reserve_job('run:resume', {'fixture_resume_jobs': 1}, job_id, original)
+    # An independent SQLite connection sees both rows after the method returns.
+    with sqlite3.connect(ledger.path) as db:
+        assert db.execute('SELECT id FROM actions').fetchall() == [('run:resume',)]
+        row = db.execute('SELECT job_id,request_sha256,request_json,fixture_execution_id FROM action_jobs').fetchone()
+    assert row[0] == job_id and row[1] == digest(original)
+    assert json.loads(row[2]) == original
+    assert row[3] == original['payload']['fixture_execution_id']
+    with pytest.raises(sqlite3.IntegrityError):
+        ledger.reserve_job('run:other', {'fixture_resume_jobs': 1}, job_id, original)
+    assert ledger.action('run:other') is None and ledger.job('run:other') is None
+    with pytest.raises(ValueError, match='NO_REPLAY'):
+        ledger.reserve_job('run:resume', {'fixture_resume_jobs': 1}, str(uuid4()), original)
+    assert ledger.job('run:resume')['job_id'] == job_id
+
+
+def test_repeated_job_observer_reads_same_real_store_without_submit(tmp_path, ledger):
+    store = JobStore(tmp_path / 'broker')
+    job_id, body = str(uuid4()), request()
+    ledger.reserve_job('run:resume', {'fixture_resume_jobs': 1}, job_id, body)
+    store.submit('qualification.fixture', body, job_id=job_id)
+    store.claim_next()
+    store.transition(job_id, 'unknown', result={'reason_code': 'RECEIPT_PENDING'})
+    old_job, old_events = deepcopy(store.status(job_id)), deepcopy(store.events(job_id))
+    class BrokerPort:
+        def __init__(self):
+            self.observed = []
+        def status(self, identifier):
+            self.observed.append(identifier)
+            return JobStore(store.root).status(identifier)
+        def request(self, *args, **kwargs):
+            pytest.fail('An observer must not submit any replacement job')
+    port = BrokerPort()
+    for _ in range(2):
+        assert incident_recovery.observe_job(port, ledger.job('run:resume')['job_id']) == old_job
+    assert port.observed == [job_id, job_id]
+    assert store.status(job_id) == old_job and store.events(job_id) == old_events
+    with store.connect() as db:
+        assert db.execute('SELECT COUNT(*) FROM jobs').fetchone()[0] == 1
+
+
+def test_signed_settlement_links_original_request_without_rewriting_uncertain(tmp_path, ledger):
+    h = RefusalHarness(tmp_path / 'native-port')
+    original, _, _ = h.reject()
+    h.fail_job()  # External no-entry settlement requires a terminal original job.
+    ledger.reserve_job('run:resume', {'fixture_resume_jobs': 1}, h.job_id, request())
+    incident_recovery.record_job_requests(ledger, 'run:resume',
+                                        SimpleNamespace(root=tmp_path / 'native-port'), h.job_id)
+    ledger.finish('run:resume', 'uncertain', 'original receipt not yet reconciled')
+    old = deepcopy(ledger.action('run:resume'))
+    receipt = deepcopy(h.execution.receipt(original['request_id']))
+    proof = settle_request(dispatcher=h.client, ownership=h.ownership,
+                           request_id=original['request_id'])
+    ledger.link_settlement('run:resume', proof)
+    after = ledger.action('run:resume')
+    assert after['outcome'] == old['outcome'] == 'uncertain'
+    assert after['result_note'] == old['result_note']
+    assert after['request_ids'] == after['settled_request_ids'] == [original['request_id']]
+    assert after['settlement_resolved'] is True
+    assert h.execution.receipt(original['request_id']) == receipt
+    with ledger.connect() as db:
+        stored = db.execute('SELECT proof_sha256,proof FROM settlements').fetchall()
+    assert len(stored) == 1 and stored[0]['proof_sha256'] == digest(proof)
+    assert json.loads(stored[0]['proof']) == proof
+    with pytest.raises(ValueError, match='IMMUTABLE'):
+        ledger.finish('run:resume', 'completed')
+    with pytest.raises(ValueError, match='MISMATCH'):
+        ledger.link_settlement('run:resume', {**proof, 'request_id': str(uuid4())})
+
+
+def test_fast_child_exit_records_exit_and_uses_signed_original_no_resubmit(tmp_path, monkeypatch):
+    authority, run_root = tmp_path / 'authority', tmp_path / 'run'
+    bridge = SimpleNamespace(verify_authority_root=lambda: authority, secret=SECRET,
+        deployment_path=tmp_path / 'deployment.json', _incident_service={'identity': 'offline'},
+        server_bundle_sha256='b' * 64)
+    job_id, calls = str(uuid4()), []
+    child_pid = 654321
+    def popen(argv, **kwargs):
+        calls.append(argv)
+        intent_path = Path(argv[argv.index('--intent') + 1])
+        intent = loads(intent_path.read_bytes())
+        assert verify(intent, SECRET) and intent['job_id'] == job_id
+        proof = signed({'kind': 'owned_fixture_submitter_observation', 'job_id': job_id,
+            'intent_sha256': sha256_file(intent_path), 'process': {'pid': child_pid},
+            'parent_pid': 123, 'submitted_at_epoch': 1.0}, SECRET)
+        path = write_attempt(run_root, 'run', 'independent-fixture-submit', {'child_proof': proof})
+        return SimpleNamespace(pid=child_pid, returncode=0,
+            communicate=lambda timeout: (json.dumps({'job_id': job_id, 'receipt': str(path)}), ''))
+    def observe(pid):
+        if pid == child_pid:
+            raise ProcessLookupError('child already exited')
+        return {'pid': pid}
+    monkeypatch.setattr(incident_submitter.subprocess, 'Popen', popen)
+    monkeypatch.setattr('marvd_mcp.shared.bootstrap.observe_process_identity', observe)
+    options = dict(bridge=bridge, request=request(), job_id=job_id,
+                   run_root=run_root, run_id='run', python=Path(sys.executable))
+    result = incident_submitter.submit_detached(**options)
+    exit_record = loads(latest_attempt(run_root, 'run', 'independent-submitter-exit').read_bytes())
+    assert exit_record['job_id'] == job_id and exit_record['returncode'] == 0
+    assert exit_record['identity_observation_error'] == 'ProcessLookupError'
+    assert verify(result['child_proof'], SECRET)
+    assert result['child_proof']['job_id'] == job_id
+    with pytest.raises(ValueError, match='NO_RESUBMIT'):
+        incident_submitter.submit_detached(**options)
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize('observation', [None, 'original-controller-tracking-id'])
+def test_release_persists_intent_before_dispatch_and_observes_original_id(tmp_path, observation):
+    submission = tmp_path / 'submission.json'
+    submission.write_text('{"evidence": []}', encoding='utf-8')
+    evidence = tmp_path / 'evidence'
+    evidence.mkdir()
+    args = SimpleNamespace(submission=submission, evidence_root=evidence, output_root=tmp_path / 'out')
+    dispatched, observed, authorized = [], [], []
+    class ControllerPort:
+        def dispatch_release(self, original):
+            intents = list((args.output_root / 'release-intents').glob('*.json'))
+            assert len(intents) == 1
+            durable = json.loads(intents[0].read_text(encoding='utf-8'))
+            assert durable['request'] == asdict(original)
+            assert original.submission_sha256 == sha256_file(submission)
+            dispatched.append(original)
+            raise ConnectionError('accepted remotely; acknowledgement lost')
+        def observe_release(self, original):
+            observed.append(original)
+            assert original == dispatched[0]
+            return observation
+    port = ControllerPort()
+    def authorize(controller, original):
+        assert controller is port
+        authorized.append(original)
+        return True  # Scripted external host port, not product/native attestation.
+    assert release(args, controller=port, authorize_controller=authorize) == 4
+    intent = next((args.output_root / 'release-intents').glob('*.json'))
+    before = intent.read_bytes()
+    assert release(args, controller=port, authorize_controller=authorize) == 3
+    assert len(dispatched) == len(observed) == 1
+    assert authorized == [dispatched[0], dispatched[0]]
+    assert intent.read_bytes() == before
+    receipt = json.loads((args.output_root / ('release-dispatch-' + dispatched[0].request_id + '.json')).read_text(encoding='utf-8'))
+    assert receipt['request_id'] == dispatched[0].request_id
+    assert receipt['product_ready'] is False and receipt['goal_status'] == 'ACTIVE'

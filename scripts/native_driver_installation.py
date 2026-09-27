@@ -60,3 +60,36 @@ def rollback_registration(installation, *, run_id, private_root, settings_path):
         method = "exact_entry_inverse_preserving_unrelated_edits"
     return {"status": "rolled_back", "method": method, "result": result,
             "plugin_only": True, "run_id": run_id, "receipt_path": str(receipt_path)}
+
+
+def rollback_closed_readonly(*, run_root, run_id, dispatcher, ownership, private_root, settings_path):
+    """Reprove exited close-only history before the existing exact registration inverse.
+
+    No document trust or job outcome is changed. A close receipt alone is insufficient;
+    current process absence, broker absence, original lineage and full history are required.
+    """
+    from scripts.native_driver_support import latest_attempt
+    from scripts.native_driver_teardown import owned_readonly_scope, _require_broker_absent, _abort_receipt
+    started = False
+    try:
+        previous = json.loads(latest_attempt(Path(run_root), run_id, "close-owned-readonly").read_bytes())
+        if (previous.get("status") != "closed_owned_readonly"
+                or previous.get("md", {}).get("closed") is not True
+                or previous.get("broker", {}).get("stopped") is not True):
+            raise ValueError("READONLY_NORMAL_CLOSE_RECEIPT_REQUIRED")
+        with owned_readonly_scope(run_root=run_root, run_id=run_id, dispatcher=dispatcher,
+                                 ownership=ownership, exited=True) as scope:
+            _require_broker_absent(scope.install["authority_root"])
+            proof = scope.recheck(exited=True)
+            if proof != previous.get("proof"):
+                raise ValueError("READONLY_CLOSED_HISTORY_CHANGED")
+            started = True
+            result = rollback_registration(scope.install, run_id=run_id, private_root=private_root,
+                                           settings_path=settings_path)
+            payload = {**result, "close_only_proof": proof, "document_trust_unchanged": True,
+                       "job_outcomes_preserved": True, "restored": False, "trusted_document_proof": False}
+    except Exception as error:
+        payload = {"status": "residual", "reason_code": str(error), "error_type": type(error).__name__,
+                   "candidate_entry_retained": None if started else True, "md_close_attempted": False,
+                   "document_trust_unchanged": True}
+    return _abort_receipt(run_root, run_id, "rollback-closed-readonly", payload)

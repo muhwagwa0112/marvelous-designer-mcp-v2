@@ -16,6 +16,7 @@ from typing import Callable, Protocol
 from uuid import uuid4
 
 from scripts.closeout_common import write
+from marvd_mcp.atomic import atomic_write_json
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,10 @@ class ReleaseRequest:
 class ReleaseController(Protocol):
     def dispatch_release(self, request: ReleaseRequest) -> str:
         """Submit exact bytes to the protected verifier; return a tracking ID only."""
+        ...
+
+    def observe_release(self, request: ReleaseRequest) -> str | None:
+        """Observe the same original ID; None is not permission to dispatch a replacement."""
         ...
 
 
@@ -64,7 +69,18 @@ def release(args, *, controller: ReleaseController | None = None,
     def finish(reason, code=3):
         result["reason"] = reason
         path = args.output_root / ("release-dispatch-" + request_id + ".json")
-        write(path, result)
+        # Every observation is immutable, including the first uncertain dispatch.
+        # The stable path is only a latest-observation projection, never authority.
+        history = args.output_root / 'release-observations' / request_id
+        if path.exists():
+            previous = json.loads(path.read_text(encoding='utf-8'))
+            previous_digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            archived = history / ('prior-' + previous_digest + '.json')
+            if not archived.exists():
+                write(archived, previous)
+        event = history / (str(uuid4()) + '.json')
+        write(event, result)
+        atomic_write_json(path, {**result, 'observation_receipt': str(event)})
         print(json.dumps({**result, "receipt": str(path)}, ensure_ascii=False))
         return code
 
@@ -91,6 +107,22 @@ def release(args, *, controller: ReleaseController | None = None,
             contract_id="MD-MCP-FULL-COMPLETION-20260927-r2",
             submission=str(submission), submission_sha256=hashlib.sha256(raw).hexdigest(),
             evidence_root=str(evidence_root))
+        identity = hashlib.sha256(json.dumps({
+            'contract_id': request.contract_id, 'submission_sha256': request.submission_sha256,
+            'evidence_root': request.evidence_root}, sort_keys=True).encode()).hexdigest()
+        intent_path = args.output_root / 'release-intents' / (identity + '.json')
+        original_intent = None
+        if intent_path.exists():
+            original_intent = json.loads(intent_path.read_text(encoding='utf-8'), object_pairs_hook=_strict_pairs,
+                                         parse_constant=_invalid_constant)
+            original_request = ReleaseRequest(**original_intent['request'])
+            if (original_request.submission_sha256 != request.submission_sha256
+                    or original_request.evidence_root != request.evidence_root
+                    or original_request.contract_id != request.contract_id):
+                raise ValueError('RELEASE_INTENT_SCOPE_CHANGED')
+            request = original_request
+            request_id = request.request_id
+            result['request_id'] = request_id
         result["request"] = asdict(request)
         if authorize_controller(controller, request) is not True:
             return finish("EXTERNAL_CONTROLLER_UNTRUSTED_OR_UNAPPROVED")
@@ -104,7 +136,17 @@ def release(args, *, controller: ReleaseController | None = None,
     # An exception after dispatch begins may mean the external request was accepted.
     # Preserve its identity and never retry automatically or report success.
     try:
-        tracking_id = controller.dispatch_release(request)
+        if original_intent is not None:
+            observer = getattr(controller, 'observe_release', None)
+            if not callable(observer):
+                return finish('ORIGINAL_RELEASE_OBSERVATION_INTERFACE_REQUIRED')
+            tracking_id = observer(request)
+            if tracking_id is None:
+                return finish('ORIGINAL_RELEASE_OUTCOME_UNCONFIRMED_NO_REDISPATCH')
+        else:
+            atomic_write_json(intent_path, {'request': asdict(request), 'state': 'dispatch_may_begin',
+                                            'product_ready': False})
+            tracking_id = controller.dispatch_release(request)
         if type(tracking_id) is not str or not tracking_id.strip() or len(tracking_id) > 1024:
             raise ValueError("CONTROLLER_TRACKING_ID_REQUIRED_NOT_APPROVAL_JSON")
         result["controller_tracking_id"] = tracking_id

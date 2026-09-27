@@ -69,6 +69,40 @@ def retire_original(args):
         guard.release()
 
 
+def close_readonly_candidate(args, *, rollback=False):
+    """Explicit lead-only lifecycle entry for the original registry-pinned deployment.
+
+    args supplies source_registry, source_run_id and request_id. The request identifies
+    original credentials/context, never selects the history admitted for closing. This
+    entry does not prepare a new candidate, settle jobs, promote trust or start a broker.
+    rollback=True is a separate call after successful close, not an automatic fallback.
+    """
+    from incident_original import original_context
+    from scripts.native_driver_teardown import close_owned_readonly
+    from scripts.native_driver_installation import rollback_closed_readonly
+    from marvd_mcp.atomic import sha256_file
+
+    client, _, _, installation = original_context(args)
+    registry = loads(Path(args.source_registry).read_bytes())
+    source = registry["runs"][args.source_run_id]
+    run_root = Path(source["run_root"]).resolve(strict=True)
+    latest = latest_attempt(run_root, args.source_run_id, "install")
+    if (latest.resolve() != (run_root / source["install_ref"]["path"]).resolve()
+            or sha256_file(latest) != source["install_ref"]["sha256"]
+            or loads(latest.read_bytes()) != installation):
+        raise ValueError("READONLY_ORIGINAL_INSTALL_LINEAGE_CHANGED")
+    # Only paths are needed by the lifecycle observer. Constructing JobStore would
+    # initialize/migrate a database; this entry must not do that during observation.
+    ownership = SimpleNamespace(store=SimpleNamespace(
+        root=Path(installation["authority_root"]),
+        path=Path(installation["authority_root"]) / "jobs.sqlite3"))
+    shared = dict(run_root=run_root, run_id=args.source_run_id, dispatcher=client, ownership=ownership)
+    if rollback:
+        return rollback_closed_readonly(**shared, private_root=Path(source["private_root"]),
+            settings_path=Path(installation["registration"]["settings_path"]))
+    return close_owned_readonly(**shared)
+
+
 def prepare_candidate(args, control):
     """Fresh exact run IDs; every stage uses the immutable wheel interpreter once built."""
     from scripts.closeout_common import command, read
@@ -107,6 +141,34 @@ def prepare_candidate(args, control):
     driver = args.repo / 'scripts' / 'run_native_host_cases.py'
     env = {k: v for k, v in os.environ.items() if k not in {'PYTHONPATH', 'PYTHONHOME'}}
 
+    def validate_reuse(name, row):
+        from marvd_mcp.shared.bootstrap import verify_bundle, observe_process_identity, bootstrap_probe
+        from marvd_mcp.shared.config_codec import load_bridge_config, compute_config_digest
+        from marvd_mcp.atomic import sha256_file
+        if name == 'install':
+            deployment = read(Path(row['deployment_path']))
+            manifest = verify_bundle(Path(row['bundle_root']), row['bundle_id'])
+            config = load_bridge_config(row['sidecar_path'])
+            if (deployment['bundle_id'] != row['bundle_id']
+                    or deployment['config_sha256'] != compute_config_digest(config)
+                    or sha256_file(Path(row['wrapper_path'])) != row['wrapper_sha256']
+                    or manifest['server_bundle_sha256'] != row['server_bundle_sha256']):
+                raise ValueError('CURRENT_INSTALLATION_CHANGED')
+        elif name == 'launch':
+            actual = observe_process_identity(row['pid'])
+            if (actual['process_created_at'] != row['creation_time']
+                    or actual['executable_identity'] != row['md_exe_sha256']):
+                raise ValueError('OWNED_PROCESS_CHANGED')
+        elif name == 'bootstrap':
+            installed = read(latest_attempt(run_root, run_id, 'install'))
+            launched = read(latest_attempt(run_root, run_id, 'launch'))
+            actual = bootstrap_probe(installed['sidecar_path'], pid=launched['pid'],
+                wrapper_path=installed['wrapper_path'], bundle_id=installed['bundle_id'],
+                expected_wrapper_sha256=installed['wrapper_sha256'],
+                expected_instance=row['probe']['instance'])
+            if actual['instance']['process_created_at'] != launched['creation_time']:
+                raise ValueError('OWNED_PROCESS_CHANGED')
+
     def stage(name, charges, extra=()):
         try:
             existing = latest_attempt(run_root, run_id, name)
@@ -116,6 +178,7 @@ def prepare_candidate(args, control):
             row = read(existing)
             if row.get('status') not in {'installed', 'owned', 'ready'}:
                 raise ValueError('PRIOR_SETUP_FAILURE_REQUIRES_SETTLEMENT:' + name)
+            validate_reuse(name, row)
             return row
         action = run_id + ':' + name
         control.reserve(action, charges)
@@ -134,7 +197,7 @@ def prepare_candidate(args, control):
 
     if not (run_root / 'stages/install/latest.json').exists():
         settings = Path(PUBLIC_PLUGIN_SETTINGS)
-        entries = loads(settings.read_bytes()).get('plugins', []) if settings.exists() else []
+        entries = loads(settings.read_text(encoding='utf-8-sig')).get('plugins', []) if settings.exists() else []
         if any(e.get('m_PlugInTitle') == FINAL_CANDIDATE_PROFILE_TITLE for e in entries):
             action = run_id + ':retire-original'
             control.reserve(action, {'candidate_retirements': 1})

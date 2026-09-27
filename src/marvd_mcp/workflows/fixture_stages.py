@@ -250,13 +250,19 @@ class FixtureStages:
         require(any(a.get('sha256') == record['artifact']['sha256']
                     and Path(a['path']).resolve() == Path(record['artifact']['path']).resolve()
                     for a in saved['artifacts']), 'STAGE_SAVE_ARTIFACT_NOT_SIGNED')
+        require(type(record['artifact'].get('size')) is int
+                and record['artifact']['size'] == Path(record['artifact']['path']).stat().st_size,
+                'STAGE_SAVE_ARTIFACT_SIZE_CHANGED')
 
     def _semantics(self, value, parent):
         """Admission uses the fixture's existing measured comparisons, not the stage label."""
         from .fixture import FixtureRunner
+        from .fixture_stage_evidence import StageEvidence
+        evidence = StageEvidence(self)
         stage, record = value['stage'], value['record']
         _, saved = self._authenticate(record['save_result']['result'])
         self._saved_artifact(record, saved)
+        evidence.catalog(record, saved['request_id'])
         if parent is not None:
             require(value['document_id'] == parent['document_id'], 'STAGE_DOCUMENT_CHANGED')
             for field in ('artifact', 'fabric_assets', 'fabric_checkpoint', 'checkpoint',
@@ -300,20 +306,20 @@ class FixtureStages:
                     'STAGE_SAVED_CONTEXT_CHANGED')
             operations = []
             for row in prepared['operations']:
-                self._authenticate(row['result'])
-                original, _, parsed = _original(self.client, row['result']['request_id'])
+                _, observed, original, operation, _ = evidence.read(row['result']['request_id'])
                 require(original['document_id'] == command['document_id']
                         and original['job_id'] == command['job_id']
-                        and parsed.request_view['operation']['capability_id'] == row['capability_id'],
+                        and original['document_generation'] == command['document_generation']
+                        and operation['capability_id'] == row['capability_id'],
                         'STAGE_CREATION_HISTORY_MISMATCH')
-                operation = dict(parsed.request_view['operation'])
+                operation = dict(operation)
                 operation['kwargs'] = {k: v for k, v in operation['kwargs'].items() if k != '__marvd_guard_v3'}
-                operations.append((operation, row['result']))
+                operations.append((operation, observed))
             from .fixture import returned
             for target, declared in zip(record['patterns'], runner.patterns):
                 created = [(op, result) for op, result in operations
                            if op == runner._creation_operation(declared)
-                           and returned(result) == target['native_index']]
+                           and type(returned(result)) is int and returned(result) == target['native_index']]
                 require(len(created) == 1, 'STAGE_PATTERN_CREATION_UNPROVEN')
                 require(any(op == runner._api('pattern_api', 'SetPatternPieceName',
                     [target['native_index'], declared['name']]) for op, _ in operations), 'STAGE_PATTERN_NAME_UNPROVEN')
@@ -348,19 +354,26 @@ class FixtureStages:
                           'exact_declared_catalog_size', 'unused_fabric_unassigned'}
         require(all(v is True for k, v in raw_checks.items() if k not in catalog_checks),
                 'STAGE_RAW_SEMANTICS_FAILED')
-        for observation in ([raw] if stage == 'RAW_OBSERVED' else [raw, record['restored_reopen_observation']]):
-            for pattern in observation['patterns']:
-                receipts = pattern['dimensions']['native_receipts']
-                require(bool(receipts), 'STAGE_GEOMETRY_RECEIPTS_REQUIRED')
-                for receipt in receipts:
-                    self._authenticate(receipt)
+        import_sequence = evidence.read(imported['request_id'])[4]
+        raw_owner = value if stage == 'RAW_OBSERVED' else parent
+        if raw_owner['stage'] == 'RESTORED':
+            raw_owner = self.load(raw_owner['parent_stage_ref'], expected='RAW_OBSERVED')
+        evidence.snapshot(raw, raw_owner, after=import_sequence)
         if stage == 'RAW_OBSERVED':
             return
         require(record['readback'] == record['restored_reopen_observation']
                 and record['supplemented_fabrics']['status'] == 'completed',
                 'STAGE_RESTORE_INCOMPLETE')
+        restored_owner = value if stage == 'RESTORED' else parent
+        boundary = max(evidence.read(pin['request_id'])[4] for pin in raw_owner['native_receipts'])
         for receipt in record['supplemented_fabrics']['receipts']:
-            self._authenticate(receipt)
+            _, observed, command, operation, sequence = evidence.read(receipt['request_id'])
+            require(command['document_id'] == restored_owner['document_id']
+                    and command['document_generation'] == restored_owner['document_generation']
+                    and operation['capability_id'] in {'api.fabric_api.AddFabric', 'api.fabric_api.SetFabricNameW',
+                        'api.fabric_api.GetFabricInfo'}, 'STAGE_RESTORE_RECEIPT_SCOPE_MISMATCH')
+            require(sequence > boundary, 'STAGE_RESTORE_RECEIPT_ORDER_INVALID')
+        evidence.snapshot(record['restored_reopen_observation'], restored_owner, after=boundary)
         checked = deepcopy(record)
         require(runner.verify(checked)['status'] == 'ok', 'STAGE_RESTORED_SEMANTICS_FAILED')
         if stage == 'VERIFIED':

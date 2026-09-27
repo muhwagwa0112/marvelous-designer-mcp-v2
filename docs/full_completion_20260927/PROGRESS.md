@@ -2,6 +2,27 @@
 
 Root goal ACTIVE; product_ready=false. 이 문서는 제품 완료나 승인 영수증이 아니다.
 
+## Pro 검토 후 수정 중간 기록
+
+9190694에 대한 인앱 ChatGPT Pro 소스 검토는 Changes requested였다. 이번 변경은 원 영수증의 함수·대상·문서 세대/순서와 실제 응답 투영을 검증하고, action/job 바인딩을 제출 전에 저장하며, 관측자 재진입 시 원래 job을 조회한다. 공개 pluginSettings의 UTF-8 BOM을 처리하고 cached 설치/프로세스/bootstrap을 재검증한다. 짧게 실행된 제출자의 종료 기록을 보존하며 release intent는 외부 전송 전에 저장한다. 재조회 결과는 불변 event와 최신 projection으로 나뉜다. concurrent release 호출 정산은 아직 검증하지 않았다.
+
+현재 소스에는 원단 0개인 실제 초기 장면을 위한 생성/체크포인트 처리와 읽기 전용 이력의 close-only 경로가 포함되어 있다. close-only는 document trust나 job 결과를 승격하지 않는다. 다만 실제 후보의 별도 preflight 영수증이 없어 사전 검사가 거부되었다. 종료·broker shutdown·등록 rollback은 실행하지 않았다. v3 이력의 owner/epoch 연결도 지원하지 않는다. 이 경로를 실제 해결로 표시하지 않는다.
+
+실앱 결과는 이전 9190694 설치 후보에 한정된다. 같은 MD process/nonce에서 scene_info 1+1+5개 요청이 성공했고 원 서명 응답을 인증했다. 마지막 5개 성공은 안정성 통계나 전체 제품 합격이 아니다. 이 수정 소스의 fixture 생성/SAVED 분리/resume은 미실행이다.
+
+집중 시험 기록은 서로 다른 수정 시점의 결과다. 최신 후보 전체 통과로 합산하지 않는다.
+
+- C03-regression-3: 21 passed / 9 failed. 추가 checkpoint 검사로 기존 one-fabric 경로가 거부되었다.
+- C03-zero-fabric-legacy-delta: 7 passed / 2 failed. pre-rename fabric 이름 조건을 발견했다.
+- C03-zero-fabric-legacy-delta-2: 실패했던 2개가 수정 후 passed.
+- ORCHESTRATION_1: 3 passed / 3 failed. release 재조회 파일 충돌 2개와 terminal-job 입력 누락 1개.
+- ORCHESTRATION_R6_DELTA: 파일 충돌 수정 후 해당 2개 passed.
+- ORCHESTRATION_SETTLEMENT_DELTA: 독립 시험 작성자가 h.fail_job() 준비 단계만 보완한 뒤 해당 1개 passed. assertions 불변, 원본 보존.
+
+기존 SAVED baseline 입력 수정은 Pro가 독립 승인한 arrange-only 변경이다. 테스트 작성자가 원본을 보존하고 assertion/parameter 동등성을 확인했다. 제품 구현자가 기대값을 낮추지 않았다. 기존 native_calls 카운터만으로 no-native를 입증할 수 없는 한계는 유지한다.
+
+아래 초기 기록은 9190694 당시 이력이다. C03 실제 분리/재개, C04–C11 필수 여정과 최종 독립 승인은 여전히 미완료다. 보호된 HMAC verifier/nonce 통합은 소스 검토로 대체되지 않는다.
+
 기준: 709cc41f427513a9944178ffa561b624eb8299c3. work-order/는 사용자 제공 패키지의 변경 없는 사본이며, 같은 저장소에 있다는 사실로 보호된 외부 권위가 생기지 않는다.
 
 ## 현재 변경

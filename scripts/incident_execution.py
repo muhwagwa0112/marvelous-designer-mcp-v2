@@ -32,7 +32,10 @@ class ActionLedger:
                 PRIMARY KEY(action,request_id));
                 CREATE TABLE IF NOT EXISTS settlements (action TEXT NOT NULL, request_id TEXT NOT NULL,
                 proof_sha256 TEXT NOT NULL, proof TEXT NOT NULL, at REAL NOT NULL,
-                PRIMARY KEY(action,request_id,proof_sha256));''')
+                PRIMARY KEY(action,request_id,proof_sha256));
+                CREATE TABLE IF NOT EXISTS action_jobs (action TEXT PRIMARY KEY, job_id TEXT NOT NULL UNIQUE,
+                request_sha256 TEXT NOT NULL, request_json TEXT NOT NULL,
+                fixture_execution_id TEXT, at REAL NOT NULL);''')
             old = db.execute('SELECT hypothesis FROM defects WHERE id=?', (defect_id,)).fetchone()
             if old is not None and old[0] != hypothesis:
                 raise ValueError('DEFECT_HYPOTHESIS_CHANGED_REQUIRES_INDEPENDENT_EPOCH_REVIEW')
@@ -89,6 +92,54 @@ class ActionLedger:
             for rid in request_ids:
                 db.execute('INSERT OR IGNORE INTO requests VALUES(?,?)', (action_id, rid))
 
+    def bind_job(self, action_id, job_id, request):
+        """Commit before submission; a restart must observe this job, never mint its replacement."""
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM actions WHERE id=?', (action_id,)).fetchone():
+                raise ValueError('ACTION_NOT_RESERVED')
+            previous = db.execute('SELECT * FROM action_jobs WHERE action=?', (action_id,)).fetchone()
+            if previous is not None:
+                if previous['job_id'] != job_id or previous['request_sha256'] != digest(request):
+                    raise ValueError('ACTION_JOB_BINDING_IMMUTABLE')
+                return
+            db.execute('INSERT INTO action_jobs VALUES(?,?,?,?,?,?)',
+                (action_id, job_id, digest(request), json.dumps(request, sort_keys=True),
+                 (request.get('payload') or {}).get('fixture_execution_id'), time.time()))
+
+    def reserve_job(self, action_id, charges, job_id, request, note=''):
+        """One durable transaction closes the reservation-to-job crash window."""
+        from marvd_mcp.shared.protocol import strict_uuid
+        strict_uuid(job_id)
+        request_hash = digest(request)
+        if not charges or any(type(v) is not int or v <= 0 for v in charges.values()):
+            raise ValueError('POSITIVE_ACTION_CHARGES_REQUIRED')
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if db.execute('SELECT 1 FROM actions WHERE id=?', (action_id,)).fetchone():
+                raise ValueError('ACTION_ALREADY_RESERVED_NO_REPLAY')
+            used = self._used(db)
+            for key, limit in {'repair_cycles': 2, 'transport_campaigns': 3}.items():
+                if used.get(key, 0) + charges.get(key, 0) > limit:
+                    raise ValueError('DEFECT_EPOCH_EXHAUSTED:' + key)
+            db.execute('INSERT INTO actions(id,defect,charges,at,note) VALUES(?,?,?,?,?)',
+                (action_id, self.defect_id, json.dumps(charges, sort_keys=True), time.time(), note))
+            db.execute('INSERT INTO action_jobs VALUES(?,?,?,?,?,?)',
+                (action_id, job_id, request_hash, json.dumps(request, sort_keys=True),
+                 (request.get('payload') or {}).get('fixture_execution_id'), time.time()))
+        return {'accepted': True, 'action_id': action_id, 'job_id': job_id,
+                'goal_status': 'ACTIVE', 'product_ready': False}
+
+    def job(self, action_id):
+        with self.connect() as db:
+            row = db.execute('SELECT * FROM action_jobs WHERE action=?', (action_id,)).fetchone()
+            if row is None:
+                return None
+            return {**dict(row), 'request': json.loads(row['request_json'])}
+
+    def action(self, action_id):
+        return next((a for a in self.status()['actions'] if a['id'] == action_id), None)
+
     def link_settlement(self, action_id, result):
         """Called only with the original authenticated settle facade result, never inspect."""
         classification = result.get('classification')
@@ -96,7 +147,8 @@ class ActionLedger:
             raise ValueError('ORIGINAL_REQUEST_NOT_SETTLED')
         if classification == 'AUTHENTIC_RECEIPT':
             observation = result['observation']
-            if observation.get('effect_state') not in {'none', 'applied'}:
+            if (observation.get('effect_state') not in {'none', 'applied'}
+                    or (observation.get('transport_meta') or {}).get('return_kind') != 'synchronous'):
                 raise ValueError('ORIGINAL_EFFECT_STILL_UNCERTAIN')
         rid = result['request_id']
         with self.connect() as db:

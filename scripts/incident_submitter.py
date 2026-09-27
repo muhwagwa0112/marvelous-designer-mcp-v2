@@ -48,7 +48,13 @@ def submit_and_exit(intent_path, deployment_path, run_root, run_id):
     record = {'job_id': intent['job_id'], 'submitted': submitted, 'submitter': process,
               'submitted_at_epoch': time.time(), 'broker_before': before,
               'broker_after': client.live(), 'completion_observed': False}
-    path = write_attempt(run_root, run_id, 'independent-fixture-submit', record)
+    from marvd_mcp.shared.protocol import signed
+    from marvd_mcp.atomic import sha256_file
+    import psutil
+    proof = signed({'kind': 'owned_fixture_submitter_observation', 'job_id': intent['job_id'],
+        'intent_sha256': sha256_file(intent_path), 'process': process,
+        'parent_pid': psutil.Process(os.getpid()).ppid(), 'submitted_at_epoch': record['submitted_at_epoch']}, bridge.secret)
+    path = write_attempt(run_root, run_id, 'independent-fixture-submit', {**record, 'child_proof': proof})
     print(json.dumps({'job_id': intent['job_id'], 'receipt': str(path)}))
     return 0
 
@@ -74,15 +80,20 @@ def submit_detached(*, bridge, request, job_id, run_root, run_id, python):
         kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
     started = time.time()
     child = subprocess.Popen(argv, **kwargs)
-    identity = observe_process_identity(child.pid)
+    identity, identity_error = None, None
     try:
+        try:
+            identity = observe_process_identity(child.pid)
+        except (OSError, LookupError, ValueError) as error:
+            identity_error = type(error).__name__
         stdout, stderr = child.communicate(timeout=30)
     except subprocess.TimeoutExpired:
         write_attempt(run_root, run_id, 'submitter-observation-timeout',
                       {'job_id': job_id, 'submitter': identity, 'handle_pid': child.pid,
                        'completion_unknown': True, 'new_submission_allowed': False})
         raise ValueError('SUBMITTER_UNCERTAIN_DO_NOT_RESUBMIT') from None
-    record = {'job_id': job_id, 'submitter': identity, 'returncode': child.returncode,
+    record = {'job_id': job_id, 'submitter': identity, 'identity_observation_error': identity_error,
+              'popen_pid': child.pid, 'returncode': child.returncode,
               'started_at_epoch': started, 'exit_observed_at_epoch': time.time(),
               'observer': observe_process_identity(os.getpid()), 'stdout': stdout, 'stderr': stderr,
               'native_process_terminated': False}
@@ -92,6 +103,18 @@ def submit_detached(*, bridge, request, job_id, run_root, run_id, python):
     answer = json.loads(stdout)
     if answer['job_id'] != job_id:
         raise ValueError('SUBMITTER_JOB_ID_MISMATCH')
+    from marvd_mcp.artifacts.paths import checked_path
+    from marvd_mcp.shared.codec import loads, verify
+    from marvd_mcp.atomic import sha256_file
+    receipt_path = checked_path(Path(answer['receipt']), (run_root.resolve(),))
+    submitted = loads(receipt_path.read_bytes())
+    proof = submitted['child_proof']
+    if (not verify(proof, bridge.secret) or proof['kind'] != 'owned_fixture_submitter_observation'
+            or proof['job_id'] != job_id or proof['intent_sha256'] != sha256_file(intent_path)
+            or (proof['process']['pid'] != child.pid and proof['parent_pid'] != child.pid)):
+        raise ValueError('SUBMITTER_SELF_IDENTITY_UNVERIFIED')
+    record['child_proof'] = proof
+    write_attempt(run_root, run_id, 'independent-submitter-observed', record)
     return record
 
 

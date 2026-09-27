@@ -6,6 +6,7 @@ from uuid import uuid4
 import pytest
 from test_no_entry_settlement import RefusalHarness
 from test_ipc_v4 import SECRET, scripted_result
+from test_full_completion_fixture_resume import prepared_save
 from marvd_mcp.atomic import sha256_file, atomic_write_json
 from marvd_mcp.fabric_checkpoint import REQUIRED_BINDINGS
 from marvd_mcp.broker.checkpoint_authority import persist_envelope
@@ -49,9 +50,15 @@ def setup(tmp_path):
     return h, session, stages, record
 
 
+def setup_saved(tmp_path):
+    """Arrange a valid SAVED boundary; keep primitive-only fixtures unchanged."""
+    case = prepared_save(tmp_path)
+    return case.h, case.session, case.stages, case.record
+
+
 def test_saved_file_recovers_missing_index_without_native(tmp_path, monkeypatch):
     import marvd_mcp.workflows.fixture_stages as module
-    h, session, stages, record = setup(tmp_path)
+    h, session, stages, record = setup_saved(tmp_path)
     original = module.atomic_write_json
     monkeypatch.setattr(module, 'atomic_write_json', lambda *a: (_ for _ in ()).throw(OSError('index crash')))
     with pytest.raises(OSError): stages.complete('SAVED', record)
@@ -66,7 +73,7 @@ def test_saved_file_recovers_missing_index_without_native(tmp_path, monkeypatch)
 
 @pytest.mark.parametrize('changed', ['bytes', 'signature', 'instance', 'candidate', 'path'])
 def test_changed_boundary_refuses_before_native(tmp_path, changed):
-    h, session, stages, record = setup(tmp_path)
+    h, session, stages, record = setup_saved(tmp_path)
     ref = stages.complete('SAVED', record)
     if changed == 'bytes':
         Path(record['artifact']['path']).write_bytes(b'changed')
@@ -85,7 +92,7 @@ def test_changed_boundary_refuses_before_native(tmp_path, changed):
 
 
 def test_file_presence_without_signed_save_is_not_saved(tmp_path):
-    h, _, stages, record = setup(tmp_path)
+    h, _, stages, record = setup_saved(tmp_path)
     record['save_result']['result'] = {'request_id': str(uuid4())}
     with pytest.raises((LookupError, ValueError)):
         stages.complete('SAVED', record)

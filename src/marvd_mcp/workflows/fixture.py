@@ -281,8 +281,10 @@ class FixtureRunner:
                     "effect_state": "none", "job": record}
         with self.session.writer():
             before = self.session.inspect().value
-            if before["patterns"] or len(before["fabrics"]) != 1:
-                raise ValueError("FIXTURE_EMPTY_DOCUMENT_WITH_SINGLE_DEFAULT_FABRIC_REQUIRED")
+            from ..fabric_checkpoint import checked_catalog
+            initial_catalog = checked_catalog(before["fabrics"])
+            if before["patterns"] != [] or len(initial_catalog) > 1:
+                raise ValueError("FIXTURE_EMPTY_DOCUMENT_WITH_ZERO_OR_ONE_FABRIC_REQUIRED")
             checkpoint = self.session.checkpoint({"purpose": "owned_fixture_preparation"})
             if checkpoint.get("valid") is not True:
                 raise ValueError("FIXTURE_CHECKPOINT_INVALID")
@@ -298,6 +300,11 @@ class FixtureRunner:
                                    preconditions=("owned_fixture_checkpoint",),
                                    reason_code="FIXTURE_PATTERN_NOT_CREATED")
                 snapshot = self.session.inspect().value
+                catalog = checked_catalog(snapshot["fabrics"])
+                if len(catalog) > 1 or (initial_catalog and
+                        [(r['index'], r['name']) for r in catalog] !=
+                        [(r['index'], r['name']) for r in initial_catalog]):
+                    raise ValueError("FIXTURE_UNEXPECTED_INITIAL_CATALOG_CHANGE")
                 row = self._pattern_row(snapshot, index, reason="FIXTURE_PATTERN_UNRESOLVED")
                 self._call(self._api("pattern_api", "SetPatternPieceName", [index, declared["name"]]),
                            preconditions=("target_resolved",),
@@ -305,9 +312,44 @@ class FixtureRunner:
                 created.append({"declared": declared, "native_index": index})
             record["patterns"] = [{**entry["declared"], "native_index": entry["native_index"]}
                                   for entry in created]
-            # Populate the current colorway through reviewed assignment calls before
-            # replacing its default fabric. This does not assert material visibility.
-            default_index = before["fabrics"][0]["index"]
+            # CreatePattern may or may not create a default fabric. Branch only on
+            # the catalog observed after construction, never on the initial count.
+            current = self.session.inspect().value
+            catalog = checked_catalog(current["fabrics"])
+            if len(catalog) > 1 or [(r['index'], r['name']) for r in catalog] != [
+                    (r['index'], r['name']) for r in snapshot['fabrics']]:
+                raise ValueError("FIXTURE_UNEXPECTED_INITIAL_CATALOG_CHANGE")
+            record['catalog_after_pattern_creation'] = [
+                {'index': r['index'], 'name': r['name']} for r in catalog]
+            first_added_index = None
+            if catalog:
+                default_index = catalog[0]['index']
+            else:
+                if expected_source is None:
+                    raise ValueError('FIXTURE_DECLARED_SOURCE_REQUIRED_FOR_FIRST_ADD')
+                from ..shared.fabric_readback import validate_source_expectation, material_properties
+                expected_source = validate_source_expectation(expected_source, assets[0])
+                first_added_index = self._call(self._api('fabric_api', 'AddFabric',
+                    [str(assets[0].resolve())]), preconditions=('owned_fixture_checkpoint',))
+                if type(first_added_index) is not int or first_added_index < 0:
+                    raise ValueError('FIXTURE_FIRST_FABRIC_INDEX_INVALID')
+                current = self.session.inspect().value
+                catalog = current['fabrics']
+                if len(catalog) != 1 or catalog[0].get('index') != first_added_index or catalog[0].get('field_errors'):
+                    raise ValueError('FIXTURE_FIRST_FABRIC_CATALOG_MISMATCH')
+                information = self._call(self._api('fabric_api', 'GetFabricInfo', [first_added_index]))
+                properties = material_properties(information)
+                expected_source = validate_source_expectation(expected_source, assets[0])
+                if properties != expected_source['properties']:
+                    raise ValueError('FIXTURE_FIRST_FABRIC_SOURCE_MISMATCH')
+                record['first_fabric_add_readback'] = {'native_index': first_added_index,
+                    'source_sha256': expected_source['asset_sha256'],
+                    'capture_ref': expected_source['capture_ref'], 'properties': properties,
+                    'information_receipt': self.operations[-1]['result'],
+                    'verification_scope': 'declared_GetFabricInfo_projection',
+                    'hidden_properties_verified': False}
+                default_index = first_added_index
+            # Populate the current colorway before replacing an observed default.
             for entry in created:
                 snapshot = self.session.inspect().value
                 row = self._pattern_row(snapshot, entry["native_index"], reason="FIXTURE_PATTERN_UNRESOLVED")
@@ -333,29 +375,40 @@ class FixtureRunner:
                     # Reuse the owned empty document's default slot so the declared
                     # three fabrics really are three, not three plus a hidden fourth.
                     current = self.session.inspect().value
-                    default = current["fabrics"][0]
+                    catalog = (checked_catalog(current['fabrics']) if first_added_index is None else current['fabrics'])
+                    if len(catalog) != 1 or catalog[0].get('index') != default_index or catalog[0].get('field_errors'):
+                        raise ValueError('FIXTURE_FIRST_FABRIC_CATALOG_MISMATCH')
+                    default = catalog[0]
                     index = default["index"]
                     replace_guard = self.session.target_guard({}, current, default)
                     replace_guard['fabric_source_sha256'] = record['fabric_assets'][position]['sha256']
                     if expected_source is not None:
                         replace_guard['fabric_source_expectation'] = expected_source
-                    replaced = self._call(self._api("fabric_api", "ReplaceFabric",
-                        [index, str(asset.resolve())]),
-                        preconditions=("owned_fixture_checkpoint",),
-                        guard=replace_guard)
-                    if replaced is not True:
-                        raise ValueError("FIXTURE_DEFAULT_FABRIC_REPLACEMENT_UNCONFIRMED")
+                    if first_added_index is None:
+                        replaced = self._call(self._api("fabric_api", "ReplaceFabric",
+                            [index, str(asset.resolve())]),
+                            preconditions=("owned_fixture_checkpoint",),
+                            guard=replace_guard)
+                        if replaced is not True:
+                            raise ValueError("FIXTURE_DEFAULT_FABRIC_REPLACEMENT_UNCONFIRMED")
                 else:
                     index = self._call(self._api("fabric_api", "AddFabric", [str(asset.resolve())]),
                                        preconditions=("owned_fixture_checkpoint",))
+                if type(index) is not int or index < 0 or any(e['native_index'] == index for e in added):
+                    raise ValueError('FIXTURE_FABRIC_INDEX_INVALID_OR_DUPLICATE')
                 # The kernel checks the exact fabric row (and the catalog digest it was read from)
                 # before it renames it: the call is a fabric target, so that is the capsule it gets.
                 snapshot = self.session.inspect().value
+                indices = [r.get('index') for r in snapshot['fabrics']]
+                if (len(indices) != position + 1 or len(set(indices)) != len(indices)
+                        or any(type(i) is not int or i < 0 for i in indices)):
+                    raise ValueError('FIXTURE_FABRIC_CATALOG_COUNT_MISMATCH')
                 material = self._fabric_row(snapshot, index)
                 self._call(self._api("fabric_api", "SetFabricNameW", [index, declared["name"]]),
                            preconditions=("target_resolved",),
                            guard=self.session.target_guard({}, snapshot, material),
                            reason_code="FIXTURE_FABRIC_NOT_NAMED")
+                checked_catalog(self.session.inspect().value['fabrics'])
                 added.append({"declared_index": declared["index"], "native_index": index,
                               "name": declared["name"]})
             record["fabrics"] = added
