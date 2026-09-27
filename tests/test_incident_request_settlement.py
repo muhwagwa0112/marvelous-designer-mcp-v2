@@ -23,9 +23,47 @@ def issued(tmp_path):
 
 
 def settle(h, rid, **options):
+    workflow = options.pop('workflow', 'scene_info')
     return settle_request(dispatcher=h.client, ownership=h.ownership, request_id=rid,
-        allow_revoke_issued=True, binding={'effects': ['scene_read'], 'contract_sha256': 'd' * 64},
+        allow_revoke_issued=True,
+        binding={'effects': ['scene_read'], 'workflow': workflow, 'contract_sha256': 'd' * 64},
         config_sha256='c' * 64, **options)
+
+
+def read_workflow(tmp_path, workflow):
+    """A never-entered read-only workflow request other than the original scene_info probe."""
+    h = RefusalHarness(tmp_path)
+    request = h.request()
+    request['operation'] = {'kind': 'workflow', 'capability_id': 'workflow.' + workflow,
+        'workflow': workflow, 'module': None, 'function': None, 'args': [], 'kwargs': {'details': True}}
+    request = signed(request, SECRET)
+    h.client.trigger = lambda *a: None
+    h.publish(request, timeout=0.1, fence_fields={'job_id': h.job_id})
+    h.store.transition(h.job_id, 'unknown', result={'original': 'unknown'})
+    return h, request['request_id']
+
+
+def test_another_sealed_read_workflow_can_be_revoked_before_entry(tmp_path):
+    h, rid = read_workflow(tmp_path, 'list_patterns')
+    result = settle(h, rid, workflow='list_patterns')
+    assert result['classification'] == 'ISSUED_REVOKED' and result['future_entry_blocked']
+    assert result['native_calls'] == result['ui_wakes'] == 0
+
+
+def test_a_mutating_issued_request_is_still_not_revocable(tmp_path):
+    h = RefusalHarness(tmp_path)
+    request = signed(h.request(), SECRET)
+    h.client.trigger = lambda *a: None
+    h.publish(request, timeout=0.1, fence_fields={'job_id': h.job_id})
+    h.store.transition(h.job_id, 'unknown', result={'original': 'unknown'})
+    with pytest.raises(ValueError, match='EXACT_READ_REQUIRED'):
+        settle(h, request['request_id'], workflow='list_patterns')
+    other, rid = read_workflow(tmp_path / 'second', 'list_patterns')
+    with pytest.raises(ValueError, match='AUTHENTICATED_READ_BINDING_REQUIRED'):
+        settle_request(dispatcher=other.client, ownership=other.ownership, request_id=rid,
+            allow_revoke_issued=True,
+            binding={'effects': ['pattern_mutation'], 'workflow': 'list_patterns',
+                     'contract_sha256': 'd' * 64}, config_sha256='c' * 64)
 
 
 def test_revoke_preserves_job_and_trust_and_projection_is_idempotent(tmp_path):

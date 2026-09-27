@@ -121,10 +121,14 @@ def settle_request(*, dispatcher, ownership, request_id, allow_revoke_issued=Fal
         if before['classification'] == 'ISSUED_REVOCABLE' and allow_revoke_issued:
             command, permit, parsed = _original(dispatcher, request_id)
             op = parsed.request_view['operation']
-            _require(op == {'kind': 'workflow', 'capability_id': 'workflow.scene_info',
-                           'workflow': 'scene_info', 'module': None, 'function': None, 'args': [], 'kwargs': {}},
+            # Any sealed read-only workflow may be revoked before entry; the binding checked
+            # below is what proves this operation cannot change the document.
+            _require(op.get('kind') == 'workflow' and op.get('module') is None
+                     and op.get('function') is None
+                     and op.get('capability_id') == 'workflow.' + str(op.get('workflow')),
                      'EXACT_READ_REQUIRED')
             _require(isinstance(binding, dict) and binding.get('effects') == ['scene_read']
+                and binding.get('workflow') == op.get('workflow')
                 and binding.get('contract_sha256') == parsed.request_view['contract_sha256']
                 and config_sha256 == parsed.request_view['config_sha256'], 'AUTHENTICATED_READ_BINDING_REQUIRED')
             state = ownership.state(dispatcher.paths.instance.key)
