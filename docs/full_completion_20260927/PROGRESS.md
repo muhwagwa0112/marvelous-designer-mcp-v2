@@ -115,11 +115,21 @@ UIA element가 아예 없으니 클릭 경로의 `wait_until_passes`는 예산�
 - close 판정: 모든 request가 receipted(알려진 효과)/revoked면 문서 trust가 unknown이어도 닫을 수 있고,
   정산되지 않은 non-read job이 있으면 계속 거부한다.
 
-**다음 동작(호스트 새로 고침 후):** 원인은 코드가 아니라 이 세션의 MD 접근성 상태다. MD를 완전히 새로
-띄우거나(가능하면 데스크톱 세션 재시작) 접근성 클라이언트를 다시 붙여 UIA provider가 살아난 뒤,
-새 후보 seal → P02 여정 A를 실행한다. 제품 쪽 후속 작업으로는 클릭 직전 UIA-availability admission 검사와
-bounded refresh(불가하면 `UI_PROVIDER_UNAVAILABLE`로 즉시 실패)를 추가한다. 현재 이 호스트의 MD 프로세스는
-모두 정리되어 있다.
+### 후속 실측 (접근성 클라이언트를 계속 붙여 둬도 살아나지 않는다)
+
+MD를 새로 띄우면서 **하나의 UIA 클라이언트를 프로세스 수명 동안 계속 참조**해 두고 5초 간격으로 관측했다:
+창이 뜬 1.5초에는 element가 있었고(그 시점에도 `MenuBar`는 0개), 9.3초부터 79.3초까지 15회 연속
+`UIA_E_ELEMENTNOTAVAILABLE`이었다. 즉 이 세션의 MD는 시작 직후 몇 초 동안만 접근성을 노출하고 이후에는
+완전히 사라진다. 클릭 경로가 메뉴를 걸어야 하므로 UIA 기반 plugin entry 클릭 자체가 이 상태에서는 불가능하다.
+
+**필요한 호스트 새로 고침:** Windows 세션 로그오프/재부팅(또는 MD 복구 설치)으로 접근성 상태를 초기화해야 한다.
+그 전까지 native 작업(새 후보 launch→bootstrap→여정)은 진행할 수 없다. 제품은 이제 이 상태를 즉시
+`UI_PROVIDER_UNAVAILABLE`로 보고하고 예산을 태우지 않는다(커밋 `17f6784`). 현재 이 호스트의 MD 프로세스는
+모두 정리되어 있고 plugin 등록도 사용자 원래 2개만 남아 있다.
+
+**재개 시 실행 순서(호스트 새로 고침 후):**
+1. `incident_recovery.py prepare-candidate --repo <fc> --candidate-root D:\mdfc-r3k-<head> --run-root <같은>/native/runs/<같은> --runtime-manifest D:\MarvD\artifacts\full-completion-20260927-r2\CURRENT_RUNTIME_fd5a4a8.json --md-exe "C:\Program Files\Marvelous Designer Personal\MarvelousDesigner_Personal.exe" --environment-root D:\MarvD-full-environments --source-registry D:\MarvD\artifacts\full-completion-20260927-r3\SOURCE_RUN_REGISTRY.json --run-id <같은>`
+2. driver `prepare` 단계(owned fixture 등록) → `probe --campaign 1..3` → `fixture-create-saved` → `fixture-resume`.
 
 ## 이번 턴에 진행한 독립 작업
 
