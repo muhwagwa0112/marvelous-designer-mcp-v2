@@ -21,7 +21,9 @@ def settled_scope(identity, state_database, job_database):
     """Inspect the v3/v4 union for every recorded session of the same OS process.
 
     Open existing databases read-only. Missing schema/identity is unknown, never an empty
-    inventory. The caller holds the physical instance guard throughout inspection and close.
+    inventory. A v4 store that was never created is settled only while the authoritative
+    job store holds no job at all; any recorded job makes that absence unknown instead of
+    empty. The caller holds the physical instance guard throughout inspection and close.
     """
     keys = {identity.key}
     physical = identity.to_dict()
@@ -36,31 +38,37 @@ def settled_scope(identity, state_database, job_database):
         if all(instance[name] == physical[name] for name in ("pid", "process_created_at", "executable_identity")):
             keys.add(key)
 
-    with sqlite3.connect(Path(state_database).resolve().as_uri() + "?mode=ro", uri=True) as db:
-        db.row_factory = sqlite3.Row
-        db.execute("BEGIN")
-        for row in db.execute("SELECT instance_key, identity FROM writers"):
-            include(row["instance_key"], row["identity"])
-        requests = db.execute("SELECT id, instance_key, payload, state FROM requests").fetchall()
-        commands = db.execute("SELECT c.request_id, c.instance_process_key, c.raw_bytes, c.state, "
-            "c.command_sha256, r.command_sha256 AS receipt_command_sha256, r.conflicting, "
-            "r.api_outcome, r.effect_state FROM commands_v4 c LEFT JOIN receipts_v4 r "
-            "ON r.request_id=c.request_id").fetchall()
-        for row in requests:
-            include(row["instance_key"], row["payload"])
-        for row in commands:
-            include(row["instance_process_key"], row["raw_bytes"])
-        unsettled = [{"wire": "v3", "request_id": row["id"], "state": row["state"]}
-                     for row in requests if row["instance_key"] in keys
-                     and row["state"] not in {"responded", "cancelled"}]
-        unsettled.extend({"wire": "v4", "request_id": row["request_id"], "state": row["state"]}
-                         for row in commands if row["instance_process_key"] in keys and (
-                             row["state"] != "receipted" or row["conflicting"] != 0
-                             or row["receipt_command_sha256"] != row["command_sha256"]
-                             or row["api_outcome"] == "unknown" or row["effect_state"] == "unknown"))
+    state_path = Path(state_database)
+    state_database_absent = not state_path.is_file()
+    requests, commands = [], []
+    if not state_database_absent:
+        with sqlite3.connect(state_path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+            db.row_factory = sqlite3.Row
+            db.execute("BEGIN")
+            for row in db.execute("SELECT instance_key, identity FROM writers"):
+                include(row["instance_key"], row["identity"])
+            requests = db.execute("SELECT id, instance_key, payload, state FROM requests").fetchall()
+            commands = db.execute("SELECT c.request_id, c.instance_process_key, c.raw_bytes, c.state, "
+                "c.command_sha256, r.command_sha256 AS receipt_command_sha256, r.conflicting, "
+                "r.api_outcome, r.effect_state FROM commands_v4 c LEFT JOIN receipts_v4 r "
+                "ON r.request_id=c.request_id").fetchall()
+            for row in requests:
+                include(row["instance_key"], row["payload"])
+            for row in commands:
+                include(row["instance_process_key"], row["raw_bytes"])
+    unsettled = [{"wire": "v3", "request_id": row["id"], "state": row["state"]}
+                 for row in requests if row["instance_key"] in keys
+                 and row["state"] not in {"responded", "cancelled"}]
+    unsettled.extend({"wire": "v4", "request_id": row["request_id"], "state": row["state"]}
+                     for row in commands if row["instance_process_key"] in keys and (
+                         row["state"] != "receipted" or row["conflicting"] != 0
+                         or row["receipt_command_sha256"] != row["command_sha256"]
+                         or row["api_outcome"] == "unknown" or row["effect_state"] == "unknown"))
     with sqlite3.connect(Path(job_database).resolve().as_uri() + "?mode=ro", uri=True) as db:
         db.row_factory = sqlite3.Row
         db.execute("BEGIN")
+        if state_database_absent and db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]:
+            raise ValueError("TEARDOWN_STATE_DATABASE_MISSING_UNKNOWN")
         owners = [dict(row) for row in db.execute("SELECT * FROM ownership") if row["instance_key"] in keys]
     if unsettled:
         raise ValueError("NATIVE_UNSETTLED:" + json.dumps(unsettled, sort_keys=True))
@@ -68,7 +76,8 @@ def settled_scope(identity, state_database, job_database):
         raise ValueError("NATIVE_OWNERSHIP_UNKNOWN")
     if any(row["native_state"] != "idle" or row["document_trust"] != "trusted" for row in owners):
         raise ValueError("NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN")
-    return {"instance_keys": sorted(keys), "unsettled": [], "ownership": owners}
+    return {"instance_keys": sorted(keys), "unsettled": [], "ownership": owners,
+            "state_database": "absent" if state_database_absent else "present"}
 
 
 def shutdown_run_broker(root, owner_ids):

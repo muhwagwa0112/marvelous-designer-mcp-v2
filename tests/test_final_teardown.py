@@ -81,14 +81,18 @@ def test_current_ownership_prevents_wm_close(harness, native_state):
     assert not closes and not shutdowns
 
 
-def test_missing_state_database_is_unknown_not_empty(harness):
-    h, _, closes, shutdowns = harness
-    # Point at a missing path without modifying any existing database.
-    original_install = driver._install()
-    original_install["state_root"] += "-missing"
-    result = driver.stage_teardown(SimpleNamespace(close_md=True))
-    assert result["status"] == "residual" and result["md"]["error_type"] == "OperationalError"
-    assert not closes and not shutdowns
+def test_absent_state_database_is_settled_only_without_recorded_jobs(harness):
+    """A never-created v4 store is settled by absence; a recorded job makes it unknown."""
+    h, _, _, _ = harness
+    missing = h.database.path.parent / "never-created-v3.sqlite3"  # Absent, not deleted.
+    jobs = h.store.root / "jobs.sqlite3"
+    assert not missing.exists() and jobs.is_file()
+    scope = protection.settled_scope(h.identity, missing, jobs)
+    assert scope["state_database"] == "absent" and scope["unsettled"] == []
+    assert scope["instance_keys"] == [h.identity.key]
+    h.store.submit("qualification.fixture", {"payload": {}}, job_id=str(uuid4()))
+    with pytest.raises(ValueError, match="TEARDOWN_STATE_DATABASE_MISSING_UNKNOWN"):
+        protection.settled_scope(h.identity, missing, jobs)
 
 
 def test_identity_is_checked_again_after_bound_broker_shutdown(harness, monkeypatch):
