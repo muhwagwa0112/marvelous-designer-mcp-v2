@@ -69,6 +69,10 @@ def _registered_source(inputs):
 
 
 def _verify_source(session,client,ownership,inputs,hc=None):
+    if set(inputs)=={'preserved_prefix_ref'}:
+        from .preserved_prefix_recovery import verify_preserved_prefix_recovery
+        return verify_preserved_prefix_recovery(session=session,client=client,ownership=ownership,
+            verification_ref=inputs['preserved_prefix_ref'],_terminal_context=hc)
     if set(inputs)=={'saved_artifact_ref'}:
         from .saved_artifact_close import verify_saved_artifact
         return verify_saved_artifact(session=session,client=client,ownership=ownership,
@@ -86,6 +90,7 @@ def _verify_source(session,client,ownership,inputs,hc=None):
 
 
 def _verified_status(restoration):
+    if restoration.get('baseline_kind')=='preserved_prefix_recovery':return restoration.get('status')=='verified_preserved_prefix_recovery'
     if restoration.get('baseline_kind')=='owned_saved_artifact':return restoration.get('status')=='verified_owned_saved_artifact'
     return restoration.get('status')==('verified_registered_restoration' if
         restoration.get('restoration_kind')=='registered_fixture_checkpoint' else 'verified_observed_restoration')
@@ -99,10 +104,10 @@ def _compare(values,restoration,expected_snapshot,instance,document_id):
     from ..scene.restoration import compare_restored_snapshot
     from ..contracts import runtime_fingerprint
     require(values[2]==[] and len(values[3])==1 and values[3][0]['index']==0,'TERMINAL_DISPOSABLE_FIXTURE_SCOPE_CHANGED')
-    if restoration.get('restoration_kind')=='registered_fixture_checkpoint':
+    if restoration.get('restoration_kind')=='registered_fixture_checkpoint' or restoration.get('baseline_kind')=='preserved_prefix_recovery':
         from .registered_recovery_evidence import scene_equal
         from ..fabric_checkpoint import material_properties
-        cp=restoration['checkpoint']
+        cp=restoration['original_checkpoint'] if restoration.get('baseline_kind')=='preserved_prefix_recovery' else restoration['checkpoint']
         raw={'scene_matches':scene_equal(restoration['restored_scene'],values[1]),
             'checkpoint_path_matches':Path(values[1]['project_path']).resolve()==Path(cp['path']).resolve(),
             'fabric_properties_match':digest(material_properties(values[4]))==digest(cp['fabric_catalog']['entries'][0]['properties'])}
@@ -140,7 +145,7 @@ def _produce_terminal_inspection(*,session,client,ownership,verification_inputs,
         require(_verified_status(restoration),'TERMINAL_RESTORATION_NOT_VERIFIED')
         if set(verification_inputs)=={'saved_artifact_ref'}:
             expected_snapshot=restoration['snapshot']
-        elif _registered_source(verification_inputs):
+        elif _registered_source(verification_inputs) or set(verification_inputs)=={'preserved_prefix_ref'}:
             expected_snapshot=restoration['restored_snapshot']
         else:
             expected_snapshot=_signed_host(verification_inputs['readback_ref'],client.secret,'fixture_restore_readback',ownership.store.root/'fixture-recovery')['after']
@@ -207,7 +212,10 @@ def _produce_terminal_inspection(*,session,client,ownership,verification_inputs,
 
 def _terminal_rows(client,ownership,admission,hc,session=None):
     inputs=admission['verification_inputs']
-    if set(inputs)=={'saved_artifact_ref'}:
+    if set(inputs)=={'preserved_prefix_ref'}:
+        from .preserved_prefix_recovery import preserved_terminal_history
+        history=preserved_terminal_history(client=client,ownership=ownership,verification_ref=inputs['preserved_prefix_ref'])
+    elif set(inputs)=={'saved_artifact_ref'}:
         from .saved_artifact_close import saved_artifact_history
         history=saved_artifact_history(session=session,client=client,ownership=ownership,saved_artifact_ref=inputs['saved_artifact_ref'],hc=hc)
     elif _registered_source(inputs):
@@ -335,3 +343,9 @@ def inspect_saved_artifact_for_close(*,session,client,ownership,saved_artifact_r
     """Fresh exact-five observation of an authenticated saved/raw-imported owned artifact."""
     return _produce_terminal_inspection(session=session,client=client,ownership=ownership,
         verification_inputs={'saved_artifact_ref':saved_artifact_ref},previous_terminal_ref=previous_terminal_ref)
+
+
+def inspect_preserved_prefix_for_close(*,session,client,ownership,preserved_prefix_ref,previous_terminal_ref=None):
+    """Fresh read-only terminal proof for genuinely preserved-then-restored original observables."""
+    return _produce_terminal_inspection(session=session,client=client,ownership=ownership,
+        verification_inputs={'preserved_prefix_ref':preserved_prefix_ref},previous_terminal_ref=previous_terminal_ref)

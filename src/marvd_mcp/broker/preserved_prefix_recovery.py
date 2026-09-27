@@ -209,3 +209,124 @@ def preserve_and_restore_registered_prefix(*,session,client,ownership,registrati
         if guard.held:guard.release()
         session.bridge.restore_grant=grant_before;stack.close()
         if started:ownership.release_workflow(session.instance.key,job_id)
+
+
+def _verified_chain(client,ownership,verification_ref):
+    root=ownership.store.root/'preserved-prefix-recovery'
+    value=read_registered_ref(verification_ref,client.secret,root,'preserved_prefix_recovery_verified')['value']
+    require(value['status']=='original_observables_restored_interrupted_artifacts_preserved' and value['purpose']==PURPOSE
+        and value['original_material_comparison']['equal'] is False and value['material_untampered_claimed'] is False
+        and value['backup_reopen_verified'] is False,'PRESERVED_CLOSE_RESULT_SCOPE')
+    preserved=read_registered_ref(value['preservation_ref'],client.secret,root,'interrupted_fixture_preserved')['value']
+    authority=read_registered_ref(value['authority_ref'],client.secret,root,'preserved_original_restore_authority')['value']
+    returned_restore=read_registered_ref(value['restore_return_ref'],client.secret,root,'preserved_original_restore_return')['value']
+    backup_return=read_registered_ref(preserved['return_ref'],client.secret,root,'preservation_checkpoint_return')['value']
+    require(authority['preservation_ref']==value['preservation_ref'] and returned_restore['authority_ref']==value['authority_ref']
+        and preserved['job_id']==authority['job_id']==returned_restore['job_id']==backup_return['job_id']
+        and backup_return['backup']==preserved['preservation']['backup'],'PRESERVED_CLOSE_CHAIN_CHANGED')
+    return value,preserved,authority,returned_restore
+
+
+def preserved_terminal_history(*,client,ownership,verification_ref):
+    """Authenticated native rows plus the original separately verified prefix revocation."""
+    _,preserved,_,_=_verified_chain(client,ownership,verification_ref)
+    return prefix_history(client,preserved['source_proof'])
+
+
+def _verify_preserved_records(*,session,client,ownership,verification_ref,_terminal_context=None):
+    """Reauthenticate actual preserved-prefix schema; no SDK, job mutation, or trust promotion."""
+    from ..shared.bootstrap import verify_bundle
+    from ..shared.config_codec import load_bridge_config,read_secret,compute_config_digest
+    from ..shared.fence import physical_instance_key
+    from .restore_grant import verify_restore_grant
+    from .prefix_material_observation import validate_observation_suffix
+    from .registered_recovery_evidence import observation_from_history
+    b=session.bridge;i=session.instance
+    require(client.paths.instance==i and Path(client.authority_root).resolve()==ownership.store.root.resolve()
+        and Path(client.execution.database.path).resolve()==Path(b.database.path).resolve()==b.root/'state-v3.sqlite3',
+        'PRESERVED_CLOSE_ROOT_SCOPE')
+    cfg=load_bridge_config(b.deployment['sidecar_path'])
+    require(read_secret(cfg)==client.secret==b.secret and compute_config_digest(cfg)==b.config_sha256,'PRESERVED_CLOSE_CONFIG_CHANGED')
+    verify_bundle(b.bundle_root,b.deployment['bundle_id'])
+    value,preserved,authority,returned_restore=_verified_chain(client,ownership,verification_ref)
+    job=ownership.store.status(authority['job_id']);source=preserved['source_proof'];restore_proof=authority['restore_proof'];cp=source['checkpoint']
+    require(job['kind']=='recovery.preserved_registered_fixture' and job['state']=='completed'
+        and job['result']=={**value,'verification_ref':verification_ref}
+        and value['original_job_id']==source['original_job_id']
+        and ownership.store.status(source['original_job_id'])['state']=='unknown','PRESERVED_CLOSE_JOB_CHANGED')
+    require(cp['instance']==i.to_dict() and cp['document_id']==session.document_id
+        and session.document_generation==source['generation']+1,'PRESERVED_CLOSE_DOCUMENT_CHANGED')
+    registration=read_registered_ref(source['registration_ref'],client.secret,ownership.store.root/'fixture-checkpoints',
+        'fixture_checkpoint_registered_before_mutation')['value']
+    require(registration['checkpoint']==cp and registration['job_context']['job_id']==source['original_job_id']
+        and registration['job_context']['policy_grant']==source['policy'] and registration['instance']==i.to_dict()
+        and registration['config_sha256']==b.config_sha256,'PRESERVED_CLOSE_REGISTRATION_CHANGED')
+    with ownership.store.connect() as db:
+        require(db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]==0,'PRESERVED_CLOSE_JOB_PENDING')
+        owners=db.execute('SELECT * FROM ownership').fetchall()
+        require(len(owners)==1 and owners[0]['instance_key']==i.key and owners[0]['native_state']=='idle'
+            and owners[0]['workflow_job_id'] is None,'PRESERVED_CLOSE_OWNER_UNSETTLED')
+        require(db.execute('SELECT COUNT(*) FROM permits').fetchone()[0]==0,'PRESERVED_CLOSE_LEGACY_PERMIT')
+        docs=db.execute('SELECT * FROM document_sessions WHERE document_id=?',(cp['document_id'],)).fetchall()
+        require(docs and all(d['generation']==source['generation']+1 and d['confirmed']==1
+            and d['instance_process_key']==physical_instance_key(i) and d['plugin_nonce']==i.plugin_session_nonce for d in docs),
+            'PRESERVED_CLOSE_DOCUMENT_REGISTRY_CHANGED')
+    with b.database.connection() as db:require(db.execute('SELECT COUNT(*) FROM writers').fetchone()[0]==0,'PRESERVED_CLOSE_WRITER_PRESENT')
+    history=prefix_history(client,source)
+    count=len(restore_proof['original_receipts'])+len(value['restore_verification']['new_receipts'])
+    extra=0
+    if _terminal_context is not None:
+        from .terminal_inspection import _TerminalHistory
+        require(type(_terminal_context) is _TerminalHistory,'PRESERVED_CLOSE_TYPED_TERMINAL_REQUIRED')
+        extra=5*len(_terminal_context.job_ids)
+        require(extra in {5,10} and {r['receipt']['job_id'] for r in history[count:]}==_terminal_context.job_ids,
+            'PRESERVED_CLOSE_TERMINAL_SCOPE')
+    require(len(history)==count+extra,'PRESERVED_CLOSE_NEW_NATIVE_HISTORY')
+    original_history=history[:len(source['original_receipts'])]
+    observed=validate_observation_suffix(session=session,client=client,ownership=ownership,registration_ref=source['registration_ref'],
+        host_control_ref=source['host_revocation_ref'],observation_ref=source['material_observation_ref'],history=original_history)
+    require(source=={**observed['prefix_proof'],'original_receipts':[pin(r) for r in original_history],
+        'material_observation_ref':source['material_observation_ref'],'material_observation_comparison':observed['observed']},
+        'PRESERVED_CLOSE_SOURCE_PROOF_CHANGED')
+    backup_history=history[:len(restore_proof['original_receipts'])]
+    require(restore_proof=={**source,'original_receipts':[pin(r) for r in backup_history]},'PRESERVED_CLOSE_RESTORE_BOUNDARY_CHANGED')
+    _unchanged(preserved['protected_refs']);_unchanged(value['preservation_artifact_refs'])
+    require(_source_refs(ownership,source)==preserved['protected_refs'],'PRESERVED_CLOSE_SOURCE_REFS_CHANGED')
+    backup=preserved['preservation']['backup']
+    checked=_backup_proof(session,client,source,authority['job_id'],backup,backup_history,preserved['protected_refs'],
+        {ref['path'] for ref in preserved['protected_refs']})
+    require(checked==preserved['preservation'] and checked['artifact_refs']==value['preservation_artifact_refs'],
+        'PRESERVED_CLOSE_BACKUP_PROOF_CHANGED')
+    signed_snapshot,signed_scene=observation_from_history(backup_history,i,cp['document_id'])
+    require(compare_restored_snapshot(native_snapshot(preserved['post_save_snapshot']),signed_snapshot,{0:0})['matches']
+        and scene_equal(preserved['post_save_scene'],signed_scene),'PRESERVED_CLOSE_POST_SAVE_UNBOUND')
+    nonidentity=lambda s:{k:v for k,v in s.items() if k not in {'project_path','project_name'}}
+    require(Path(signed_scene['project_path']).resolve()==Path(backup['path']).resolve() and signed_scene['project_name']==Path(backup['path']).stem
+        and nonidentity(signed_scene)==nonidentity(source['material_observation_comparison']['scene']), 'PRESERVED_CLOSE_SAVE_ALIAS_CHANGED')
+    info=[r for r in backup_history if r['command']['operation']['capability_id']=='api.fabric_api.GetFabricInfo'
+        and r['receipt']['job_id']==authority['job_id']]
+    require(info and material_properties(returned(info[-1]['receipt']['operation_result']))==source['material_observation_comparison']['material_projection'],
+        'PRESERVED_CLOSE_POST_SAVE_MATERIAL_CHANGED')
+    grant=authority['grant']
+    verify_restore_grant(grant,secret=client.secret,instance_key=i.key,document_id=cp['document_id'],document_generation=source['generation'],
+        checkpoint=cp,fixture_ref=source['policy']['fixture_ref'],now=grant['issued_at'])
+    computed=_verify_restore_receipts(session,client,restore_proof,authority['job_id'],returned_restore['restore'],
+        value['restore_verification']['restored_snapshot'],value['restore_verification']['restored_scene'],history[:count])
+    require(computed==value['restore_verification'],'PRESERVED_CLOSE_RESTORE_EVIDENCE_CHANGED')
+    require(computed['catalog_index_map']=={'0':0},'PRESERVED_CLOSE_CATALOG_MAPPING_UNSUPPORTED')
+    return {'status':'verified_preserved_prefix_recovery','baseline_kind':'preserved_prefix_recovery',
+        'verification_ref':verification_ref,'original_checkpoint':cp,'restored_snapshot':computed['restored_snapshot'],
+        'restored_scene':computed['restored_scene'],'native_receipts':[pin(r) for r in history],
+        'host_revocation_ref':source['host_revocation_ref'],'preservation_artifact_refs':value['preservation_artifact_refs'],
+        'original_material_comparison':value['original_material_comparison'],'material_untampered_claimed':False,
+        'backup_reopen_verified':False,'hidden_properties_verified':False,'external_texture_closure_verified':False,
+        'normal_close_authorized':False,'global_trust_promoted':False}
+
+
+def verify_preserved_prefix_recovery(*,session,client,ownership,verification_ref,_terminal_context=None):
+    from ..shared.bootstrap import observe_process_identity
+    observed=observe_process_identity(session.instance.pid)
+    require(all(observed[k]==session.instance.to_dict()[k] for k in ('pid','process_created_at','executable_identity')),
+        'PRESERVED_CLOSE_PROCESS_CHANGED')
+    return _verify_preserved_records(session=session,client=client,ownership=ownership,
+        verification_ref=verification_ref,_terminal_context=_terminal_context)

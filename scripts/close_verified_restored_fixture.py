@@ -119,7 +119,12 @@ def _admit(*,run_root,run_id,session,client,ownership,verification_ref,verificat
         current=verify_recorded_raw_restoration(session=session,client=client,ownership=ownership,**verification_inputs)
     registered=current.get('restoration_kind')=='registered_fixture_checkpoint'
     saved=current.get('baseline_kind')=='owned_saved_artifact'
-    if saved:
+    preserved=current.get('baseline_kind')=='preserved_prefix_recovery'
+    if preserved:
+        require(terminal is not None and current['status']=='verified_preserved_prefix_recovery'
+            and verification_inputs=={'preserved_prefix_ref':verification_ref} and current['verification_ref']==verification_ref
+            and baseline.get('kind')=='preserved_prefix_recovery_verified','CLOSE_PRESERVED_PREFIX_BASELINE_REQUIRED')
+    elif saved:
         require(terminal is not None and current['status']=='verified_owned_saved_artifact'
             and verification_inputs=={'saved_artifact_ref':verification_ref}
             and current['saved_artifact_ref']==verification_ref
@@ -133,7 +138,7 @@ def _admit(*,run_root,run_id,session,client,ownership,verification_ref,verificat
     else:
         require(current['status']=='verified_observed_restoration','CLOSE_RESTORATION_NOT_VERIFIED')
     # The earlier report is only a pinned freshness boundary. All authority is recomputed above.
-    for key in (() if registered or saved else ('native_receipts','host_revoked_controls','readback_ref','authority_ref','current_instance')):
+    for key in (() if registered or saved or preserved else ('native_receipts','host_revoked_controls','readback_ref','authority_ref','current_instance')):
         observed=current[key]
         if terminal is not None and key=='native_receipts':observed=observed[:-5*len(terminal.history_context.job_ids)]
         require(observed==baseline[key],'CLOSE_HISTORY_CHANGED_SINCE_VERIFICATION:'+key)
@@ -154,6 +159,7 @@ def _close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,
             admission=_admit(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
                 verification_ref=verification_ref,verification_inputs=verification_inputs,terminal_ref=_terminal_ref)
         if admission.restoration.get('baseline_kind')=='owned_saved_artifact':purpose='close verified task-owned saved artifact'
+        elif admission.restoration.get('baseline_kind')=='preserved_prefix_recovery':purpose='close task-owned original restored with interrupted artifacts retained'
         if _terminal_ref is not None:
             _consume_terminal_close_attempt(ownership,client,_terminal_ref,run_id)
         with _timed(durations,'first_ui'):
@@ -201,6 +207,14 @@ def _close_verified_restored_fixture(*,run_root,run_id,session,client,ownership,
 
 
 def _recheck_history(client,ownership,restoration,*,session=None,terminal_ref=None):
+    if restoration.get('baseline_kind')=='preserved_prefix_recovery':
+        from marvd_mcp.broker.terminal_inspection import terminal_history_context
+        from marvd_mcp.broker.preserved_prefix_recovery import _verify_preserved_records
+        hc,_,_=terminal_history_context(session=session,client=client,ownership=ownership,terminal_ref=terminal_ref,require_fresh=False)
+        current=_verify_preserved_records(session=session,client=client,ownership=ownership,
+            verification_ref=restoration['verification_ref'],_terminal_context=hc)
+        require(current==restoration,'CLOSE_PRESERVED_PREFIX_HISTORY_CHANGED')
+        return
     if restoration.get('baseline_kind')=='owned_saved_artifact':
         from marvd_mcp.broker.terminal_inspection import terminal_history_context
         from marvd_mcp.broker.saved_artifact_close import verify_saved_artifact
@@ -256,6 +270,7 @@ def rollback_closed_verified_fixture(*,run_root,run_id,session,client,ownership,
         require(verify(envelope,client.secret) and envelope['kind']=='verified_disposable_fixture_closed','CLOSE_SIGNED_EXIT_REQUIRED')
         value=envelope['value']
         purpose=('close verified task-owned saved artifact' if value['restoration'].get('baseline_kind')=='owned_saved_artifact' else PURPOSE)
+        if value['restoration'].get('baseline_kind')=='preserved_prefix_recovery':purpose='close task-owned original restored with interrupted artifacts retained'
         require(value['purpose']==purpose and value['status']=='closed_normally' and value['normal_close_posts']==1
             and value['run_root']==str(Path(run_root).resolve()) and value['run_id']==run_id
             and value['instance']==session.instance.to_dict(),'CLOSE_EXIT_SCOPE_MISMATCH')
@@ -307,6 +322,7 @@ def _consume_terminal_close_attempt(ownership,client,terminal_ref,run_id):
 
 
 def _checkpoint_path(restoration):
+    if restoration.get('baseline_kind')=='preserved_prefix_recovery':return restoration['original_checkpoint']['path']
     if restoration.get('baseline_kind')=='owned_saved_artifact':return restoration['artifact']['path']
     if restoration.get('restoration_kind')=='registered_fixture_checkpoint':return restoration['checkpoint']['path']
     return restoration['saved_alias_expectation']['checkpoint_path']
@@ -322,3 +338,46 @@ def close_after_registered_terminal_inspection(*,run_root,run_id,session,client,
 def close_after_saved_artifact_inspection(*,run_root,run_id,session,client,ownership,saved_artifact_ref,terminal_ref):
     return close_after_terminal_inspection(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
         verification_ref=saved_artifact_ref,verification_inputs={'saved_artifact_ref':saved_artifact_ref},terminal_ref=terminal_ref)
+
+
+def close_after_preserved_prefix_inspection(*,run_root,run_id,session,client,ownership,preserved_prefix_ref,terminal_ref):
+    return close_after_terminal_inspection(run_root=run_root,run_id=run_id,session=session,client=client,ownership=ownership,
+        verification_ref=preserved_prefix_ref,verification_inputs={'preserved_prefix_ref':preserved_prefix_ref},terminal_ref=terminal_ref)
+
+
+def build_preserved_prefix_close_guards(*,phase,session,client,ownership,preserved_prefix_ref,expected_python,expected_package_root):
+    """Named close-only runner: authenticated preserved inputs, existing exact-five read profile."""
+    import sys,importlib.machinery,marvd_mcp
+    from marvd_mcp.broker.preserved_prefix_recovery import verify_preserved_prefix_recovery,_verified_chain
+    from .terminal_operator_guard import terminal_read_profile_guard
+    from .recovery_operator_guard import recovery_audit_guard
+    require(Path(sys.executable).resolve()==Path(expected_python).resolve()
+        and Path(marvd_mcp.__file__).resolve().parent==Path(expected_package_root).resolve(),'PRESERVED_OPERATOR_ORIGINAL_PACKAGE_REQUIRED')
+    verified=verify_preserved_prefix_recovery(session=session,client=client,ownership=ownership,verification_ref=preserved_prefix_ref)
+    _,preserved,_,_=_verified_chain(client,ownership,preserved_prefix_ref)
+    refs=[*preserved['protected_refs'],*verified['preservation_artifact_refs']]
+    allowed={os.path.normcase(str(Path(r['path']).resolve())) for r in refs}
+    worker=recovery_audit_guard({'name':'recover'},executable=sys.executable)
+    cwd=Path.cwd().resolve()
+    def audit(event,args):
+        if event=='open' and args and isinstance(args[0],(str,bytes,os.PathLike)):
+            p=Path(os.fsdecode(os.fspath(args[0])));key=os.path.normcase(str(p.resolve()))
+            if p.suffix.lower()=='.zfab' or p.name.lower()=='capture.json' or key in allowed:
+                require(key in allowed,'PRESERVED_OPERATOR_UNBOUND_ASSET')
+                mode=args[1] if len(args)>1 else None;flags=args[2] if len(args)>2 else 0
+                require((mode is None or mode in {'r','rb'}) and not (flags or 0)&(os.O_WRONLY|os.O_RDWR|os.O_APPEND|os.O_TRUNC|os.O_CREAT),
+                    'PRESERVED_OPERATOR_INPUT_WRITE_FORBIDDEN')
+                return
+        if event=='subprocess.Popen':
+            require(phase.get('name')=='terminal_read' and len(args)==4 and args[2] is None and args[3] is None,
+                'PRESERVED_OPERATOR_WORKER_PHASE_OR_CONTEXT')
+            require(Path.cwd().resolve()==cwd and all(not os.environ.get(k) for k in ('PYTHONPATH','PYTHONHOME','PYTHONUSERBASE')),
+                'PRESERVED_OPERATOR_CHILD_IMPORT_CONTEXT')
+            require(not any((cwd/n).exists() for n in ('marvd_mcp','marvd_mcp.py','marvd_mcp.pyc','marvd_mcp.pyd','sitecustomize.py','usercustomize.py')),
+                'PRESERVED_OPERATOR_CHILD_SHADOW')
+            spec=importlib.machinery.PathFinder.find_spec('marvd_mcp',[str(cwd),*sys.path])
+            require(spec is not None and Path(spec.origin).resolve()==Path(marvd_mcp.__file__).resolve(),'PRESERVED_OPERATOR_CHILD_PACKAGE')
+        worker(event,args)
+    return audit,terminal_read_profile_guard(phase),{'purpose':'close_preserved_prefix_original_only','verified_input_refs':refs,
+        'worker_argv':[sys.executable,'-m','marvd_mcp.ui_worker','--worker'],'actual_child_observed':False,'sdk_read_budget':5,
+        'hidden_properties_verified':False,'backup_reopen_verified':False}

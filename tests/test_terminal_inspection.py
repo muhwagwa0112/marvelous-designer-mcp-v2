@@ -111,7 +111,9 @@ def exercise_terminal_close(s,terminal_result,monkeypatch):
         close.close_after_terminal_inspection(run_root=h.store.root,run_id='owned',session=s.session,client=h.client,
             ownership=h.ownership,verification_ref={},verification_inputs=s.verification_inputs,terminal_ref=None)
     states={'alive':True,'broker':False};posts=[]
-    if 'saved_artifact_ref' in s.verification_inputs:
+    if 'preserved_prefix_ref' in s.verification_inputs:
+        vref=s.verification_inputs['preserved_prefix_ref']
+    elif 'saved_artifact_ref' in s.verification_inputs:
         vref=s.verification_inputs['saved_artifact_ref']
     elif 'registered_verification_ref' in s.verification_inputs:
         vref=s.verification_inputs['registered_verification_ref']
