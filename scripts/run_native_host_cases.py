@@ -2089,13 +2089,7 @@ def stage_release_orphan(args) -> dict:
 NOT_SAVED_LABELS = frozenset({'\uc544\ub2c8\uc624', 'No', '\u3044\u3044\u3048', "Don't Save", 'Do not save'})
 
 
-def _observe_owned_save_prompt(launch) -> dict | None:
-    """Observe - never answer - the owned window's unsaved-changes prompt.
-
-    Read-only and bounded: the exact launched process is re-verified, only that process's
-    windows are read through UIA, and nothing is clicked. The recorded labels are the
-    decision the operator still owns.
-    """
+def _read_owned_prompt(launch) -> dict | None:
     from marvd_mcp.shared.bootstrap import observe_process_identity
     from native_driver_teardown import require_process_match
 
@@ -2115,6 +2109,26 @@ def _observe_owned_save_prompt(launch) -> dict | None:
         if NOT_SAVED_LABELS & set(labels):
             return {"window_title": window.window_text(), "buttons": labels}
     return None
+
+
+def _observe_owned_save_prompt(launch, *, timeout: float = 3.0) -> dict | None:
+    """Observe - never answer - the owned window's unsaved-changes prompt, within a bound.
+
+    Read-only: the exact launched process is re-verified, only that process's windows are read
+    through UIA, and nothing is clicked. A UIA read can block while the app is busy, so it runs
+    in a daemon thread and a timeout means "not observed" instead of a hang inside the receipt.
+    """
+    import threading
+
+    observed: dict[str, dict | None] = {}
+
+    def read():
+        observed["value"] = _read_owned_prompt(launch)
+
+    thread = threading.Thread(target=read, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    return observed.get("value") if not thread.is_alive() else None
 
 
 def _close_owned_main_window(launch) -> int | None:
