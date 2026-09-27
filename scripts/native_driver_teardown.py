@@ -226,6 +226,16 @@ def teardown(launch, install, owner_ids, *, close_md, close_window, observe_save
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, psutil.Error) as error:
         md["residual_reason"] = str(error)
         md["error_type"] = type(error).__name__
+        # A close that could not even be posted is still explained by the owned window's own
+        # pending decision; record it (never answer it) and keep the raw error beside it.
+        if close_md and callable(observe_save_prompt):
+            try:
+                prompt = observe_save_prompt(launch)
+            except Exception:
+                prompt = None
+            if prompt:
+                md.update(save_prompt=prompt, close_error=str(error),
+                          residual_reason="OWNED_MD_AWAITING_SAVE_DECISION")
     finally:
         if guard is not None and guard.held:
             guard.release()
