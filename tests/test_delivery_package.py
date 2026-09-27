@@ -157,7 +157,8 @@ def test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched(pack
     branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=REPO,
                             capture_output=True, text=True, check=True).stdout.strip()
     assert branch in {"codex/md-mcp-closed-decisions-20260922",
-                      "codex/md-mcp-final-close-20260926"}
+                      "codex/md-mcp-final-close-20260926",
+                      "codex/md-mcp-full-completion-20260927"}
     # The audited candidate tracking ref is preserved; the new final branch is local only.
     remote_branch = "codex/md-mcp-closed-decisions-20260922"
     pushed = subprocess.run(["git", "rev-parse", f"origin/{remote_branch}"], cwd=REPO,

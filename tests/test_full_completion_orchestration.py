@@ -28,7 +28,7 @@ import incident_execution
 import incident_recovery
 import incident_submitter
 from native_driver_support import latest_attempt, write_attempt
-from scripts.closeout_release import release
+from scripts.closeout_release import release, release_local
 
 
 @pytest.fixture
@@ -65,6 +65,17 @@ def test_reserve_job_is_durable_and_duplicate_job_rolls_back_whole_reservation(l
     with pytest.raises(ValueError, match='NO_REPLAY'):
         ledger.reserve_job('run:resume', {'fixture_resume_jobs': 1}, str(uuid4()), original)
     assert ledger.job('run:resume')['job_id'] == job_id
+
+
+def test_recorded_epoch_caps_report_signals_without_blocking_new_actions(ledger):
+    """Recorded caps are failure-diagnosis signals, never a development gate."""
+    first = ledger.reserve('run:repair-1', {'repair_cycles': 1})
+    second = ledger.reserve('run:repair-2', {'repair_cycles': 1})
+    over = ledger.reserve('run:repair-3', {'repair_cycles': 1})
+    assert first['budget_limit_signals'] == second['budget_limit_signals'] == {}
+    assert over['budget_limit_signals'] == {'repair_cycles': {'recorded_limit': 2, 'would_use': 3}}
+    assert ledger.action('run:repair-3') is not None
+    assert ledger.status()['used']['repair_cycles'] == 3  # History preserved, never reset.
 
 
 def test_repeated_job_observer_reads_same_real_store_without_submit(tmp_path, ledger):
@@ -194,3 +205,47 @@ def test_release_persists_intent_before_dispatch_and_observes_original_id(tmp_pa
     receipt = json.loads((args.output_root / ('release-dispatch-' + dispatched[0].request_id + '.json')).read_text(encoding='utf-8'))
     assert receipt['request_id'] == dispatched[0].request_id
     assert receipt['product_ready'] is False and receipt['goal_status'] == 'ACTIVE'
+
+
+def test_release_action_defaults_to_local_delivery_without_external_service(tmp_path):
+    """The retired policy made every local release wait for an external controller."""
+    from scripts.final_closeout import main
+    submission = tmp_path / 'submission.json'
+    submission.write_text('{"evidence": []}', encoding='utf-8')
+    evidence = tmp_path / 'evidence'
+    evidence.mkdir()
+    out = tmp_path / 'out'
+    argv = ['release', '--output-root', str(out), '--submission', str(submission),
+            '--evidence-root', str(evidence)]
+    assert main(argv) == 2  # Delivery recorded; product readiness is still false.
+    receipt = json.loads(next(out.glob('release-local-*.json')).read_text(encoding='utf-8'))
+    assert receipt['artifact_kind'] == 'local_delivery'
+    assert receipt['execution_status'] == 'LOCAL_DELIVERY_RECORDED_NOT_READY'
+    assert receipt['remote_publish_authorized'] is False
+    assert receipt['delivery']['submission_sha256'] == sha256_file(submission)
+    assert receipt['gate_reasons'] == ['LOCAL_PACKAGE_REPORT_MISSING']
+    assert main([*argv, '--external-dispatch']) == 3
+    dispatch = json.loads(next(out.glob('release-dispatch-*.json')).read_text(encoding='utf-8'))
+    assert dispatch['reason'] == 'EXTERNAL_CONTROLLER_NOT_CONNECTED'
+
+
+def test_local_delivery_readiness_comes_from_the_local_package_report(tmp_path):
+    submission = tmp_path / 'submission.json'
+    submission.write_text('{"evidence": []}', encoding='utf-8')
+    evidence = tmp_path / 'evidence'
+    evidence.mkdir()
+    out = tmp_path / 'out'
+    out.mkdir()
+    report = out / 'FINAL_REPORT.json'
+    report.write_text(json.dumps({'artifact_kind': 'checkpoint', 'product_ready': True,
+        'axes': {'product_ready': True},
+        'gate': {'product_ready': True, 'reasons': ['CHECKPOINT_NOT_RELEASE']}}), encoding='utf-8')
+    args = SimpleNamespace(submission=submission, evidence_root=evidence, output_root=out)
+    assert release_local(args) == 0
+    receipt = json.loads(next(out.glob('release-local-*.json')).read_text(encoding='utf-8'))
+    assert receipt['product_ready'] is True and receipt['goal_status'] == 'ACTIVE'
+    assert receipt['local_package_report']['sha256'] == sha256_file(report)
+    claim = tmp_path / 'claim.json'
+    claim.write_text('{"product_ready": true}', encoding='utf-8')
+    assert release_local(SimpleNamespace(submission=claim, evidence_root=evidence,
+                                         output_root=out)) == 4

@@ -24,8 +24,14 @@ def run_identifier(args):
     return getattr(args, 'run_id', None) or args.run_root.name
 
 
-def ledger(args):
-    if (args.package_root / 'data' / 'ROOT_CONTRACT.json').is_file():
+def ledger(args, *, legacy_package_budget=False):
+    """Current development always uses the repository action ledger.
+
+    A past package's ROOT_CONTRACT/BUDGET files no longer choose the running mode.
+    The historical package budget module is imported only on an explicit request, so
+    a missing approval file cannot stop the current implementation work.
+    """
+    if not legacy_package_budget:
         from incident_execution import ActionLedger
         return ActionLedger(args.repo, defect_id=args.defect_id, hypothesis=args.hypothesis)
     path = args.package_root / 'tools' / 'incident_budget.py'
@@ -34,6 +40,10 @@ def ledger(args):
     spec.loader.exec_module(module)
     policy = json.loads((args.package_root / 'data' / 'BUDGET.json').read_text(encoding='utf-8'))
     return module.Ledger(module.ledger_path(args.repo, INCIDENT), policy)
+
+
+def control_for(args):
+    return ledger(args, legacy_package_budget=getattr(args, 'legacy_package_budget', False))
 
 
 def owned_context(args):
@@ -189,7 +199,7 @@ def run(args):
     from marvd_mcp.atomic import atomic_write_json
     if args.command == 'inventory':
         from marvd_mcp.qualification.source_identity import source_manifest
-        result = {'source': source_manifest(args.repo), 'native_calls': 0, 'budget': ledger(args).status()}
+        result = {'source': source_manifest(args.repo), 'native_calls': 0, 'budget': control_for(args).status()}
         atomic_write_json(args.run_root / 'INCIDENT_INVENTORY.json', result)
         return result
     if args.command == 'report':
@@ -199,7 +209,7 @@ def run(args):
         if args.command == 'inspect-original':
             result = inspect_original(args)
         else:
-            control = ledger(args)
+            control = control_for(args)
             action = 'settle-' + str(uuid4())
             control.reserve(action, {'live_settlement_attempts': 1})
             try:
@@ -215,8 +225,8 @@ def run(args):
         return result
     if args.command == 'prepare-candidate':
         from incident_candidate import prepare_candidate
-        return prepare_candidate(args, ledger(args))
-    control = ledger(args)
+        return prepare_candidate(args, control_for(args))
+    control = control_for(args)
     if args.command == 'probe':
         observed = observe_existing_campaign(args, control)
         if observed is not None:
@@ -249,7 +259,9 @@ def run(args):
         raise ValueError('INCIDENT_BROKER_UNAVAILABLE')
     base = {'deployment': str(args.deployment), 'pid': launch['pid']}
     if args.command == 'probe':
-        if args.campaign > 3:
+        # An explicitly supplied historical extension record is still validated; it is
+        # no longer a prerequisite for running the next campaign.
+        if args.campaign > 3 and args.campaign_extension and hasattr(control, 'require_campaign_extension'):
             control.require_campaign_extension(args.campaign_extension, args.campaign)
         if args.campaign != status['used'].get('transport_campaigns', 0) + 1 or any(a.get('outcome') in {None, 'uncertain'} and not a.get('settlement_resolved') for a in status['actions']):
             raise ValueError('INCIDENT_CAMPAIGN_ORDER_OR_UNSETTLED_ACTION')
@@ -357,9 +369,8 @@ def run(args):
 class IncidentParser(argparse.ArgumentParser):
     def parse_args(self, *args, **kwargs):
         result = super().parse_args(*args, **kwargs)
-        if result.command == 'probe' and (result.campaign < 1
-                or result.campaign > 3 and not result.campaign_extension):
-            self.error('Campaigns beyond 3 require an explicit recorded --campaign-extension')
+        if result.command == 'probe' and result.campaign < 1:
+            self.error('Campaign number must be a positive integer')
         return result
 
 
@@ -375,6 +386,8 @@ def parser():
         command.add_argument('--defect-id', default='common-menu-transport')
         command.add_argument('--hypothesis', default='Scoped dispatcher wake lacks an authenticated terminal response')
         command.add_argument('--sealed-runtime', type=Path)
+        command.add_argument('--legacy-package-budget', action='store_true',
+                             help='Read a past package ROOT_CONTRACT/BUDGET ledger instead of the repository ledger')
         if name not in {'inventory', 'report', 'inspect-original', 'settle-original', 'settle', 'prepare-candidate'}:
             command.add_argument('--deployment', type=Path, required=True)
         if name in {'inspect-original', 'settle-original', 'settle', 'prepare-candidate'}:
@@ -392,7 +405,8 @@ def parser():
             command.add_argument('--request-id', required=True)
         if name == 'probe':
             command.add_argument('--campaign', type=int, required=True)
-            command.add_argument('--campaign-extension')
+            command.add_argument('--campaign-extension',
+                                 help='Recorded historical authorization, validated only when supplied')
         if name == 'fixture-create-saved':
             command.add_argument('--fixture-spec', type=Path, required=True)
         if name == 'fixture-resume':

@@ -13,25 +13,53 @@ sys.path.insert(0, str(ROOT / 'scripts'))
 import incident_recovery as cli
 
 
-def test_closed_budget_prevents_context_and_publish(monkeypatch, tmp_path):
-    monkeypatch.setattr(cli, 'ledger', lambda args: SimpleNamespace(status=lambda: {'status': 'HALTED_BUDGET', 'wall_budget_exhausted': True}))
-    monkeypatch.setattr(cli, 'owned_context', lambda args: pytest.fail('must not touch owned/live context'))
-    with pytest.raises(ValueError, match='CLOSED_OR_EXPIRED'):
-        cli.run(SimpleNamespace(command='probe'))
+def test_recorded_budget_caps_no_longer_block_development_entry(monkeypatch, tmp_path):
+    """Retired policy: recorded repair/campaign caps are signals, not a work gate.
+
+    The ledger still reports its recorded limits, but entry is decided by the real
+    current ownership check below instead of an exhausted approval counter.
+    """
+    recorded = SimpleNamespace(status=lambda: {'status': 'ACTIVE', 'wall_budget_exhausted': False,
+        'used': {'transport_campaigns': 9}, 'limits': {'transport_campaigns': 3}})
+    monkeypatch.setattr(cli, 'control_for', lambda args: recorded)
+    monkeypatch.setattr(cli, 'owned_context',
+                        lambda args: (_ for _ in ()).throw(FileNotFoundError('no owned record')))
+    args = SimpleNamespace(command='probe', run_root=tmp_path, deployment=tmp_path / 'deployment.json',
+                           campaign=4, campaign_extension=None, run_id='run', package_root=tmp_path)
+    with pytest.raises(FileNotFoundError):
+        cli.run(args)
+
+
+def test_package_file_presence_no_longer_selects_ledger_mode(tmp_path, monkeypatch):
+    """A past package without ROOT_CONTRACT/BUDGET must not stop current development."""
+    import incident_execution
+    seen = {}
+
+    class FakeLedger:
+        def __init__(self, repo, *, defect_id, hypothesis):
+            seen.update(repo=repo, defect_id=defect_id, hypothesis=hypothesis)
+
+    monkeypatch.setattr(incident_execution, 'ActionLedger', FakeLedger)
+    args = SimpleNamespace(package_root=tmp_path, repo=tmp_path, defect_id='C03', hypothesis='h')
+    assert isinstance(cli.ledger(args), FakeLedger)
+    assert seen == {'repo': tmp_path, 'defect_id': 'C03', 'hypothesis': 'h'}
 
 
 def test_cli_has_exact_bounded_commands_and_no_count_override():
     parser = cli.parser()
+    parsed = parser.parse_args(['probe', '--repo', '.', '--run-root', '.', '--package-root', '.',
+                                '--deployment', 'x', '--campaign', '4'])
+    assert parsed.campaign == 4 and parsed.campaign_extension is None
     with pytest.raises(SystemExit):
         parser.parse_args(['probe', '--repo', '.', '--run-root', '.', '--package-root', '.',
-                          '--deployment', 'x', '--campaign', '4'])
+                          '--deployment', 'x', '--campaign', '0'])
     with pytest.raises(SystemExit):
         parser.parse_args(['probe', '--repo', '.', '--run-root', '.', '--package-root', '.',
                           '--deployment', 'x', '--campaign', '3', '--count', '100'])
 
 
 def test_missing_owned_installation_stops_before_submit(monkeypatch, tmp_path):
-    monkeypatch.setattr(cli, 'ledger', lambda args: SimpleNamespace(status=lambda: {'status': 'ACTIVE', 'wall_budget_exhausted': False}))
+    monkeypatch.setattr(cli, 'control_for', lambda args: SimpleNamespace(status=lambda: {'status': 'ACTIVE', 'wall_budget_exhausted': False}))
     args = SimpleNamespace(command='probe', run_root=tmp_path, deployment=tmp_path / 'deployment.json')
     with pytest.raises(FileNotFoundError): cli.run(args)
 

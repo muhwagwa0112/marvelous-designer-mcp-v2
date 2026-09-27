@@ -74,12 +74,11 @@ class ActionLedger:
             if db.execute('SELECT 1 FROM actions WHERE id=?', (action_id,)).fetchone():
                 raise ValueError('ACTION_ALREADY_RESERVED_NO_REPLAY')
             used = self._used(db)
-            for key, limit in self._limits(db).items():
-                if used.get(key, 0) + charges.get(key, 0) > limit:
-                    raise ValueError('DEFECT_EPOCH_EXHAUSTED:' + key)
+            signals = self._limit_signals(db, used, charges)
             db.execute('INSERT INTO actions(id,defect,charges,at,note) VALUES(?,?,?,?,?)',
                        (action_id, self.defect_id, json.dumps(charges, sort_keys=True), time.time(), note))
-        return {'accepted': True, 'action_id': action_id, 'goal_status': 'ACTIVE', 'product_ready': False}
+        return {'accepted': True, 'action_id': action_id, 'goal_status': 'ACTIVE', 'product_ready': False,
+                'budget_limit_signals': signals}
 
     def finish(self, action_id, outcome, note=''):
         if outcome not in {'completed', 'failed', 'uncertain', 'not_started'}:
@@ -146,9 +145,7 @@ class ActionLedger:
             elif predecessor_job_id is not None:
                 raise ValueError('CONTINUATION_PREDECESSOR_REQUIRED')
             used = self._used(db)
-            for key, limit in self._limits(db).items():
-                if used.get(key, 0) + charges.get(key, 0) > limit:
-                    raise ValueError('DEFECT_EPOCH_EXHAUSTED:' + key)
+            signals = self._limit_signals(db, used, charges)
             db.execute('INSERT INTO actions(id,defect,charges,at,note) VALUES(?,?,?,?,?)',
                 (action_id, self.defect_id, json.dumps(charges, sort_keys=True), time.time(), note))
             db.execute('INSERT INTO action_jobs VALUES(?,?,?,?,?,?)',
@@ -158,7 +155,8 @@ class ActionLedger:
                 db.execute('INSERT INTO continuations VALUES(?,?,?)',
                            (predecessor_action, predecessor_job_id, action_id))
         return {'accepted': True, 'action_id': action_id, 'job_id': job_id,
-                'goal_status': 'ACTIVE', 'product_ready': False}
+                'goal_status': 'ACTIVE', 'product_ready': False,
+                'budget_limit_signals': signals}
 
     def latest_job_action(self, root_action):
         """Follow durable predecessors, independent of the caller's new parent file.
@@ -235,6 +233,21 @@ class ActionLedger:
         campaigns = db.execute('SELECT COALESCE(SUM(additional_campaigns),0) FROM campaign_extensions WHERE defect=?',
                                (self.defect_id,)).fetchone()[0]
         return {'repair_cycles': 2 + additional, 'transport_campaigns': 3 + campaigns}
+
+    def _limit_signals(self, db, used, charges):
+        """Report recorded epoch usage without denying current product development.
+
+        The historical repair/campaign caps stay as failure-diagnosis signals: they
+        tell the lead to switch to a smaller reproduction, never that the authority to
+        develop the product is exhausted. Charges and history remain immutable; this
+        method neither resets nor rewrites a counter.
+        """
+        signals = {}
+        for key, limit in self._limits(db).items():
+            total = used.get(key, 0) + charges.get(key, 0)
+            if total > limit:
+                signals[key] = {'recorded_limit': limit, 'would_use': total}
+        return signals
 
     def authorize_additional_campaigns(self, authorization_id, count, instruction):
         """Explicit user amendment only; never resets existing campaign charges."""

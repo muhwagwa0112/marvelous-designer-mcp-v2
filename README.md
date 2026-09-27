@@ -1,6 +1,15 @@
 # MarvD MCP — v2 compatibility / v3 alpha
 
-> **현재 F09 납품 결과:** [LATEST_DELIVERY](artifacts/md-mcp-final-20260926/LATEST_DELIVERY.md)를 참조하세요.
+> **현재 작업 (2026-09-27, 구현 우선):** 사용자 지시 패키지 `MD-MCP-IMPLEMENTATION-FIRST-20260927-r3`가
+> 활성 계약입니다. 기준 커밋 `34e8024`, 브랜치 `codex/md-mcp-full-completion-20260927`.
+> 활성 규칙 교체는 `docs/AUTONOMOUS_EXECUTION_AUTHORITY.md` 상단에, 남은 실제 기능과 바로 다음 동작은
+> `docs/full_completion_20260927/PROGRESS.md`에 있습니다. 외부 감독·최종 승인 HMAC·예산 승인 절차는
+> 제품 완성의 선행조건이 아니며, 로컬 납품은 외부 controller 연결 없이도 기록됩니다(원격 게시는 별도 승인).
+> 제품 준비 상태는 `READY`/`NOT_READY` 사실 보고이며, 관리 도구 결과는 그 근거가 아닙니다.
+> `docs/full_completion_20260927/work-order/`는 사용자 제공 과거 패키지의 역사 사본입니다.
+>
+> **과거 F09 로컬 납품 기록:** [LATEST_DELIVERY](artifacts/md-mcp-final-20260926/LATEST_DELIVERY.md)를 참조하세요.
+> 아래 납품 보고는 그 후보의 역사 기록이며 현재 후보의 검증 판정이 아닙니다.
 > 이 생성 문서는 완료된 납품의 정확한 source/runtime, 실제 suite·stress·설치 결과,
 > 최종 JSON/MD·ZIP·체크섬과 `INSTALL.md`의 설치·rollback 절차를 연결합니다.
 > 서로 다른 소스의 실행 결과와 미실행 native 요구를 구분하며, skip을 통과로 세지 않습니다.

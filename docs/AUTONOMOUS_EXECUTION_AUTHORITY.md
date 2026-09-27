@@ -1,3 +1,35 @@
+# 활성 규칙 — MD-MCP-IMPLEMENTATION-FIRST-20260927-r3 (구현 우선)
+
+이 문서의 현재 활성 계약은 사용자 지시 패키지 `MD-MCP-IMPLEMENTATION-FIRST-20260927-r3`(2026-09-27)와
+그 `02_SUPERSESSION.md`다. 기준 커밋 `34e8024faf653e9ac34c7796016aec0849e11b83`, 작업 브랜치는
+`codex/md-mcp-full-completion-20260927`. 아래 "MD-MCP-FULL-COMPLETION-20260927-r2" 계약과 그 이전의
+권위·종결 기록은 역사 자료로 보존하며 현재 실행 권한을 확대하지 않는다.
+
+이번 지시로 **제품 완성의 선행조건에서 제거**된 것:
+
+- 외부 감독 서비스, 구현자 분리 계정, 최종 승인 HMAC, 일회용 nonce, goal/stop hook.
+- 수정 횟수·실험 예산 소진 시 사용자 추가 승인을 요구하는 절차. 숫자 상한은 실패 진단의 전환 신호이며
+  제품 개발 권한의 소진이 아니다.
+- 테스트 준비 데이터·import·환경 전달 보수에 대한 외부 승인 또는 AST 동일성 증명.
+- 기존 실행에 새 preflight가 없다는 이유로 신규 개발 전체를 중지하는 절차.
+- 실측·보정 없이 지정한 물리·quad 수치(5/20mm/s, 3/10mm, quad≥0.9 등)를 불변 게이트로 쓰는 규칙.
+- 외부 controller가 연결되지 않았다는 이유로 로컬 납품과 READY 계산을 막는 규칙.
+
+그대로 **유지**되는 것(폐기 대상 아님):
+
+- MD command/permit/receipt 서명, 원본 요청 ID, 원시 응답·실패 bytes 보존.
+- entry CAS, fencing, 소유권 확인, 경로 제한, 중복 submit 방지.
+- 중복 전송·파일 변조·native 권한·소유권 검사 테스트.
+
+제품 준비 상태는 `READY`/`NOT_READY`로 사실만 보고한다. package/checkpoint 성공, 관리 도구 집계,
+외부 attestation은 제품 READY의 근거가 아니다. `--force-pass`나 수동 trusted/approved flag로 READY를
+만들지 않는다. 원격 push·main 병합·기본 MCP 전환·사용자 원본 변경은 별도 명시 승인이 필요하다.
+
+남은 실제 기능과 바로 다음 동작은 `docs/full_completion_20260927/PROGRESS.md` 한 곳에 기록한다.
+`docs/full_completion_20260927/work-order/`는 사용자 제공 과거 패키지의 변경 없는 역사 사본이다.
+
+---
+
 # MD-MCP-FULL-COMPLETION-20260927-r2 완료 권위
 
 현재 계약은 `MD-MCP-FULL-COMPLETION-20260927-r2`의 ROOT_CONTRACT,

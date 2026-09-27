@@ -35,23 +35,30 @@ from scripts.closeout_sealed_inputs import sealed_input_sources, require_public_
 
 
 def checkpoint_gate(report):
-    """Retain the original aggregator result without granting it root authority."""
+    """Aggregate real evidence for readiness; the artifact kind never decides it.
+
+    product_ready is the locally computed raw-evidence aggregation, not a fixed
+    NOT_READY and not an external-signer requirement. The artifact stays a
+    checkpoint: it never claims remote publication or a production cutover.
+    """
     diagnostic = evaluate_closeout(report)
     report["legacy_closeout_diagnostic"] = diagnostic
-    report.update(artifact_kind="checkpoint", goal_status="ACTIVE", product_ready=False,
-                  completion_authority="external_supervisor_completion_guard")
-    report["axes"]["product_ready"] = False
+    ready = bool(diagnostic["product_ready"])
+    report.update(artifact_kind="checkpoint", goal_status="ACTIVE", product_ready=ready,
+                  completion_authority="local_evidence_aggregation")
+    report["axes"]["product_ready"] = ready
     report["gate"] = {
-        "product_ready": False,
-        "reasons": [*diagnostic["reasons"], "CHECKPOINT_NOT_RELEASE",
-                    "EXTERNAL_INDEPENDENT_APPROVAL_REQUIRED"],
+        "product_ready": ready,
+        "reasons": [*diagnostic["reasons"], "CHECKPOINT_NOT_RELEASE"],
         "counts": diagnostic["counts"],
     }
 
 
 def checkpoint_markdown(report):
+    state = "READY" if report.get("product_ready") else "NOT_READY"
     return ("# 체크포인트 — 제품 릴리스 아님\n\n"
-            "goal_status=ACTIVE; product_ready=false. Legacy helper 결과는 진단 전용입니다.\n\n"
+            f"artifact_kind=checkpoint; 준비 상태: {state}. "
+            "준비 판정은 이 run의 로컬 원시 증거 집계 결과이며, legacy helper 결과는 진단 전용입니다.\n\n"
             + render_report(report))
 
 
@@ -756,7 +763,7 @@ def package(args):
         {
             "artifact_kind": "checkpoint",
             "goal_status": "ACTIVE",
-            "product_ready": False,
+            "product_ready": bool(report.get("product_ready")),
             "files": members,
             "zip": file_reference(archive_path, delivery),
             "source_content_sha256": read(root / "SOURCE_MANIFEST.json")["content_sha256"],
@@ -781,5 +788,5 @@ def package(args):
             "published": published, "source_commit": report["source_commit"],
             "native_executed_now": False, "after_archive_readback": True,
         })
-    # Preserve the legacy NOT_READY exit even when all diagnostic axes are green.
-    return 2
+    # The exit code reports the computed local readiness of this checkpoint.
+    return 0 if report.get("product_ready") else 2

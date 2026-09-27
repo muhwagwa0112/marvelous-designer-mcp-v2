@@ -158,7 +158,7 @@ def test_cli_observes_latest_child_before_live_context_even_with_new_parent(case
         seen.append(action)
         assert action == latest, 'Do not fall back to the settled root job'
         return {'job': row, 'binding': c.job(action), 'action': c.action(action)}
-    monkeypatch.setattr(cli, 'ledger', lambda unused: c)
+    monkeypatch.setattr(cli, 'control_for', lambda unused: c)
     monkeypatch.setattr(cli, 'existing_job_observation', stored_observation)
     monkeypatch.setattr(cli, 'owned_context', lambda unused: pytest.fail('Latest child must block live continuation'))
     before = deepcopy(c.status())
@@ -188,7 +188,7 @@ def test_probe_recovers_bound_reads_before_campaign_order_gate(case, monkeypatch
         seen.append(action)
         assert action == read_action
         return {'job': row, 'binding': control.job(action), 'action': control.action(action)}
-    monkeypatch.setattr(cli, 'ledger', lambda unused: c)
+    monkeypatch.setattr(cli, 'control_for', lambda unused: c)
     monkeypatch.setattr(cli, 'existing_job_observation', observation)
     monkeypatch.setattr(cli, 'owned_context', lambda unused: pytest.fail('No new live read during campaign recovery'))
     before = deepcopy(c.status())

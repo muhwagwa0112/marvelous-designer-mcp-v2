@@ -1,9 +1,13 @@
-"""Release dispatch only; external supervisor owns trust, guard, nonce and completion.
+"""Local delivery is recorded here; an externally connected supervisor owns remote publication.
 
-The embedding supervisor supplies both a controller and its independent trust
-authorizer. Neither is loaded from CLI arguments, environment variables, a repo
-module name, or submitted JSON. This interface is not a same-account security
-boundary. See AUTONOMOUS_EXECUTION_AUTHORITY.md for the host's obligations.
+Without an injected controller the release action records a local delivery: the
+submission bytes, the evidence root and the readiness the local package report
+actually computed. Local delivery is never remote publication or production
+cutover authority. When an embedding supervisor does inject a controller and its
+independent trust authorizer, the external dispatch path below still applies;
+neither is loaded from CLI arguments, environment variables, a repo module name,
+or submitted JSON. That interface is not a same-account security boundary. See
+AUTONOMOUS_EXECUTION_AUTHORITY.md for the host's obligations.
 """
 
 from __future__ import annotations
@@ -61,6 +65,94 @@ def _invalid_constant(value):
     raise ValueError("NONFINITE_SUBMISSION_VALUE:" + value)
 
 
+def _record_observation(output_root: Path, request_id: str, result: dict, name: str) -> Path:
+    """Append one immutable observation and refresh the latest projection only."""
+    path = output_root / (name + "-" + request_id + ".json")
+    history = output_root / 'release-observations' / request_id
+    receipt_lock = InterProcessLock(hashlib.sha256(request_id.encode('utf-8')).hexdigest(),
+        directory=output_root / 'release-observations' / 'locks')
+    with _RECEIPT_THREAD_LOCK, receipt_lock:
+        if path.exists():
+            previous_raw = path.read_bytes()
+            previous = json.loads(previous_raw)
+            previous_digest = hashlib.sha256(previous_raw).hexdigest()
+            archived = history / ('prior-' + previous_digest + '.json')
+            if not archived.exists():
+                write(archived, previous)
+        event = history / (str(uuid4()) + '.json')
+        write(event, result)
+        atomic_write_json(path, {**result, 'observation_receipt': str(event)})
+    return path
+
+
+def _validate_submission(args):
+    """Shared byte-level admission; a submitted JSON never approves itself."""
+    submission = Path(args.submission).resolve(strict=True)
+    evidence_root = Path(args.evidence_root).resolve(strict=True)
+    if not submission.is_file() or not evidence_root.is_dir():
+        raise ValueError("RELEASE_INPUT_PATH_INVALID")
+    with submission.open("rb") as stream:
+        raw = stream.read(32 * 1024 * 1024 + 1)
+    if len(raw) > 32 * 1024 * 1024:
+        raise ValueError("SUBMISSION_TOO_LARGE")
+    submitted = json.loads(raw, object_pairs_hook=_strict_pairs, parse_constant=_invalid_constant)
+    if type(submitted) is not dict:
+        raise ValueError("SUBMISSION_OBJECT_REQUIRED")
+    if {"product_ready", "goal_complete", "approval"} & submitted.keys():
+        raise ValueError("SELF_APPROVAL_FIELDS_FORBIDDEN")
+    return submission, evidence_root, hashlib.sha256(raw).hexdigest()
+
+
+def release_local(args):
+    """Record a local delivery without an external supervisor.
+
+    The delivered submission bytes and evidence root are bound as received. Product
+    readiness is copied from the package report this run root actually computed, so a
+    hand-written TRUE cannot create READY. exit 0 means a ready local package was
+    delivered; exit 2 means the delivery was recorded while readiness is still
+    false; exit 4 means the delivery input was invalid.
+    """
+    request_id = str(uuid4())
+    result = {"schema_version": 1, "request_id": request_id, "artifact_kind": "local_delivery",
+              "goal_status": "ACTIVE", "product_ready": False, "remote_publish_authorized": False,
+              "execution_status": "LOCAL_DELIVERY_RECORDED_NOT_READY"}
+    try:
+        submission, evidence_root, submission_sha256 = _validate_submission(args)
+        result["delivery"] = {"submission": str(submission), "submission_sha256": submission_sha256,
+                              "evidence_root": str(evidence_root)}
+        report_path = args.output_root / "FINAL_REPORT.json"
+        local_ready, gate_reasons = False, ["LOCAL_PACKAGE_REPORT_MISSING"]
+        result["local_package_report"] = None
+        if report_path.is_file():
+            raw_report = report_path.read_bytes()
+            report = json.loads(raw_report, object_pairs_hook=_strict_pairs,
+                                parse_constant=_invalid_constant)
+            if type(report) is not dict:
+                raise ValueError("LOCAL_PACKAGE_REPORT_INVALID")
+            gate = report.get("gate") or {}
+            gate_reasons = [str(reason) for reason in (gate.get("reasons") or [])]
+            local_ready = (report.get("product_ready") is True
+                           and report.get("axes", {}).get("product_ready") is True
+                           and gate.get("product_ready") is True)
+            result["local_package_report"] = {
+                "path": str(report_path), "sha256": hashlib.sha256(raw_report).hexdigest(),
+                "artifact_kind": report.get("artifact_kind"), "gate_reasons": gate_reasons}
+        result["gate_reasons"] = gate_reasons
+        result["product_ready"] = local_ready
+        if local_ready:
+            result["execution_status"] = "LOCAL_DELIVERY_RECORDED_READY"
+            code = 0
+        else:
+            code = 2
+    except Exception as exc:
+        result.update(error=str(exc), error_type=type(exc).__name__,
+                      execution_status="LOCAL_DELIVERY_INPUT_INVALID")
+        code = 4
+    path = _record_observation(args.output_root, request_id, result, "release-local")
+    print(json.dumps({**result, "receipt": str(path)}, ensure_ascii=False))
+    return code
+
+
 def release(args, *, controller: ReleaseController | None = None,
             authorize_controller: Callable[[ReleaseController, ReleaseRequest], bool] | None = None):
     """Dispatch once after host authorization; never interpret an ACK as approval.
@@ -77,25 +169,11 @@ def release(args, *, controller: ReleaseController | None = None,
 
     def finish(reason, code=3):
         result["reason"] = reason
-        path = args.output_root / ("release-dispatch-" + request_id + ".json")
         # Every observation is immutable, including the first uncertain dispatch.
         # The stable path is only a latest-observation projection, never authority.
-        history = args.output_root / 'release-observations' / request_id
-        receipt_lock = InterProcessLock(hashlib.sha256(request_id.encode('utf-8')).hexdigest(),
-            directory=args.output_root / 'release-observations' / 'locks')
         # This request lock is independent of intent creation, including failures
         # before an intent exists. Archive, event and projection are one section.
-        with _RECEIPT_THREAD_LOCK, receipt_lock:
-            if path.exists():
-                previous_raw = path.read_bytes()
-                previous = json.loads(previous_raw)
-                previous_digest = hashlib.sha256(previous_raw).hexdigest()
-                archived = history / ('prior-' + previous_digest + '.json')
-                if not archived.exists():
-                    write(archived, previous)
-            event = history / (str(uuid4()) + '.json')
-            write(event, result)
-            atomic_write_json(path, {**result, 'observation_receipt': str(event)})
+        path = _record_observation(args.output_root, request_id, result, "release-dispatch")
         print(json.dumps({**result, "receipt": str(path)}, ensure_ascii=False))
         return code
 
@@ -104,23 +182,11 @@ def release(args, *, controller: ReleaseController | None = None,
     if not callable(authorize_controller) or not callable(getattr(controller, "dispatch_release", None)):
         return finish("EXTERNAL_CONTROLLER_UNTRUSTED_OR_UNAPPROVED")
     try:
-        submission = Path(args.submission).resolve(strict=True)
-        evidence_root = Path(args.evidence_root).resolve(strict=True)
-        if not submission.is_file() or not evidence_root.is_dir():
-            raise ValueError("RELEASE_INPUT_PATH_INVALID")
-        with submission.open("rb") as stream:
-            raw = stream.read(32 * 1024 * 1024 + 1)
-        if len(raw) > 32 * 1024 * 1024:
-            raise ValueError("SUBMISSION_TOO_LARGE")
-        submitted = json.loads(raw, object_pairs_hook=_strict_pairs, parse_constant=_invalid_constant)
-        if type(submitted) is not dict:
-            raise ValueError("SUBMISSION_OBJECT_REQUIRED")
-        if {"product_ready", "goal_complete", "approval"} & submitted.keys():
-            raise ValueError("SELF_APPROVAL_FIELDS_FORBIDDEN")
+        submission, evidence_root, submission_sha256 = _validate_submission(args)
         request = ReleaseRequest(
             protocol="marvd-full-completion-release/v1", request_id=request_id,
             contract_id="MD-MCP-FULL-COMPLETION-20260927-r2",
-            submission=str(submission), submission_sha256=hashlib.sha256(raw).hexdigest(),
+            submission=str(submission), submission_sha256=submission_sha256,
             evidence_root=str(evidence_root))
         identity = hashlib.sha256(json.dumps({
             'contract_id': request.contract_id, 'submission_sha256': request.submission_sha256,

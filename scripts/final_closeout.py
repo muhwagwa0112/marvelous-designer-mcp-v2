@@ -1,4 +1,4 @@
-"""Prepare candidates, preserve checkpoints, or dispatch externally authorized release."""
+"""Prepare candidates, preserve checkpoints, deliver locally, or dispatch an external release."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from scripts.closeout_inventory import inventory  # noqa: E402
 from scripts.closeout_package import package  # noqa: E402
 from scripts.closeout_qualify import qualify  # noqa: E402
 from scripts.closeout_seal import seal  # noqa: E402
-from scripts.closeout_release import release  # noqa: E402
+from scripts.closeout_release import release, release_local  # noqa: E402
 
 
 class CloseoutParser(argparse.ArgumentParser):
@@ -39,6 +39,8 @@ def main(argv=None, *, release_controller=None, authorize_controller=None):
                         help="Full-completion FINAL_SUBMISSION.json; release only, never an approval")
     parser.add_argument("--evidence-root", type=Path,
                         help="Full-completion evidence root; release only")
+    parser.add_argument("--external-dispatch", action="store_true",
+                        help="Require the injected external supervisor; without it release records a local delivery")
     parser.add_argument("--history-handoff", type=Path,
                         help="Package a bounded historical delivery without promoting old runs")
     parser.add_argument("--work-order-root", type=Path,
@@ -61,7 +63,13 @@ def main(argv=None, *, release_controller=None, authorize_controller=None):
     args.output_root.mkdir(parents=True, exist_ok=True)
     try:
         if args.action == "release":
-            return release(args, controller=release_controller, authorize_controller=authorize_controller)
+            # Local delivery is the default path and needs no external service: it
+            # binds the submission bytes and reports the locally computed readiness.
+            # An injected controller, or an explicit external request, keeps the
+            # dispatch path and its external-authorization requirements.
+            if args.external_dispatch or release_controller is not None or authorize_controller is not None:
+                return release(args, controller=release_controller, authorize_controller=authorize_controller)
+            return release_local(args)
         return {"inventory": inventory, "seal": seal, "qualify": qualify,
                 "package": package, "checkpoint": package}[
             args.action

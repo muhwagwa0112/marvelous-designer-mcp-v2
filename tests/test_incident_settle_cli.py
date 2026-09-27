@@ -54,7 +54,7 @@ def test_settle_spellings_route_original_facade_before_live_context(tmp_path, mo
         events.append(('settle', REQUEST_ID))
         return answer
 
-    monkeypatch.setattr(cli, 'ledger', lambda unused: LedgerCalls())
+    monkeypatch.setattr(cli, 'control_for', lambda unused: LedgerCalls())
     monkeypatch.setattr(cli, 'owned_context', forbidden)
     monkeypatch.setattr(incident_original, 'inspect_original', forbidden)
     monkeypatch.setattr(incident_original, 'settle_original', settle)
@@ -74,7 +74,7 @@ def test_inspect_original_never_settles_or_acquires_ledger(tmp_path, monkeypatch
         assert original_args is args
         seen.append(original_args.request_id)
         return answer
-    monkeypatch.setattr(cli, 'ledger', forbidden)
+    monkeypatch.setattr(cli, 'control_for', forbidden)
     monkeypatch.setattr(cli, 'owned_context', forbidden)
     monkeypatch.setattr(incident_original, 'settle_original', forbidden)
     monkeypatch.setattr(incident_original, 'inspect_original', inspect)
