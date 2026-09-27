@@ -191,3 +191,30 @@ def test_broker_shutdown_cannot_retry_replacement_owner(tmp_path, monkeypatch):
     monkeypatch.setattr(BrokerClient, "shutdown", lambda self, **k: self.ensure())
     with pytest.raises(ValueError, match="BROKER_OWNER_CHANGED"):
         protection.shutdown_run_broker(tmp_path, [descriptor])
+
+
+def test_save_prompt_is_observed_not_answered(harness, monkeypatch):
+    """The owned window's pending decision is recorded; nothing is clicked."""
+    import psutil
+
+    h, _, _, _ = harness
+
+    class IdleProcess:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def wait(self, timeout=None):
+            raise psutil.TimeoutExpired(timeout, pid=self.pid)
+
+    monkeypatch.setattr(psutil, "Process", IdleProcess)
+    prompt = {"window_title": "Marvelous Designer Personal", "buttons": ["\uc544\ub2c8\uc624", "\uc608"]}
+    result = protection.teardown(driver._launch(), driver._install(), [], close_md=True,
+                                 close_window=lambda launch: 1,
+                                 observe_save_prompt=lambda launch: prompt)
+    assert result["status"] == "residual" and result["md"]["left_running"] is True
+    assert result["md"]["save_prompt"] == prompt
+    assert result["md"]["residual_reason"] == "OWNED_MD_AWAITING_SAVE_DECISION"
+    silent = protection.teardown(driver._launch(), driver._install(), [], close_md=True,
+                                 close_window=lambda launch: 1)
+    assert silent["md"]["residual_reason"] == "OWNED_MD_DID_NOT_EXIT"
+    assert "save_prompt" not in silent["md"]

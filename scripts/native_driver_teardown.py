@@ -162,7 +162,7 @@ def shutdown_run_broker(root, owner_ids):
     return result
 
 
-def teardown(launch, install, owner_ids, *, close_md, close_window):
+def teardown(launch, install, owner_ids, *, close_md, close_window, observe_save_prompt=None):
     import psutil
     from marvd_mcp.shared.bootstrap import bootstrap_receipt_path, observe_process_identity
     from marvd_mcp.shared.protocol import InstanceIdentity
@@ -213,7 +213,14 @@ def teardown(launch, install, owner_ids, *, close_md, close_window):
                 except psutil.TimeoutExpired:
                     continue
             if not md["closed"]:
-                md["residual_reason"] = "OWNED_MD_DID_NOT_EXIT"
+                # Observing the owned window's own decision prompt is allowed; answering it
+                # is not. The receipt names the exact operator decision that is pending.
+                prompt = observe_save_prompt(launch) if callable(observe_save_prompt) else None
+                if prompt:
+                    md["save_prompt"] = prompt
+                    md["residual_reason"] = "OWNED_MD_AWAITING_SAVE_DECISION"
+                else:
+                    md["residual_reason"] = "OWNED_MD_DID_NOT_EXIT"
         else:
             md["residual_reason"] = "CLOSE_MD_NOT_REQUESTED"
     except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, psutil.Error) as error:

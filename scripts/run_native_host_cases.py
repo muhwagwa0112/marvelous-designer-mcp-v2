@@ -2049,6 +2049,39 @@ def stage_release_orphan(args) -> dict:
     return payload
 
 
+
+#: Buttons that belong to the app's own unsaved-changes decision, not to our menus.
+NOT_SAVED_LABELS = frozenset({'\uc544\ub2c8\uc624', 'No', '\u3044\u3044\u3048', "Don't Save", 'Do not save'})
+
+
+def _observe_owned_save_prompt(launch) -> dict | None:
+    """Observe - never answer - the owned window's unsaved-changes prompt.
+
+    Read-only and bounded: the exact launched process is re-verified, only that process's
+    windows are read through UIA, and nothing is clicked. The recorded labels are the
+    decision the operator still owns.
+    """
+    from marvd_mcp.shared.bootstrap import observe_process_identity
+    from native_driver_teardown import require_process_match
+
+    try:
+        require_process_match(launch, observe_process_identity(launch["pid"]))
+        from pywinauto import Desktop
+    except (ImportError, ValueError, OSError):
+        return None
+    for window in Desktop(backend="uia").windows():
+        try:
+            if window.element_info.process_id != launch["pid"]:
+                continue
+            labels = [child.window_text().strip() for child in window.descendants()
+                      if child.element_info.control_type == "Button" and child.window_text().strip()]
+        except Exception:
+            continue
+        if NOT_SAVED_LABELS & set(labels):
+            return {"window_title": window.window_text(), "buttons": labels}
+    return None
+
+
 def _close_owned_main_window(launch) -> int | None:
     import win32con
     import win32gui
@@ -2109,7 +2142,8 @@ def stage_teardown(args) -> dict:
     from native_driver_broker import ServiceAcquisition
     owners = ServiceAcquisition(NATIVE_ROOT, CONFIG.run_id).cleanup_owners()
     payload = teardown(_launch(), _install(), owners, close_md=args.close_md,
-                       close_window=_close_owned_main_window)
+                       close_window=_close_owned_main_window,
+                       observe_save_prompt=_observe_owned_save_prompt)
     write_receipt("teardown", payload)
     return payload
 
