@@ -60,6 +60,30 @@
   teardown이 `NATIVE_OWNERSHIP_UNKNOWN`/OperationalError로 닫히지 못하던 문제(무 job 한정 허용, job이
   기록되면 다시 거부), (4) 패키지 파일 존재로 실행 모드를 고르던 `ledger()` 분리.
 
+## P02 — 실제 fixture create 실행 결과와 현재 막힌 지점 (진행 중)
+
+여정 A를 소유 후보 `mdfc-r3g-3dff1aa`에서 실제로 실행했다.
+
+- 준비: driver `prepare` 단계가 owned fixture(`cdwo-source`)를 authority root에 등록했고, campaign 1·2·3
+  (1+1+5 signed scene_info reads)이 모두 `completed`로 통과했다.
+- `fixture-create-saved` 실제 실행: job `d2a4a8db-fe6d-49f1-bad6-82532357a3e0`이 **30개 native request**를
+  발행했고 그중 **29개가 원 서명 receipt**(`api_outcome=success`, 다수 `effect_state=applied` — 패턴 생성·이름
+  지정·원단 단계)를 받았다. 마지막 1개(`f47235c0…`, `workflow.list_patterns` 읽기)는 plugin queue에 소비되지
+  않은 채 남아 job은 `unknown`으로 끝났다(클라이언트 관측자 예산 초과, broker는 계속 실행).
+- 정산: 미진입 읽기 1건을 기존 정산 façade로 회수(`ISSUED_REVOKED`, native_calls=0, future_entry_blocked=true)했고,
+  같은 job의 30개 request 전부를 `settle-original --original-action mdfc-r3g-3dff1aa:fixture-create-saved`로
+  연결했다 → 원장 action `requests=30 settled=30 resolved=True`.
+- 이번에 실제로 고친 결함:
+  1. `fixture-create-saved`가 mutation 정책이 요구하는 `owned_fixture_ref`/`execution_policy_id`를 보내지 않아
+     policy 단계에서 거부되던 문제.
+  2. native admission이 문서·tooling까지 byte 비교해 문서 한 줄만 바뀌어도 reseal을 요구하던 문제 → 실행 입력을
+     `src/`·`plugin/`·lock으로 한정하고, 봉인된 non-runtime 입력은 build snapshot에서 읽는다.
+  3. 발행됐지만 진입하지 않은 요청을 exact `scene_info`만 회수할 수 있던 제한 → 봉인 binding이
+     `effects=['scene_read']`인 workflow면 회수 가능(mutation은 계속 거부).
+- 현재 남은 실제 상태: fixture create가 stage boundary(SAVED)를 만들지 못해 저장 파일이 없고, 인스턴스의
+  document trust가 `unknown`이라 정상 종료(teardown)가 거부된다. 또한 정산 수정은 runtime 변경이므로 r3g
+  후보에는 더 이상 native read를 붙일 수 없다(새 후보 필요).
+
 ## 남은 실제 기능 (필수 16개 도메인, `data/SCOPE.csv`)
 
 | 단계 | 남은 실제 결과 | 관련 도메인 |
@@ -73,6 +97,8 @@
 
 ## 바로 다음 동작
 
-P02 여정 A: 현재 owned 후보(`mdfc-r3d-290c6cb`)에서 자체 2-pattern fixture 생성 → 서로 다른 원단 지정 →
-계획 compile/seal/apply로 이름·치수/할당 변경 → 자체 파일에 save copy(저장 경계 기록) → 제출자 프로세스 종료 →
-raw reopen 관측 → 누락 원단 sidecar 보충 → 실제 MD OBJ export를 consumer에서 다시 열어 대조.
+1. r3g 인스턴스의 중단된 fixture create를 기존 raw checkpoint 복구 경로(`owned_fixture_preparation`
+   checkpoint → `raw_checkpoint_only` 복원, 신규 job)로 정리해 문서 trust를 확립한 뒤 정상 종료·등록 해제한다.
+2. HEAD에서 새 후보를 seal(정산 수정 포함)해 여정 A를 처음부터 끝까지 실행한다:
+   2-pattern 생성·이름/치수 확인 → 서로 다른 원단 지정 → 계획 compile/seal/apply → 자체 파일 save copy →
+   제출자 프로세스 종료 → raw reopen 관측 → 원단 sidecar 보충 → MD OBJ export를 consumer에서 재개방 대조.
