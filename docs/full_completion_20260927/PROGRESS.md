@@ -3,10 +3,32 @@
 제품 상태: **NOT_READY**. 전체 필수 기능과 최종 설치 가능한 산출물 검증은 미완료다.
 활성 규칙은 `docs/AUTONOMOUS_EXECUTION_AUTHORITY.md` 상단의 사용자 r3 지시다.
 기준 `34e8024faf653e9ac34c7796016aec0849e11b83`은 현재 브랜치의 조상이며 reset하지 않았다.
-작업 브랜치: `codex/md-mcp-full-completion-20260927`, 소스 HEAD `efb86cc`.
+작업 브랜치: `codex/md-mcp-full-completion-20260927`, 생산 코드 HEAD `93d4134`.
 과거 상세 기록은 Git 이력과 `PROGRESS_HISTORY_20260926.md`에 남아 있다.
 
 ## 현재 후보와 실제 실행본
+
+- 최신 실제 설치 실험은 `D:\mdfc-r3n-d9614a3`(소스 d9614a3). 아래 r3m은 이전 저장/재개 근거다.
+- r3n Python: `D:\MarvD-full-environments\MarvD-v3-final-78438f77-2fea2c3338\Scripts\python.exe`.
+  MD pid 20252 / broker pid 14544는 실험 후 기존 teardown으로 종료했고 후보 등록도 복원했다.
+- 새 bootstrap이 성공했고 worker trace에서 25000ms 내부 기한을 확인했다.
+  최소 scene_info job `63745300-4521-45e3-b17c-fc7c4ec7031b` 완료.
+- 기존 자체 edited-copy.zprj의 복사본을 UI로 연 것은 getter 재현 준비이며 MCP Import 성공으로 계산하지 않는다.
+  그 뒤 scene job `b28b02db-fa50-411e-aff4-afe83bf56ffc`, geometry job
+  `1b4dd063-deee-476f-942b-64052c40754a` 완료: 앞판 이름과 100×150mm 경계/선 길이를 실제로 읽었다.
+- OBJ job `146a6de1-df21-44ca-84fa-42aaaf2aadf9`, 원 ExportOBJW
+  `613ce939-b616-4120-9d2d-6c011e79eaea`가 실제 OBJ/MTL을 생성했다.
+  파일: r3n `execution-inputs/fixture-authority/outputs/export-cfb1580a-de15-4d17-abc7-38ac73f16329/garment.obj`.
+  OBJ SHA256 `b4ff0f21f478227ec27c067abc22096d9fef706e49eef6b6e5f932163463a19a`.
+  이전 설치본은 중첩 receipt의 native_started/postcondition을 최상위 결과에 전달하지 않아 job을 unknown으로
+  분류했다. 원 기록은 보존했고 생산 ExportRunner의 투영을 수정했다.
+- `93d4134`는 OBJ 프로필에 Blender group consumer를 연결했다. native pattern/fabric 대응,
+  OBJ g 그룹, Blender의 이름/정점/폴리곤/치수/UV 존재/원단 슬롯을 대조한다.
+  Blender 4.5.8 실제 재개방: 2 mesh, 각 78 vertices/127 polygons, 치수 오차 최대 약 1.64e-8.
+  새 비교기 actual passed; 원 측정 파일은 위 export 디렉터리
+  `consumer-observation/5611752a-d1c2-4d8b-b4d4-16321663e8a5/response.json`.
+  절대 축 방향·셰이더 속성·물리·topology quality는 이 비교의 주장 범위가 아니다.
+  consumer/export 집중 시험 29 passed. 이 최신 코드를 설치한 동일 후보 전체 여정은 아직 실행하지 않았다.
 
 - 설치 후보: `D:\mdfc-r3m-76db6a7`, 빌드 소스 `76db6a7`.
 - 실행 루트: `D:\mdfc-r3m-76db6a7\native\runs\mdfc-r3m-76db6a7`.
@@ -52,9 +74,9 @@
   이 변경은 아직 r3m 설치본에 반영되지 않았다.
 - 종료 경로는 native 요청 0건인 정확한 사전 bootstrap 거부를 구분한다. 일반 unknown 및 발행 요청은
   여전히 종료를 막고 원 job 결과는 변경하지 않는다. 직접 영향 시험: 정산/worker/오류 39, 종료 16 passed.
-- **바로 다음 동작:** 수정 후보에서 작은 bootstrap/getter 호출로 전달 경로를 먼저 확인한다.
-  같은 긴 fixture 생성 여정을 진단 없이 반복하지 않는다. 기존 자체 저장본과 실제 관측을 바탕으로
-  편집본 관측 재개와 OBJ native export/consumer 연결을 구현한다.
+- **바로 다음 동작:** 계획 경로의 치수 편집 통합과 중단된 편집본 관측 재개를 구현한다.
+  새 OBJ observer를 포함하는 다음 설치 후보에서 생산 export 전체 연결을 확인한다.
+  bootstrap/getter 최소 확인은 r3n에서 수행했으므로 같은 긴 생성 여정을 진단용으로 반복하지 않는다.
 - P02 남은 범위: 계획 경로의 치수 편집 통합, 편집 저장본 재개방,
   MD OBJ export와 실제 consumer 비교 및 나머지 기본 편집/재봉 기능.
 - P03 실제 motion_loaded_v1 관측기 구현, P04 물리/기록/cache 관측, P05 고급 도메인,
