@@ -2196,7 +2196,8 @@ def stage_teardown(args) -> dict:
     owners = ServiceAcquisition(NATIVE_ROOT, CONFIG.run_id).cleanup_owners()
     payload = teardown(_launch(), _install(), owners, close_md=args.close_md,
                        close_window=_close_owned_main_window,
-                       observe_save_prompt=_observe_owned_save_prompt)
+                       observe_save_prompt=_observe_owned_save_prompt,
+                       terminate_when_no_session=True)
     write_receipt("teardown", payload)
     return payload
 

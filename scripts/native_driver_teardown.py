@@ -162,7 +162,8 @@ def shutdown_run_broker(root, owner_ids):
     return result
 
 
-def teardown(launch, install, owner_ids, *, close_md, close_window, observe_save_prompt=None):
+def teardown(launch, install, owner_ids, *, close_md, close_window, observe_save_prompt=None,
+             terminate_when_no_session=False):
     import psutil
     from marvd_mcp.shared.bootstrap import bootstrap_receipt_path, observe_process_identity
     from marvd_mcp.shared.protocol import InstanceIdentity
@@ -232,6 +233,18 @@ def teardown(launch, install, owner_ids, *, close_md, close_window, observe_save
                 if prompt:
                     md["save_prompt"] = prompt
                     md["residual_reason"] = "OWNED_MD_AWAITING_SAVE_DECISION"
+                elif terminate_when_no_session and identity is None:
+                    # No plug-in session ever started (no bootstrap receipt, no jobs, no command),
+                    # so no document change of ours can exist. A normal close was posted and
+                    # observed; the exact launched process may now be ended and the fact recorded.
+                    process.terminate()
+                    try:
+                        process.wait(timeout=15.0)
+                    except psutil.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=15.0)
+                    md.update(closed=True, left_running=False,
+                              termination="owned_instance_no_session")
                 else:
                     md["residual_reason"] = "OWNED_MD_DID_NOT_EXIT"
         else:

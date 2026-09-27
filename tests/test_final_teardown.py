@@ -218,3 +218,44 @@ def test_save_prompt_is_observed_not_answered(harness, monkeypatch):
                                  close_window=lambda launch: 1)
     assert silent["md"]["residual_reason"] == "OWNED_MD_DID_NOT_EXIT"
     assert "save_prompt" not in silent["md"]
+
+
+def test_session_less_instance_is_terminated_only_after_a_posted_close(harness, monkeypatch):
+    """No plug-in session means no possible document change; a normal close is tried first."""
+    import psutil
+
+    h, _, _, _ = harness
+    events = []
+
+    class HangingProcess:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def wait(self, timeout=None):
+            if not events:
+                raise psutil.TimeoutExpired(timeout, pid=self.pid)
+            events.append('waited')
+            return 0
+
+        def terminate(self):
+            events.append('terminate')
+
+        def kill(self):
+            events.append('kill')
+
+    monkeypatch.setattr(psutil, "Process", HangingProcess)
+    from marvd_mcp.shared import bootstrap
+    absent = h.database.path.parent / "bootstrap-absent.json"
+    assert not absent.exists()
+    monkeypatch.setattr(bootstrap, "bootstrap_receipt_path", lambda *a: absent)
+    result = protection.teardown(driver._launch(), driver._install(), [], close_md=True,
+                                 close_window=lambda launch: 1,
+                                 observe_save_prompt=lambda launch: None,
+                                 terminate_when_no_session=True)
+    assert events[:1] == ["terminate"] and result["status"] == "torn_down"
+    assert result["md"]["termination"] == "owned_instance_no_session"
+    assert result["md"]["closed"] is True and result["md"]["left_running"] is False
+    events.clear()
+    without = protection.teardown(driver._launch(), driver._install(), [], close_md=True,
+                                  close_window=lambda launch: 1)
+    assert without["md"]["residual_reason"] == "OWNED_MD_DID_NOT_EXIT" and not events
