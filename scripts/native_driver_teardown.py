@@ -18,14 +18,15 @@ def require_process_match(launch, observed):
 
 
 def settled_scope(identity, state_database, job_database, *, allow_unclaimed=False,
-                  allow_readonly_unknown_trust=False):
+                  allow_accounted_unknown_trust=False):
     """Inspect the v3/v4 union for every recorded session of the same OS process.
 
     Open existing databases read-only. Missing schema/identity is unknown, never an empty
     inventory. A v4 store that was never created is settled only while the authoritative
     job store holds no job at all; any recorded job makes that absence unknown instead of
-    empty. Document trust is required before closing an instance only when that instance
-    recorded a job that is not a read, because only then can the document have changed.
+    empty. An unknown document trusts refuses a close unless the caller proves that every
+    non-read job is accounted for; a job whose every request is receipted with known effects
+    or revoked cannot hide an unrecorded document change, whatever the workflow did.
     The caller holds the physical instance guard throughout inspection and close.
     """
     keys = {identity.key}
@@ -75,12 +76,21 @@ def settled_scope(identity, state_database, job_database, *, allow_unclaimed=Fal
         job_count = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
         job_rows = [dict(row) for row in db.execute("SELECT id,kind,state FROM jobs")]
         owners = [dict(row) for row in db.execute("SELECT * FROM ownership") if row["instance_key"] in keys]
-    # A non-read job that failed or was cancelled without a single entry in the v4 command
-    # store never reached the document; anything else may have changed it.
-    entered = {row["job_id"] for row in commands if row["job_id"]}
+    def settled_row(row):
+        return row["state"] == "revoked" or (
+            row["state"] == "receipted" and row["conflicting"] == 0
+            and row["receipt_command_sha256"] == row["command_sha256"]
+            and row["api_outcome"] != "unknown" and row["effect_state"] != "unknown")
+
+    by_job = {}
+    for row in commands:
+        by_job.setdefault(row["job_id"], []).append(row)
+    # An unaccounted job: a non-read job with a request that is not settled, but never one
+    # that failed or was cancelled without a single entry in the v4 command store.
     mutating = sorted(row["id"] for row in job_rows
                       if not str(row.get("kind", "")).startswith("domain.read")
-                      and not (row.get("state") in {"failed", "cancelled"} and row["id"] not in entered))
+                      and not (row.get("state") in {"failed", "cancelled"} and row["id"] not in by_job)
+                      and not (row["id"] in by_job and all(settled_row(r) for r in by_job[row["id"]])))
     if unsettled:
         raise ValueError("NATIVE_UNSETTLED:" + json.dumps(unsettled, sort_keys=True))
     if not owners:
@@ -92,9 +102,9 @@ def settled_scope(identity, state_database, job_database, *, allow_unclaimed=Fal
         return {"instance_keys": sorted(keys), "unsettled": [],
                 "ownership": [], "ownership_state": "unclaimed_no_jobs",
                 "state_database": "absent" if state_database_absent else "present"}
-    readonly_trust_exception = bool(allow_readonly_unknown_trust and not mutating)
-    if any(row["native_state"] != "idle"
-           or (row["document_trust"] != "trusted" and not readonly_trust_exception) for row in owners):
+    unknown_trust = any(row["document_trust"] != "trusted" for row in owners)
+    if (any(row["native_state"] != "idle" for row in owners)
+            or (unknown_trust and (mutating or not allow_accounted_unknown_trust))):
         raise ValueError("NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN")
     return {"instance_keys": sorted(keys), "unsettled": [], "ownership": owners,
             "ownership_state": "recorded",
@@ -179,14 +189,14 @@ def teardown(launch, install, owner_ids, *, close_md, close_window):
         # matched above), so an instance that never received a job may be closed.
         # This process is the one this run launched and bootstrapped (both receipts were
         # matched above), so an instance that never received a job may be closed, and an
-        # instance whose whole recorded history is reads may close with unknown document
-        # trust: only a non-read job could have changed the document.
+        # unknown document trust does not block a close while every non-read job of this
+        # instance is fully accounted for by receipts or revocations.
         md["scope"] = settled_scope(identity, state, jobs, allow_unclaimed=True,
-                                    allow_readonly_unknown_trust=True)
+                                    allow_accounted_unknown_trust=True)
         broker = shutdown_run_broker(Path(install["authority_root"]), owner_ids)
         # Shutdown and OS observation may race queued work or a PID replacement: re-observe both.
         md["scope"] = settled_scope(identity, state, jobs, allow_unclaimed=True,
-                                    allow_readonly_unknown_trust=True)
+                                    allow_accounted_unknown_trust=True)
         require_process_match(launch, observe_process_identity(pid))
         if close_md:
             process = psutil.Process(pid)

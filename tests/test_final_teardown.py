@@ -111,8 +111,8 @@ def test_unclaimed_ownership_is_settled_only_for_a_verified_launched_instance(ha
         protection.settled_scope(stranger, h.database.path, jobs, allow_unclaimed=True)
 
 
-def test_document_trust_is_required_only_after_a_non_read_job(harness):
-    """A read-only history with an idle native state may close despite unknown trust."""
+def test_document_trust_is_required_only_while_a_job_is_unaccounted(harness):
+    """A non-read job whose every request is receipted or revoked cannot hide a change."""
     h, _, _, _ = harness
     jobs = h.store.root / "jobs.sqlite3"
     with h.store.connect() as db:
@@ -120,15 +120,28 @@ def test_document_trust_is_required_only_after_a_non_read_job(harness):
                    (h.identity.key,))
         db.commit()
     h.store.submit("domain.read", {"workflows": ["scene_info"]}, job_id=str(uuid4()))
-    with pytest.raises(ValueError, match="NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN"):
-        protection.settled_scope(h.identity, h.database.path, jobs)
     scope = protection.settled_scope(h.identity, h.database.path, jobs,
-                                     allow_readonly_unknown_trust=True)
+                                     allow_accounted_unknown_trust=True)
     assert scope["document_trust_required"] is False and scope["mutating_jobs"] == []
-    h.store.submit("qualification.fixture", {"payload": {}}, job_id=str(uuid4()))
+    fixture = str(uuid4())
+    h.store.submit("qualification.fixture", {"payload": {}}, job_id=fixture)
+    h.store.claim_next()
     with pytest.raises(ValueError, match="NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN"):
         protection.settled_scope(h.identity, h.database.path, jobs,
-                                 allow_readonly_unknown_trust=True)
+                                 allow_accounted_unknown_trust=True)
+    h.store.transition(fixture, "completed", result={"status": "ok"})
+    h.job_id = fixture  # The harness v4 helpers bind commands to this attribute.
+    receipted = str(uuid4())
+    h.v4_command(receipted)
+    h.v4_receipt(receipted)
+    with pytest.raises(ValueError, match="NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN"):
+        protection.settled_scope(h.identity, h.database.path, jobs)
+    settled = protection.settled_scope(h.identity, h.database.path, jobs,
+                                       allow_accounted_unknown_trust=True)
+    assert settled["mutating_jobs"] == []
+    h.v4_command(str(uuid4()))  # Issued without a receipt: not settled.
+    with pytest.raises(ValueError, match="NATIVE_UNSETTLED"):
+        protection.settled_scope(h.identity, h.database.path, jobs)
 
 
 def test_policy_refused_job_never_reached_the_document(harness):
@@ -145,10 +158,8 @@ def test_policy_refused_job_never_reached_the_document(harness):
     h.store.claim_next()
     h.store.transition(refused, "failed", result={"phase": "policy", "status": "failed"})
     scope = protection.settled_scope(h.identity, h.database.path, jobs,
-                                     allow_readonly_unknown_trust=True)
+                                     allow_accounted_unknown_trust=True)
     assert scope["mutating_jobs"] == []
-    with pytest.raises(ValueError, match="NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN"):
-        protection.settled_scope(h.identity, h.database.path, jobs)
 
 
 def test_identity_is_checked_again_after_bound_broker_shutdown(harness, monkeypatch):
