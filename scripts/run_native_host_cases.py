@@ -680,39 +680,6 @@ def stage_launch() -> dict:
     return payload
 
 
-def _await_owned_window_ready(pid: int, *, timeout: float = 90.0) -> int:
-    """Wait until this owned process exposes a visible, UIA-resolvable top-level window.
-
-    Read-only and bounded: no click, no input, no other process. The bootstrap click keeps
-    its own independent budget once the window is actually ready to be walked.
-    """
-    import win32gui
-    import win32process
-    from pywinauto import Desktop
-
-    desktop = Desktop(backend="uia")
-    deadline = time.monotonic() + timeout
-    last_error = None
-    while time.monotonic() < deadline:
-        handles = []
-
-        def collect(hwnd, _):
-            _, owner = win32process.GetWindowThreadProcessId(hwnd)
-            if (owner == pid and win32gui.IsWindowVisible(hwnd)
-                    and not win32gui.GetWindow(hwnd, 4)):
-                handles.append(hwnd)
-
-        win32gui.EnumWindows(collect, None)
-        for hwnd in handles:
-            try:
-                desktop.window(handle=hwnd).wrapper_object()
-                return hwnd
-            except Exception as error:  # noqa: BLE001 - an unreadable window is not ready
-                last_error = type(error).__name__
-        time.sleep(0.5)
-    raise ValueError("OWNED_WINDOW_NOT_READY:" + str(last_error))
-
-
 def stage_bootstrap() -> dict:
     from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
     from marvd_mcp.plugin_entry import shadow_entry_identity
@@ -731,15 +698,14 @@ def stage_bootstrap() -> dict:
     # no refusal stage. The action itself is unchanged; only this caller's observation budget grows.
     ui_budget_seconds = 25.0
     client = UIWorkerClient(pid, timeout=ui_budget_seconds, plugin_title=install["plugin_title"])
-    # Measured 2026-09-27: this host's MD exposes a UIA element for only a few seconds after its
-    # window appears. So: wait (bounded, read-only) until it is resolvable, then click at once.
-    # The worker acquires the foreground itself, and every extra driver-side step - a focus, a
-    # sleep, a second readiness gate - was measured to consume the window before the click.
-    try:
-        hwnd = _await_owned_window_ready(pid)
-    except ValueError as error:
-        fail("bootstrap", "UI_PROVIDER_UNAVAILABLE", detail=str(error))
-    time.sleep(0.5)
+    # Measured 2026-09-27: touching MD's UIA tree within the first seconds of the window's life
+    # kills its accessibility provider for the rest of that process's life (four bootstraps that
+    # never did that succeeded; every later attempt that probed early failed). So the driver does
+    # not read UIA at all here: it lets the app settle, raises the window with plain Win32, and
+    # leaves the first UIA contact to the reviewed click itself - exactly as the successful runs.
+    time.sleep(6.0)
+    hwnd = _focus_window(pid)
+    time.sleep(2.0)
     try:
         entry_identity = shadow_entry_identity(PUBLIC_PLUGIN_SETTINGS, title=install["plugin_title"],
                                               expected_source=install["wrapper_path"],
