@@ -109,6 +109,11 @@ def evaluate_motion_source_response(response, *, nonce, source_sha256):
             'sample_digest': digest([{'frame': sample['frame'],
                                      'matrices': [pose['matrix'] for pose in sample['poses']]}
                                     for sample in sample_rows]),
+            # Measured: two FBX exports of one unchanged rig differ by up to 6.4e-3 in their
+            # imported rest matrices, so these digests are per-read evidence. Rig and clip
+            # identity come from the tolerance comparison of the values, never from digest
+            # equality between two reads.
+            'digest_scope': 'per_read_evidence_only; identity requires the tolerance comparison',
             'measurement_scope': response.get('measurement_scope'),
             'animation_scope': response.get('animation_scope')}
 

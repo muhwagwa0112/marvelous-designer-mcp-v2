@@ -51,6 +51,29 @@
 - `93d4134` OBJ group consumer와 `4e88e01` 계획 경로 치수 편집은 커밋되어 있고 집중 시험이 통과한다.
   이 코드를 설치한 r3p에서 여정을 끝내는 것은 UIA 복구 후에 가능하다.
 
+## P03 소스 관측(오프라인 완료분)
+
+- `1fdc1be`: FBX 소스를 실제로 읽는 고정 Blender reader를 추가했다.
+  `src/marvd_mcp/artifacts/motion_source_sampler.py`(+ Blender script
+  `motion_source_measure.py`)는 nonce와 source hash에 묶인 응답만 받아들이고, 본 이름
+  정렬·rest 행렬·action frame range·fps·표본 frame/초·표본 pose 행렬을 측정값으로 돌려준다.
+  armature 없음·action 없음·정지 clip은 각각 고유 reason code로 거부한다.
+- 자체 fixture `scripts/make_motion_fixture_fbx.py`(root/mid/tip, 24fps, `--static`/`--constant`).
+  Blender 4.5.8 실측:
+  - keyed `D:\MarvD\.intake\motion_fixture.fbx`: passed, bones `['mid','root','tip']`,
+    range 1..25, fps 24/1, frames [1,13,25], seconds [0.0417,0.5417,1.0417],
+    rest `fb6e1ebc…`, sample `d4af1247…`.
+  - constant → `MOTION_SOURCE_CLIP_IS_STATIC`, unkeyed → `MOTION_SOURCE_NO_ACTION`,
+    mesh-only → `MOTION_SOURCE_NO_ARMATURE`.
+  - 같은 파일 재측정은 rest/sample digest가 동일(결정적).
+- 측정된 한계: 같은 rig을 24/36 frame으로 각각 내보낸 두 FBX의 rest 행렬 최대 차이가
+  **6.37e-3**이다(digest 동일성 불성립, 본 이름은 동일). 따라서 digest는 read별 증거일 뿐이고
+  rig/clip identity는 값 비교(허용 오차 + 대상 매핑)로만 판정한다. 이 의미를
+  `digest_scope`로 코드에 고정했다.
+- 집중 시험: `tests/test_motion_source_sampler.py` 8, motion observer 5 → 13 passed.
+  P03 남은 부분은 MD 쪽 표본화(프레임 이동·export 관측)와 source↔loaded 비교 구현이며,
+  이는 라이브 관측이 필요해 UIA 복구 뒤에 수행한다.
+
 ## 바로 다음 동작
 
 1. MD UIA가 이 세션에서 다시 응답하는지 최소 probe로 확인한다(`wrapper_object`+menu bar).
@@ -60,4 +83,3 @@
 2. P02 남은 범위: 편집 저장본 재개방, MD OBJ export와 실제 consumer 비교, 나머지 기본 편집/재봉 기능.
 3. P03 `motion_loaded_v1` 관측기(설치 runtime의 ImportFBXW·utility_api frame getter·export 경로 기반),
    P04 물리/기록/cache 관측, P05 고급 도메인, P06 같은 최종 후보 회귀·설치/복원·이동 재설치·최종 납품.
-

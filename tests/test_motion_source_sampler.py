@@ -57,6 +57,7 @@ def test_measured_source_facts_bind_provenance_skeleton_and_timebase():
     assert measurements['timebase']['sample_seconds'] == [0.0, 0.5, 1.0]
     assert measurements['timebase']['timecode_origin'] == 'frame_zero'
     assert measurements['sample_digest'] and measurements['rest_pose_digest']
+    assert 'tolerance comparison' in measurements['digest_scope']
     assert 'native' not in json.dumps(measurements['measurement_scope'])
 
 
