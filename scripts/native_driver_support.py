@@ -156,9 +156,16 @@ def sealed_runtime_identity(path: Path, *, repo: Path, deployment: Path) -> dict
             or content_digest(inputs["files"]) != inputs["content_sha256"]
             or inputs["content_sha256"] != record["execution_inputs_sha256"]):
         raise ValueError("SEALED_EXECUTION_INPUT_MISMATCH")
+    from marvd_mcp.qualification.source_identity import is_execution_input
     source_paths = {entry["path"] for entry in source["files"]}
+    # The repo keeps only the product runtime authoritative; every other sealed source input
+    # is read from the build snapshot the candidate was actually made from.
+    snapshot = Path(json.loads((root / "CANDIDATE_BUILD.json").read_text(encoding="utf-8"))["snapshot"])
     for ref in inputs["files"]:
-        base = repo if ref["path"] in source_paths else root
+        if ref["path"] in source_paths:
+            base = repo if is_execution_input(ref["path"]) else snapshot
+        else:
+            base = root
         target = base / ref["path"]
         if not target.resolve().is_relative_to(base.resolve()) or target.is_symlink():
             raise ValueError("SEALED_INPUT_PATH_ESCAPE")
