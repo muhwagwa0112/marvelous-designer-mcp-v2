@@ -127,6 +127,13 @@ MD를 새로 띄우면서 **하나의 UIA 클라이언트를 프로세스 수명
 `UI_PROVIDER_UNAVAILABLE`로 보고하고 예산을 태우지 않는다(커밋 `17f6784`). 현재 이 호스트의 MD 프로세스는
 모두 정리되어 있고 plugin 등록도 사용자 원래 2개만 남아 있다.
 
+### 세 번째 배제 실험 (2026-09-27 22:1x)
+
+`QT_ACCESSIBILITY=1`을 설정해 MD를 launch해도 결과는 동일했다: 창이 뜬 1.5초에는 element가 있었고
+(MenuBar 0개), 9.3초부터 79.3초까지 16회 연속 `UIA_E_ELEMENTNOTAVAILABLE`. 즉 클라이언트 유지, 예산 증가,
+Qt 접근성 강제 — 셋 다 이 세션에는 효과가 없다. 남은 조치는 Windows 세션 새로 고침뿐이며, 그 뒤 위 재개 순서를
+그대로 실행하면 된다. (호스트는 다시 정리됨: MD 프로세스 0개.)
+
 **재개 시 실행 순서(호스트 새로 고침 후):**
 1. `incident_recovery.py prepare-candidate --repo <fc> --candidate-root D:\mdfc-r3k-<head> --run-root <같은>/native/runs/<같은> --runtime-manifest D:\MarvD\artifacts\full-completion-20260927-r2\CURRENT_RUNTIME_fd5a4a8.json --md-exe "C:\Program Files\Marvelous Designer Personal\MarvelousDesigner_Personal.exe" --environment-root D:\MarvD-full-environments --source-registry D:\MarvD\artifacts\full-completion-20260927-r3\SOURCE_RUN_REGISTRY.json --run-id <같은>`
 2. driver `prepare` 단계(owned fixture 등록) → `probe --campaign 1..3` → `fixture-create-saved` → `fixture-resume`.
