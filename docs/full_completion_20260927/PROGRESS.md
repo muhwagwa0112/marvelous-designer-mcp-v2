@@ -99,6 +99,28 @@
 
 1. r3g 인스턴스의 중단된 fixture create를 기존 raw checkpoint 복구 경로(`owned_fixture_preparation`
    checkpoint → `raw_checkpoint_only` 복원, 신규 job)로 정리해 문서 trust를 확립한 뒤 정상 종료·등록 해제한다.
-2. HEAD에서 새 후보를 seal(정산 수정 포함)해 여정 A를 처음부터 끝까지 실행한다:
+## 현재 남은 blocker 하나 (사용자 결정 필요)
+
+r3g 인스턴스는 이제 정산·broker 종료까지 끝났고 teardown이 실제 WM_CLOSE까지 보냈으나, MD가 스스로 띄운
+"변경 내용을 저장하지 않았습니다. 저장하시겠습니까?" 창(버튼: 다른 이름으로 저장 / 아니요 / 예)에서 멈춰 있다.
+제품은 여러 모듈에서 **dialog에 답하지 않는다**는 정책을 지키므로(abort/close 경로가 명시적으로 그렇게
+문서화되어 있다) 이 창을 자동으로 닫지 않았다. 그 문서는 이번 run이 만든 untitled fixture 장면이고,
+같은 job의 원 서명 receipt(생성 전 list_patterns=[]/list_fabrics≤1)가 비어 있던 장면임을 증명한다.
+
+`아니요`를 누르면 우리 fixture 변경만 버리고 MD가 종료되어 다음 후보 준비가 가능해진다(`예`는 저장).
+MD가 열려 있는 동안에는 preflight가 새 후보 launch를 거부한다.
+
+## 이번 턴에 진행한 독립 작업
+
+P03의 관측기 선행조건을 코드로 고정했다: motion profile이 `motion_loaded_v1`을 이름으로 갖고,
+`load_motion`이 writer/checkpoint/import **이전에** registry에서 관측기와 그 `required_bindings`를 확인하며,
+없으면 `MOTION_OBSERVER_UNAVAILABLE`/`MOTION_OBSERVER_BINDINGS_MISSING` 구성 오류로 거부한다(테스트 있음).
+남은 P03 본작업은 그 이름으로 등록될 실제 관측기 구현이다(설치 runtime의 getter/export로 clip·skeleton·timebase를
+관측하고 `LoadedMotionObservation` 의미 비교를 채운다) — 실 인스턴스가 필요하다.
+
+## 그 다음 동작
+
+1. (MD가 닫히면) HEAD에서 새 후보를 seal해 여정 A를 처음부터 끝까지 실행한다:
    2-pattern 생성·이름/치수 확인 → 서로 다른 원단 지정 → 계획 compile/seal/apply → 자체 파일 save copy →
    제출자 프로세스 종료 → raw reopen 관측 → 원단 sidecar 보충 → MD OBJ export를 consumer에서 재개방 대조.
+2. 그 인스턴스에서 P03 관측기 구현·등록과 P04 기록/캐시 관측을 이어간다.
