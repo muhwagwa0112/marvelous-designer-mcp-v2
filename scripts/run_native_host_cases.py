@@ -731,19 +731,15 @@ def stage_bootstrap() -> dict:
     # no refusal stage. The action itself is unchanged; only this caller's observation budget grows.
     ui_budget_seconds = 25.0
     client = UIWorkerClient(pid, timeout=ui_budget_seconds, plugin_title=install["plugin_title"])
-    # A cold start can still be initialising when the click budget begins: wait, bounded and
-    # read-only, until this owned process exposes a visible top-level window UIA can resolve.
-    _await_owned_window_ready(pid)
-    hwnd = _focus_window(pid)
-    time.sleep(2.0)
-    # The reviewed click needs a live UIA element for this window. Measured 2026-09-27: MD's
-    # provider can vanish after a successful first read, and then every click attempt burns the
-    # full budget. Refuse with the exact reason instead of paying that budget.
+    # Measured 2026-09-27: this host's MD exposes a UIA element for only a few seconds after its
+    # window appears. So: wait (bounded, read-only) until it is resolvable, then click at once.
+    # The worker acquires the foreground itself, and every extra driver-side step - a focus, a
+    # sleep, a second readiness gate - was measured to consume the window before the click.
     try:
-        _await_owned_window_ready(pid, timeout=5.0)
+        hwnd = _await_owned_window_ready(pid)
     except ValueError as error:
-        fail("bootstrap", "UI_PROVIDER_UNAVAILABLE", detail=str(error),
-             focused_hwnd=hwnd)
+        fail("bootstrap", "UI_PROVIDER_UNAVAILABLE", detail=str(error))
+    time.sleep(0.5)
     try:
         entry_identity = shadow_entry_identity(PUBLIC_PLUGIN_SETTINGS, title=install["plugin_title"],
                                               expected_source=install["wrapper_path"],
