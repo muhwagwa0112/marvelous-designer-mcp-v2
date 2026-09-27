@@ -111,6 +111,26 @@ def test_unclaimed_ownership_is_settled_only_for_a_verified_launched_instance(ha
         protection.settled_scope(stranger, h.database.path, jobs, allow_unclaimed=True)
 
 
+def test_document_trust_is_required_only_after_a_non_read_job(harness):
+    """A read-only history with an idle native state may close despite unknown trust."""
+    h, _, _, _ = harness
+    jobs = h.store.root / "jobs.sqlite3"
+    with h.store.connect() as db:
+        db.execute("UPDATE ownership SET document_trust='unknown' WHERE instance_key=?",
+                   (h.identity.key,))
+        db.commit()
+    h.store.submit("domain.read", {"workflows": ["scene_info"]}, job_id=str(uuid4()))
+    with pytest.raises(ValueError, match="NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN"):
+        protection.settled_scope(h.identity, h.database.path, jobs)
+    scope = protection.settled_scope(h.identity, h.database.path, jobs,
+                                     allow_readonly_unknown_trust=True)
+    assert scope["document_trust_required"] is False and scope["mutating_jobs"] == []
+    h.store.submit("qualification.fixture", {"payload": {}}, job_id=str(uuid4()))
+    with pytest.raises(ValueError, match="NATIVE_OWNERSHIP_EXECUTING_OR_UNKNOWN"):
+        protection.settled_scope(h.identity, h.database.path, jobs,
+                                 allow_readonly_unknown_trust=True)
+
+
 def test_identity_is_checked_again_after_bound_broker_shutdown(harness, monkeypatch):
     _, observed, closes, shutdowns = harness
     def stopped(*args):
