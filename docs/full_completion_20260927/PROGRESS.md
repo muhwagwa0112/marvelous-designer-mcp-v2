@@ -74,6 +74,25 @@
   P03 남은 부분은 MD 쪽 표본화(프레임 이동·export 관측)와 source↔loaded 비교 구현이며,
   이는 라이브 관측이 필요해 UIA 복구 뒤에 수행한다.
 
+## P05 export consumer 상태(오프라인 완료분)
+
+- r3p 정책의 미해결 필수 항목 중 `usd_export_consumer`는 코드 부재가 아니라 **준비 환경에
+  OpenUSD가 없어서** 생긴 것이었다(정책 준비는 `sys.executable` 환경의 consumer discovery를 쓴다).
+  문서화된 준비 명령 `uv sync --frozen --extra dev --extra usd`로 worktree에 usd-core 25.11을
+  설치한 뒤, 같은 discovery가 `{"blender": "found", "openusd": "found"}`를 보고하고
+  `build_policy`를 r3p runtime/inputs로 다시 계산하면 `usd_export_consumer` 미해결 항목이 사라진다
+  (남는 것은 simulation/animation lifecycle observer 미해결뿐).
+- r3p 후보의 봉인 정책은 그대로 유효하다: `load_sealed_policy`는 봉인된
+  `consumer-identities.json`으로 재계산하지 라이브 discovery를 쓰지 않는다.
+  따라서 다음 후보 빌드가 이 해결된 export 정책을 싣는다.
+- 그동안 skip되던 USD consumer 시험이 실제로 실행된다(`tests/test_consumer_observation.py`,
+  `tests/test_m05_fixture_clients.py` → 15 passed).
+- 실제 아티팩트 판독: `validate_usda_cache`가 r3p의 `cache-validator.usda`를 reopened/validated로
+  읽었다(frames 61, sample당 vertex 4, triangle 2, meters_per_unit 0.001, up_axis Y,
+  default prim `Cloth`, mesh `/Cloth/Proxy`). 같은 파일에 `UsdMeshConsumer`는
+  `CONSUMER_MESH_POINTS_MISSING`으로 거부한다(이 consumer는 mesh export 전용이며 point cache는
+  대상이 아님) — 실제 USD mesh export 판독은 다음 후보의 export 여정에서 수행한다.
+
 ## 바로 다음 동작
 
 1. MD UIA가 이 세션에서 다시 응답하는지 최소 probe로 확인한다(`wrapper_object`+menu bar).
