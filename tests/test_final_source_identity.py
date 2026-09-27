@@ -4,7 +4,11 @@ import subprocess
 
 import pytest
 
-from marvd_mcp.qualification.source_identity import require_same_content, source_manifest
+from marvd_mcp.qualification.source_identity import (
+    require_same_content,
+    require_same_execution_inputs,
+    source_manifest,
+)
 from scripts import build_delivery
 
 
@@ -52,3 +56,36 @@ def test_fc_030_changed_inputs_require_reseal(tmp_path):
     path.write_text('{"run":true}')
     with pytest.raises(ValueError, match="RESEAL_REQUIRED"):
         require_same_content(before, source_manifest(tmp_path))
+
+
+def committed_repo(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name, body in (("docs/PROGRESS.md", "prose\n"), ("src/app.py", "print('v1')\n"),
+                       ("docs/AUTHORITY.json", '{"policy":1}\n')):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+    subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=Test",
+                    "-c", "user.email=test@example.invalid", "commit", "-qm", "baseline"], check=True)
+    return source_manifest(tmp_path)
+
+
+def test_fc_030b_prose_edit_does_not_force_a_native_reseal(tmp_path):
+    before = committed_repo(tmp_path)
+    (tmp_path / "docs/PROGRESS.md").write_text("progress moved on\n")
+    delta = require_same_execution_inputs(before, source_manifest(tmp_path))
+    assert delta["execution_inputs_unchanged"] is True
+    assert delta["documentation_changed"] is True
+    assert delta["changed_documentation"] == ["docs/PROGRESS.md"]
+
+
+def test_fc_030c_code_and_authority_data_still_require_reseal(tmp_path):
+    before = committed_repo(tmp_path)
+    (tmp_path / "src/app.py").write_text("print('v2')\n")
+    with pytest.raises(ValueError, match="RESEAL_REQUIRED"):
+        require_same_execution_inputs(before, source_manifest(tmp_path))
+    (tmp_path / "src/app.py").write_text("print('v1')\n")
+    (tmp_path / "docs/AUTHORITY.json").write_text('{"policy":2}\n')
+    with pytest.raises(ValueError, match="RESEAL_REQUIRED"):
+        require_same_execution_inputs(before, source_manifest(tmp_path))

@@ -120,7 +120,7 @@ def snapshot_matches(snapshot: Path, repo: Path) -> bool:
 def sealed_runtime_identity(path: Path, *, repo: Path, deployment: Path) -> dict:
     """Validate the exact installation tuple and its source/authority inputs before launch."""
     from marvd_mcp.qualification.source_identity import (content_digest, source_manifest,
-                                                        require_same_content)
+                                                        require_same_execution_inputs)
     record = json.loads(path.read_text(encoding="utf-8"))
     keys = ("schema_version", "source_commit", "source_content_manifest_sha256",
             "execution_inputs_sha256", "lockfile_sha256", "runtime_fingerprint",
@@ -140,7 +140,8 @@ def sealed_runtime_identity(path: Path, *, repo: Path, deployment: Path) -> dict
         raise ValueError("SEALED_RUNTIME_DIFFERENT_INSTALLATION")
     source = json.loads((root / "SOURCE_MANIFEST.json").read_text(encoding="utf-8"))
     inputs = json.loads((root / "EXECUTION_INPUT_MANIFEST.json").read_text(encoding="utf-8"))
-    require_same_content(source, source_manifest(repo))
+    # Documentation prose may change while this candidate runs; executable inputs may not.
+    record["documentation_delta"] = require_same_execution_inputs(source, source_manifest(repo))
     if (source["content_sha256"] != record["source_content_manifest_sha256"]
             or content_digest(inputs["files"]) != inputs["content_sha256"]
             or inputs["content_sha256"] != record["execution_inputs_sha256"]):

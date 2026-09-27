@@ -89,6 +89,51 @@ def require_same_content(expected: dict[str, Any], actual: dict[str, Any]) -> No
         raise ValueError("EXECUTION_INPUTS_CHANGED_RESEAL_REQUIRED")
 
 
+CODE_TREES = ("src/", "scripts/", "plugin/", "tests/")
+REPOSITORY_METADATA = frozenset({"LICENSE", ".gitignore", ".intake_dir.txt"})
+
+
+def is_execution_input(path: str) -> bool:
+    """Prose and repository metadata are not execution inputs; data files are.
+
+    A progress report, README or authority prose edit must not force a native reseal,
+    while every code tree file and every machine-readable authority/data file still
+    does. Excluded paths stay inside the recorded manifests, so report readback can
+    still show exactly what differed.
+    """
+    if path.startswith(CODE_TREES):
+        return True
+    return not (path.endswith(".md") or path in REPOSITORY_METADATA)
+
+
+def execution_input_files(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    return [entry for entry in manifest.get("files", ())
+            if is_execution_input(str(entry.get("path", "")))]
+
+
+def documentation_files(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+    return [entry for entry in manifest.get("files", ())
+            if not is_execution_input(str(entry.get("path", "")))]
+
+
+def require_same_execution_inputs(expected: dict[str, Any], actual: dict[str, Any]) -> dict[str, Any]:
+    """Admission for a running candidate: identical executable inputs, prose may differ."""
+    for record in (expected, actual):
+        if not record.get("files") or content_digest(record["files"]) != record.get(
+            "content_sha256"
+        ):
+            raise ValueError("SOURCE_MANIFEST_INVALID")
+    if execution_input_files(expected) != execution_input_files(actual):
+        raise ValueError("EXECUTION_INPUTS_CHANGED_RESEAL_REQUIRED")
+    before, after = documentation_files(expected), documentation_files(actual)
+    return {
+        "execution_inputs_unchanged": True,
+        "documentation_changed": before != after,
+        "changed_documentation": [entry["path"] for entry in after if entry not in before],
+        "documentation_files": [entry["path"] for entry in after],
+    }
+
+
 def runtime_manifest(
     *,
     source: dict[str, Any],
