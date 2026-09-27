@@ -22,8 +22,14 @@
   `AccessibleObjectFromWindow`는 0.02초에 IAccessible을 돌려준다. `WM_GETOBJECT`는 즉시 응답하고
   MD UI 스레드는 hung이 아니다. 다른 앱(ChatGPT/Discord/PowerShell)의 UIA는 이 세션에서 정상이다.
   재실행(pid 5132, 13392)과 `QT_ACCESSIBILITY=1` 실행(pid 12116)에서도 같았다.
+  계층 분리 재측정(2026-09-28 08:44, pid 21456): 창은 `WM_GETOBJECT`에 UIA-root(-25)와
+  MSAA OBJID_CLIENT(-4) 모두 0.0초에 응답하고, MSAA `accState`는 S_OK를 반환한다.
+  그런데 같은 창에 대한 `IUIAutomation.ElementFromHandle`은 45초 넘게 반환하지 않는다.
+  즉 MD 메시지 처리·MSAA provider는 살아 있고 UIA client가 provider를 연결하는 단계가
+  이 Windows 세션에서 막혀 있다(MD 재실행으로 회복되지 않음).
   즉 지금 Windows 세션에서 MD의 UIA provider만 응답하지 않아 reviewed click 경로 전체
   (bootstrap·read·plan·export)를 진행할 수 없다. 두 프로브 인스턴스는 모두 닫았다.
+  복구는 세션 수준 조치(로그오프/재부팅)가 필요하며, 이는 사용자 승인 없이는 수행하지 않는다.
 - 후보 등록: r3p 번들이 `C:\Users\Public\Documents\MarvelousDesigner\Plugins\pluginSettings.json`에
   추가되어 있다(add-only, 제목 `MarvD MCP Final Candidate`). exact-entry inverse로 되돌릴 수 있다.
 - r3o(`D:\mdfc-r3o-4e88e01`, 소스 4e88e01)는 이번 턴에 정리했다. 미진입 getter
