@@ -134,7 +134,7 @@ def campaign_size(number):
     return 1 if number <= 2 else 5
 
 
-def campaign_admission(status, run_id, campaign):
+def campaign_admission(status, run_id, campaign, *, authenticated_bootstrap=False):
     """Same-run campaign order; only this run's own mutations must be settled.
 
     Recorded actions of older runs stay in the ledger, but an older uncertain request
@@ -150,8 +150,13 @@ def campaign_admission(status, run_id, campaign):
             used += int(json.loads(action.get('charges') or '{}').get('transport_campaigns', 0))
         except (TypeError, ValueError):
             raise ValueError('INCIDENT_LEDGER_CHARGES_INVALID')
+    # owned_context authenticates the live installation/process/bootstrap before this
+    # admission. A prior setup timeout without native commands is superseded by that
+    # observation; preserve its raw history and never exempt any issued command.
     unsettled = sorted(a['id'] for a in current
-                       if a.get('outcome') in {None, 'uncertain'} and not a.get('settlement_resolved'))
+                       if a.get('outcome') in {None, 'uncertain'} and not a.get('settlement_resolved')
+                       and not (authenticated_bootstrap and a['id'] == prefix + 'bootstrap'
+                                and a.get('request_ids') == []))
     return {'used_campaigns': used, 'unsettled_actions': unsettled,
             'accepted': campaign == used + 1 and not unsettled}
 
@@ -290,7 +295,8 @@ def run(args):
         # no longer a prerequisite for running the next campaign.
         if args.campaign > 3 and args.campaign_extension and hasattr(control, 'require_campaign_extension'):
             control.require_campaign_extension(args.campaign_extension, args.campaign)
-        if not campaign_admission(status, run_identifier(args), args.campaign)['accepted']:
+        if not campaign_admission(status, run_identifier(args), args.campaign,
+                                  authenticated_bootstrap=True)['accepted']:
             raise ValueError('INCIDENT_CAMPAIGN_ORDER_OR_UNSETTLED_ACTION')
         count = campaign_size(args.campaign)
         stage_name = 'campaign-' + str(args.campaign)

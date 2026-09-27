@@ -698,11 +698,9 @@ def stage_bootstrap() -> dict:
     # no refusal stage. The action itself is unchanged; only this caller's observation budget grows.
     ui_budget_seconds = 25.0
     client = UIWorkerClient(pid, timeout=ui_budget_seconds, plugin_title=install["plugin_title"])
-    # Measured 2026-09-27: touching MD's UIA tree within the first seconds of the window's life
-    # kills its accessibility provider for the rest of that process's life (four bootstraps that
-    # never did that succeeded; every later attempt that probed early failed). So the driver does
-    # not read UIA at all here: it lets the app settle, raises the window with plain Win32, and
-    # leaves the first UIA contact to the reviewed click itself - exactly as the successful runs.
+    # Keep startup free of speculative UIA probes. The r3m run still timed out without an
+    # early probe, then exposed UIA and bootstrapped in the same process after an independent
+    # client observed it. Early contact is therefore not an established cause of the timeout.
     time.sleep(6.0)
     hwnd = _focus_window(pid)
     time.sleep(2.0)

@@ -62,6 +62,19 @@ def test_historical_uncertain_action_does_not_block_the_current_run_campaign():
     assert cli.campaign_admission(unsettled, 'new-run', 1)['accepted'] is False
 
 
+def test_authenticated_bootstrap_supersedes_only_commandless_setup_timeout():
+    action = {'id': 'run:bootstrap', 'charges': '{"setup_native_requests": 1}',
+              'outcome': 'uncertain', 'settlement_resolved': False, 'request_ids': []}
+    status = {'actions': [action]}
+    assert not cli.campaign_admission(status, 'run', 1)['accepted']
+    assert cli.campaign_admission(status, 'run', 1, authenticated_bootstrap=True)['accepted']
+    assert action['outcome'] == 'uncertain'
+    action['request_ids'] = ['unsettled-native-request']
+    assert not cli.campaign_admission(status, 'run', 1, authenticated_bootstrap=True)['accepted']
+    action.update(id='run:fixture-create-saved', request_ids=[])
+    assert not cli.campaign_admission(status, 'run', 1, authenticated_bootstrap=True)['accepted']
+
+
 def test_cli_has_exact_bounded_commands_and_no_count_override():
     parser = cli.parser()
     parsed = parser.parse_args(['probe', '--repo', '.', '--run-root', '.', '--package-root', '.',
