@@ -2,7 +2,7 @@
 import re
 from uuid import UUID
 
-from .ui_worker import _stderr_diagnostic, sanitize_selector_observation
+from .ui_worker import _stderr_diagnostic, sanitize_selector_observation, sanitize_caught_exception
 
 
 def _code(value):
@@ -42,6 +42,9 @@ def worker_reply(reply, attempt=None):
         # The reconstructed sanitizer input is not new stderr or a native observation.
         value['ui_worker_diagnostic'] = {k:safe[k] for k in
             ('kind','authoritative','stages','frames','stack_observed','input_delivery')}
+        caught = sanitize_caught_exception(raw.get('caught_exception'))
+        if caught is not None:
+            value['ui_worker_diagnostic']['caught_exception'] = caught
     return value
 
 

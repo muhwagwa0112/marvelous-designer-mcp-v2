@@ -68,9 +68,94 @@ def _stderr_diagnostic(stderr: bytes | None) -> dict[str, Any]:
             "input_delivery": "unknown"}
 
 
+_SAFE_EXCEPTION_FILES = frozenset({"ui_worker.py", "uia_element_info.py", "uia_defines.py",
+    "uiawrapper.py", "uia_controls.py", "base_wrapper.py", "findwindows.py",
+    "application.py", "timings.py", "_comobject.py", "_memberspec.py", "_post_coinit.py"})
+
+
+def sanitize_caught_exception(value):
+    """Only exception class, integer HRESULT and approved code locations survive."""
+    if type(value) is not dict or type(value.get("exceptions")) is not list:
+        return None
+    rows, frame_budget = [], MAX_DIAGNOSTIC_FRAMES
+    truncated = value.get("truncated") is True or len(value["exceptions"]) > 4
+    for row in value["exceptions"][:4]:
+        if type(row) is not dict:
+            continue
+        kind = row.get("exception_type")
+        if type(kind) is not str or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,95}", kind) is None:
+            continue
+        safe = {"exception_type":kind, "frames":[]}
+        hresult = row.get("hresult")
+        if type(hresult) is int and -(2**31) <= hresult < 2**32:
+            safe["hresult"] = hresult
+        frames = row.get("frames")
+        for frame in frames[:MAX_DIAGNOSTIC_FRAMES] if type(frames) is list else []:
+            if frame_budget <= 0:
+                truncated = True
+                break
+            if type(frame) is not dict:
+                continue
+            file, line, function = frame.get("file"), frame.get("line"), frame.get("function")
+            if (type(file) is not str or file not in _SAFE_EXCEPTION_FILES
+                    or type(line) is not int or not 0 <= line <= 999999999
+                    or type(function) is not str
+                    or re.fullmatch(r"[A-Za-z_<>][A-Za-z0-9_.<>]{0,95}", function) is None):
+                continue
+            safe["frames"].append({"file":file,"line":line,"function":function})
+            frame_budget -= 1
+        if type(frames) is list and len(frames) > MAX_DIAGNOSTIC_FRAMES:
+            truncated = True
+        rows.append(safe)
+    return {"kind":"unsigned_caught_ui_exception", "authoritative":False,
+            "exceptions":rows, "truncated":truncated, "input_delivery":"unknown", "sdk_entry":"unknown"}
+
+
+def _caught_exception(error):
+    rows, seen, truncated = [], set(), False
+    while error is not None and id(error) not in seen and len(rows) < 4:
+        seen.add(id(error))
+        row = {"exception_type":type(error).__name__, "frames":[]}
+        try:
+            value = getattr(error, "hresult", None)
+            if type(value) is int:
+                row["hresult"] = value
+        except Exception:
+            pass
+        trace = error.__traceback__
+        for _ in range(MAX_DIAGNOSTIC_FRAMES):
+            if trace is None:
+                break
+            code = trace.tb_frame.f_code
+            filename = code.co_filename.replace("\\", "/").rsplit("/", 1)[-1]
+            row["frames"].append({"file":filename, "line":trace.tb_lineno, "function":code.co_name})
+            trace = trace.tb_next
+        truncated = truncated or trace is not None
+        rows.append(row)
+        error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
+    return sanitize_caught_exception({"exceptions":rows, "truncated":truncated or error is not None})
+
+
+def _with_caught_exception(reply, error):
+    try:
+        caught = _caught_exception(error)
+        if caught is not None:
+            reply.setdefault("ui_worker_diagnostic", {"kind":"unsigned_ui_worker_diagnostic",
+                "authoritative":False, "input_delivery":"unknown"})["caught_exception"] = caught
+    except Exception:
+        pass
+    return reply
+
+
 def _with_diagnostic(reply: dict[str, Any], stderr: bytes | None) -> dict[str, Any]:
     try:
-        reply["ui_worker_diagnostic"] = _stderr_diagnostic(stderr)
+        previous = reply.get("ui_worker_diagnostic")
+        diagnostic = _stderr_diagnostic(stderr)
+        if type(previous) is dict:
+            caught = sanitize_caught_exception(previous.get("caught_exception"))
+            if caught is not None:
+                diagnostic["caught_exception"] = caught
+        reply["ui_worker_diagnostic"] = diagnostic
     except Exception:
         pass
     return reply
@@ -1325,10 +1410,12 @@ def _worker_main() -> None:
                                         attempted=error.delivery_uncertain)
         if hasattr(error, "observation"):
             reply["observation"] = error.observation
-    except Exception:
+        _with_caught_exception(reply, error)
+    except Exception as error:
         # Unexpected worker failures may follow input delivery. Do not emit raw
         # exception text, native objects, window contents or credentials.
         reply = collect_action_evidence(payload["request_id"], "UI_WORKER_UNCERTAIN", attempted=True)
+        _with_caught_exception(reply, error)
     finally:
         if trace_armed:
             _cancel_timeout_trace()
