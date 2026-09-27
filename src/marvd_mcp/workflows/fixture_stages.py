@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 from uuid import UUID
 
@@ -201,10 +202,173 @@ class FixtureStages:
                 found.append(self._load(ref, 'fixture_substep')['result'])
         require(len(found) <= 1, 'STAGE_SUBSTEP_CONFLICT')
         if found:
+            require(value is None or value == found[0], 'STAGE_SUBSTEP_CHANGED')
             return found[0]
         if value is not None:
             self._write('fixture_substep', {**self._base(), 'key': key, 'result': value})
         return value
+
+    def rebind_saved_document(self, record):
+        """Recover Save As bookkeeping from its original command, without a scene read."""
+        from ..broker.request_settlement import _original
+        from ..shared.fence import physical_instance_key
+        ref = self.primitive_ref((self.execution_id, 'SAVED', 'save'))
+        require(ref is not None, 'STAGE_SAVE_REQUEST_UNAVAILABLE')
+        intent = self._load(ref, 'fixture_primitive')
+        command, _, _ = _original(self.client, intent['request_id'])
+        _, saved = self._authenticate({'request_id': intent['request_id']})
+        self._saved_artifact(record, saved)
+        require(command['document_id'] == intent['document_id']
+                and command['document_generation'] == intent['document_generation'],
+                'STAGE_SAVE_DOCUMENT_MISMATCH')
+        registry = self.session._document_registry()
+        require(registry is not None, 'STAGE_DOCUMENT_REGISTRY_REQUIRED')
+        original = registry.session(command['document_id'])
+        require(original and original['confirmed'] == 1
+                and original['instance_process_key'] == physical_instance_key(self.session.instance)
+                and original['plugin_nonce'] == self.session.instance.plugin_session_nonce
+                and original['generation'] == command['document_generation'],
+                'STAGE_SAVE_DOCUMENT_MISMATCH')
+        if self.session.document_bound:
+            require(self.session.document_id == command['document_id']
+                    and self.session.document_generation == command['document_generation'],
+                    'STAGE_DOCUMENT_CHANGED')
+        self.session.document_id = command['document_id']
+        self.session.document_generation = command['document_generation']
+        self.session.document_session = original
+        self.session.document_bound = True
+        # save_as preserves the generation; repeating its alias projection cannot import.
+        self.session.record_document_transition('save_as', observed_path=record['artifact']['path'])
+
+    def _saved_artifact(self, record, saved):
+        from ..broker.request_settlement import _original
+        _, _, parsed = _original(self.client, saved['request_id'])
+        op = dict(parsed.request_view['operation'])
+        require(op['capability_id'] == 'workflow.save_project'
+                and Path(op['kwargs']['path']).resolve() == Path(record['artifact']['path']).resolve(),
+                'STAGE_SAVE_COMMAND_MISMATCH')
+        require(any(a.get('sha256') == record['artifact']['sha256']
+                    and Path(a['path']).resolve() == Path(record['artifact']['path']).resolve()
+                    for a in saved['artifacts']), 'STAGE_SAVE_ARTIFACT_NOT_SIGNED')
+
+    def _semantics(self, value, parent):
+        """Admission uses the fixture's existing measured comparisons, not the stage label."""
+        from .fixture import FixtureRunner
+        stage, record = value['stage'], value['record']
+        _, saved = self._authenticate(record['save_result']['result'])
+        self._saved_artifact(record, saved)
+        if parent is not None:
+            require(value['document_id'] == parent['document_id'], 'STAGE_DOCUMENT_CHANGED')
+            for field in ('artifact', 'fabric_assets', 'fabric_checkpoint', 'checkpoint',
+                          'checkpoint_registration', 'save_result', 'declared', 'patterns', 'fabrics'):
+                require(record[field] == parent['record'][field], 'STAGE_SAVED_CONTEXT_CHANGED')
+            if stage != 'RAW_OBSERVED':
+                for field in ('reopen', 'raw_snapshot', 'catalog_after_reopen',
+                              'raw_reopen_observation', 'source_sha256_after_raw_reopen'):
+                    require(record[field] == parent['record'][field], 'STAGE_RAW_OBSERVATION_CHANGED')
+                require(value['document_generation'] == parent['document_generation'],
+                        'STAGE_GENERATION_CHANGED')
+            else:
+                require(value['document_generation'] == parent['document_generation'] + 1,
+                        'STAGE_IMPORT_TRANSITION_UNCONFIRMED')
+        runner = FixtureRunner(self.session, self.recipe)
+        require(record['declared'] == {'patterns': runner.patterns, 'fabrics': runner.fabrics,
+                'native_unit': runner.native_unit}, 'STAGE_DECLARATION_CHANGED')
+        require(len(record['patterns']) == len(runner.patterns)
+                and len(record['fabrics']) == len(runner.fabrics), 'STAGE_CREATION_TARGETS_MISSING')
+        pattern_indices = [row.get('native_index') for row in record['patterns']]
+        fabric_indices = [row.get('native_index') for row in record['fabrics']]
+        require(all(type(i) is int and i >= 0 for i in pattern_indices + fabric_indices)
+                and len(set(pattern_indices)) == len(pattern_indices)
+                and len(set(fabric_indices)) == len(fabric_indices), 'STAGE_CREATION_TARGETS_INVALID')
+        for actual, declared in zip(record['patterns'], runner.patterns):
+            require(all(actual.get(k) == v for k, v in declared.items()), 'STAGE_PATTERN_DECLARATION_CHANGED')
+        require([(e['declared_index'], e['name']) for e in record['fabrics']]
+                == [(e['index'], e['name']) for e in runner.fabrics], 'STAGE_FABRIC_DECLARATION_CHANGED')
+        require([(e['index'], e['name']) for e in record['fabric_checkpoint']['entries']]
+                == [(e['native_index'], e['name']) for e in record['fabrics']],
+                'STAGE_CAPTURE_CATALOG_MISMATCH')
+        if stage == 'SAVED':
+            from ..broker.request_settlement import _original
+            command, _, _ = _original(self.client, saved['request_id'])
+            require(value['document_id'] == command['document_id']
+                    and value['document_generation'] == command['document_generation'],
+                    'STAGE_SAVE_DOCUMENT_MISMATCH')
+            prepared = self.substep('save_prepared')
+            require(prepared is not None and prepared['operations'], 'STAGE_CREATION_HISTORY_REQUIRED')
+            require(all(record[k] == v for k, v in prepared['record'].items()),
+                    'STAGE_SAVED_CONTEXT_CHANGED')
+            operations = []
+            for row in prepared['operations']:
+                self._authenticate(row['result'])
+                original, _, parsed = _original(self.client, row['result']['request_id'])
+                require(original['document_id'] == command['document_id']
+                        and original['job_id'] == command['job_id']
+                        and parsed.request_view['operation']['capability_id'] == row['capability_id'],
+                        'STAGE_CREATION_HISTORY_MISMATCH')
+                operation = dict(parsed.request_view['operation'])
+                operation['kwargs'] = {k: v for k, v in operation['kwargs'].items() if k != '__marvd_guard_v3'}
+                operations.append((operation, row['result']))
+            from .fixture import returned
+            for target, declared in zip(record['patterns'], runner.patterns):
+                created = [(op, result) for op, result in operations
+                           if op == runner._creation_operation(declared)
+                           and returned(result) == target['native_index']]
+                require(len(created) == 1, 'STAGE_PATTERN_CREATION_UNPROVEN')
+                require(any(op == runner._api('pattern_api', 'SetPatternPieceName',
+                    [target['native_index'], declared['name']]) for op, _ in operations), 'STAGE_PATTERN_NAME_UNPROVEN')
+                assigned = [op for op, _ in operations if op['capability_id'] == 'api.fabric_api.AssignFabricToPattern'
+                            and len(op['args']) == 3 and op['args'][1] == target['native_index']]
+                material = next(e for e in record['fabrics'] if e['declared_index'] == declared['fabric_index'])
+                require(assigned and assigned[-1]['args'] == [material['native_index'], target['native_index'], 1],
+                        'STAGE_PATTERN_ASSIGNMENT_UNPROVEN')
+            for entry in record['fabric_checkpoint']['entries']:
+                for field in ('information_receipt', 'export_receipt'):
+                    self._authenticate(entry[field])
+                    original, _, _ = _original(self.client, entry[field]['request_id'])
+                    require(original['document_id'] == command['document_id']
+                            and original['job_id'] == command['job_id'],
+                            'STAGE_CAPTURE_HISTORY_MISMATCH')
+            return
+        raw = record['raw_reopen_observation']
+        from ..adapters.project import compile_open_project
+        key = (self.execution_id, 'RAW_OBSERVED', 'import')
+        require(self.primitive_ref(key) is not None, 'STAGE_IMPORT_REQUEST_UNAVAILABLE')
+        with self.primitive(key, compile_open_project(record['artifact']['path'])) as imported:
+            require(imported is not None, 'STAGE_IMPORT_REQUEST_UNAVAILABLE')
+        require(record['reopen']['valid'] is True
+                and record['source_sha256_after_raw_reopen'] == record['artifact']['sha256']
+                and record['catalog_after_reopen'] == raw, 'STAGE_RAW_OBSERVATION_INVALID')
+        require(raw['instance'] == value['instance'] and raw['document_id'] == value['document_id']
+                and raw['document_observation']['document_generation'] == value['document_generation'],
+                'STAGE_RAW_IDENTITY_CHANGED')
+        raw_checks = runner._checks({**record, 'readback': raw,
+            'source_sha256_after_reopen': record['source_sha256_after_raw_reopen']}, expect=None)
+        catalog_checks = {'declared_fabrics_present', 'declared_fabric_catalog_complete',
+                          'exact_declared_catalog_size', 'unused_fabric_unassigned'}
+        require(all(v is True for k, v in raw_checks.items() if k not in catalog_checks),
+                'STAGE_RAW_SEMANTICS_FAILED')
+        for observation in ([raw] if stage == 'RAW_OBSERVED' else [raw, record['restored_reopen_observation']]):
+            for pattern in observation['patterns']:
+                receipts = pattern['dimensions']['native_receipts']
+                require(bool(receipts), 'STAGE_GEOMETRY_RECEIPTS_REQUIRED')
+                for receipt in receipts:
+                    self._authenticate(receipt)
+        if stage == 'RAW_OBSERVED':
+            return
+        require(record['readback'] == record['restored_reopen_observation']
+                and record['supplemented_fabrics']['status'] == 'completed',
+                'STAGE_RESTORE_INCOMPLETE')
+        for receipt in record['supplemented_fabrics']['receipts']:
+            self._authenticate(receipt)
+        checked = deepcopy(record)
+        require(runner.verify(checked)['status'] == 'ok', 'STAGE_RESTORED_SEMANTICS_FAILED')
+        if stage == 'VERIFIED':
+            for field in ('checks', 'raw_checks', 'raw_catalog_checks', 'restored_checks'):
+                require(record[field] == checked[field], 'STAGE_CHECKS_CHANGED')
+            for field in ('readback', 'restored_reopen_observation', 'supplemented_fabrics',
+                          'source_sha256_after_reopen'):
+                require(record[field] == parent['record'][field], 'STAGE_RESTORED_OBSERVATION_CHANGED')
 
     def _authenticate(self, result):
         rid = result.get('request_id')
@@ -249,12 +413,12 @@ class FixtureStages:
             require(value['stage'] == expected, 'STAGE_ORDER_INVALID')
         parent = value['parent_stage_ref']
         require((parent is None) == (ordinal == 0), 'STAGE_PARENT_INVALID')
-        if parent is not None:
-            self.load(parent, expected=STAGES[ordinal - 1])
+        parent_value = self.load(parent, expected=STAGES[ordinal - 1]) if parent is not None else None
         self._files(value['record'])
         for pin in value['native_receipts']:
             actual, _ = self._authenticate({'request_id': pin['request_id']})
             require(actual == pin, 'STAGE_RECEIPT_CHANGED')
+        self._semantics(value, parent_value)
         self._project(ref, value)
         return value
 
@@ -290,10 +454,14 @@ class FixtureStages:
     def complete(self, stage, record, *, parent=None, operations=()):
         previous = self.existing(stage)
         if previous is not None:
+            value = self.load(previous, expected=stage)
+            require(value['parent_stage_ref'] == parent and value['record'] == record,
+                    'STAGE_COMPLETION_CHANGED')
             return previous
         ordinal = STAGES.index(stage)
+        parent_value = None
         if ordinal:
-            self.load(parent, expected=STAGES[ordinal - 1])
+            parent_value = self.load(parent, expected=STAGES[ordinal - 1])
         else:
             require(parent is None, 'STAGE_PARENT_INVALID')
         pins = [self._authenticate(row['result'])[0] for row in operations]
@@ -310,14 +478,13 @@ class FixtureStages:
                 require(receipt['api_outcome'] == 'success', 'STAGE_REQUEST_UNSUCCESSFUL')
                 pins.append({'request_id': receipt['request_id'], 'sha256': sha})
         save_pin, saved = self._authenticate(record['save_result']['result'])
-        require(any(a.get('sha256') == record['artifact']['sha256']
-                    and Path(a['path']).resolve() == Path(record['artifact']['path']).resolve()
-                    for a in saved['artifacts']), 'STAGE_SAVE_ARTIFACT_NOT_SIGNED')
+        self._saved_artifact(record, saved)
         pins.append(save_pin)
         self._files(record)
         value = {**self._base(), 'stage': stage, 'stage_ordinal': ordinal,
                  'parent_stage_ref': parent, 'record': record, 'native_receipts': pins,
                  'fixture_complete': stage == 'VERIFIED'}
+        self._semantics(value, parent_value)
         ref = self._write('fixture_stage_completed', value)
         self._project(ref, value)
         return ref
@@ -331,10 +498,26 @@ class FixtureStages:
             intent = self._load(ref, 'fixture_primitive')
             require(intent['operation'] == operation, 'STAGE_PRIMITIVE_CHANGED')
             from ..broker.request_settlement import _original
+            if self.client.execution.command(intent['request_id']) is None:
+                require(self.client.execution.permit(intent['request_id']) is None
+                        and not self.client.paths.file('commands', intent['request_id']).exists()
+                        and not self.client.paths.file('receipts', intent['request_id']).exists()
+                        and not self.client.paths.file('markers', intent['request_id']).exists(),
+                        'STAGE_PRIMITIVE_PUBLISH_UNCERTAIN')
+                raise ValueError('STAGE_PRIMITIVE_INTENT_UNPUBLISHED')
             _, _, parsed = _original(self.client, intent['request_id'])
+            from ..shared.protocol import signed
+            from ..shared.command_v4 import LEGACY_COMMAND_VERSION
+            original = signed({**parsed.request_view, 'protocol_version': LEGACY_COMMAND_VERSION}, self.client.secret)
+            require(digest(original) == intent['signed_request_sha256'], 'STAGE_PRIMITIVE_REQUEST_CHANGED')
             actual = dict(parsed.request_view['operation'])
             actual['kwargs'] = {k: v for k, v in actual['kwargs'].items() if k != '__marvd_guard_v3'}
             require(actual == operation, 'STAGE_PRIMITIVE_COMMAND_MISMATCH')
+            from ..broker.request_settlement import inspect_request
+            settlement = inspect_request(dispatcher=self.client, ownership=None,
+                                         request_id=intent['request_id'])
+            require(settlement['classification'] == 'AUTHENTIC_RECEIPT',
+                    'STAGE_REQUEST_UNCERTAIN:' + settlement['classification'])
             _, result = self._authenticate({'request_id': intent['request_id']})
             yield result
             return
@@ -343,7 +526,10 @@ class FixtureStages:
             actual = request['operation']
             if actual['capability_id'] != operation['capability_id']:
                 return
-            require(not filename.exists(), 'STAGE_PRIMITIVE_ALREADY_ISSUED')
+            actual = {**actual, 'kwargs': {k: v for k, v in actual['kwargs'].items()
+                                         if k != '__marvd_guard_v3'}}
+            require(actual == operation, 'STAGE_PRIMITIVE_COMMAND_MISMATCH')
+            require(self.primitive_ref(key) is None, 'STAGE_PRIMITIVE_ALREADY_ISSUED')
             ref = self._write('fixture_primitive', {**self._base(), 'key': list(key),
                 'operation': operation, 'request_id': request['request_id'],
                 'signed_request_sha256': digest(request)})

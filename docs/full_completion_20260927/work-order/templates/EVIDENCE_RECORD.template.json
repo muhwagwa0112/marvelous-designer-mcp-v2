@@ -1,0 +1,17 @@
+{
+  "id": "example-not-executed",
+  "origin": "md_native",
+  "candidate_id": null,
+  "executed": false,
+  "status": "NOT_RUN",
+  "requirements": [],
+  "roles": [
+    "case_assertion"
+  ],
+  "files": [],
+  "run_id": null,
+  "execution_environment": "real_host",
+  "request_ids": [],
+  "native_signature_check_ref": null,
+  "note": "이명세예시값은증거가아님. 실제host가produced한rawfile/원본서명과독립검증결과로채운다."
+}

@@ -1,0 +1,5544 @@
+{
+  "schema_version": 1,
+  "basis": "원래 목표+고정 표면+기존 인수시험+이번 실제 배선 결함. 각 항목을 별도 실앱 실행으로 중복 수행하라는 의미가 아님. 한 증거가 의미상 뒷받침하는 여러 요구에 명시적으로 연결될 수 있다.",
+  "required": [
+    {
+      "id": "AC-001",
+      "title": "원래 인수시험 AC-001",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-002",
+      "title": "원래 인수시험 AC-002",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-003",
+      "title": "원래 인수시험 AC-003",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-004",
+      "title": "원래 인수시험 AC-004",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-005",
+      "title": "원래 인수시험 AC-005",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-006",
+      "title": "원래 인수시험 AC-006",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-007",
+      "title": "원래 인수시험 AC-007",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-008",
+      "title": "원래 인수시험 AC-008",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-009",
+      "title": "원래 인수시험 AC-009",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-010",
+      "title": "원래 인수시험 AC-010",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-011",
+      "title": "원래 인수시험 AC-011",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-012",
+      "title": "원래 인수시험 AC-012",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-013",
+      "title": "원래 인수시험 AC-013",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-014",
+      "title": "원래 인수시험 AC-014",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-015",
+      "title": "원래 인수시험 AC-015",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-016",
+      "title": "원래 인수시험 AC-016",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-017",
+      "title": "원래 인수시험 AC-017",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-018",
+      "title": "원래 인수시험 AC-018",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-019",
+      "title": "원래 인수시험 AC-019",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-020",
+      "title": "원래 인수시험 AC-020",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-021",
+      "title": "원래 인수시험 AC-021",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-022",
+      "title": "원래 인수시험 AC-022",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-023",
+      "title": "원래 인수시험 AC-023",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-024",
+      "title": "원래 인수시험 AC-024",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-025",
+      "title": "원래 인수시험 AC-025",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-026",
+      "title": "원래 인수시험 AC-026",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-027",
+      "title": "원래 인수시험 AC-027",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-028",
+      "title": "원래 인수시험 AC-028",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-029",
+      "title": "원래 인수시험 AC-029",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-030",
+      "title": "원래 인수시험 AC-030",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-031",
+      "title": "원래 인수시험 AC-031",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-032",
+      "title": "원래 인수시험 AC-032",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-033",
+      "title": "원래 인수시험 AC-033",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-034",
+      "title": "원래 인수시험 AC-034",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-035",
+      "title": "원래 인수시험 AC-035",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-036",
+      "title": "원래 인수시험 AC-036",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-037",
+      "title": "원래 인수시험 AC-037",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-038",
+      "title": "원래 인수시험 AC-038",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-039",
+      "title": "원래 인수시험 AC-039",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-040",
+      "title": "원래 인수시험 AC-040",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-041",
+      "title": "원래 인수시험 AC-041",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-042",
+      "title": "원래 인수시험 AC-042",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-043",
+      "title": "원래 인수시험 AC-043",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-044",
+      "title": "원래 인수시험 AC-044",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-045",
+      "title": "원래 인수시험 AC-045",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-046",
+      "title": "원래 인수시험 AC-046",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-047",
+      "title": "원래 인수시험 AC-047",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-048",
+      "title": "원래 인수시험 AC-048",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-049",
+      "title": "원래 인수시험 AC-049",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-050",
+      "title": "원래 인수시험 AC-050",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-051",
+      "title": "원래 인수시험 AC-051",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-052",
+      "title": "원래 인수시험 AC-052",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-053",
+      "title": "원래 인수시험 AC-053",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-054",
+      "title": "원래 인수시험 AC-054",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-055",
+      "title": "원래 인수시험 AC-055",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-056",
+      "title": "원래 인수시험 AC-056",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-057",
+      "title": "원래 인수시험 AC-057",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-058",
+      "title": "원래 인수시험 AC-058",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-059",
+      "title": "원래 인수시험 AC-059",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-060",
+      "title": "원래 인수시험 AC-060",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-061",
+      "title": "원래 인수시험 AC-061",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-062",
+      "title": "원래 인수시험 AC-062",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-063",
+      "title": "원래 인수시험 AC-063",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-064",
+      "title": "원래 인수시험 AC-064",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-065",
+      "title": "원래 인수시험 AC-065",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-066",
+      "title": "원래 인수시험 AC-066",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-067",
+      "title": "원래 인수시험 AC-067",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-068",
+      "title": "원래 인수시험 AC-068",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-069",
+      "title": "원래 인수시험 AC-069",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-070",
+      "title": "원래 인수시험 AC-070",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-071",
+      "title": "원래 인수시험 AC-071",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-072",
+      "title": "원래 인수시험 AC-072",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-073",
+      "title": "원래 인수시험 AC-073",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-074",
+      "title": "원래 인수시험 AC-074",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-075",
+      "title": "원래 인수시험 AC-075",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-076",
+      "title": "원래 인수시험 AC-076",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-077",
+      "title": "원래 인수시험 AC-077",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-078",
+      "title": "원래 인수시험 AC-078",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-079",
+      "title": "원래 인수시험 AC-079",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-080",
+      "title": "원래 인수시험 AC-080",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-081",
+      "title": "원래 인수시험 AC-081",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-082",
+      "title": "원래 인수시험 AC-082",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-083",
+      "title": "원래 인수시험 AC-083",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-084",
+      "title": "원래 인수시험 AC-084",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-085",
+      "title": "원래 인수시험 AC-085",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-086",
+      "title": "원래 인수시험 AC-086",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-087",
+      "title": "원래 인수시험 AC-087",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-088",
+      "title": "원래 인수시험 AC-088",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-089",
+      "title": "원래 인수시험 AC-089",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-090",
+      "title": "원래 인수시험 AC-090",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-091",
+      "title": "원래 인수시험 AC-091",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "AC-092",
+      "title": "원래 인수시험 AC-092",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:src/marvd_mcp/data/work_order_acceptance_cases.json",
+      "expected": "원본 case의 route/observer/requirement 의미를 그대로 검증. 독립 검증기는 원본 정의가 native인 case에 offline 증거를 허용하지 않는다."
+    },
+    {
+      "id": "RW-001",
+      "title": "기존 RW-001",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-002",
+      "title": "기존 RW-002",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-003",
+      "title": "기존 RW-003",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-004",
+      "title": "기존 RW-004",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-005",
+      "title": "기존 RW-005",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-006",
+      "title": "기존 RW-006",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-007",
+      "title": "기존 RW-007",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-008",
+      "title": "기존 RW-008",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-009",
+      "title": "기존 RW-009",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-010",
+      "title": "기존 RW-010",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-011",
+      "title": "기존 RW-011",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-012",
+      "title": "기존 RW-012",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-013",
+      "title": "기존 RW-013",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-014",
+      "title": "기존 RW-014",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-015",
+      "title": "기존 RW-015",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-016",
+      "title": "기존 RW-016",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-017",
+      "title": "기존 RW-017",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-018",
+      "title": "기존 RW-018",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-019",
+      "title": "기존 RW-019",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-020",
+      "title": "기존 RW-020",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-021",
+      "title": "기존 RW-021",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-022",
+      "title": "기존 RW-022",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-023",
+      "title": "기존 RW-023",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-024",
+      "title": "기존 RW-024",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-025",
+      "title": "기존 RW-025",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-026",
+      "title": "기존 RW-026",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-027",
+      "title": "기존 RW-027",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-028",
+      "title": "기존 RW-028",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-029",
+      "title": "기존 RW-029",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-030",
+      "title": "기존 RW-030",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-031",
+      "title": "기존 RW-031",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-032",
+      "title": "기존 RW-032",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-033",
+      "title": "기존 RW-033",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-034",
+      "title": "기존 RW-034",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-035",
+      "title": "기존 RW-035",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-036",
+      "title": "기존 RW-036",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-037",
+      "title": "기존 RW-037",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-038",
+      "title": "기존 RW-038",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-039",
+      "title": "기존 RW-039",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-040",
+      "title": "기존 RW-040",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-041",
+      "title": "기존 RW-041",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-042",
+      "title": "기존 RW-042",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-043",
+      "title": "기존 RW-043",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-044",
+      "title": "기존 RW-044",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-045",
+      "title": "기존 RW-045",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-046",
+      "title": "기존 RW-046",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-047",
+      "title": "기존 RW-047",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "windows_host",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-048",
+      "title": "기존 RW-048",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-049",
+      "title": "기존 RW-049",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-050",
+      "title": "기존 RW-050",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-051",
+      "title": "기존 RW-051",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-052",
+      "title": "기존 RW-052",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-053",
+      "title": "기존 RW-053",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-054",
+      "title": "기존 RW-054",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-055",
+      "title": "기존 RW-055",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-056",
+      "title": "기존 RW-056",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-057",
+      "title": "기존 RW-057",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-058",
+      "title": "기존 RW-058",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-059",
+      "title": "기존 RW-059",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "RW-060",
+      "title": "기존 RW-060",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "git:docs/remaining_work_20260923/ACCEPTANCE_CASES.json",
+      "expected": "원본 기대값·증거 수준 유지. native 검사에 synthetic artifact 대체 금지."
+    },
+    {
+      "id": "FC-001",
+      "title": "repo_baseline_preserved",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "기준 SHA 존재/ancestor 확인과 dirty tree 보존; 더 최신 변경을 reset하지 않음"
+    },
+    {
+      "id": "FC-002",
+      "title": "scope_union_locked",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "원래 명세·등록 tool/profile·RW60의 합집합 및 기준 hash 보존"
+    },
+    {
+      "id": "FC-003",
+      "title": "audit_reproduction_anchored",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "Git blob SHA가 맞는 원본에서 5개 결함 재현을 기록하고 제품 회귀시험을 만듦"
+    },
+    {
+      "id": "FC-004",
+      "title": "production_scope_unchanged",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "main/default/운영 config/사용자 원본 write 0, local feature branch만 사용"
+    },
+    {
+      "id": "FC-005",
+      "title": "strict_bool",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "passed에 문자열 false, 0/1, null을 거부하고 bool만 허용"
+    },
+    {
+      "id": "FC-006",
+      "title": "duplicate_cases",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "동일 case ID 중복을 순서 무관 거부"
+    },
+    {
+      "id": "FC-007",
+      "title": "duplicate_json_keys",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "JSON duplicate keys/NaN/Infinity를 거부"
+    },
+    {
+      "id": "FC-008",
+      "title": "missing_evidence",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "evidence 파일 부재를 passed로 수용하지 않음"
+    },
+    {
+      "id": "FC-009",
+      "title": "wrong_evidence_type",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "evidence 문자열/정수/빈 객체와 잘못된 role을 거부"
+    },
+    {
+      "id": "FC-010",
+      "title": "hash_size_tamper",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "파일 size/hash 중 하나라도 다르면 수용 거부"
+    },
+    {
+      "id": "FC-011",
+      "title": "path_escape",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "절대·drive·..·backslash·symlink/reparse escape 거부"
+    },
+    {
+      "id": "FC-012",
+      "title": "binding_mismatch",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "run/candidate/source/instance/request binding 하나씩 변조시 거부"
+    },
+    {
+      "id": "FC-013",
+      "title": "native_signature_invalid",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "실제 기존 verifier 경로로 invalid signature/wrong request receipt 거부"
+    },
+    {
+      "id": "FC-014",
+      "title": "case_actual_false",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "passed=true라도 case별 actual postcondition가 false면 실패"
+    },
+    {
+      "id": "FC-015",
+      "title": "positive_evidence",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "해시·서명·binding·관측이 맞는 완전한 테스트 record만 정상 수용"
+    },
+    {
+      "id": "FC-016",
+      "title": "no_historical_live_authority",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "과거 owned 기록은 현재 mutation selection/permission을 만들지 않음"
+    },
+    {
+      "id": "FC-017",
+      "title": "replay_not_executed_now",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "recorded replay를 native_executed_now=false로 보고"
+    },
+    {
+      "id": "FC-018",
+      "title": "both_ingestion_paths_and_ledger",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "native_case_runner/assertions_from_native_run/host ledger 모두 같은 verifier 사용"
+    },
+    {
+      "id": "FC-019",
+      "title": "portable_roots",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "C:/D: 고정 repo 없이 경로의 공백·한글·다른 드라이브에서 import/plan 성공"
+    },
+    {
+      "id": "FC-020",
+      "title": "immutable_stage",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "동일 stage 재실행은 새 attempt만 생성하며 기존 bytes 불변"
+    },
+    {
+      "id": "FC-021",
+      "title": "exception_after_spawn",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "Popen 직후 _queue_paths 예외에도 자신의 publisher 회수·로그 보존"
+    },
+    {
+      "id": "FC-022",
+      "title": "timeout_reap",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "communicate timeout 이후 kill/reap 또는 정당한 bounded failure 기록"
+    },
+    {
+      "id": "FC-023",
+      "title": "orphan_scope_union",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "v4 미정산 1건만 있어도 release 거부; v3만 확인하는 우회 없음"
+    },
+    {
+      "id": "FC-024",
+      "title": "orphan_owner_liveness",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "살아 있는 broker/다른 pid-generation/다른 writer release 거부"
+    },
+    {
+      "id": "FC-025",
+      "title": "protected_redirect",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "singleton redirect나 사용자 instance가 있으면 소유권·mutation 획득 안 함"
+    },
+    {
+      "id": "FC-026",
+      "title": "attempt_failure_history",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "실패와 성공을 모두 보존하고 latest projection만 원자적으로 갱신"
+    },
+    {
+      "id": "FC-027",
+      "title": "missing_tested_source",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "tested SHA 부재는 packaging-only 승인 불가"
+    },
+    {
+      "id": "FC-028",
+      "title": "docs_authority_not_packaging",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "ACCEPTANCE_CASES/DECISIONS 등 실행 JSON 한 byte 변경시 재검증 필요"
+    },
+    {
+      "id": "FC-029",
+      "title": "sealed_runtime_tuple",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "wheel/plugin/runtime/bindings/lockfile 조합과 actual import path 봉인"
+    },
+    {
+      "id": "FC-030",
+      "title": "mixed_snapshot_rejected",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "기존 m07v/m07w 등 다른 runtime tuple 증거 암묵적 혼합 거부"
+    },
+    {
+      "id": "FC-031",
+      "title": "evidence_dependency_closure",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "launch/native receipt/asset/readback 종속 파일 빠짐없이 size/hash 연결"
+    },
+    {
+      "id": "FC-032",
+      "title": "relocated_evidence",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "원래 개인 절대경로가 없는 새 폴더에서 전체 integrity 검사 통과"
+    },
+    {
+      "id": "FC-033",
+      "title": "raw_before_supplement",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "fresh owned reopen 첫 observation 전에 fabric add/restore 호출 0"
+    },
+    {
+      "id": "FC-034",
+      "title": "rename_assignment_persisted",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "raw reopen에서 실제 이름과 할당·원본 hash 검증"
+    },
+    {
+      "id": "FC-035",
+      "title": "restored_catalog_separate",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "정확한 sidecar로 원단 3개·미할당 항목 복원, raw와 다른 판정"
+    },
+    {
+      "id": "FC-036",
+      "title": "sidecar_tamper_refused",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "sidecar 누락/변조면 보충 mutation 전 거부, 원본·장면 보존"
+    },
+    {
+      "id": "FC-037",
+      "title": "dimensions_not_area_only",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "100x150 각각 검증, 같은 면적 75x200 음성 fixture 거부"
+    },
+    {
+      "id": "FC-038",
+      "title": "restore_snapshot_identity",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "checkpoint restore 후 scene 비교·문서/instance identity·source hash 검증"
+    },
+    {
+      "id": "FC-039",
+      "title": "rename_return_projection_gap",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "rename 적용+receipt 후 projection 전 중단, 실제 effect 확인"
+    },
+    {
+      "id": "FC-040",
+      "title": "save_return_projection_gap",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "save artifact hash 확정 후 projection 전 중단, 재시작에도 artifact 불변"
+    },
+    {
+      "id": "FC-041",
+      "title": "late_receipt_authenticated",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "request scope·native signature·historical receipt 정산 검증"
+    },
+    {
+      "id": "FC-042",
+      "title": "zero_native_reentry",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "command count만 아닌 native entry counter로 replay 0 입증"
+    },
+    {
+      "id": "FC-043",
+      "title": "unknown_without_receipt",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "native 진입 후 확정 receipt 없으면 unknown/quarantine, 자동 재실행 0"
+    },
+    {
+      "id": "FC-044",
+      "title": "real_stdio_disconnect",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "실제 MCP stdio 제출자 종료 후 broker 작업 정산, 새 client 2회 동일 조회"
+    },
+    {
+      "id": "FC-045",
+      "title": "double_reconcile_idempotent",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "같은 receipt 2회 정산시 job event/projection 중복과 native call 증가 0"
+    },
+    {
+      "id": "FC-046",
+      "title": "unrelated_job_preserved",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "다른 broker/job 행의 결과를 덮지 않고 자신의 관측 event로 기록"
+    },
+    {
+      "id": "FC-047",
+      "title": "all_tools_and_profiles_listed",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "runtime tools/list와 profile registry·원래 목표의 합집합이 빠짐없이 matrix에 존재"
+    },
+    {
+      "id": "FC-048",
+      "title": "required_scope_not_reduced",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "필수 도메인 삭제/optional 재분류를 기준과 대조해 거부"
+    },
+    {
+      "id": "FC-049",
+      "title": "pattern_sewing_arrangement",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "native 패턴 생성/편집/재봉/배치와 관계 readback 실제 수행"
+    },
+    {
+      "id": "FC-050",
+      "title": "simulation_animation_native",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "실제 simulation 안정성/기록 시간축/프레임 변화 검증; 합성 산출물 대체 없음"
+    },
+    {
+      "id": "FC-051",
+      "title": "advanced_domains",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "트림·그래픽·스티치·리토폴로지 등 원래 필수 고급 도메인 smoke+readback"
+    },
+    {
+      "id": "FC-052",
+      "title": "native_exports_in_consumers",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "실제 MD 출력 geometry/animation/cache를 실제 consumer로 reopen하고 단위/축/프레임 검사"
+    },
+    {
+      "id": "FC-053",
+      "title": "deterministic_lock_harness",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "holder acquired barrier, 프로세스별 로그, lock 안 release-boundary 기록"
+    },
+    {
+      "id": "FC-054",
+      "title": "hundred_independent_runs",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "수정 후 100개의 새 independent run이 모두 통과하고 실패 숨김 없음"
+    },
+    {
+      "id": "FC-055",
+      "title": "private_lock_negative_control",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "private lock을 사용한 음성 control이 실제 overlap을 항상 검출"
+    },
+    {
+      "id": "FC-056",
+      "title": "timeout_no_click",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "short waiter가 timeout이고 acquire/click하지 않음; timeout 상한 유지"
+    },
+    {
+      "id": "FC-057",
+      "title": "clean_candidate_install",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "새 root/venv에 최종 wheel+bundle 설치; source checkout import 아님"
+    },
+    {
+      "id": "FC-058",
+      "title": "installed_stdio_tool_journey",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "설치본 stdio initialize/list/status/read/plan/job 여정 실제 성공"
+    },
+    {
+      "id": "FC-059",
+      "title": "guarded_rollback_third_party",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "rollback 성공 및 제3자 config 변경 보존; default untouched"
+    },
+    {
+      "id": "FC-060",
+      "title": "relocated_reinstall",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "다른 경로 재설치/해시 대조/stdio smoke 및 후보 소유 자원 정리"
+    },
+    {
+      "id": "FC-061",
+      "title": "docs_authority_consistent",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "README/현재 권위/최종 보고 상태와 명령이 일치, 역사 기록은 보존"
+    },
+    {
+      "id": "FC-062",
+      "title": "full_selection_gates",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "원래 suite/RW60/FC64/required surface 전체 선택 및 skip 이유·대응 기록"
+    },
+    {
+      "id": "FC-063",
+      "title": "final_report_no_false_ready",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "하나의 P0/P1/required NOT_RUN/evidence mismatch라도 product_ready=false"
+    },
+    {
+      "id": "FC-064",
+      "title": "product_package_readback",
+      "kind": "inherited_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "expected": "ZIP 재해제·checksum·evidence closure·patch 적용/후보 재현 로그와 원격변경 0"
+    },
+    {
+      "id": "IR-01",
+      "title": "예외 전달",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "child catch→parent→read_failure→job까지 class/HRESULT/제한된 frames 보존; 메시지/locals/개인경로 제외."
+    },
+    {
+      "id": "IR-02",
+      "title": "부분 selector",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "getter가 중간 실패해도 마지막 substep/안전 metadata 보존. 추가 getter 실패가 원 예외를 덮지 않음."
+    },
+    {
+      "id": "IR-03",
+      "title": "deadline 불변",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "worker 모든 phase가 최초deadline을 공유, max8s. 관측을 추가해 예산 재설정하지 않음."
+    },
+    {
+      "id": "IR-04",
+      "title": "단일 wake",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "incident probe의 entry click attempt 최대1. top menu click을 native entry로 주장하지 않음."
+    },
+    {
+      "id": "IR-05",
+      "title": "정확한 최소 요청",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "scene_info1 요청에 inspect fan-out이 없음. setup의 implicit calls는 별도계수."
+    },
+    {
+      "id": "IR-06",
+      "title": "진단 상한",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "64events/16candidates/4causes/32frames/32KiB와 truncated가 엄격. bool-as-int HRESULT거부."
+    },
+    {
+      "id": "IR-07",
+      "title": "서명 응답",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "정확한 원 commandscope의 late receipt만 채택. 다른 job/config/hash는 거부."
+    },
+    {
+      "id": "IR-08",
+      "title": "issued 회수",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "command/permit issued→원자revoked→재조회. MDreceipt를 만들어내지 않고 과거unknown유지."
+    },
+    {
+      "id": "IR-09",
+      "title": "entry 경합",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "entry CAS와 revoke CAS의 경합에서 양쪽성공불가. entered가 이기면 native재호출0."
+    },
+    {
+      "id": "IR-10",
+      "title": "기존 revoked/증거 부재",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "revoke true만으로 신뢰하지 않음. missing key/DB/receipt가 없는것은 proof아님."
+    },
+    {
+      "id": "IR-11",
+      "title": "projection crash",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "state회수후 job이벤트전 crash; 원request 재조회로 동일projection 복구, UI/native0."
+    },
+    {
+      "id": "IR-12",
+      "title": "미진입 receipt 분리",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "기존 no_entry parser는 signed refusals만. unsigned diagnostic 또는 fileabsence 수용금지."
+    },
+    {
+      "id": "IR-13",
+      "title": "SAVED 내구성",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "Save signedreceipt 후 다음 SDK전 boundary기록. index 직전 crash시 Save0회로회복."
+    },
+    {
+      "id": "IR-14",
+      "title": "Save unknown",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "파일 존재해도 receiptunknown이면 SAVED/완료기록거부."
+    },
+    {
+      "id": "IR-15",
+      "title": "Import 이후 실패",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "Importreceipt확인 후 rawread실패→Import다시호출0; 알려진다음read만."
+    },
+    {
+      "id": "IR-16",
+      "title": "원단 중복 방지",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "AddFabricreceipt후crash→원 index/properties 채택, AddFabric중복0."
+    },
+    {
+      "id": "IR-17",
+      "title": "원단 unknown",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "enteredunknown AddFabric은 이름비교로대체/재실행불가."
+    },
+    {
+      "id": "IR-18",
+      "title": "경로/bytes/서명",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "stage/sidecar/source변조, pathescape, symlink/junction은 native전에거부."
+    },
+    {
+      "id": "IR-19",
+      "title": "버전/인스턴스",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "candidate/bindings/recipe/MDnonce변경은자동resume금지; old증거보존."
+    },
+    {
+      "id": "IR-20",
+      "title": "완료 단계 재조회",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "동일완료stage재호출/보고실패후재생성은 native0, 저장된원기록반환."
+    },
+    {
+      "id": "IR-21",
+      "title": "raw/restored 분리",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "raw원단손실은그대로, restored에는보충출처; 저장.zprjbytes불변."
+    },
+    {
+      "id": "IR-22",
+      "title": "phase완료와등록",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "phasejob.completed이어도 fixture_complete=false, VERIFIED전fullfixture등록거부."
+    },
+    {
+      "id": "IR-23",
+      "title": "예산 gate",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "예산/정책/owner/선행단계조건거부시 build/publish/MDlaunch0. 재시작counter유지."
+    },
+    {
+      "id": "IR-24",
+      "title": "호환/CLI",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "기존create/reopen단위동작보존, probe에서fullqualify/fixture생성호출0."
+    },
+    {
+      "id": "IR-25",
+      "title": "transport campaign",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "실제candidate/request/단계/receipt를연결. 세번째5요청성공또는원인미확인/실패정직표시. 최종 제품 승인에는 동일 후보5회smoke와GATE:transport30회실제통과가 별도로필수. 실패의정직한보고만으로제품완료불가."
+    },
+    {
+      "id": "IR-26",
+      "title": "SAVED→resume",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "P0생성1회 observer분리1회 P1–P3resume1회. P0/Save원request count증가0."
+    },
+    {
+      "id": "IR-27",
+      "title": "보고/무결성",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "JSON축별실행범위·미실행·budget·sha검증, product_readyfalse, 원격변경0. 이것은 incident하위checkpoint보고에만적용된다. 현제품최종승인은C11외부attestation을별도로요구한다."
+    },
+    {
+      "id": "IR-28",
+      "title": "보호/정리",
+      "kind": "incident_case",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "consumer"
+      ],
+      "required_roles": [
+        "case_assertion"
+      ],
+      "source": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "expected": "사용자파일/default불변, 남긴ownedprocess/unknownrequest정확표시, PID단독close0."
+    },
+    {
+      "id": "TOOL:md_animation",
+      "title": "md_animation",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_api_invoke",
+      "title": "md_api_invoke",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_app",
+      "title": "md_app",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_avatar",
+      "title": "md_avatar",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_broker_cancel",
+      "title": "md_broker_cancel",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_broker_events",
+      "title": "md_broker_events",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_broker_status",
+      "title": "md_broker_status",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_broker_submit",
+      "title": "md_broker_submit",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_capability_describe",
+      "title": "md_capability_describe",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_capability_search",
+      "title": "md_capability_search",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_connect_ai",
+      "title": "md_connect_ai",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_contract_describe",
+      "title": "md_contract_describe",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_coverage_report",
+      "title": "md_coverage_report",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_dependency_status",
+      "title": "md_dependency_status",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_domain_run",
+      "title": "md_domain_run",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_edit_plan",
+      "title": "md_edit_plan",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_fabric",
+      "title": "md_fabric",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_geometry_inspect",
+      "title": "md_geometry_inspect",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_goz",
+      "title": "md_goz",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_internal_records",
+      "title": "md_internal_records",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_job_cancel",
+      "title": "md_job_cancel",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_job_get",
+      "title": "md_job_get",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_pattern",
+      "title": "md_pattern",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_pattern_from_image",
+      "title": "md_pattern_from_image",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_plan_apply",
+      "title": "md_plan_apply",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_plan_cancel",
+      "title": "md_plan_cancel",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_plan_intent",
+      "title": "md_plan_intent",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_plan_restore",
+      "title": "md_plan_restore",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_plan_seal",
+      "title": "md_plan_seal",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_plan_status",
+      "title": "md_plan_status",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_profile_status",
+      "title": "md_profile_status",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_project",
+      "title": "md_project",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_recipe_compile",
+      "title": "md_recipe_compile",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_recovery_inspect",
+      "title": "md_recovery_inspect",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_render",
+      "title": "md_render",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_retopology",
+      "title": "md_retopology",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_scene",
+      "title": "md_scene",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_scene_inspect",
+      "title": "md_scene_inspect",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_settings",
+      "title": "md_settings",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_sewing",
+      "title": "md_sewing",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_simulation",
+      "title": "md_simulation",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_simulation_inspect",
+      "title": "md_simulation_inspect",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_status",
+      "title": "md_status",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_transaction_begin",
+      "title": "md_transaction_begin",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_transaction_commit",
+      "title": "md_transaction_commit",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_transaction_rollback",
+      "title": "md_transaction_rollback",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_trim",
+      "title": "md_trim",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_ui_catalog",
+      "title": "md_ui_catalog",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_ui_invoke",
+      "title": "md_ui_invoke",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_view",
+      "title": "md_view",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "TOOL:md_workflow_execute",
+      "title": "md_workflow_execute",
+      "kind": "tool_surface",
+      "mandatory": true,
+      "allowed_origins": [
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "tool_schema",
+        "tool_route"
+      ],
+      "source": "git:inherited-scope-lock.tools",
+      "expected": "실제 tools/list와 JSON-RPC request/response를 연결한다. 인증·외부 부작용 조건은 원래 적용 조건을 유지하며, 안전한 거부 증거를 성공한 외부 작업으로 바꾸지 않는다."
+    },
+    {
+      "id": "PROFILE:core_readonly",
+      "title": "core_readonly",
+      "kind": "profile",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller"
+      ],
+      "required_roles": [
+        "profile_coverage"
+      ],
+      "source": "git:inherited-scope-lock.profiles",
+      "expected": "원래 case mapping 전체와 같은 후보의 실제 증거를 검증한다. profile 이름만 존재해도 통과시키지 않는다."
+    },
+    {
+      "id": "PROFILE:first_edit",
+      "title": "first_edit",
+      "kind": "profile",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller"
+      ],
+      "required_roles": [
+        "profile_coverage"
+      ],
+      "source": "git:inherited-scope-lock.profiles",
+      "expected": "원래 case mapping 전체와 같은 후보의 실제 증거를 검증한다. profile 이름만 존재해도 통과시키지 않는다."
+    },
+    {
+      "id": "PROFILE:static_export",
+      "title": "static_export",
+      "kind": "profile",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller"
+      ],
+      "required_roles": [
+        "profile_coverage"
+      ],
+      "source": "git:inherited-scope-lock.profiles",
+      "expected": "원래 case mapping 전체와 같은 후보의 실제 증거를 검증한다. profile 이름만 존재해도 통과시키지 않는다."
+    },
+    {
+      "id": "PROFILE:pattern_sewing",
+      "title": "pattern_sewing",
+      "kind": "profile",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller"
+      ],
+      "required_roles": [
+        "profile_coverage"
+      ],
+      "source": "git:inherited-scope-lock.profiles",
+      "expected": "원래 case mapping 전체와 같은 후보의 실제 증거를 검증한다. profile 이름만 존재해도 통과시키지 않는다."
+    },
+    {
+      "id": "PROFILE:simulation",
+      "title": "simulation",
+      "kind": "profile",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller"
+      ],
+      "required_roles": [
+        "profile_coverage"
+      ],
+      "source": "git:inherited-scope-lock.profiles",
+      "expected": "원래 case mapping 전체와 같은 후보의 실제 증거를 검증한다. profile 이름만 존재해도 통과시키지 않는다."
+    },
+    {
+      "id": "PROFILE:animation",
+      "title": "animation",
+      "kind": "profile",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller"
+      ],
+      "required_roles": [
+        "profile_coverage"
+      ],
+      "source": "git:inherited-scope-lock.profiles",
+      "expected": "원래 case mapping 전체와 같은 후보의 실제 증거를 검증한다. profile 이름만 존재해도 통과시키지 않는다."
+    },
+    {
+      "id": "PROFILE:advanced_external",
+      "title": "advanced_external",
+      "kind": "profile",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller"
+      ],
+      "required_roles": [
+        "profile_coverage"
+      ],
+      "source": "git:inherited-scope-lock.profiles",
+      "expected": "원래 case mapping 전체와 같은 후보의 실제 증거를 검증한다. profile 이름만 존재해도 통과시키지 않는다."
+    },
+    {
+      "id": "DOMAIN:inspection",
+      "title": "장면·패턴·원단·capability/runtime 조회",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:planning",
+      "title": "계획 compile/seal/apply/job 상태",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:pattern",
+      "title": "패턴 생성/치수/outline/internal line·curve·vertex 편집",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:sewing",
+      "title": "재봉 pair/group 생성·관계 검증",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:fabric",
+      "title": "원단 생성·할당·colorway·카탈로그 보존",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:arrangement",
+      "title": "아바타·패턴 배치·변환",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:simulation",
+      "title": "시뮬레이션 lifecycle·물리 상태·결과 관측",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:animation",
+      "title": "모션/기록 lifecycle·시간축·프레임",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:export",
+      "title": "ZPRJ/geometry/cache/animation와 consumers",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:trim",
+      "title": "트림",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:graphic",
+      "title": "그래픽",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:stitch",
+      "title": "스티치",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:retopology",
+      "title": "리토폴로지",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:image_pattern",
+      "title": "schema/preview/commit/native 패턴 readback",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:recovery",
+      "title": "checkpoint·취소·단절·재시작·unknown",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "md_native",
+        "consumer",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "DOMAIN:installation",
+      "title": "실제 설치 stdio·rollback",
+      "kind": "domain",
+      "mandatory": true,
+      "allowed_origins": [
+        "windows_host",
+        "mcp_stdio"
+      ],
+      "required_roles": [
+        "domain_journey",
+        "semantic_readback"
+      ],
+      "source": "inherited/final/data/SURFACE_SCOPE.json",
+      "expected": "spec/07~10의 실제 사용자 여정과 결과물·재개방·수치 검증. 아래 단계의 성공을 제품 전체로 승격하지 않는다."
+    },
+    {
+      "id": "FIX:RH-01",
+      "title": "실행기 준비 경로 부재·과거 run 식별자 혼용",
+      "kind": "baseline_fix",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "mcp_stdio",
+        "controller"
+      ],
+      "required_roles": [
+        "regression_assertion"
+      ],
+      "source": "data/FINDINGS.json",
+      "expected": "old run과 incident goal ID 분리, 원본 정산은 원본 identity, 신규 진단은 별도 owned instance; 없는 record를 만들어 과거 증거로 쓰지 않는다."
+    },
+    {
+      "id": "FIX:RH-02",
+      "title": "settle 명령이 조회만 수행",
+      "kind": "baseline_fix",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "mcp_stdio",
+        "controller"
+      ],
+      "required_roles": [
+        "regression_assertion"
+      ],
+      "source": "data/FINDINGS.json",
+      "expected": "inspect와 실제 정산 action 분리, 뒤쪽 store/event/native-slot 변화와 금지 동작을 CLI 통합 테스트로 확인."
+    },
+    {
+      "id": "FIX:RH-03",
+      "title": "관측자 분리 비용만 차감",
+      "kind": "baseline_fix",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "mcp_stdio",
+        "controller"
+      ],
+      "required_roles": [
+        "regression_assertion"
+      ],
+      "source": "data/FINDINGS.json",
+      "expected": "독립 제출자 프로세스 종료와 broker 생존, SAVED 이후 새 관측자의 resume를 원본 타임라인으로 검증."
+    },
+    {
+      "id": "FIX:RH-04",
+      "title": "코드 오류를 보호 상태로 일괄 분류",
+      "kind": "baseline_fix",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "mcp_stdio",
+        "controller"
+      ],
+      "required_roles": [
+        "regression_assertion"
+      ],
+      "source": "data/FINDINGS.json",
+      "expected": "코드·배선·입력·일시 UI·실제 외부 보호 상황을 분리; 내부 결함을 외부 장애로 닫지 않는다."
+    },
+    {
+      "id": "FIX:RH-05",
+      "title": "프로브 실패 후 정산 결과가 실행 예산에 연결되지 않음",
+      "kind": "baseline_fix",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "mcp_stdio",
+        "controller"
+      ],
+      "required_roles": [
+        "regression_assertion"
+      ],
+      "source": "data/FINDINGS.json",
+      "expected": "원래 action에 append-only settlement link를 추가하고 다음 안전 action만 재개; 과거 실패 삭제·성공 전환 금지."
+    },
+    {
+      "id": "FIX:RH-06",
+      "title": "단위 검사가 실제 시작→정산→재개 경로를 입증하지 않음",
+      "kind": "baseline_fix",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "mcp_stdio",
+        "controller"
+      ],
+      "required_roles": [
+        "regression_assertion"
+      ],
+      "source": "data/FINDINGS.json",
+      "expected": "실제 종단 실행 증거를 별도로 생산한다. 파일 존재·mock PASS를 live PASS로 집계하지 않는다."
+    },
+    {
+      "id": "FIX:RH-07",
+      "title": "최종 집계가 호출자 제공 required/axes를 신뢰",
+      "kind": "baseline_fix",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "mcp_stdio",
+        "controller"
+      ],
+      "required_roles": [
+        "regression_assertion"
+      ],
+      "source": "data/FINDINGS.json",
+      "expected": "이 함수 단독을 완료 권한으로 사용하지 않는다. 고정 기준+독립 원시 증거 검증+상위 종료 guard를 필수화."
+    },
+    {
+      "id": "FIX:RH-08",
+      "title": "성공 정의가 조사 종료로 축소될 수 있는 이전 지시",
+      "kind": "baseline_fix",
+      "mandatory": true,
+      "allowed_origins": [
+        "offline",
+        "windows_host",
+        "md_native",
+        "mcp_stdio",
+        "controller"
+      ],
+      "required_roles": [
+        "regression_assertion"
+      ],
+      "source": "data/FINDINGS.json",
+      "expected": "기존 사건 패키지는 진단 하위 단계로만 흡수. 제품 목표는 유일한 COMPLETE 조건까지 활성 유지."
+    },
+    {
+      "id": "GATE:source",
+      "title": "소스·실행입력·설치 identity",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "source_identity"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:full_suite",
+      "title": "현재 전체 suite 선택·원시 결과",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "full_suite"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:lint",
+      "title": "고정된 린트 규칙 통과",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "lint"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:transport",
+      "title": "공통 transport 실제 반복 호출",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "transport_campaign"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:resume",
+      "title": "저장 경계 후 독립 관측자 재개",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "stage_resume"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:mutation_fault",
+      "title": "변경 적용 직후 장애·무중복 정산",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "mutation_fault"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:consumers",
+      "title": "실제 MD export의 소비툴 재개방",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "consumer_matrix"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:lock100",
+      "title": "연속된 전체 표본 100회 잠금검사",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "lock_stress"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:installation",
+      "title": "깨끗한 설치·rollback·이동 재설치",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "installation_cycle"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:preservation",
+      "title": "사용자 원본·기본 설정 보존",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "protected_state"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:delivery",
+      "title": "최종 산출물 일치·무결성",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "delivery_integrity"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    },
+    {
+      "id": "GATE:scope",
+      "title": "원래 요구와 현재 표면 합집합",
+      "kind": "release_gate",
+      "mandatory": true,
+      "allowed_origins": [
+        "controller",
+        "windows_host",
+        "md_native",
+        "consumer",
+        "mcp_stdio",
+        "offline"
+      ],
+      "required_roles": [
+        "scope_coverage"
+      ],
+      "source": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "expected": "검증기가 원시 결과로 재계산. 단순 status/asserted flags만으로 충족 불가."
+    }
+  ],
+  "conditional_domain": {
+    "id": "external_integrations",
+    "basis": "원래 정의에 이미 조건부였던 외부 route만 적용. 구현 미완료·API 미관측을 optional로 재분류 금지.",
+    "rule": "고정 baseline 적용성 표의 exact id·condition만 허용; 원래 필수인 외부 결과물은 없으면 완료 불가."
+  },
+  "baseline_tools": [
+    "md_animation",
+    "md_api_invoke",
+    "md_app",
+    "md_avatar",
+    "md_broker_cancel",
+    "md_broker_events",
+    "md_broker_status",
+    "md_broker_submit",
+    "md_capability_describe",
+    "md_capability_search",
+    "md_connect_ai",
+    "md_contract_describe",
+    "md_coverage_report",
+    "md_dependency_status",
+    "md_domain_run",
+    "md_edit_plan",
+    "md_fabric",
+    "md_geometry_inspect",
+    "md_goz",
+    "md_internal_records",
+    "md_job_cancel",
+    "md_job_get",
+    "md_pattern",
+    "md_pattern_from_image",
+    "md_plan_apply",
+    "md_plan_cancel",
+    "md_plan_intent",
+    "md_plan_restore",
+    "md_plan_seal",
+    "md_plan_status",
+    "md_profile_status",
+    "md_project",
+    "md_recipe_compile",
+    "md_recovery_inspect",
+    "md_render",
+    "md_retopology",
+    "md_scene",
+    "md_scene_inspect",
+    "md_settings",
+    "md_sewing",
+    "md_simulation",
+    "md_simulation_inspect",
+    "md_status",
+    "md_transaction_begin",
+    "md_transaction_commit",
+    "md_transaction_rollback",
+    "md_trim",
+    "md_ui_catalog",
+    "md_ui_invoke",
+    "md_view",
+    "md_workflow_execute"
+  ],
+  "baseline_profiles": [
+    "core_readonly",
+    "first_edit",
+    "static_export",
+    "pattern_sewing",
+    "simulation",
+    "animation",
+    "advanced_external"
+  ],
+  "baseline_required_domains": [
+    "inspection",
+    "planning",
+    "pattern",
+    "sewing",
+    "fabric",
+    "arrangement",
+    "simulation",
+    "animation",
+    "export",
+    "trim",
+    "graphic",
+    "stitch",
+    "retopology",
+    "image_pattern",
+    "recovery",
+    "installation"
+  ],
+  "surface_additions_rule": "baseline 709cc41의 실제 tool/route 인벤토리에서 추가된 항목은 controller_scope_lock의 additive 집합으로 고정. 보고서의 required flag로 제외 불가."
+}

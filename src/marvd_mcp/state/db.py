@@ -17,13 +17,23 @@ class InstanceBusy(StateConflict):
 
 
 class StateDatabase:
-    def __init__(self, path: Path, *, clock: Callable[[], float], busy_timeout: float = 0.0):
+    def __init__(self, path: Path, *, clock: Callable[[], float], busy_timeout: float = 0.0,
+                 read_only: bool = False):
         self.path = Path(path).resolve()
         self.clock = clock
+        self.read_only = read_only
         if (isinstance(busy_timeout, bool) or not isinstance(busy_timeout, (int, float))
                 or not math.isfinite(busy_timeout) or busy_timeout < 0):
             raise ValueError("Database timeout must be finite and nonnegative")
         self.busy_timeout = busy_timeout
+        if read_only:
+            if not self.path.is_file():
+                raise FileNotFoundError(self.path)
+            self.migration_backup = None
+            with self.connection() as db:
+                if db.execute('PRAGMA user_version').fetchone()[0] != 4:
+                    raise StateConflict('Read-only inspection requires an existing v4 database')
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.migration_backup: Path | None = None
         # Two processes share this file: the broker reads it while a v4 command is in flight and
@@ -83,16 +93,20 @@ class StateDatabase:
 
     @contextmanager
     def connection(self):
-        db = sqlite3.connect(self.path, timeout=self.busy_timeout, isolation_level=None)
+        target = self.path.as_uri() + '?mode=ro' if self.read_only else self.path
+        db = sqlite3.connect(target, uri=self.read_only, timeout=self.busy_timeout, isolation_level=None)
         db.row_factory = sqlite3.Row
         try:
-            db.execute("PRAGMA synchronous=FULL")
+            if not self.read_only:
+                db.execute("PRAGMA synchronous=FULL")
             yield db
         finally:
             db.close()
 
     @contextmanager
     def transaction(self):
+        if self.read_only:
+            raise PermissionError('READ_ONLY_INSPECTION_CANNOT_WRITE')
         with self.connection() as db:
             db.execute("BEGIN IMMEDIATE")
             try:

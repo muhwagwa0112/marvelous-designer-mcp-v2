@@ -1,0 +1,68 @@
+{
+  "checked_on": "2026-09-27",
+  "repo": "muhwagwa0112/marvelous-designer-mcp-v2",
+  "head": "709cc41f427513a9944178ffa561b624eb8299c3",
+  "sources": [
+    {
+      "id": "GH01",
+      "title": "branches",
+      "url": "https://api.github.com/repos/muhwagwa0112/marvelous-designer-mcp-v2/branches?per_page=100",
+      "citation_base": "turn60file0",
+      "git_blob_sha1": null
+    },
+    {
+      "id": "GH02",
+      "title": "latest commit",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/commit/709cc41f427513a9944178ffa561b624eb8299c3",
+      "citation_base": "turn61file0",
+      "git_blob_sha1": null
+    },
+    {
+      "id": "GH03",
+      "title": "fixture stages",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/709cc41f427513a9944178ffa561b624eb8299c3/src/marvd_mcp/workflows/fixture_stages.py",
+      "citation_base": "turn64file0",
+      "git_blob_sha1": "c83d7191e8d95793b50edbc289586951a1917175"
+    },
+    {
+      "id": "GH04",
+      "title": "request settlement",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/709cc41f427513a9944178ffa561b624eb8299c3/src/marvd_mcp/broker/request_settlement.py",
+      "citation_base": "turn65file0",
+      "git_blob_sha1": "80d6813420c0ce7c6de6c33989a3929bb60bae94"
+    },
+    {
+      "id": "GH05",
+      "title": "incident flow tests",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/709cc41f427513a9944178ffa561b624eb8299c3/tests/test_incident_flow.py",
+      "citation_base": "turn69file0",
+      "git_blob_sha1": "1637a6cc763e88e687202b59cfb7b27bb1da8b5f"
+    },
+    {
+      "id": "GH06",
+      "title": "inherited scope",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/709cc41f427513a9944178ffa561b624eb8299c3/docs/final_closeout_20260926/inherited-scope-lock.json",
+      "citation_base": "turn68file0",
+      "git_blob_sha1": "5d56cb4b522a3484b5ac53f31a0e50567cd2a161"
+    },
+    {
+      "id": "GH07",
+      "title": "required domain scope",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/709cc41f427513a9944178ffa561b624eb8299c3/docs/final_closeout_20260926/inherited-scope-lock.json",
+      "citation_base": "turn70file0",
+      "git_blob_sha1": "5d56cb4b522a3484b5ac53f31a0e50567cd2a161"
+    },
+    {
+      "id": "GH08",
+      "title": "aggregator",
+      "url": "https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/blob/709cc41f427513a9944178ffa561b624eb8299c3/src/marvd_mcp/qualification/closeout_report.py",
+      "citation_base": "turn71file0",
+      "git_blob_sha1": "e4398855ab13b969b746ea4519165e9415ffc7c8"
+    }
+  ],
+  "limits": [
+    "No local MD/Windows/installed source verification was performed.",
+    "Previous package helper tests are not product evidence.",
+    "Direct container HTTP download failed (DNS); GitHub connector content was read instead. No private raw logs were obtained."
+  ]
+}

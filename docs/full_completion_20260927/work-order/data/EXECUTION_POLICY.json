@@ -1,0 +1,43 @@
+{
+  "goal_id": "MD-MCP-FULL-COMPLETION-20260927-r2",
+  "incidents_do_not_close_parent": true,
+  "no_global_count_cap_can_convert_to_success": true,
+  "new_epoch_requires": "새 code/deployment/관측의 해시 변화+구체적 실패 가설+원래 요청 정산; 단순 ID 변경은 새 epoch 아님",
+  "per_defect_epoch": {
+    "focused_repair_cycles": 2,
+    "live_repro_campaigns": 3,
+    "unchanged_test_repeats": 0,
+    "entry_attempts_per_request": 1
+  },
+  "transport": {
+    "smoke_reads": 5,
+    "qualification_reads": 30,
+    "partition": [
+      10,
+      10,
+      10
+    ],
+    "same_final_candidate": true,
+    "failure_policy": "최초 오류에서 해당 native 경로 중단·정산. 실패 표본을 삭제하고 성공 표본만 보충 금지. 정직한 새 수정 epoch를 감독자가 승인한 다음 새 fixed sequence 수행.",
+    "ui_worker_seconds": 8,
+    "native_call_seconds": 120,
+    "observer_seconds": 300
+  },
+  "full_suite": {
+    "run_after": "관련 제품 코드 통합 후 candidate freeze",
+    "initial_runs_per_candidate": 1,
+    "repair": "실패 node와 영향집합 delta 먼저; 최종 후보 acceptance는 원본+변경 node 전체 결과가 동일 소스에 부합해야 한다. 원본 의미 변경 금지."
+  },
+  "lock_stress": {
+    "sample_count": 100,
+    "discard_failures": false,
+    "same_relevant_source": true
+  },
+  "exhausted_epoch": "타 결함/독립 작업으로 이동. 실행 자원·권한의 진짜 외부 제한만 session interruption. 상위 goal은 ACTIVE이고 미해결 목록·다음 동작 필수.",
+  "concurrency": {
+    "desktop_native_workers": 1,
+    "code_workers_max": 3,
+    "reviewers_per_milestone": 1
+  },
+  "legacy_budget": "기존 incident budget 원장은 보존하고 재설정하지 않음. 현 full-product goal은 새 명시 사용자 요청으로 별도 원장. 과거 실패와 해결 링크를 이관."
+}

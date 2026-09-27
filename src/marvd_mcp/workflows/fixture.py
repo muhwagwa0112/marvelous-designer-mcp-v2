@@ -25,6 +25,7 @@ back from which asset, and ``readback``/``checks`` describe the document that ex
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -103,7 +104,12 @@ class FixtureRunner:
                 if set(payload) != fields:
                     raise ValueError("FIXTURE_STAGE_FIELDS_INVALID")
                 parent = payload['previous_stage_ref']
-                for phase in ('raw_observe', 'restore_catalog', 'verify'):
+                from .fixture_stages import FixtureStages, ACTIONS
+                stages = FixtureStages(self.session, self.config, payload['fixture_execution_id'])
+                boundary = stages.load(parent)
+                if boundary['stage_ordinal'] == 3:
+                    return self._phase_result('VERIFIED', parent, boundary['record'])
+                for phase in ACTIONS[boundary['stage_ordinal'] + 1:]:
                     result = self.run_stage({'action': 'run_stage', 'stage': phase,
                         'fixture_execution_id': payload['fixture_execution_id'], 'previous_stage_ref': parent}, cancel=cancel)
                     if result.get('status') != 'ok':
@@ -141,6 +147,7 @@ class FixtureRunner:
         if (ordinal == 0) != ("create_payload" in payload) or (ordinal == 0) != (payload['previous_stage_ref'] is None):
             raise ValueError("FIXTURE_STAGE_INPUT_INVALID")
         self.stages = FixtureStages(self.session, self.config, payload["fixture_execution_id"])
+        self.operations = []
         existing = self.stages.existing(STAGES[ordinal])
         if existing is not None:
             value = self.stages.load(existing)
@@ -155,7 +162,7 @@ class FixtureRunner:
                 prepared = self.stages.substep('save_prepared')
                 if prepared is None:
                     raise ValueError('STAGE_CREATION_INTERRUPTED_NO_REPLAY')
-                record = prepared['record']
+                record = deepcopy(prepared['record'])
                 staging = self._owned_target(record['target'], must_exist=True)
                 operation = self.session.operation('save_project', {'path': str(staging)})
                 with self.stages.primitive((self.stages.execution_id, 'SAVED', 'save'), operation) as cached:
@@ -163,13 +170,14 @@ class FixtureRunner:
                         raise ValueError('STAGE_SAVE_REQUEST_UNAVAILABLE')
                     record['save_result'] = {'valid': True, 'result': cached}
                 record['artifact'] = {'path': str(staging), 'sha256': sha256_file(staging), 'size': staging.stat().st_size}
+                self.stages.rebind_saved_document(record)
                 ref = self.stages.complete('SAVED', record, operations=prepared['operations'])
                 return self._phase_result('SAVED', ref, record)
             self.stages.substep('creation_started', {'payload_sha256': digest(payload['create_payload'])})
             return self.create(payload['create_payload'], cancel=cancel)
         parent = self.stages.load(payload['previous_stage_ref'], expected=STAGES[ordinal - 1])
         self.stages.admit(parent)
-        record = parent['record']
+        record = deepcopy(parent['record'])
         staging = self._owned_target(record['artifact']['path'], must_exist=True)
         with self.session.writer():
             if ordinal == 1:
@@ -218,7 +226,12 @@ class FixtureRunner:
               guard: dict[str, Any] | None = None, timeout: float | None = None,
               reason_code: str = "FIXTURE_NATIVE_OUTCOME_UNCONFIRMED") -> Any:
         """One reviewed native call; the decoded return is returned, a non-success raises."""
-        result = self.session.call(operation, timeout=timeout or self.timeout,
+        caller = self.session.call
+        if self.stages is not None:
+            caller = lambda op, **options: self.stages.call(
+                (self.stages.execution_id, 'SAVED', 'create', len(self.operations), digest(op)),
+                op, **options)
+        result = caller(operation, timeout=timeout or self.timeout,
                                    observed_preconditions=preconditions,
                                    target_preconditions=guard)
         self.operations.append({"capability_id": operation["capability_id"], "result": result})
@@ -359,7 +372,7 @@ class FixtureRunner:
                            reason_code="FIXTURE_FABRIC_NOT_ASSIGNED")
             # Capture the actual catalog, including unused entries, before native export.
             record["fabric_checkpoint"] = FabricCatalogCheckpoint(self.session).capture(
-                self.session.inspect().value, self.session.new_id())
+                self.session.inspect().value, self.session.new_id(), stages=self.stages)
             if self.stages is not None:
                 self.stages.substep('save_prepared', {'record': record, 'operations': self.operations})
             if self.stages is None:

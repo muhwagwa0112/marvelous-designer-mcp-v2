@@ -1,0 +1,29 @@
+{
+  "scope": "work-order artifact and helper tools only; not product acceptance",
+  "python": "3.13.5",
+  "platform": "Linux",
+  "helper_tests": {
+    "executed": true,
+    "passed": 80,
+    "failed": 0,
+    "log": "qa/helper-tests.log"
+  },
+  "strict_json_read": true,
+  "python_compile": true,
+  "task_dag": {
+    "acyclic": true,
+    "tasks": 12
+  },
+  "fixed_obligations": 338,
+  "baseline_tools": 51,
+  "baseline_profiles": 7,
+  "baseline_required_domains": 16,
+  "requirements_hash_matches_contract": true,
+  "cli_smoke_passed": true,
+  "product_code_modified": false,
+  "repository_pushed": false,
+  "md_native_executed": false,
+  "independent_controller_deployed": false,
+  "product_ready": false,
+  "zip_roundtrip": "performed after manifest generation; separate ZIP verification JSON and SHA256SUMS supplied"
+}

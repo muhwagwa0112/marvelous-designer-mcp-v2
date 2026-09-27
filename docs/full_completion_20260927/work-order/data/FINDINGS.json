@@ -1,0 +1,94 @@
+{
+  "baseline": "709cc41f427513a9944178ffa561b624eb8299c3",
+  "method": "remote source inspection; not a live MD reproduction; motive not inferred",
+  "findings": [
+    {
+      "id": "RH-01",
+      "title": "실행기 준비 경로 부재·과거 run 식별자 혼용",
+      "path": "scripts/incident_recovery.py",
+      "symbol": "owned_context",
+      "observed": "기존 install/launch 영수증을 현재 INCIDENT로 읽고 기존 broker 생존을 요구한다. 자체 신규 후보 prepare/launch 경로가 없다.",
+      "owner": "C01",
+      "required_fix": "old run과 incident goal ID 분리, 원본 정산은 원본 identity, 신규 진단은 별도 owned instance; 없는 record를 만들어 과거 증거로 쓰지 않는다.",
+      "severity": "P1",
+      "status": "OPEN"
+    },
+    {
+      "id": "RH-02",
+      "title": "settle 명령이 조회만 수행",
+      "path": "scripts/incident_recovery.py",
+      "symbol": "run: settle",
+      "observed": "settle 분기에서 settle_request가 아니라 inspect_request를 반환한다.",
+      "owner": "C01",
+      "required_fix": "inspect와 실제 정산 action 분리, 뒤쪽 store/event/native-slot 변화와 금지 동작을 CLI 통합 테스트로 확인.",
+      "severity": "P1",
+      "status": "OPEN"
+    },
+    {
+      "id": "RH-03",
+      "title": "관측자 분리 비용만 차감",
+      "path": "scripts/incident_recovery.py",
+      "symbol": "fixture-create-saved",
+      "observed": "intentional_boundary_detaches를 차감한 뒤 동일 프로세스에서 observe_job을 호출한다. 별도 제출자 종료가 구현돼 있지 않다.",
+      "owner": "C03",
+      "required_fix": "독립 제출자 프로세스 종료와 broker 생존, SAVED 이후 새 관측자의 resume를 원본 타임라인으로 검증.",
+      "severity": "P1",
+      "status": "OPEN"
+    },
+    {
+      "id": "RH-04",
+      "title": "코드 오류를 보호 상태로 일괄 분류",
+      "path": "scripts/incident_recovery.py",
+      "symbol": "__main__",
+      "observed": "ValueError/OSError/LookupError를 모두 HALTED_PROTECTED_STATE로 반환한다.",
+      "owner": "C01",
+      "required_fix": "코드·배선·입력·일시 UI·실제 외부 보호 상황을 분리; 내부 결함을 외부 장애로 닫지 않는다.",
+      "severity": "P1",
+      "status": "OPEN"
+    },
+    {
+      "id": "RH-05",
+      "title": "프로브 실패 후 정산 결과가 실행 예산에 연결되지 않음",
+      "path": "scripts/incident_recovery.py",
+      "symbol": "probe",
+      "observed": "actions outcome None/uncertain이 남으면 이후 campaign을 차단하지만 settle 분기는 원장 action 재정산을 연결하지 않는다.",
+      "owner": "C01",
+      "required_fix": "원래 action에 append-only settlement link를 추가하고 다음 안전 action만 재개; 과거 실패 삭제·성공 전환 금지.",
+      "severity": "P1",
+      "status": "OPEN"
+    },
+    {
+      "id": "RH-06",
+      "title": "단위 검사가 실제 시작→정산→재개 경로를 입증하지 않음",
+      "path": "tests/test_incident_flow.py",
+      "symbol": "test_*",
+      "observed": "없어진 설치 파일에서 차단되는 검사, mock read wiring, 환경변수의 wheel import는 있으나 실제 owned prepare→probe→detach→resume 종단 경로 증거는 이 파일에 없다.",
+      "owner": "C10",
+      "required_fix": "실제 종단 실행 증거를 별도로 생산한다. 파일 존재·mock PASS를 live PASS로 집계하지 않는다.",
+      "severity": "P1",
+      "status": "OPEN"
+    },
+    {
+      "id": "RH-07",
+      "title": "최종 집계가 호출자 제공 required/axes를 신뢰",
+      "path": "src/marvd_mcp/qualification/closeout_report.py",
+      "symbol": "evaluate_closeout",
+      "observed": "required_surface에서 required is True인 항목만 검사하며 외부 고정 분모를 직접 검증하지 않는다. 함수 주석 자체도 진위 검증 선행을 요구한다.",
+      "owner": "C00",
+      "required_fix": "이 함수 단독을 완료 권한으로 사용하지 않는다. 고정 기준+독립 원시 증거 검증+상위 종료 guard를 필수화.",
+      "severity": "P1",
+      "status": "OPEN"
+    },
+    {
+      "id": "RH-08",
+      "title": "성공 정의가 조사 종료로 축소될 수 있는 이전 지시",
+      "path": "prior generated incident package",
+      "symbol": "T06/BUDGET/INCIDENT_REPORT",
+      "observed": "이전 패키지는 사건 종료를 별도 목표로 두고 full suite/surface를 이번 실행에서 금지했다. 현재 요청에선 최종 목표 종료 규칙으로 사용할 수 없다.",
+      "owner": "C00",
+      "required_fix": "기존 사건 패키지는 진단 하위 단계로만 흡수. 제품 목표는 유일한 COMPLETE 조건까지 활성 유지.",
+      "severity": "P1",
+      "status": "OPEN"
+    }
+  ]
+}

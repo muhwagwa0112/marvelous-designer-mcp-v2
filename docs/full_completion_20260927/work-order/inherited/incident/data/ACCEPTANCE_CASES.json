@@ -1,0 +1,230 @@
+{
+  "package_id": "MD-MCP-INCIDENT-20260927-r1",
+  "purpose": "이번 incident의 집중 계약 목록. 새 제품전체release gate가 아니며 IR count가 product_ready를 결정하지 않는다.",
+  "cases": [
+    {
+      "id": "IR-01",
+      "task": "T01",
+      "mode": "offline",
+      "title": "예외 전달",
+      "assertion": "child catch→parent→read_failure→job까지 class/HRESULT/제한된 frames 보존; 메시지/locals/개인경로 제외.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-02",
+      "task": "T01",
+      "mode": "offline",
+      "title": "부분 selector",
+      "assertion": "getter가 중간 실패해도 마지막 substep/안전 metadata 보존. 추가 getter 실패가 원 예외를 덮지 않음.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-03",
+      "task": "T01",
+      "mode": "offline",
+      "title": "deadline 불변",
+      "assertion": "worker 모든 phase가 최초deadline을 공유, max8s. 관측을 추가해 예산 재설정하지 않음.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-04",
+      "task": "T01",
+      "mode": "offline",
+      "title": "단일 wake",
+      "assertion": "incident probe의 entry click attempt 최대1. top menu click을 native entry로 주장하지 않음.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-05",
+      "task": "T01",
+      "mode": "offline",
+      "title": "정확한 최소 요청",
+      "assertion": "scene_info1 요청에 inspect fan-out이 없음. setup의 implicit calls는 별도계수.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-06",
+      "task": "T01",
+      "mode": "offline",
+      "title": "진단 상한",
+      "assertion": "64events/16candidates/4causes/32frames/32KiB와 truncated가 엄격. bool-as-int HRESULT거부.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-07",
+      "task": "T02",
+      "mode": "offline",
+      "title": "서명 응답",
+      "assertion": "정확한 원 commandscope의 late receipt만 채택. 다른 job/config/hash는 거부.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-08",
+      "task": "T02",
+      "mode": "offline",
+      "title": "issued 회수",
+      "assertion": "command/permit issued→원자revoked→재조회. MDreceipt를 만들어내지 않고 과거unknown유지.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-09",
+      "task": "T02",
+      "mode": "offline",
+      "title": "entry 경합",
+      "assertion": "entry CAS와 revoke CAS의 경합에서 양쪽성공불가. entered가 이기면 native재호출0.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-10",
+      "task": "T02",
+      "mode": "offline",
+      "title": "기존 revoked/증거 부재",
+      "assertion": "revoke true만으로 신뢰하지 않음. missing key/DB/receipt가 없는것은 proof아님.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-11",
+      "task": "T02",
+      "mode": "offline",
+      "title": "projection crash",
+      "assertion": "state회수후 job이벤트전 crash; 원request 재조회로 동일projection 복구, UI/native0.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-12",
+      "task": "T02",
+      "mode": "offline",
+      "title": "미진입 receipt 분리",
+      "assertion": "기존 no_entry parser는 signed refusals만. unsigned diagnostic 또는 fileabsence 수용금지.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-13",
+      "task": "T03",
+      "mode": "offline",
+      "title": "SAVED 내구성",
+      "assertion": "Save signedreceipt 후 다음 SDK전 boundary기록. index 직전 crash시 Save0회로회복.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-14",
+      "task": "T03",
+      "mode": "offline",
+      "title": "Save unknown",
+      "assertion": "파일 존재해도 receiptunknown이면 SAVED/완료기록거부.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-15",
+      "task": "T03",
+      "mode": "offline",
+      "title": "Import 이후 실패",
+      "assertion": "Importreceipt확인 후 rawread실패→Import다시호출0; 알려진다음read만.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-16",
+      "task": "T03",
+      "mode": "offline",
+      "title": "원단 중복 방지",
+      "assertion": "AddFabricreceipt후crash→원 index/properties 채택, AddFabric중복0.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-17",
+      "task": "T03",
+      "mode": "offline",
+      "title": "원단 unknown",
+      "assertion": "enteredunknown AddFabric은 이름비교로대체/재실행불가.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-18",
+      "task": "T03",
+      "mode": "offline",
+      "title": "경로/bytes/서명",
+      "assertion": "stage/sidecar/source변조, pathescape, symlink/junction은 native전에거부.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-19",
+      "task": "T03",
+      "mode": "offline",
+      "title": "버전/인스턴스",
+      "assertion": "candidate/bindings/recipe/MDnonce변경은자동resume금지; old증거보존.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-20",
+      "task": "T03",
+      "mode": "offline",
+      "title": "완료 단계 재조회",
+      "assertion": "동일완료stage재호출/보고실패후재생성은 native0, 저장된원기록반환.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-21",
+      "task": "T03",
+      "mode": "offline",
+      "title": "raw/restored 분리",
+      "assertion": "raw원단손실은그대로, restored에는보충출처; 저장.zprjbytes불변.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-22",
+      "task": "T03",
+      "mode": "offline",
+      "title": "phase완료와등록",
+      "assertion": "phasejob.completed이어도 fixture_complete=false, VERIFIED전fullfixture등록거부.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-23",
+      "task": "T04",
+      "mode": "offline",
+      "title": "예산 gate",
+      "assertion": "예산/정책/owner/선행단계조건거부시 build/publish/MDlaunch0. 재시작counter유지.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-24",
+      "task": "T04",
+      "mode": "offline",
+      "title": "호환/CLI",
+      "assertion": "기존create/reopen단위동작보존, probe에서fullqualify/fixture생성호출0.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-25",
+      "task": "T05",
+      "mode": "windows_live",
+      "title": "transport campaign",
+      "assertion": "실제candidate/request/단계/receipt를연결. 세번째5요청성공또는원인미확인/실패정직표시.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-26",
+      "task": "T05",
+      "mode": "windows_live",
+      "title": "SAVED→resume",
+      "assertion": "P0생성1회 observer분리1회 P1–P3resume1회. P0/Save원request count증가0.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-27",
+      "task": "T06",
+      "mode": "delivery",
+      "title": "보고/무결성",
+      "assertion": "JSON축별실행범위·미실행·budget·sha검증, product_readyfalse, 원격변경0.",
+      "initial_status": "NOT_RUN"
+    },
+    {
+      "id": "IR-28",
+      "task": "T06",
+      "mode": "host_observation",
+      "title": "보호/정리",
+      "assertion": "사용자파일/default불변, 남긴ownedprocess/unknownrequest정확표시, PID단독close0.",
+      "initial_status": "NOT_RUN"
+    }
+  ]
+}

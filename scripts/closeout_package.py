@@ -1,8 +1,9 @@
-"""Final closeout package phase."""
+"""Checkpoint packaging; legacy aggregation is diagnostic, never release authority."""
 
 from __future__ import annotations
 
 import shutil
+import copy
 import subprocess
 import sys
 import zipfile
@@ -31,6 +32,27 @@ from scripts.closeout_common import (
     write,
 )
 from scripts.closeout_sealed_inputs import sealed_input_sources, require_public_fixture_sources
+
+
+def checkpoint_gate(report):
+    """Retain the original aggregator result without granting it root authority."""
+    diagnostic = evaluate_closeout(report)
+    report["legacy_closeout_diagnostic"] = diagnostic
+    report.update(artifact_kind="checkpoint", goal_status="ACTIVE", product_ready=False,
+                  completion_authority="external_supervisor_completion_guard")
+    report["axes"]["product_ready"] = False
+    report["gate"] = {
+        "product_ready": False,
+        "reasons": [*diagnostic["reasons"], "CHECKPOINT_NOT_RELEASE",
+                    "EXTERNAL_INDEPENDENT_APPROVAL_REQUIRED"],
+        "counts": diagnostic["counts"],
+    }
+
+
+def checkpoint_markdown(report):
+    return ("# 체크포인트 — 제품 릴리스 아님\n\n"
+            "goal_status=ACTIVE; product_ready=false. Legacy helper 결과는 진단 전용입니다.\n\n"
+            + render_report(report))
 
 
 def suite_report_fields(root, history, fc, rw):
@@ -69,6 +91,7 @@ def suite_report_fields(root, history, fc, rw):
 
 
 def package(args):
+    """Legacy package action is an alias for checkpoint, including its non-ready exit."""
     root = args.output_root
     history = None
     if getattr(args, "history_handoff", None):
@@ -524,10 +547,9 @@ def package(args):
         ),
         delivery_verified=all_pass(["FC-057", "FC-058", "FC-059", "FC-060", "FC-064"], fc_by_id),
     )
-    report["gate"] = evaluate_closeout(report)
-    report["axes"]["product_ready"] = report["gate"]["product_ready"]
+    checkpoint_gate(report)
     write(root / "PRE_PACKAGE_REPORT.json", report)
-    (root / "PRE_PACKAGE_REPORT.md").write_text(render_report(report), encoding="utf-8")
+    (root / "PRE_PACKAGE_REPORT.md").write_text(checkpoint_markdown(report), encoding="utf-8")
     patch = subprocess.check_output(["git", "diff", "--binary", BASELINE, "HEAD"], cwd=REPO)
     from scripts.closeout_export_policy import export_source_manifest, inspect_archive, private_name
     changed_paths = subprocess.check_output(
@@ -539,10 +561,10 @@ def package(args):
     write(root / "SOURCE_EXPORT_MANIFEST.json", distributable_source)
     delivery = root / "delivery"
     delivery.mkdir(exist_ok=False)
-    archive_path = delivery / "Marvelous_Designer_MCP_Final_Candidate.payload.zip"
+    archive_path = delivery / "Marvelous_Designer_MCP_Checkpoint.payload.checkpoint.zip"
     install_archive = None
     if history:
-        install_archive = delivery / "Marvelous_Designer_MCP_Local_Install.zip"
+        install_archive = delivery / "Marvelous_Designer_MCP_Local_Install.checkpoint.zip"
         with zipfile.ZipFile(install_archive, "x", zipfile.ZIP_DEFLATED) as archive:
             for path in sorted((root / "portable-install").rglob("*")):
                 if path.is_file():
@@ -630,10 +652,9 @@ def package(args):
     report["axes"]["delivery_verified"] = all_pass(
         ["FC-057", "FC-058", "FC-059", "FC-060", "FC-064"], fc_by_id
     )
-    report["gate"] = evaluate_closeout(report)
-    report["axes"]["product_ready"] = report["gate"]["product_ready"]
+    checkpoint_gate(report)
     write(root / "FINAL_REPORT.json", report)
-    (root / "FINAL_REPORT.md").write_text(render_report(report), encoding="utf-8")
+    (root / "FINAL_REPORT.md").write_text(checkpoint_markdown(report), encoding="utf-8")
     if history:
         with (root / "FINAL_REPORT.md").open("a", encoding="utf-8") as stream:
             stream.write(history["markdown"])
@@ -674,23 +695,27 @@ def package(args):
         report["evidence_index"] = file_reference(root / "EVIDENCE_INDEX.json", root)
         fc_by_id = {r["id"]: r for r in report["cases"]}
         report["axes"]["offline_verified"] = suite_complete and all_pass(offline_fc, fc_by_id) and all_pass(offline_rw, rw_by_id)
-        report["gate"] = evaluate_closeout(report)
-        report["axes"]["product_ready"] = report["gate"]["product_ready"]
+        checkpoint_gate(report)
         (root / "FINAL_REPORT.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-        (root / "FINAL_REPORT.md").write_text(render_report(report) + history["markdown"], encoding="utf-8")
+        (root / "FINAL_REPORT.md").write_text(checkpoint_markdown(report) + history["markdown"], encoding="utf-8")
         documentation_exports = doc_paths
     validation_exports = []
     if history:
-        # Exit 2 means structurally consistent but honestly NOT_READY, not a tool failure.
+        # Feed the historical validator its unchanged legacy schema. Its output is
+        # retained separately and cannot decide checkpoint or root readiness.
+        legacy = copy.deepcopy(report)
+        legacy["gate"] = legacy["legacy_closeout_diagnostic"]
+        legacy["axes"]["product_ready"] = legacy["gate"]["product_ready"]
+        write(root / "LEGACY_DIAGNOSTIC_REPORT.json", legacy)
         validation = command(root, "work-order-final-report", [sys.executable, "-B",
-            str(helper / "scripts/validate_final_report.py"), str(root / "FINAL_REPORT.json"),
+            str(helper / "scripts/validate_final_report.py"), str(root / "LEGACY_DIAGNOSTIC_REPORT.json"),
             "--evidence-root", str(root), "--require-ready"])
-        expected_exit = 0 if report["axes"]["product_ready"] else 2
+        expected_exit = 0 if legacy["axes"]["product_ready"] else 2
         if validation["returncode"] != expected_exit:
             raise ValueError("FINAL_REPORT_VALIDATOR_VERDICT_MISMATCH:" + str(validation["returncode"]))
-        validation_exports = [p for p in (root / "commands/work-order-final-report").rglob("*")
+        validation_exports = [root / "LEGACY_DIAGNOSTIC_REPORT.json"] + [p for p in (root / "commands/work-order-final-report").rglob("*")
                               if p.is_file()]
-    final_archive = delivery / "Marvelous_Designer_MCP_Final_Candidate.zip"
+    final_archive = delivery / "Marvelous_Designer_MCP.checkpoint.zip"
     with (
         zipfile.ZipFile(archive_path) as previous,
         zipfile.ZipFile(final_archive, "x", zipfile.ZIP_DEFLATED) as final,
@@ -729,6 +754,9 @@ def package(args):
     write(
         delivery / "MANIFEST.json",
         {
+            "artifact_kind": "checkpoint",
+            "goal_status": "ACTIVE",
+            "product_ready": False,
             "files": members,
             "zip": file_reference(archive_path, delivery),
             "source_content_sha256": read(root / "SOURCE_MANIFEST.json")["content_sha256"],
@@ -753,4 +781,5 @@ def package(args):
             "published": published, "source_commit": report["source_commit"],
             "native_executed_now": False, "after_archive_readback": True,
         })
-    return 0 if report["axes"]["product_ready"] else 2
+    # Preserve the legacy NOT_READY exit even when all diagnostic axes are green.
+    return 2

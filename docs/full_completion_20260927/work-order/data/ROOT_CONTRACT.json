@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "contract_id": "MD-MCP-FULL-COMPLETION-20260927-r2",
+  "repo": "muhwagwa0112/marvelous-designer-mcp-v2",
+  "baseline_commit": "709cc41f427513a9944178ffa561b624eb8299c3",
+  "baseline_branch": "codex/md-mcp-incident-recovery-20260927",
+  "feature_branch": "codex/md-mcp-full-completion-20260927",
+  "goal": "Marvelous Designer MCP 기존 전체 필수 기능 구현·동일 후보 실제 검증·설치·납품을 모두 충족",
+  "only_success_terminal": "COMPLETE",
+  "goal_intermediate_states": [
+    "ACTIVE",
+    "QUALIFYING",
+    "VERIFYING"
+  ],
+  "execution_states": [
+    "RUNNING",
+    "INTERRUPTED_CAPACITY",
+    "WAIT_EXTERNAL",
+    "HOLD_UNCERTAIN"
+  ],
+  "forbidden_goal_terminals": [
+    "PARTIAL_DONE",
+    "CODE_COMPLETE",
+    "SCOPED_COMPLETE",
+    "INCIDENT_RESOLVED",
+    "PACKAGED",
+    "HALTED_BUDGET"
+  ],
+  "required_axes": [
+    "implementation",
+    "offline",
+    "native",
+    "surface",
+    "evidence",
+    "installation",
+    "delivery"
+  ],
+  "default_product_ready": false,
+  "approval_policy": {
+    "self_approval": false,
+    "gate_only_aggregation": false,
+    "independent_attestation_required": true,
+    "attestation_purpose": "verified-full-product-release",
+    "algorithm": "HMAC-SHA256",
+    "max_attestation_lifetime_seconds": 900,
+    "controller_nonce_required": true,
+    "verifier_key_export_allowed": false,
+    "warning": "HMAC 검증 키와 validator가 구현 에이전트와 같은 쓰기·읽기 권한에 있으면 악의적 자기승인 방지 강제를 보장할 수 없다. 별도 감독 프로세스의 보호 저장소가 신뢰 기준이다."
+  },
+  "completion_rules": {
+    "required_case_skip_allowed": false,
+    "self_scope_reduction_allowed": false,
+    "truthy_boolean_allowed": false,
+    "open_required_defects_allowed": false,
+    "unresolved_mutation_on_release_candidate_allowed": false,
+    "historical_test_relabel_allowed": false,
+    "budget_exhaustion_is_success": false,
+    "package_exists_is_success": false,
+    "new_report_resets_test_validity": false
+  },
+  "protected_git_sources": [
+    {
+      "path": "docs/final_closeout_20260926/inherited-scope-lock.json",
+      "blob": "5d56cb4b522a3484b5ac53f31a0e50567cd2a161"
+    },
+    {
+      "path": "docs/OFFICIAL_API_INTEGRATION_PLAN.md",
+      "blob": "71b4e2d29922ef0ef859a8db3bc06b980511aa80"
+    },
+    {
+      "path": "docs/final_closeout_20260926/data/ACCEPTANCE_CASES.json",
+      "blob": "80feaa2c9c24265faf7a08eb9ff212502fd1c82d"
+    }
+  ],
+  "authorization": {
+    "local_feature_edits": true,
+    "owned_fixture_mutations": true,
+    "owned_additive_candidate_installation": true,
+    "licensed_owned_md_launch": true,
+    "non_destructive_local_commits": true,
+    "remote_push": false,
+    "main_merge": false,
+    "default_cutover": false,
+    "user_project_writes": false,
+    "credential_entry": false,
+    "payments": false,
+    "external_uploads": false,
+    "force_kill_md": false
+  },
+  "requirements_sha256": "e0a3ccfeaa9b832ad86d9461913c9fdeed4ac0617712e527b5c746de2f39f000"
+}

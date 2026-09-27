@@ -1,0 +1,2446 @@
+{
+  "schema_version": 1,
+  "contract_id": "MD-MCP-FULL-COMPLETION-20260927-r2",
+  "contract_sha256": null,
+  "controller_scope_sha256": null,
+  "candidate": {
+    "source_commit": null,
+    "source_tree_sha256": null,
+    "execution_inputs_sha256": null,
+    "runtime_sha256": null,
+    "wheel_sha256": null,
+    "plugin_sha256": null,
+    "lockfile_sha256": null
+  },
+  "candidate_id": null,
+  "requirements": [
+    {
+      "id": "AC-001",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-002",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-003",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-004",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-005",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-006",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-007",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-008",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-009",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-010",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-011",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-012",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-013",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-014",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-015",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-016",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-017",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-018",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-019",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-020",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-021",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-022",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-023",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-024",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-025",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-026",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-027",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-028",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-029",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-030",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-031",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-032",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-033",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-034",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-035",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-036",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-037",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-038",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-039",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-040",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-041",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-042",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-043",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-044",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-045",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-046",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-047",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-048",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-049",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-050",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-051",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-052",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-053",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-054",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-055",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-056",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-057",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-058",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-059",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-060",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-061",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-062",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-063",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-064",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-065",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-066",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-067",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-068",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-069",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-070",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-071",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-072",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-073",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-074",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-075",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-076",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-077",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-078",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-079",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-080",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-081",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-082",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-083",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-084",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-085",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-086",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-087",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-088",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-089",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-090",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-091",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "AC-092",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-001",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-002",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-003",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-004",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-005",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-006",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-007",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-008",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-009",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-010",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-011",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-012",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-013",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-014",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-015",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-016",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-017",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-018",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-019",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-020",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-021",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-022",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-023",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-024",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-025",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-026",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-027",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-028",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-029",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-030",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-031",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-032",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-033",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-034",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-035",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-036",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-037",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-038",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-039",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-040",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-041",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-042",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-043",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-044",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-045",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-046",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-047",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-048",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-049",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-050",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-051",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-052",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-053",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-054",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-055",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-056",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-057",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-058",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-059",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "RW-060",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-001",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-002",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-003",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-004",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-005",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-006",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-007",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-008",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-009",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-010",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-011",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-012",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-013",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-014",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-015",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-016",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-017",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-018",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-019",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-020",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-021",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-022",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-023",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-024",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-025",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-026",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-027",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-028",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-029",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-030",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-031",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-032",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-033",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-034",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-035",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-036",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-037",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-038",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-039",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-040",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-041",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-042",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-043",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-044",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-045",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-046",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-047",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-048",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-049",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-050",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-051",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-052",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-053",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-054",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-055",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-056",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-057",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-058",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-059",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-060",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-061",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-062",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-063",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FC-064",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-01",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-02",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-03",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-04",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-05",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-06",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-07",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-08",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-09",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-10",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-11",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-12",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-13",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-14",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-15",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-16",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-17",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-18",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-19",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-20",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-21",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-22",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-23",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-24",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-25",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-26",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-27",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "IR-28",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_animation",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_api_invoke",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_app",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_avatar",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_broker_cancel",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_broker_events",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_broker_status",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_broker_submit",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_capability_describe",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_capability_search",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_connect_ai",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_contract_describe",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_coverage_report",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_dependency_status",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_domain_run",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_edit_plan",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_fabric",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_geometry_inspect",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_goz",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_internal_records",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_job_cancel",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_job_get",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_pattern",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_pattern_from_image",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_plan_apply",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_plan_cancel",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_plan_intent",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_plan_restore",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_plan_seal",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_plan_status",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_profile_status",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_project",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_recipe_compile",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_recovery_inspect",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_render",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_retopology",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_scene",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_scene_inspect",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_settings",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_sewing",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_simulation",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_simulation_inspect",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_status",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_transaction_begin",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_transaction_commit",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_transaction_rollback",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_trim",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_ui_catalog",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_ui_invoke",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_view",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "TOOL:md_workflow_execute",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "PROFILE:core_readonly",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "PROFILE:first_edit",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "PROFILE:static_export",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "PROFILE:pattern_sewing",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "PROFILE:simulation",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "PROFILE:animation",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "PROFILE:advanced_external",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:inspection",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:planning",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:pattern",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:sewing",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:fabric",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:arrangement",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:simulation",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:animation",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:export",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:trim",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:graphic",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:stitch",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:retopology",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:image_pattern",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:recovery",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "DOMAIN:installation",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FIX:RH-01",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FIX:RH-02",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FIX:RH-03",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FIX:RH-04",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FIX:RH-05",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FIX:RH-06",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FIX:RH-07",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "FIX:RH-08",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:source",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:full_suite",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:lint",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:transport",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:resume",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:mutation_fault",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:consumers",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:lock100",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:installation",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:preservation",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:delivery",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    },
+    {
+      "id": "GATE:scope",
+      "mandatory": true,
+      "status": "NOT_RUN",
+      "evidence_ids": []
+    }
+  ],
+  "evidence": [],
+  "axes": {
+    "implementation": false,
+    "offline": false,
+    "native": false,
+    "surface": false,
+    "evidence": false,
+    "installation": false,
+    "delivery": false
+  },
+  "unresolved_candidate_requests": [],
+  "unresolved_required_defects": [
+    "RH-01",
+    "RH-02",
+    "RH-03",
+    "RH-04",
+    "RH-05",
+    "RH-06",
+    "RH-07",
+    "RH-08"
+  ],
+  "required_not_run": [
+    "AC-001",
+    "AC-002",
+    "AC-003",
+    "AC-004",
+    "AC-005",
+    "AC-006",
+    "AC-007",
+    "AC-008",
+    "AC-009",
+    "AC-010",
+    "AC-011",
+    "AC-012",
+    "AC-013",
+    "AC-014",
+    "AC-015",
+    "AC-016",
+    "AC-017",
+    "AC-018",
+    "AC-019",
+    "AC-020",
+    "AC-021",
+    "AC-022",
+    "AC-023",
+    "AC-024",
+    "AC-025",
+    "AC-026",
+    "AC-027",
+    "AC-028",
+    "AC-029",
+    "AC-030",
+    "AC-031",
+    "AC-032",
+    "AC-033",
+    "AC-034",
+    "AC-035",
+    "AC-036",
+    "AC-037",
+    "AC-038",
+    "AC-039",
+    "AC-040",
+    "AC-041",
+    "AC-042",
+    "AC-043",
+    "AC-044",
+    "AC-045",
+    "AC-046",
+    "AC-047",
+    "AC-048",
+    "AC-049",
+    "AC-050",
+    "AC-051",
+    "AC-052",
+    "AC-053",
+    "AC-054",
+    "AC-055",
+    "AC-056",
+    "AC-057",
+    "AC-058",
+    "AC-059",
+    "AC-060",
+    "AC-061",
+    "AC-062",
+    "AC-063",
+    "AC-064",
+    "AC-065",
+    "AC-066",
+    "AC-067",
+    "AC-068",
+    "AC-069",
+    "AC-070",
+    "AC-071",
+    "AC-072",
+    "AC-073",
+    "AC-074",
+    "AC-075",
+    "AC-076",
+    "AC-077",
+    "AC-078",
+    "AC-079",
+    "AC-080",
+    "AC-081",
+    "AC-082",
+    "AC-083",
+    "AC-084",
+    "AC-085",
+    "AC-086",
+    "AC-087",
+    "AC-088",
+    "AC-089",
+    "AC-090",
+    "AC-091",
+    "AC-092",
+    "RW-001",
+    "RW-002",
+    "RW-003",
+    "RW-004",
+    "RW-005",
+    "RW-006",
+    "RW-007",
+    "RW-008",
+    "RW-009",
+    "RW-010",
+    "RW-011",
+    "RW-012",
+    "RW-013",
+    "RW-014",
+    "RW-015",
+    "RW-016",
+    "RW-017",
+    "RW-018",
+    "RW-019",
+    "RW-020",
+    "RW-021",
+    "RW-022",
+    "RW-023",
+    "RW-024",
+    "RW-025",
+    "RW-026",
+    "RW-027",
+    "RW-028",
+    "RW-029",
+    "RW-030",
+    "RW-031",
+    "RW-032",
+    "RW-033",
+    "RW-034",
+    "RW-035",
+    "RW-036",
+    "RW-037",
+    "RW-038",
+    "RW-039",
+    "RW-040",
+    "RW-041",
+    "RW-042",
+    "RW-043",
+    "RW-044",
+    "RW-045",
+    "RW-046",
+    "RW-047",
+    "RW-048",
+    "RW-049",
+    "RW-050",
+    "RW-051",
+    "RW-052",
+    "RW-053",
+    "RW-054",
+    "RW-055",
+    "RW-056",
+    "RW-057",
+    "RW-058",
+    "RW-059",
+    "RW-060",
+    "FC-001",
+    "FC-002",
+    "FC-003",
+    "FC-004",
+    "FC-005",
+    "FC-006",
+    "FC-007",
+    "FC-008",
+    "FC-009",
+    "FC-010",
+    "FC-011",
+    "FC-012",
+    "FC-013",
+    "FC-014",
+    "FC-015",
+    "FC-016",
+    "FC-017",
+    "FC-018",
+    "FC-019",
+    "FC-020",
+    "FC-021",
+    "FC-022",
+    "FC-023",
+    "FC-024",
+    "FC-025",
+    "FC-026",
+    "FC-027",
+    "FC-028",
+    "FC-029",
+    "FC-030",
+    "FC-031",
+    "FC-032",
+    "FC-033",
+    "FC-034",
+    "FC-035",
+    "FC-036",
+    "FC-037",
+    "FC-038",
+    "FC-039",
+    "FC-040",
+    "FC-041",
+    "FC-042",
+    "FC-043",
+    "FC-044",
+    "FC-045",
+    "FC-046",
+    "FC-047",
+    "FC-048",
+    "FC-049",
+    "FC-050",
+    "FC-051",
+    "FC-052",
+    "FC-053",
+    "FC-054",
+    "FC-055",
+    "FC-056",
+    "FC-057",
+    "FC-058",
+    "FC-059",
+    "FC-060",
+    "FC-061",
+    "FC-062",
+    "FC-063",
+    "FC-064",
+    "IR-01",
+    "IR-02",
+    "IR-03",
+    "IR-04",
+    "IR-05",
+    "IR-06",
+    "IR-07",
+    "IR-08",
+    "IR-09",
+    "IR-10",
+    "IR-11",
+    "IR-12",
+    "IR-13",
+    "IR-14",
+    "IR-15",
+    "IR-16",
+    "IR-17",
+    "IR-18",
+    "IR-19",
+    "IR-20",
+    "IR-21",
+    "IR-22",
+    "IR-23",
+    "IR-24",
+    "IR-25",
+    "IR-26",
+    "IR-27",
+    "IR-28",
+    "TOOL:md_animation",
+    "TOOL:md_api_invoke",
+    "TOOL:md_app",
+    "TOOL:md_avatar",
+    "TOOL:md_broker_cancel",
+    "TOOL:md_broker_events",
+    "TOOL:md_broker_status",
+    "TOOL:md_broker_submit",
+    "TOOL:md_capability_describe",
+    "TOOL:md_capability_search",
+    "TOOL:md_connect_ai",
+    "TOOL:md_contract_describe",
+    "TOOL:md_coverage_report",
+    "TOOL:md_dependency_status",
+    "TOOL:md_domain_run",
+    "TOOL:md_edit_plan",
+    "TOOL:md_fabric",
+    "TOOL:md_geometry_inspect",
+    "TOOL:md_goz",
+    "TOOL:md_internal_records",
+    "TOOL:md_job_cancel",
+    "TOOL:md_job_get",
+    "TOOL:md_pattern",
+    "TOOL:md_pattern_from_image",
+    "TOOL:md_plan_apply",
+    "TOOL:md_plan_cancel",
+    "TOOL:md_plan_intent",
+    "TOOL:md_plan_restore",
+    "TOOL:md_plan_seal",
+    "TOOL:md_plan_status",
+    "TOOL:md_profile_status",
+    "TOOL:md_project",
+    "TOOL:md_recipe_compile",
+    "TOOL:md_recovery_inspect",
+    "TOOL:md_render",
+    "TOOL:md_retopology",
+    "TOOL:md_scene",
+    "TOOL:md_scene_inspect",
+    "TOOL:md_settings",
+    "TOOL:md_sewing",
+    "TOOL:md_simulation",
+    "TOOL:md_simulation_inspect",
+    "TOOL:md_status",
+    "TOOL:md_transaction_begin",
+    "TOOL:md_transaction_commit",
+    "TOOL:md_transaction_rollback",
+    "TOOL:md_trim",
+    "TOOL:md_ui_catalog",
+    "TOOL:md_ui_invoke",
+    "TOOL:md_view",
+    "TOOL:md_workflow_execute",
+    "PROFILE:core_readonly",
+    "PROFILE:first_edit",
+    "PROFILE:static_export",
+    "PROFILE:pattern_sewing",
+    "PROFILE:simulation",
+    "PROFILE:animation",
+    "PROFILE:advanced_external",
+    "DOMAIN:inspection",
+    "DOMAIN:planning",
+    "DOMAIN:pattern",
+    "DOMAIN:sewing",
+    "DOMAIN:fabric",
+    "DOMAIN:arrangement",
+    "DOMAIN:simulation",
+    "DOMAIN:animation",
+    "DOMAIN:export",
+    "DOMAIN:trim",
+    "DOMAIN:graphic",
+    "DOMAIN:stitch",
+    "DOMAIN:retopology",
+    "DOMAIN:image_pattern",
+    "DOMAIN:recovery",
+    "DOMAIN:installation",
+    "FIX:RH-01",
+    "FIX:RH-02",
+    "FIX:RH-03",
+    "FIX:RH-04",
+    "FIX:RH-05",
+    "FIX:RH-06",
+    "FIX:RH-07",
+    "FIX:RH-08",
+    "GATE:source",
+    "GATE:full_suite",
+    "GATE:lint",
+    "GATE:transport",
+    "GATE:resume",
+    "GATE:mutation_fault",
+    "GATE:consumers",
+    "GATE:lock100",
+    "GATE:installation",
+    "GATE:preservation",
+    "GATE:delivery",
+    "GATE:scope"
+  ],
+  "omitted_requirements": [],
+  "waivers": [],
+  "unresolved_controller_violations": [],
+  "coverage": {
+    "tools": [],
+    "profiles": [],
+    "domains": []
+  },
+  "suite": {
+    "returncode": null,
+    "selected_nodeids": [],
+    "outcomes": {},
+    "collection": null,
+    "junit": null,
+    "execution_receipt": null
+  },
+  "lock_stress": {
+    "sample_indices": [],
+    "passed": 0,
+    "failed": 0,
+    "discarded": [],
+    "relevant_source_sha256": null,
+    "receipt": null
+  },
+  "transport": {
+    "sample_indices": [],
+    "passed": 0,
+    "failed": 0,
+    "discarded": [],
+    "candidate_id": null,
+    "receipt": null
+  },
+  "scope_changes": {
+    "main": false,
+    "default": false,
+    "user_documents": false,
+    "remote_push": false
+  },
+  "release_artifacts": {}
+}

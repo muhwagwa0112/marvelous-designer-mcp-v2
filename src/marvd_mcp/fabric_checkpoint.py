@@ -56,7 +56,7 @@ class FabricCatalogCheckpoint:
         if missing:
             raise ValueError('FABRIC_CHECKPOINT_BINDINGS_MISSING:' + ','.join(sorted(missing)))
 
-    def capture(self, snapshot, checkpoint_id):
+    def capture(self, snapshot, checkpoint_id, *, stages=None):
         self.require_bindings()
         rows = checked_catalog(snapshot['fabrics'])
         directory = self.session.bridge.output_roots[0] / 'checkpoint-fabrics' / checkpoint_id
@@ -73,8 +73,12 @@ class FabricCatalogCheckpoint:
             info = returned(info_receipt)
             properties = material_properties(info)
             path = directory / (str(row['index']) + '.zfab')
-            export = self.session.call(operation('ExportZFabW', [str(path), row['index']]),
-                target_preconditions=fabric_guard(row, rows))
+            export_op = operation('ExportZFabW', [str(path), row['index']])
+            if stages is None:
+                export = self.session.call(export_op, target_preconditions=fabric_guard(row, rows))
+            else:
+                export = stages.call((stages.execution_id, 'SAVED', 'capture', row['index'], str(path)),
+                    export_op, target_preconditions=fabric_guard(row, rows))
             # Persist the native return before filesystem validation can fail.
             entry = {'index': row['index'], 'name': row['name'], 'path': str(path),
                      'information': info, 'properties': properties, 'information_receipt': info_receipt,
@@ -112,7 +116,6 @@ class FabricCatalogCheckpoint:
 
     def restore_missing(self, record, *, stages=None):
         self.validate(record)
-        rows = checked_catalog(self.session.read('list_fabrics'))
         expected_names = {item['name'] for item in record['entries']}
         unfinished_added_indices = set()
         if stages is not None:
@@ -120,7 +123,11 @@ class FabricCatalogCheckpoint:
                 key = (stages.execution_id, 'RESTORED', entry['sha256'], 'AddFabric', ordinal)
                 if stages.primitive_ref(key) is not None:
                     with stages.primitive(key, operation('AddFabric', [entry['path']])) as prior:
-                        unfinished_added_indices.add(returned(prior))
+                        index = returned(prior)
+                        if type(index) is not int or index < 0 or index in unfinished_added_indices:
+                            raise ValueError('FABRIC_RESTORE_INDEX_INVALID')
+                        unfinished_added_indices.add(index)
+        rows = checked_catalog(self.session.read('list_fabrics'))
         if any(row['name'] not in expected_names and row['index'] not in unfinished_added_indices for row in rows):
             raise ValueError('FABRIC_RESTORE_UNEXPECTED_ENTRY')
         mapping, receipts = {}, []
@@ -145,11 +152,15 @@ class FabricCatalogCheckpoint:
                 receipts.append(added)
                 persist()
                 index = returned(added)
+                if type(index) is not int or index < 0:
+                    raise ValueError('FABRIC_RESTORE_INDEX_INVALID')
                 rows = checked_catalog(self.session.read('list_fabrics'))
                 selected = [row for row in rows if row['index'] == index]
                 if len(selected) != 1:
                     raise ValueError('FABRIC_RESTORE_INDEX_UNOBSERVED')
                 row = selected[0]
+                if matches and matches[0]['index'] != index:
+                    raise ValueError('FABRIC_RESTORE_MAPPING_AMBIGUOUS')
                 if stages is not None:
                     # A recorded AddFabric index alone is not material identity.
                     source_info = self.session.call(operation('GetFabricInfo', [index]))
@@ -157,7 +168,9 @@ class FabricCatalogCheckpoint:
                     persist()
                     if material_properties(returned(source_info)) != entry['properties']:
                         raise ValueError('FABRIC_RESTORE_PROPERTIES_MISMATCH')
-                if row['name'] != entry['name']:
+                prior_rename = stages is not None and stages.primitive_ref(
+                    (stages.execution_id, 'RESTORED', entry['sha256'], 'SetFabricNameW', ordinal)) is not None
+                if row['name'] != entry['name'] or prior_rename:
                     renamed = call('SetFabricNameW', [index, entry['name']],
                         target_preconditions=fabric_guard(row, rows))
                     receipts.append(renamed)

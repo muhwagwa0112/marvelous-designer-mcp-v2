@@ -1,4 +1,88 @@
-# CDWO-20260922-r1 자율 실행 권위 (2026-09-22)
+# MD-MCP-FULL-COMPLETION-20260927-r2 완료 권위
+
+현재 계약은 `MD-MCP-FULL-COMPLETION-20260927-r2`의 ROOT_CONTRACT,
+REQUIREMENTS_LOCK 및 spec03/04/05/11/12, C00/C11입니다. 기준 커밋은
+`709cc41f427513a9944178ffa561b624eb8299c3`, 구현 브랜치는
+`codex/md-mcp-full-completion-20260927`입니다. 현재 사용자 지시가 실행 범위를 결정합니다.
+아래 2026-09-22~26 기록의 권한·중단·종결 규칙은 현재 실행 권한을 확대하지 않습니다.
+F00~F09, RW60, FC64, 전체 필수 surface의 이력은 보존하며 최신 고정 분모를 대체하지 않습니다.
+원격 push/main merge/default cutover는 이 문서로 승인되지 않습니다.
+
+과거 [LATEST_DELIVERY](../artifacts/md-mcp-final-20260926/LATEST_DELIVERY.md)는
+역사적 로컬 납품 포인터이며 현재 후보의 승인 증거가 아닙니다.
+
+## 현재 완료 경로
+
+- `final_closeout.py checkpoint`는 중간 보존입니다. 기존 `package` action도 같은 경로입니다.
+  `FINAL_REPORT.json`이라는 호환 파일명은 유지하지만 `artifact_kind=checkpoint`,
+  `goal_status=ACTIVE`, 최상위 및 axes의 `product_ready=false`로 기록합니다.
+  ZIP은 `.checkpoint.zip`으로 끝나고 정상 패키징 후에도 NOT_READY exit 2입니다.
+- `evaluate_closeout()`는 수정하지 않습니다. 원래 결과를 `legacy_closeout_diagnostic`에
+  보존하며 보고서 gate는 완료 권한이 없습니다. 과거 helper는 별도의
+  `LEGACY_DIAGNOSTIC_REPORT.json`을 검사합니다. 그 안의 legacy axes/gate 및 helper exit 0도
+  진단 결과일 뿐입니다. helper 오류는 그대로 실패로 남깁니다.
+- `release`는 체크포인트를 만들거나 qualify를 자동 실행하지 않습니다. 완성된 제출과
+  원시 증거 경로를 외부 감독자에게 전달하는 별도 경로입니다. package/helper/전달 성공으로
+  상위 완료를 설정하지 않습니다. 실제 COMPLETE는 보호된 외부 guard와 nonce 소비 이후
+  외부 감독자만 발행합니다.
+
+## 외부 release 연결 계약 v1
+
+명령 입력은 다음과 같습니다. 아래 명령의 실행을 기록한 것은 아닙니다.
+
+```text
+python -B scripts/final_closeout.py release --output-root <dispatch-receipts> --submission <FINAL_SUBMISSION.json> --evidence-root <raw-evidence-root>
+```
+
+기본 CLI에는 외부 연결이 설치돼 있지 않습니다. 이 경우 ACTIVE/false,
+WAIT_EXTERNAL, `EXTERNAL_CONTROLLER_NOT_CONNECTED`, exit 3을 기록합니다.
+컨트롤러 경로·키·승인 JSON·force-pass를 받는 CLI option은 없습니다.
+
+실제 외부 감독자의 보호된 bootstrap이 Python 진입점
+`scripts.final_closeout.main(argv, release_controller=controller, authorize_controller=authorizer)`를
+호출해야 합니다. 연결 타입은 `scripts/closeout_release.py`에 한정합니다.
+
+1. `ReleaseRequest`는 immutable 값이며 protocol, request_id, contract_id,
+   submission 절대 경로, **파일 bytes SHA-256**, evidence_root 절대 경로를 전달합니다.
+   파일 SHA는 guard의 canonical JSON digest와 다릅니다. request_id는 추적 ID이며 승인 nonce가 아닙니다.
+2. 외부 `authorizer(controller, request)`는 보호된 감독 설정으로 실제 컨트롤러의 신원·신뢰·
+   해당 요청의 사용자 승인 범위를 확인해야 합니다. 리터럴 `True`만 전달을 허용합니다.
+   누락·거부·PermissionError는 UNTRUSTED_OR_UNAPPROVED/exit 3입니다. 제출 JSON의
+   trusted/approved 주장이나 컨트롤러 자신의 주장만 확인하는 authorizer는 이 계약을 충족하지 않습니다.
+3. 승인된 `controller.dispatch_release(request)`를 한 번 호출합니다. 외부 구현은 경로에 접근 가능한
+   호스트에서 요청 bytes hash를 다시 확인하고 고정된 immutable 증거 snapshot에 결합해야 합니다.
+   네트워크 전달이 필요하면 별도 승인된 외부 구현이 담당합니다. 자동 업로드는 없습니다.
+4. 반환값은 비어 있지 않은 tracking ID 문자열뿐입니다. dict/approval JSON은 거부합니다.
+   정상 전달도 `DISPATCHED_AWAIT_EXTERNAL_GUARD_AND_NONCE_CONSUMPTION`, ACTIVE/false, exit 3입니다.
+   요청 시작 후 예외는 HOLD_UNCERTAIN/exit 4로 기록합니다. 동일 request_id의 외부 상태를 먼저
+   정산해야 하며 자동 재시도는 없습니다. 입력·authorizer 내부 오류도 exit 4이며 오류를 보존합니다.
+5. 외부 감독자는 고정 계약·전체 요구·scope·검증기 code pin·원시 서명 및 의미 검증·독립 결함 registry,
+   짧은 attestation 수명·nonce의 원자적 단회 소비를 책임집니다. 보호된 key로 패키지의 변경하지 않은
+   completion_guard를 실행하고 그 실제 결과로 상위 목표를 갱신합니다. 구조 통과 exit 3이나 거부 exit 2는
+   완료가 아닙니다. 이 클라이언트는 key를 읽거나 attestation을 만들거나 외부 결과를 자체 승인하지 않습니다.
+
+이 주입 API는 통합 경계이지 같은 계정 안의 변조 방지 장치가 아닙니다. Python 호출자가 임의의
+authorizer를 주입할 수 있는 환경을 보호된 감독 환경이라고 주장하지 않습니다. 실제 외부 identity·
+승인·권한 분리가 없는 연결은 사용하면 안 됩니다. 임의 JSON만으로 승인하는 내장 fallback은 없습니다.
+
+## 현재 독립 검토와 남은 통합
+
+사용자가 선택한 reviewer는 **push 후 인앱 ChatGPT Pro 소스 검토**입니다. 검토 선택은
+검토 실행·통과·원시 native 검증·보호된 HMAC 서명자 또는 goal hook 설치를 뜻하지 않습니다.
+현재 외부 보호 signer/hook 연결은 확립되지 않았습니다. 따라서 실제 release 승인은 대기 상태입니다.
+
+lead가 소유한 고정 source registry, authority pins, additive CONTROLLER_SCOPE,
+GOAL_PROGRESS 및 실제 hook 증거는 이 패처가 생성·승인하지 않습니다. 외부 bootstrap/controller/
+authorizer의 실제 연결, 독립 의미 검증, key 분리, nonce registry, guard 실행과 상위 완료 갱신이
+남은 통합 사항입니다. `verify-candidate`와 runtime/검증 배선 역시 lead 소유 범위입니다.
+체크포인트의 기존 로컬 readback 및 historical helper 동작은 유지되지만 이번 구현 작업에서
+패키징·검사·실앱·설치·DB 작업·커밋·push는 실행하지 않습니다.
+
+## 아래는 과거 권위와 결과 기록
+
+현재 요구 및 실행 권한과 충돌하면 위 계약과 현재 사용자 지시를 따릅니다.
+
+# CDWO-20260922-r1 자율 실행 권위 (2026-09-22, 역사 기록)
 
 > F09의 현재 납품 결과는 [LATEST_DELIVERY](../artifacts/md-mcp-final-20260926/LATEST_DELIVERY.md)가 연결하는
 > source/runtime manifest, 실제 실행 결과와 최종 JSON/MD를 따릅니다. 설치·rollback은 같은 납품의 `INSTALL.md`를 따릅니다.

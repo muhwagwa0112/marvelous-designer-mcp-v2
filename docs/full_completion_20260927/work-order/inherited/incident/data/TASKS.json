@@ -1,0 +1,176 @@
+{
+  "package_id": "MD-MCP-INCIDENT-20260927-r1",
+  "execution": "single_lead_serial",
+  "finalizer": "T06",
+  "tasks": [
+    {
+      "id": "T00",
+      "title": "기준·소유권·원장 고정",
+      "depends_on": [],
+      "specs": [
+        "data/BASELINE.json",
+        "data/BUDGET.json",
+        "spec/03_INCIDENT_BASELINE.md"
+      ],
+      "steps": [
+        "git root/head/dirty와 현재 tracked progress 요약만 읽는다.",
+        "호스트는 process metadata/파일 읽기로만 파악한다.",
+        "단일 common-dir 원장을 init한다. 기존 닫힌 incident면 재개하지 않는다.",
+        "원본 key/DB를 공개 자료로 export하지 않는다."
+      ],
+      "outputs": [
+        "INTAKE.json",
+        "SOURCE_BASELINE.json",
+        "PROTECTED_STATE_BEFORE.json"
+      ],
+      "acceptance": "실제 native/UI 입력0. 현재 권한과 과거 기록을 구분하고 원장 생성.",
+      "on_block": "확인 불가 live 전제는 표시하고 오프라인 T01–T04는 계속 가능."
+    },
+    {
+      "id": "T01",
+      "title": "최소 transport 진단 구현",
+      "depends_on": [
+        "T00"
+      ],
+      "specs": [
+        "spec/04_TRANSPORT_DIAGNOSIS.md",
+        "spec/09_IMPLEMENTATION_SEAMS.md"
+      ],
+      "steps": [
+        "기존636a596 진단을 유지하고 elapsed/request correlation을 보완한다.",
+        "일반 exception 중간 selector 정보를 bounded하게 보존한다.",
+        "probe 요청은 scene_info 하나, inspect fan-out 금지.",
+        "기존 timeout 안에서 단일 dispatcher-entry attempt를 강제한다."
+      ],
+      "outputs": [
+        "diagnostic code delta",
+        "tests/test_incident_transport_diagnostics.py"
+      ],
+      "acceptance": "진단이 native 증거를 바꾸지 않고 모든 직렬화 seam을 통과한다.",
+      "on_block": "추정 UI 수정 없이 exact UNKNOWN을 유지한다."
+    },
+    {
+      "id": "T02",
+      "title": "공통 request 정산 경로",
+      "depends_on": [
+        "T00"
+      ],
+      "specs": [
+        "spec/05_REQUEST_SETTLEMENT.md"
+      ],
+      "steps": [
+        "원 signed request/permit/receipt를 production parser로 인증한다.",
+        "issued 회수는 revoke_issued 재사용, entry경합/이미revoked/충돌을 재검사한다.",
+        "job trust와 historical verdict는 승격하지 않는다.",
+        "projection crash는 원 DB에서 idempotent 재구축하고 native0."
+      ],
+      "outputs": [
+        "request_settlement facade delta",
+        "tests/test_incident_request_settlement.py"
+      ],
+      "acceptance": "absence/timeout을 미진입으로 오판하지 않고 future-entry fencing과 효과 증거를 분리한다.",
+      "on_block": "entered/unknown은 HALTED_UNCERTAIN; 새 close특례를 만들지 않는다."
+    },
+    {
+      "id": "T03",
+      "title": "저장 경계·phase resume 구현",
+      "depends_on": [
+        "T00",
+        "T02"
+      ],
+      "specs": [
+        "spec/06_FIXTURE_STAGE_RESUME.md",
+        "spec/09_IMPLEMENTATION_SEAMS.md"
+      ],
+      "steps": [
+        "create_and_save/raw_observe/restore_catalog/verify를 기존 함수에서 추출한다.",
+        "Save 직후 추가 SDK 없이 SAVED를 내구 저장한다.",
+        "Import와 fabric primitive의 완료 request를 재개시 재호출하지 않는다.",
+        "partial phase 결과의 policy/worker/final registration을 정확히 배선한다."
+      ],
+      "outputs": [
+        "fixture stages delta",
+        "tests/test_fixture_stage_resume.py"
+      ],
+      "acceptance": "원본 불변·raw/restored 분리·samecandidate/sameinstance replay0.",
+      "on_block": "다른 candidate/nativeinstance는 이식하지 않고 code-only residual."
+    },
+    {
+      "id": "T04",
+      "title": "집중 시험·첫 후보 고정",
+      "depends_on": [
+        "T01",
+        "T02",
+        "T03"
+      ],
+      "specs": [
+        "spec/07_TESTS_AND_RUNBOOK.md"
+      ],
+      "steps": [
+        "4개 batch와 nodeid를 실행 전에 고정한다.",
+        "build/import/runtime hash 연결을 확인하되 full-suite를 호출하지 않는다.",
+        "기본4회/수정delta2회 budget을 공유한다.",
+        "첫 native 전에 전체 incident seam을 같은 source로 봉인한다."
+      ],
+      "outputs": [
+        "TEST_SELECTION.json",
+        "focused logs/XML",
+        "CANDIDATE_IDENTITY.json",
+        "tests/test_incident_flow.py"
+      ],
+      "acceptance": "planned focused검사 통과 또는 실패가 실제 결과로 남는다.",
+      "on_block": "budget소진이면 추가 batch가 아닌 T06 보고로 진행."
+    },
+    {
+      "id": "T05",
+      "title": "유한 live 진단·SAVED 재개",
+      "depends_on": [
+        "T04"
+      ],
+      "specs": [
+        "spec/04_TRANSPORT_DIAGNOSIS.md",
+        "spec/06_FIXTURE_STAGE_RESUME.md"
+      ],
+      "steps": [
+        "3 campaign/1,1,5 requests/수정2회 한도; source가 바뀌면 다음campaign.",
+        "unknown 결과는 즉시 후속발행 중단하고 원request 정산.",
+        "최종5회 성공 후 P0생성1→observer분리1→resume1.",
+        "oldrun/사용자MD 불가시 새특례 없이 미실행으로 종료한다."
+      ],
+      "outputs": [
+        "TRANSPORT_CAMPAIGNS.json",
+        "STAGE_RESUME_RESULT.json",
+        "EXECUTION_TIMELINE.json",
+        "CLEANUP.json"
+      ],
+      "acceptance": "동일candidate limited live 조건과 no P0 replay를 측정.",
+      "on_block": "실제UI원인 미확인·fail·protected·budget 각각 정확한 terminal상태."
+    },
+    {
+      "id": "T06",
+      "title": "한 번 납품·세션 종결",
+      "depends_on": [
+        "T00"
+      ],
+      "specs": [
+        "spec/08_REPORT_AND_HANDOFF.md"
+      ],
+      "steps": [
+        "코드/미실행/실제측정 결과를 축별로 분리한다.",
+        "원격변경 없이 local patch/commit·보고·checksum을 만든다.",
+        "결과를 확정해 budget 원장을 close하고 snapshot을 저장한다.",
+        "tools/check_incident_report.py로 최종 보고를 검사하고 새 전체 마감을 시작하지 않는다."
+      ],
+      "outputs": [
+        "INCIDENT_REPORT.json",
+        "INCIDENT_REPORT.md",
+        "BUDGET_SNAPSHOT.json",
+        "RESIDUALS.json",
+        "implementation.patch",
+        "SHA256SUMS.txt"
+      ],
+      "acceptance": "모든 경로에서 product_ready=false와 실제 수행내역/정리상태를 남기고 종료.",
+      "on_block": "원장 close/보고 실패는 local파일 보존 후 실패를 공개하며 반복작업 금지."
+    }
+  ]
+}

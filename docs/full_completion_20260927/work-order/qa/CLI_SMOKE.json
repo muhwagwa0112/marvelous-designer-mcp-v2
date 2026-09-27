@@ -1,0 +1,53 @@
+{
+  "native_executed": false,
+  "commands": [
+    {
+      "command": "init",
+      "exit_code": 0,
+      "synthetic_only": true,
+      "product_ready": false
+    },
+    {
+      "command": "record",
+      "exit_code": 0,
+      "synthetic_only": true,
+      "product_ready": false
+    },
+    {
+      "command": "next",
+      "exit_code": 0,
+      "synthetic_only": true,
+      "product_ready": false
+    },
+    {
+      "command": "interrupt",
+      "exit_code": 0,
+      "synthetic_only": true,
+      "product_ready": false
+    },
+    {
+      "command": "resume",
+      "exit_code": 0,
+      "synthetic_only": true,
+      "product_ready": false
+    },
+    {
+      "command": "status",
+      "exit_code": 0,
+      "synthetic_only": true,
+      "product_ready": false
+    },
+    {
+      "command": "completion_guard default unfilled submission",
+      "exit_code": 2,
+      "synthetic_only": true,
+      "result": {
+        "goal_status": "ACTIVE",
+        "product_ready": false,
+        "gate": "REJECTED",
+        "reason": "CONTRACT_HASH_MISMATCH",
+        "error_type": "Rejected"
+      }
+    }
+  ]
+}

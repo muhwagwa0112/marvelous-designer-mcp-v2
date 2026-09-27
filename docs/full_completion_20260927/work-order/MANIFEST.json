@@ -1,0 +1,267 @@
+{
+  "schema_version": 1,
+  "package_id": "MD-MCP-FULL-COMPLETION-20260927-r2",
+  "product_ready": false,
+  "files": [
+    {
+      "path": "00_START_HERE.md",
+      "sha256": "758697b5bd213553da018ef256307b1d5f5c1fdce8ddf6a5d55be369f9bccdcf",
+      "size": 2444
+    },
+    {
+      "path": "01_MASTER_PROMPT.md",
+      "sha256": "8135f2b73058f17a0706d55f32db771db8c849b022bec7b339746d58cc8615b3",
+      "size": 7305
+    },
+    {
+      "path": "02_CURRENT_AUDIT.md",
+      "sha256": "3779b9ca7236347c42f40aff2c8ab38b87b0b0e63290c2c5e87e753edd85334e",
+      "size": 3766
+    },
+    {
+      "path": "AUTHORITY_PINS.json",
+      "sha256": "0d536097d842909390571ea89b6df81d999d530464f9b703de88e1ee71d07d64",
+      "size": 923
+    },
+    {
+      "path": "data/EXECUTION_POLICY.json",
+      "sha256": "4673145fb71ef692d9c56f1d4cd801873f5aa718000cdb2ced1db35f8ea96f2f",
+      "size": 1905
+    },
+    {
+      "path": "data/FINDINGS.json",
+      "sha256": "ab16e67572d80c59dfcc30e935a042a2082c4e0131faf3b8071175e4e7576572",
+      "size": 4895
+    },
+    {
+      "path": "data/REQUIREMENTS_LOCK.json",
+      "sha256": "e0a3ccfeaa9b832ad86d9461913c9fdeed4ac0617712e527b5c746de2f39f000",
+      "size": 176350
+    },
+    {
+      "path": "data/ROOT_CONTRACT.json",
+      "sha256": "316046390300485c6a3a9846a887d754dad4f5c574a7fefa300c6a744a190cba",
+      "size": 3058
+    },
+    {
+      "path": "data/SOURCES.json",
+      "sha256": "780bbd0527e1e6739f305ea17b1b6a75209fc31d0d933b679b01622ae23cdeb6",
+      "size": 2949
+    },
+    {
+      "path": "data/TASKS.json",
+      "sha256": "962d29631bad619afd343687325ac7cdbeee521231368ae4b1947afdd3a1d82f",
+      "size": 24798
+    },
+    {
+      "path": "inherited/README.md",
+      "sha256": "c75888345bde456c03b62b7a9d47595751d93c4a6429c9cd13318f1d1ec51a56",
+      "size": 586
+    },
+    {
+      "path": "inherited/final/data/ACCEPTANCE_CASES.json",
+      "sha256": "056e47901aab78cec5fa1ec3136f00a4f9e3a512196248564830d67fb39aaa8e",
+      "size": 18853
+    },
+    {
+      "path": "inherited/final/data/SURFACE_SCOPE.json",
+      "sha256": "768471bb3c2b6d2fd4bf9f5be0fef89ddd469c7e78ccea10d4f3ec07a7c00c59",
+      "size": 2325
+    },
+    {
+      "path": "inherited/final/data/TASKS.json",
+      "sha256": "e3c64ebcdc34be68f4728de79c37e70817396f755953641a5edccda113befd4d",
+      "size": 7795
+    },
+    {
+      "path": "inherited/incident/data/ACCEPTANCE_CASES.json",
+      "sha256": "5791a70bc2b3813d45c95a09430fa25083d2192f4d141c251fec84a5ae02c404",
+      "size": 7636
+    },
+    {
+      "path": "inherited/incident/data/TASKS.json",
+      "sha256": "80d2331b05add5a3e66e77800679293e65e43850d3829040883dfb58ce5f996d",
+      "size": 6631
+    },
+    {
+      "path": "qa/CLI_SMOKE.json",
+      "sha256": "5f141d016a126fc49d259ea939f8afaf0b50d8c82d52c4a8a54819d760036e34",
+      "size": 1102
+    },
+    {
+      "path": "qa/PACKAGE_QA.json",
+      "sha256": "658c135471fd3f27e9e8b7aef590efcb62fde16b93ec75850ce0ae6aec05673a",
+      "size": 821
+    },
+    {
+      "path": "qa/helper-tests.log",
+      "sha256": "929a89a7592f92b19ba974e7379db11e26f9f9116900292b950f880e96d03bc7",
+      "size": 7875
+    },
+    {
+      "path": "spec/03_GOAL_AUTHORITY.md",
+      "sha256": "c8d2a49bf5aa628d9459dac97e307bcfa61d42368da03fc3a454beea939c0f3d",
+      "size": 3064
+    },
+    {
+      "path": "spec/04_COMPLETION_GUARD.md",
+      "sha256": "43e64bde6d88753d7c56ab073a65060fb14fbde4f61504ab733abe22028bb387",
+      "size": 4723
+    },
+    {
+      "path": "spec/05_ANTI_GAMING_RULES.md",
+      "sha256": "a68c9d9306a2838c4f5f18608967df53024355e072b9de0fdd46ad0d07267452",
+      "size": 2882
+    },
+    {
+      "path": "spec/06_ENVIRONMENT_AND_SETTLEMENT.md",
+      "sha256": "def71167d1b73f261ce5a2de1534eec912af25aefb0eb7629621a2016d958b98",
+      "size": 3560
+    },
+    {
+      "path": "spec/07_TRANSPORT_AND_FIXTURE.md",
+      "sha256": "7509d57b74af3c120e20b336adac4ff6d327208c46be6fbcee4d394148d6e769",
+      "size": 5010
+    },
+    {
+      "path": "spec/08_CORE_DOMAIN_IMPLEMENTATION.md",
+      "sha256": "4bc9c28b9358b9784da568247736b5b4bd32504798573dbf6c6850d6d2dbee8b",
+      "size": 3216
+    },
+    {
+      "path": "spec/09_PHYSICS_ANIMATION_RETOPOLOGY.md",
+      "sha256": "540454ff58a7ed914a7db74f14892befb9a39aebfeadff590e4aed1beaa18aa2",
+      "size": 5158
+    },
+    {
+      "path": "spec/10_EXPORT_CONSUMERS.md",
+      "sha256": "60c55088e2688383af55fca1b710e284095c56c3930ee580ce6554b26533e466",
+      "size": 1695
+    },
+    {
+      "path": "spec/11_VERIFICATION_AND_RELEASE.md",
+      "sha256": "8f7225125960d0c41987e093071e2444c983d9badd1cc8986617de220368d542",
+      "size": 4087
+    },
+    {
+      "path": "spec/12_COMMAND_AND_HANDOFF.md",
+      "sha256": "5c0e91ff694695a88bf8157da0c3829c81090439588629d6f2ce645df5bc9d26",
+      "size": 3257
+    },
+    {
+      "path": "spec/13_REPORT_FORMAT.md",
+      "sha256": "874051ef60cb3a5b4e80eae6d94e5c0a86c0fedd5dce451a9bcff7d0689e5495",
+      "size": 1294
+    },
+    {
+      "path": "tasks/C00.md",
+      "sha256": "7242791b2aacbf548fc917fc252fcd4b6382e74e9f4a6d3698af731aa1ceae52",
+      "size": 2160
+    },
+    {
+      "path": "tasks/C01.md",
+      "sha256": "48f34aaf654f9824cf7c5b7fd59ce492b9350749a402ad86ae572d6159b7fc99",
+      "size": 2214
+    },
+    {
+      "path": "tasks/C02.md",
+      "sha256": "8a242deb658a7773ad7fe0a1a0819f7f388eb59f45a3d5e5d571949737f9a3aa",
+      "size": 1963
+    },
+    {
+      "path": "tasks/C03.md",
+      "sha256": "53c33f15f3e89b9d6edd92c76f7b94cd65d92002c211ae4b46282c80771800c0",
+      "size": 2003
+    },
+    {
+      "path": "tasks/C04.md",
+      "sha256": "749ea60cb7fd5b1e1e3d6fc3dca170c05468a3c5b571156038baedc3a1eb585e",
+      "size": 1821
+    },
+    {
+      "path": "tasks/C05.md",
+      "sha256": "eab56d4a23bd7b4bff95e84daa690b99a92ba69f9abee7c183ac98a8c5b26cc9",
+      "size": 1855
+    },
+    {
+      "path": "tasks/C06.md",
+      "sha256": "1200cc6cb0000cc9a9585381be976372162d51877c4d20d55182d4a1b7b95df1",
+      "size": 1767
+    },
+    {
+      "path": "tasks/C07.md",
+      "sha256": "6a58dd0b05184d92b905086cbbc8c48c06acc164ce61b3878a51bb0c79b005c4",
+      "size": 1788
+    },
+    {
+      "path": "tasks/C08.md",
+      "sha256": "533d95e3a24d07e2a9da84967255af89257a15bd81d88f3ff082f8ccafdace7e",
+      "size": 1780
+    },
+    {
+      "path": "tasks/C09.md",
+      "sha256": "184faaaf4d929e3b8bcf4e7b8ba5912ca808bf22029f9cca5063f3f4eadab625",
+      "size": 1867
+    },
+    {
+      "path": "tasks/C10.md",
+      "sha256": "47848192929ea84b1c55b0b380ed31e1932b30e9f8eb00cba292a9591586ddc8",
+      "size": 2514
+    },
+    {
+      "path": "tasks/C11.md",
+      "sha256": "c2f220b604e3afbb774af2c0f994450ccf2c601e1dff72ba8344411ce2fc409a",
+      "size": 2442
+    },
+    {
+      "path": "templates/CONTINUATION.md",
+      "sha256": "efa18a9710ceb057ec9d5cc10b05ad9b57e8f827aa056240ed67d7b8e5279a13",
+      "size": 831
+    },
+    {
+      "path": "templates/CONTROLLER_SCOPE.template.json",
+      "sha256": "50e5002f695e51821feb29dd5c771fec224e5ec1f22b9af813829de221d7b325",
+      "size": 2071
+    },
+    {
+      "path": "templates/EVIDENCE_RECORD.template.json",
+      "sha256": "1028eb621d536df03097fb7190532f1fd4e435845331dc5d89771fc7be7689cb",
+      "size": 451
+    },
+    {
+      "path": "templates/FINAL_SUBMISSION.template.json",
+      "sha256": "5d0a59f9710ad63c455b2336ab6d9bab1c23d6106f766bee20a1d0dba55f67ca",
+      "size": 46221
+    },
+    {
+      "path": "tests/test_guards.py",
+      "sha256": "b4aff89c5a0c9688667144e04856070782930b78bbaedb24f558ed1d22231ab0",
+      "size": 17684
+    },
+    {
+      "path": "tools/README.md",
+      "sha256": "5eef1cdd87d643a3b8cef4835365422818732d2e669c255ac946b19e97e2ac7f",
+      "size": 1136
+    },
+    {
+      "path": "tools/audit_repository.py",
+      "sha256": "5095ee0ca84e0a585a82312a2f78d5b22645f5671694b86d1904e5266afc60f5",
+      "size": 2015
+    },
+    {
+      "path": "tools/completion_guard.py",
+      "sha256": "57c92ff36479c899b720ceeb6d7d76cc2a5ec5503d90c4b5153ff6ac50fe2c44",
+      "size": 19103
+    },
+    {
+      "path": "tools/progress.py",
+      "sha256": "e64fb5b7e52f13d0dc731c3fda1fa13c5e103eeb6273950e112d4f895e16a220",
+      "size": 6581
+    },
+    {
+      "path": "tools/verify_package.py",
+      "sha256": "54eb4c269ee48551bfc17d4386d4a660ccb92b8f9482cc50e421edefcf864dfd",
+      "size": 1597
+    }
+  ]
+}

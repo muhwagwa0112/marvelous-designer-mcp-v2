@@ -10,12 +10,24 @@ import sys
 import time
 from uuid import uuid4
 
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / 'scripts'))
+
 from native_driver_support import latest_attempt, write_attempt, sealed_runtime_identity
 
 INCIDENT = 'MD-MCP-INCIDENT-20260927-r1'
+GOAL = 'MD-MCP-FULL-COMPLETION-20260927-r2'
+
+
+def run_identifier(args):
+    return getattr(args, 'run_id', None) or args.run_root.name
 
 
 def ledger(args):
+    if (args.package_root / 'data' / 'ROOT_CONTRACT.json').is_file():
+        from incident_execution import ActionLedger
+        return ActionLedger(args.repo, defect_id=args.defect_id, hypothesis=args.hypothesis)
     path = args.package_root / 'tools' / 'incident_budget.py'
     spec = importlib.util.spec_from_file_location('incident_budget', path)
     module = importlib.util.module_from_spec(spec)
@@ -29,15 +41,15 @@ def owned_context(args):
     from native_driver_broker import ServiceAcquisition
     from marvd_mcp.native_runtime import NativeBridge
     from marvd_mcp.qualification.host_runner import acquire_owned_host
-    install = json.loads(latest_attempt(args.run_root, INCIDENT, 'install').read_text(encoding='utf-8'))
-    launch = json.loads(latest_attempt(args.run_root, INCIDENT, 'launch').read_text(encoding='utf-8'))
+    install = json.loads(latest_attempt(args.run_root, run_identifier(args), 'install').read_text(encoding='utf-8'))
+    launch = json.loads(latest_attempt(args.run_root, run_identifier(args), 'launch').read_text(encoding='utf-8'))
     if Path(install['deployment_path']).resolve() != args.deployment.resolve():
         raise ValueError('INCIDENT_DEPLOYMENT_MISMATCH')
     receipt = json.loads(Path(launch['launch_receipt_path']).read_text(encoding='utf-8'))
     selected = acquire_owned_host(launch=receipt)
     if selected['status'] != 'owned' or receipt['candidate_id'] != launch['candidate_id']:
         raise ValueError('INCIDENT_OWNED_PROCESS_REQUIRED')
-    acquisition = ServiceAcquisition(args.run_root, INCIDENT)
+    acquisition = ServiceAcquisition(args.run_root, run_identifier(args))
     service = acquisition.recorded()
     if service is None:
         raise ValueError('INCIDENT_ORIGINAL_BROKER_REQUIRED')
@@ -47,7 +59,7 @@ def owned_context(args):
         raise ValueError('INCIDENT_ORIGINAL_BROKER_REQUIRED')
     require_service_identity(descriptor, {'descriptor': service['service'], 'process': service['process']})
     acquisition._revalidate_lineage(service)
-    sealed = sealed_runtime_identity(args.run_root / 'SEALED_RUNTIME.json', repo=args.repo, deployment=args.deployment)
+    sealed = sealed_runtime_identity(getattr(args, 'sealed_runtime', None) or args.run_root / 'SEALED_RUNTIME.json', repo=args.repo, deployment=args.deployment)
     if sealed['candidate_id'] != launch['candidate_id']:
         raise ValueError('INCIDENT_CANDIDATE_CHANGED')
     os.environ['MARVD_BROKER_ROOT'] = str(acquisition.root)
@@ -59,11 +71,12 @@ def owned_context(args):
     receipt = bootstrap_probe(bridge.deployment['sidecar_path'], pid=launch['pid'],
         wrapper_path=bridge.deployment['wrapper_path'], bundle_id=bridge.deployment['bundle_id'],
         expected_wrapper_sha256=bridge.deployment['wrapper_sha256'])
-    bridge._incident_context = {'incident_id': INCIDENT, 'candidate_id': sealed['candidate_id'],
+    bridge._incident_context = {'incident_id': getattr(args, 'incident_id', INCIDENT), 'goal_id': GOAL, 'candidate_id': sealed['candidate_id'],
         'source_commit': sealed['source_commit'], 'source_content_sha256': sealed['source_content_manifest_sha256'],
         'instance': receipt['instance'], 'config_sha256': bridge.config_sha256,
         'server_bundle_sha256': bridge.server_bundle_sha256}
     bridge._incident_service = {'descriptor': service['service'], 'process': service['process']}
+    bridge._incident_python = Path(sealed['import_observation']['environment']) / 'Scripts' / 'python.exe'
     return install, launch, bridge
 
 
@@ -85,6 +98,28 @@ def run(args):
         return result
     if args.command == 'report':
         return json.loads((args.run_root / 'INCIDENT_REPORT.json').read_text(encoding='utf-8'))
+    if args.command in {'inspect-original', 'settle-original'}:
+        from incident_original import inspect_original, settle_original
+        if args.command == 'inspect-original':
+            result = inspect_original(args)
+        else:
+            control = ledger(args)
+            action = 'settle-' + str(uuid4())
+            control.reserve(action, {'live_settlement_attempts': 1})
+            try:
+                result = settle_original(args)
+                accepted = result['classification'] in {'AUTHENTIC_RECEIPT', 'SIGNED_NO_SDK_ENTRY', 'ISSUED_REVOKED'}
+                if getattr(args, 'original_action', None):
+                    control.link_settlement(args.original_action, result)
+                control.finish(action, 'completed' if accepted else 'uncertain')
+            except BaseException:
+                control.finish(action, 'uncertain')
+                raise
+        write_attempt(args.run_root, run_identifier(args), args.command, result)
+        return result
+    if args.command == 'prepare-candidate':
+        from incident_candidate import prepare_candidate
+        return prepare_candidate(args, ledger(args))
     control = ledger(args)
     status = control.status()
     if status['status'] != 'ACTIVE' or status['wall_budget_exhausted']:
@@ -117,10 +152,11 @@ def run(args):
         return inspect_request(dispatcher=dispatcher,
             ownership=OwnershipStore(JobStore(dispatcher.authority_root)), request_id=args.request_id)
     if args.command == 'probe':
-        if args.campaign != status['used']['transport_campaigns'] + 1 or any(a.get('outcome') in {None, 'uncertain'} for a in status['actions']):
+        if args.campaign != status['used'].get('transport_campaigns', 0) + 1 or any(a.get('outcome') in {None, 'uncertain'} and not a.get('settlement_resolved') for a in status['actions']):
             raise ValueError('INCIDENT_CAMPAIGN_ORDER_OR_UNSETTLED_ACTION')
         count = (1, 1, 5)[args.campaign - 1]
-        action = 'campaign-' + str(args.campaign)
+        stage_name = 'campaign-' + str(args.campaign)
+        action = run_identifier(args) + ':' + stage_name
         control.reserve(action, {'transport_campaigns': 1, 'transport_probe_requests': count})
         results = []
         try:
@@ -131,8 +167,12 @@ def run(args):
                 # No inspection payload: the existing read runner issues exactly this workflow.
                 job_id = str(uuid4())
                 job = client.request('submit', {'kind': 'domain.read', 'request': {**base, 'workflows': ['scene_info'], 'max_calls': 1}, 'job_id': job_id}, ensure=False)
-                write_attempt(args.run_root, INCIDENT, action + '-submit', {'job': job, 'job_id': job_id})
+                write_attempt(args.run_root, run_identifier(args), stage_name + '-submit', {'job': job, 'job_id': job_id})
                 row = observe_job(client, job_id)
+                if hasattr(control, 'record_requests'):
+                    with bridge.database.connection() as db:
+                        request_ids = [r[0] for r in db.execute('SELECT request_id FROM commands_v4 WHERE job_id=?', (job_id,))]
+                    control.record_requests(action, request_ids)
                 results.append(row)
                 if row.get('state') != 'completed':
                     break
@@ -143,7 +183,7 @@ def run(args):
             raise
         result = {'campaign': args.campaign, 'candidate_id': launch['candidate_id'], 'jobs': results,
                   'passed': good, 'native_receipts_not_yet_exported': True}
-        write_attempt(args.run_root, INCIDENT, action, result)
+        write_attempt(args.run_root, run_identifier(args), stage_name, result)
         return result
     # A job completion counter is not the five authentic receipts needed to admit mutations.
     from marvd_mcp.workflows.fixture_stages import require_final_probes
@@ -174,14 +214,18 @@ def run(args):
         request.update(base, payload={'action': 'resume_stages',
             'fixture_execution_id': value['fixture_execution_id'], 'previous_stage_ref': ref})
         action, charges = 'fixture-resume', {'fixture_resume_jobs': 1}
+    stage_name = action
+    action = run_identifier(args) + ':' + action
     control.reserve(action, charges)
     job_id = str(uuid4())
     try:
-        submitted = client.request('submit', {'kind': 'qualification.fixture', 'request': request, 'job_id': job_id}, ensure=False)
-        write_attempt(args.run_root, INCIDENT, action + '-submit', {'job_id': job_id, 'job': submitted})
+        from incident_submitter import submit_detached
+        submitted = submit_detached(bridge=bridge, request=request, job_id=job_id,
+            run_root=args.run_root, run_id=run_identifier(args), python=bridge._incident_python)
+        write_attempt(args.run_root, run_identifier(args), stage_name + '-submit', {'job_id': job_id, 'job': submitted})
         result = observe_job(client, job_id)
         control.finish(action, 'completed' if result.get('state') == 'completed' else 'uncertain')
-        write_attempt(args.run_root, INCIDENT, action, result)
+        write_attempt(args.run_root, run_identifier(args), stage_name, result)
         return result
     except BaseException:
         control.finish(action, 'uncertain')
@@ -191,13 +235,29 @@ def run(args):
 def parser():
     result = argparse.ArgumentParser(description=__doc__)
     commands = result.add_subparsers(dest='command', required=True)
-    for name in ('inventory', 'settle', 'probe', 'fixture-create-saved', 'fixture-resume', 'report'):
+    for name in ('inventory', 'settle', 'inspect-original', 'settle-original', 'prepare-candidate', 'probe', 'fixture-create-saved', 'fixture-resume', 'report'):
         command = commands.add_parser(name)
         for arg in ('repo', 'run-root', 'package-root'):
             command.add_argument('--' + arg, type=Path, required=True)
-        if name not in {'inventory', 'report'}:
+        command.add_argument('--run-id')
+        command.add_argument('--incident-id', default=INCIDENT)
+        command.add_argument('--defect-id', default='common-menu-transport')
+        command.add_argument('--hypothesis', default='Scoped dispatcher wake lacks an authenticated terminal response')
+        command.add_argument('--sealed-runtime', type=Path)
+        if name not in {'inventory', 'report', 'inspect-original', 'settle-original', 'prepare-candidate'}:
             command.add_argument('--deployment', type=Path, required=True)
-        if name == 'settle':
+        if name in {'inspect-original', 'settle-original', 'prepare-candidate'}:
+            command.add_argument('--source-run-id', required=name != 'prepare-candidate')
+            command.add_argument('--source-registry', type=Path, required=True)
+        if name == 'settle-original':
+            command.add_argument('--original-action')
+        if name == 'prepare-candidate':
+            command.add_argument('--candidate-root', type=Path, required=True)
+            command.add_argument('--runtime-manifest', type=Path, required=True)
+            command.add_argument('--md-exe', type=Path, required=True)
+            command.add_argument('--environment-root', type=Path, required=True)
+            command.add_argument('--original-request-id')
+        if name in {'settle', 'inspect-original', 'settle-original'}:
             command.add_argument('--request-id', required=True)
         if name == 'probe':
             command.add_argument('--campaign', type=int, choices=(1, 2, 3), required=True)
@@ -208,10 +268,24 @@ def parser():
     return result
 
 
+def classify_error(error):
+    from marvd_mcp.broker.worker import exception_reason_code
+    code = exception_reason_code(error)
+    if code in {'UNOWNED_RUNNING_MD', 'PLUGIN_TITLE_OCCUPIED', 'BROKER_UNRECORDED_SERVICE_PROTECTED', 'PLUGIN_ENTRY_NOT_OURS'}:
+        category, execution = 'PROTECTED_USER_STATE', 'WAIT_EXTERNAL'
+    elif code in {'LOGIN_REQUIRED', 'LICENSE_REQUIRED', 'UAC_REQUIRED', 'NOT_RUN_AUTH'}:
+        category, execution = 'EXTERNAL_AUTH_REQUIRED', 'WAIT_EXTERNAL'
+    elif code.startswith(('UI_', 'BOOTSTRAP_RESPONSE_UNCERTAIN', 'REQUEST_UNCERTAIN')):
+        category, execution = 'TRANSIENT_UI_FAILURE', 'HOLD_UNCERTAIN'
+    else:
+        category, execution = 'CODE_DEFECT', 'RUNNING'
+    return {'goal_status': 'ACTIVE', 'product_ready': False, 'execution_status': execution,
+            'error_category': category, 'reason_code': code, 'error_type': type(error).__name__}
+
+
 if __name__ == '__main__':
     try:
         print(json.dumps(run(parser().parse_args()), ensure_ascii=False, indent=2))
-    except (ValueError, OSError, LookupError) as error:
-        print(json.dumps({'status': 'HALTED_PROTECTED_STATE', 'error_type': type(error).__name__,
-                          'reason': str(error), 'product_ready': False}))
-        sys.exit(2)
+    except Exception as error:
+        print(json.dumps(classify_error(error), ensure_ascii=False))
+        sys.exit(4)

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "goal_id": "MD-MCP-FULL-COMPLETION-20260927-r2",
+  "baseline_commit": "709cc41f427513a9944178ffa561b624eb8299c3",
+  "contract_canonical_sha256": "eb9476001df636b46c9ed7fb2f7e94c4cfaec6cf19798b342cbc4f35b1005353",
+  "requirements_file_sha256": "e0a3ccfeaa9b832ad86d9461913c9fdeed4ac0617712e527b5c746de2f39f000",
+  "completion_guard_file_sha256": "57c92ff36479c899b720ceeb6d7d76cc2a5ec5503d90c4b5153ff6ac50fe2c44",
+  "progress_tool_file_sha256": "e64fb5b7e52f13d0dc731c3fda1fa13c5e103eeb6273950e112d4f895e16a220",
+  "task_catalog_file_sha256": "962d29631bad619afd343687325ac7cdbeee521231368ae4b1947afdd3a1d82f",
+  "note": "이 파일을 같은 구현자 쓰기 폴더에 둔 것만으로 외부 신뢰가 생기지 않는다. supervisor가 별도 보호 위치에 pin을 고정해야 한다. semantic verifier·보호 키·플랫폼 completion hook은 본 ZIP 제작 중 설치하지 않았다."
+}
