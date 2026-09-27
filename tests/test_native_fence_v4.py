@@ -241,6 +241,38 @@ def test_cd022_an_unreadable_authority_is_refused_not_guessed(harness, tmp_path)
     assert harness.native_calls == []
 
 
+def test_cd047_a_redelivered_wake_cannot_enter_the_same_command_twice(harness):
+    """The reviewed click can be repeated after a refusal; the entry CAS still calls native once."""
+    harness.publish()
+    request_id = harness.request_["request_id"]
+    harness.scripted_entry(harness.port())
+    assert harness.native_calls == [request_id]
+    assert harness.execution.command(request_id)["state"] == "receipted"
+    with pytest.raises(ExecutionRefused) as refusal:
+        harness.scripted_entry(harness.port())
+    assert refusal.value.reason_code == "COMMAND_TERMINAL"
+    assert harness.native_calls == [request_id]
+
+
+def test_cd048_an_entered_command_refuses_the_next_click_before_native(harness):
+    """A second dispatcher run for an entered command is refused before the native call."""
+    harness.publish()
+    request_id = harness.request_["request_id"]
+    command = harness.execution.command(request_id)
+    entered = harness.execution.enter_native(
+        request_id=request_id, command_sha256=command["command_sha256"],
+        permit_id=harness.fields["permit_id"], instance_process_key=harness.identity.key,
+        plugin_nonce=harness.identity.plugin_session_nonce, broker_id=command["broker_id"],
+        epoch=harness.epoch, job_id=harness.fields["job_id"], step_id=harness.fields["step_id"],
+        document_generation=harness.fields["document_generation"],
+        grant_hash=validate_policy_grant(harness.policy_grant()))
+    assert entered["entered"] is True
+    with pytest.raises(ExecutionRefused) as refusal:
+        harness.scripted_entry(harness.port())
+    assert refusal.value.reason_code == "COMMAND_ALREADY_ENTERED"
+    assert harness.native_calls == []
+
+
 def test_cd023_another_requests_permit_cannot_enter(harness):
     harness.publish()
     first_request, first_fields = harness.request_, dict(harness.fields)

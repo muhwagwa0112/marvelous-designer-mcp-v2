@@ -62,6 +62,10 @@
   재클릭하지 않는다. trace에 `menu_popup_open`/`menu_popup_absent`가 남는다.
   집중 시험: UI menu phase·menu roots·wake 전달·read/exception diagnostics·bootstrap authority·
   plugin entry 등 92+10+16+8+21+9 passed. 공유 테스트 clock에 `monotonic_ns`를 추가했다.
+  재전달 안전성 확인: 커널의 exact-binding CAS(`enter_native`)가 `issued→entering`만 허용하므로
+  같은 요청에 대한 두 번째 click은 native 호출 전에 거부된다(entered 상태 → `COMMAND_ALREADY_ENTERED`,
+  receipt 뒤 → `COMMAND_TERMINAL`). 이 성질을 이제 시험이 고정한다:
+  `tests/test_native_fence_v4.py::test_cd047/test_cd048` (16 passed).
 - `93d4134` OBJ group consumer와 `4e88e01` 계획 경로 치수 편집은 커밋되어 있고 집중 시험이 통과한다.
   이 코드를 설치한 r3p에서 여정을 끝내는 것은 UIA 복구 후에 가능하다.
 
