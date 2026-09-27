@@ -200,6 +200,10 @@ def test_native_session_requires_owned_checkpoint_and_attaches_geometry_guard(tm
     with pytest.raises(ValueError,match="CHECKPOINT_STALE"):
         NativeSession.call_recipe_operation(session,operation,checkpoint={**cp,"sha256":"0"*64},timeout=120)
     assert len(calls)==count
+    with pytest.raises(ValueError,match='DIMENSION_GEOMETRY_STALE'):
+        NativeSession.call_recipe_operation(session,operation,checkpoint=cp,timeout=120,
+                                            expected_input_sha256='0'*64)
+    assert len(calls)==count+1 and calls[-1][0]['function']=='GetPatternInputInformation'
 
 
 def test_partial_point_move_is_not_retried(monkeypatch):

@@ -684,7 +684,11 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_plan_intent(snapshot: dict[str, Any], edits: list[dict[str, Any]],
                        output_path: str | None = None) -> dict[str, Any]:
-        """Compile non-executable intent. Supplied snapshots never authorize native work."""
+        """Compile rename, assign_fabric, or resize intent; snapshots never authorize native work.
+
+        Resize uses width_mm/height_mm on a pattern_ref. Native sealing observes
+        and correlates the supported straight four-point outline before execution.
+        """
         from .workflows.planner import compile_edit_plan_v2
         return compile_edit_plan_v2(snapshot, edits, output_path=output_path)
 

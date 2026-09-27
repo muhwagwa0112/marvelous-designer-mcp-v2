@@ -629,7 +629,7 @@ def _resolve_edit_intents(edits: list[dict], session) -> list[dict]:
         # Intent-only keys (index/name) are not executable fields: the sealed plan accepts exactly
         # {kind, pattern_ref, name} or {kind, pattern_ref, fabric_ref, scope}.
         resolved.append({key: entry[key] for key in ("kind", "pattern_ref", "name", "fabric_ref",
-                                                     "scope") if key in entry})
+                                                       "scope", "width_mm", "height_mm") if key in entry})
     return resolved
 
 

@@ -40,6 +40,10 @@ class WorkflowRunner:
         if not isinstance(observed, ObservedSnapshot) or observed.source is not self.backend:
             raise ValueError("LIVE_SNAPSHOT_REQUIRED")
         intent = compile_edit_plan_v2(observed.value, edits, output_path=output_path)
+        if any(edit['kind'] == 'resize' for edit in edits):
+            observations = self.backend.observe_plan_geometry(edits, observed.value)
+            intent = compile_edit_plan_v2(observed.value, edits, output_path=output_path,
+                                         dimension_observations=observations)
         blockers = intent["blockers"] + list(self.backend.plan_blockers(intent))
         if blockers:
             return {"status": "precondition_failed", "blockers": sorted(set(blockers)), "intent": intent}
@@ -86,6 +90,11 @@ class WorkflowRunner:
                 current_scope = self.backend.approval_scope(record["intent"], live.value)
                 if digest(current_scope) != record["approval_sha256"]:
                     raise ValueError("APPROVAL_STALE")
+                for ref, geometry in record['intent'].get('dimension_observations', {}).items():
+                    from ..dimension_plan import points_match
+                    actual = self.backend.inspect_dimension_target(ref)
+                    if not points_match(actual.get('dimension_points'), geometry['points']):
+                        raise ValueError('DIMENSION_GEOMETRY_STALE')
                 record["phase"] = "checkpoint_pending"
                 record["effect_state"] = "unknown"
                 self._save(record)
@@ -105,7 +114,9 @@ class WorkflowRunner:
                         break
                     ref = step["action"]["pattern_ref"]
                     before = resolve_ref(expected, ref)
-                    actual = self.backend.inspect_target(ref)
+                    dimension_step = step['action']['kind'] == 'move_dimension_point'
+                    actual = (self.backend.inspect_dimension_target(ref) if dimension_step
+                              else self.backend.inspect_target(ref))
                     fields = {item.rsplit("/", 1)[-1] for item in step["read_set"]
                               if item.startswith(f"patterns/{ref}/")}
                     if (actual.get("index") != before["index"] or
@@ -119,19 +130,21 @@ class WorkflowRunner:
                                for field in ("index", "name", "identity_epoch")):
                             raise ValueError("FABRIC_TARGET_STALE")
                     # Derive later preconditions from observed successful effects, not old names.
-                    step = {**step, "expected_before": {field: before[field] for field in fields}}
+                    step = {**step, "expected_before": {field: before.get(field) for field in fields}}
                     record["phase"] = "native_pending"
                     record["active_step"] = step["id"]
                     record["effect_state"] = "unknown"
                     self._save(record)
-                    result = self.backend.execute_step(step, expected)
+                    result = (self.backend.execute_dimension_step(step, checkpoint, actual) if dimension_step
+                              else self.backend.execute_step(step, expected))
                     record["last_operation"] = result
                     if result.get("api_outcome") != "success":
                         record["effect_state"] = ("partial" if record["completed_steps"] and
                                                    result.get("effect_state") == "none"
                                                    else result.get("effect_state", "unknown"))
                         raise ValueError(result.get("reason_code") or "API_FAILED")
-                    readback = self.backend.inspect_target(ref)
+                    readback = (self.backend.inspect_dimension_target(ref) if dimension_step
+                                else self.backend.inspect_target(ref))
                     expected = advance_expected_state(expected, step, readback)
                     record["completed_steps"].append({"id": step["id"], "result": result,
                                                        "readback": readback})

@@ -413,7 +413,8 @@ class NativeSession:
             raise ValueError("CONTRACT_UNRESOLVED")
         return binding
 
-    def call_recipe_operation(self, operation: dict[str, Any], *, checkpoint: dict, timeout: float):
+    def call_recipe_operation(self, operation: dict[str, Any], *, checkpoint: dict, timeout: float,
+                              expected_input_sha256: str | None = None):
         """Attach production checkpoint/target evidence to supported recipe mutations."""
         from .atomic import sha256_file
         from .fabric_checkpoint import returned
@@ -448,6 +449,9 @@ class NativeSession:
                         'args': [index], 'kwargs': {}}, timeout=timeout,
                         observed_preconditions=('target_resolved',))
                     guard['pattern_input_sha256'] = digest(returned(receipt))
+                    if (expected_input_sha256 is not None
+                            and guard['pattern_input_sha256'] != expected_input_sha256):
+                        raise ValueError('DIMENSION_GEOMETRY_STALE')
             return self.call(operation, timeout=timeout, target_preconditions=guard,
                 observed_preconditions=('owned_fixture_checkpoint', 'checkpoint_valid', 'target_resolved'))
 
@@ -990,6 +994,18 @@ class NativeSession:
         from .scene import resolve_ref
         return resolve_ref(self.inspect().value, ref)
 
+    def observe_plan_geometry(self, edits, snapshot):
+        from .dimension_plan import observe_plan_geometry
+        return observe_plan_geometry(self, edits, snapshot)
+
+    def inspect_dimension_target(self, ref):
+        from .dimension_plan import observe_target
+        return observe_target(self, ref)
+
+    def execute_dimension_step(self, step, checkpoint, observed):
+        from .dimension_plan import execute_move
+        return execute_move(self, step, checkpoint, observed)
+
     def inspect_fabric(self, ref: str) -> dict[str, Any]:
         from .scene import resolve_ref
         return resolve_ref(self.inspect().value, ref, "fabrics")
@@ -1019,6 +1035,10 @@ class NativeSession:
         required = {"workflow.checkpoint", "workflow.list_patterns", "workflow.list_fabrics"}
         required.update(REQUIRED_BINDINGS)
         for step in intent["steps"]:
+            if step['action']['kind'] == 'move_dimension_point':
+                required.update({'api.pattern_api.MovePatternPoint', 'api.pattern_api.GetPatternInputInformation',
+                                 'api.pattern_api.GetPatternLineInfo'})
+                continue
             required.add("api.pattern_api.SetPatternPieceName" if step["action"]["kind"] == "rename"
                          else "api.fabric_api.AssignFabricToPattern")
         if intent["output_path"]:
