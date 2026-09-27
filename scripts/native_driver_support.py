@@ -97,16 +97,26 @@ def reap_child(child, *, timeout=15):
 
 
 def snapshot_matches(snapshot: Path, repo: Path) -> bool:
-    """Match the builder's full execution inventory, including additions and deletions."""
+    """Match the builder's product-runtime inventory, including additions and deletions.
+
+    The snapshot pins what the wheel and the installed bundle are built from. Work-order
+    tooling, tests and documents may move on while that candidate is still being prepared,
+    and the recorded full inventory keeps those names visible for readback.
+    """
     try:
         inventory = json.loads((snapshot / "input-inventory.json").read_text(encoding="utf-8"))
-        from marvd_mcp.qualification.source_identity import source_manifest
+        from marvd_mcp.qualification.source_identity import is_execution_input, source_manifest
         manifest = source_manifest(repo)
-        expected_inventory = {row["path"]: row["sha256"] for row in manifest["files"]}
-        if not expected_inventory or inventory != expected_inventory:
+        expected_inventory = {name: sha256 for name, sha256 in inventory.items()
+                              if is_execution_input(name)}
+        current = {row["path"]: row["sha256"] for row in manifest["files"]
+                   if is_execution_input(row["path"])}
+        if not expected_inventory or current != expected_inventory:
             return False
+        # Every copied byte stays accounted for; only the repo-side comparison is limited
+        # to the product runtime, because tooling and documents may move on.
         for name, expected in inventory.items():
-            for root in (repo, snapshot):
+            for root in ((repo, snapshot) if is_execution_input(name) else (snapshot,)):
                 path = root / name
                 if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
                     return False

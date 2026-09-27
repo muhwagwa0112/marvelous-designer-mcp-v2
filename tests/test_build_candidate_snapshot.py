@@ -72,6 +72,21 @@ def test_snapshot_refuses_stale_manifest_and_preserves_existing_destination(repo
     with pytest.raises(ValueError,match='RESEAL_REQUIRED'):
         builder.write_source_snapshot(repo,tmp_path/'stale',manifest)
     assert not (tmp_path/'stale').exists()
+
+
+def test_snapshot_admission_pins_the_product_runtime_not_the_tooling(repo, tmp_path):
+    """Tooling and documents may move on while the same sealed candidate stays admissible."""
+    from scripts.native_driver_support import snapshot_matches
+    manifest = source_manifest(repo)
+    snapshot = tmp_path / 'snapshot'
+    builder.write_source_snapshot(repo, snapshot, manifest)
+    assert snapshot_matches(snapshot, repo)
+    (repo / 'EXECUTION_NOTES.md').write_bytes(b'progress moved on\n')
+    (repo / 'tests/test_example.py').write_bytes(b'def test_two(): pass\n')
+    assert snapshot_matches(snapshot, repo)
+    assert not snapshot_matches(snapshot, repo / 'missing-repo')
+    (repo / 'src/pkg/module.py').write_bytes(b'VALUE = 3\r\n')
+    assert not snapshot_matches(snapshot, repo)
     snapshot=tmp_path/'existing'; snapshot.mkdir(); marker=snapshot/'keep';marker.write_bytes(b'preserve')
     with pytest.raises(FileExistsError): builder.write_source_snapshot(repo,snapshot,source_manifest(repo))
     assert marker.read_bytes()==b'preserve'
