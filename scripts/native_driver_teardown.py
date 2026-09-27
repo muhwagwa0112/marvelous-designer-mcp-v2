@@ -176,26 +176,39 @@ def teardown(launch, install, owner_ids, *, close_md, close_window, observe_save
         observed = observe_process_identity(pid)
         require_process_match(launch, observed)
         receipt = bootstrap_receipt_path(install["sidecar_path"], pid)
-        identity = InstanceIdentity.from_mapping(json.loads(receipt.read_bytes())["instance"])
-        require_process_match(launch, {"pid": identity.pid, "process_created_at": identity.process_created_at,
-                                      "executable_identity": identity.executable_identity})
-        guard = InstanceGuard.for_instance(identity.to_dict(), timeout_ms=0)
-        if not guard.acquire().acquired:
-            raise ValueError("NATIVE_GUARD_BUSY")
+        identity = None
+        if receipt.is_file():
+            identity = InstanceIdentity.from_mapping(json.loads(receipt.read_bytes())["instance"])
+            require_process_match(launch, {"pid": identity.pid,
+                                          "process_created_at": identity.process_created_at,
+                                          "executable_identity": identity.executable_identity})
+        else:
+            # The plug-in session never started, so no request could enter this instance. The
+            # launch identity is the whole evidence; nothing is invented to stand in for it.
+            jobs_path = Path(install["authority_root"]) / "jobs.sqlite3"
+            if jobs_path.is_file():
+                with sqlite3.connect(jobs_path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+                    if db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]:
+                        raise ValueError("BOOTSTRAP_RECEIPT_REQUIRED_FOR_INSTALLED_WORK")
+            md.update(instance_identity="launch_only", bootstrap_receipt="absent")
+        if identity is not None:
+            guard = InstanceGuard.for_instance(identity.to_dict(), timeout_ms=0)
+            if not guard.acquire().acquired:
+                raise ValueError("NATIVE_GUARD_BUSY")
         state = Path(install["state_root"]) / "state-v3.sqlite3"
         jobs = Path(install["authority_root"]) / "jobs.sqlite3"
-        # This process is the one this run launched and bootstrapped (both receipts were
-        # matched above), so an instance that never received a job may be closed.
-        # This process is the one this run launched and bootstrapped (both receipts were
-        # matched above), so an instance that never received a job may be closed, and an
-        # unknown document trust does not block a close while every non-read job of this
-        # instance is fully accounted for by receipts or revocations.
-        md["scope"] = settled_scope(identity, state, jobs, allow_unclaimed=True,
-                                    allow_accounted_unknown_trust=True)
+        # This process is the one this run launched (and, when the plug-in session started,
+        # bootstrapped), so an instance that never received a job may be closed, and an unknown
+        # document trust does not block a close while every non-read job of this instance is
+        # fully accounted for by receipts or revocations.
+        if identity is not None:
+            md["scope"] = settled_scope(identity, state, jobs, allow_unclaimed=True,
+                                        allow_accounted_unknown_trust=True)
         broker = shutdown_run_broker(Path(install["authority_root"]), owner_ids)
         # Shutdown and OS observation may race queued work or a PID replacement: re-observe both.
-        md["scope"] = settled_scope(identity, state, jobs, allow_unclaimed=True,
-                                    allow_accounted_unknown_trust=True)
+        if identity is not None:
+            md["scope"] = settled_scope(identity, state, jobs, allow_unclaimed=True,
+                                        allow_accounted_unknown_trust=True)
         require_process_match(launch, observe_process_identity(pid))
         if close_md:
             process = psutil.Process(pid)
