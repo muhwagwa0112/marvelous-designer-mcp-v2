@@ -206,7 +206,10 @@ class FixtureStages:
         if not getattr(self.session, 'document_bound', True):
             # This is the next phase's one live binding observation, never part of SAVED.
             scene = self.session.read('scene_info')
-            require(scene.get('project_path') == parent['record']['artifact']['path'], 'STAGE_ACTIVE_PATH_CHANGED')
+            active_path = scene.get('project_path')
+            require(isinstance(active_path, str) and Path(active_path).is_absolute()
+                    and Path(active_path).resolve() == Path(parent['record']['artifact']['path']).resolve(),
+                    'STAGE_ACTIVE_PATH_CHANGED')
             self.session.bind_document_path(scene['project_path'])
             self.session._active_path, self.session._path_observed = scene['project_path'], True
         require(self.session.document_id == parent['document_id'], 'STAGE_DOCUMENT_CHANGED')
