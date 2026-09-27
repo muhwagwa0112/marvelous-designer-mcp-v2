@@ -306,6 +306,27 @@ def resolve_execution_policy(*, job_kind: str, request: Mapping[str, Any],
         value = request.get(field)
         if value is not None and (isinstance(value, bool) or not isinstance(value, int)):
             raise PolicyDenied("REQUEST_VALUE_INVALID:" + field)
+    if job_kind == 'qualification.fixture':
+        payload = request.get('payload') or {}
+        action = payload.get('action')
+        if action in {'run_stage', 'resume_stages'}:
+            fields = {'action', 'fixture_execution_id', 'previous_stage_ref'}
+            if action == 'run_stage':
+                fields.add('stage')
+                if payload.get('stage') == 'create_and_save':
+                    fields.add('create_payload')
+                if payload.get('stage') not in {'create_and_save', 'raw_observe', 'restore_catalog', 'verify'}:
+                    raise PolicyDenied('FIXTURE_STAGE_UNKNOWN')
+            if set(payload) != fields:
+                raise PolicyDenied('FIXTURE_STAGE_FIELDS_INVALID')
+            import uuid
+            try:
+                if str(uuid.UUID(payload['fixture_execution_id'])) != payload['fixture_execution_id']:
+                    raise ValueError()
+            except (ValueError, TypeError, AttributeError):
+                raise PolicyDenied('FIXTURE_STAGE_EXECUTION_ID_INVALID') from None
+            # The runner authenticates the broker-private parent before any native call;
+            # this request still needs the ordinary current-job fixture/policy grant below.
     mutation = job_kind in MUTATION_JOB_KINDS
     if mutation and profile == PRODUCTION_PROFILE:
         raise PolicyDenied("PRODUCTION_MUTATION_EXCLUDED")

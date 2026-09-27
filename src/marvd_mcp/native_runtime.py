@@ -66,6 +66,7 @@ class NativeBridge:
         self.profile_version = int(self.profile["version"])
         self.accepted_command_versions = tuple(self.profile["accepted_versions"])
         self.job_context: dict[str, Any] | None = None
+        self._incident_context = None
         if self.server_bundle_drift:
             # LR16: a server-side change is allowed while the wire ABI still matches the installed
             # kernel. Wire drift is fatal (reinstall required); kernel logic drift is recorded.
@@ -155,11 +156,24 @@ class NativeBridge:
         from .process import select_instance
         selected = select_instance(pid)
         pid = selected["pid"]
+        control_path = self.verify_authority_root() / 'incident-context.json'
+        if control_path.exists():
+            from .shared.codec import verify
+            control = loads(control_path.read_bytes())
+            if (not verify(control, self.secret)
+                    or control.get('incident_id') != 'MD-MCP-INCIDENT-20260927-r1'
+                    or control.get('config_sha256') != self.config_sha256
+                    or control.get('server_bundle_sha256') != self.server_bundle_sha256
+                    or control.get('instance', {}).get('pid') != pid):
+                raise ValueError('INCIDENT_CONTEXT_INVALID')
+            self._incident_context = control
         try:
             receipt = bootstrap_probe(self.deployment["sidecar_path"], pid=pid,
                 wrapper_path=self.deployment["wrapper_path"], bundle_id=self.deployment["bundle_id"],
                 expected_wrapper_sha256=self.deployment["wrapper_sha256"])
         except (FileNotFoundError, BootstrapMismatch) as error:
+            if self._incident_context is not None:
+                raise ValueError('INCIDENT_SETUP_REQUIRED_NO_IMPLICIT_BOOTSTRAP') from error
             if isinstance(error, BootstrapMismatch) and error.reason_code != "BOOTSTRAP_STALE":
                 raise
             if self._database is not None:
@@ -210,6 +224,8 @@ class NativeBridge:
                         raise BootstrapMismatch("BOOTSTRAP_RESPONSE_UNCERTAIN") from pending
                     time.sleep(min(0.05, deadline - time.monotonic()))
         identity = InstanceIdentity.from_mapping(receipt["instance"])
+        if self._incident_context is not None and identity.to_dict() != self._incident_context['instance']:
+            raise ValueError('INCIDENT_INSTANCE_CHANGED')
         existing = self._sessions.get(pid)
         if existing is None or existing.instance != identity:
             existing = NativeSession(self, identity, receipt)
@@ -689,6 +705,9 @@ class NativeSession:
                 epoch=int(recorded["leadership_epoch"]), trigger=self._v4_trigger,
                 clock=time.time, monotonic=time.monotonic, sleep=time.sleep,
                 accepted_versions=self.bridge.accepted_command_versions)
+            anchor = getattr(self, "_fixture_request_anchor", None)
+            if anchor is not None:
+                anchor(request)
             published_at = time.time()
             result = client.publish(
                 request, fence_fields={"job_id": job_id, "step_id": step_id,
@@ -743,7 +762,8 @@ class NativeSession:
             evidence["pending_intent"] = "live"
         except Exception as error:  # noqa: BLE001 - the receipt decides, never this bookkeeping
             evidence["intent_bookkeeping"] = type(error).__name__
-        for attempt in range(1, WAKE_DELIVERY_ATTEMPTS + 1):
+        attempts = 1 if getattr(self, "_incident_probe", False) else WAKE_DELIVERY_ATTEMPTS
+        for attempt in range(1, attempts + 1):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 evidence.setdefault("reason_code", "WAKE_BUDGET_EXHAUSTED")
@@ -770,7 +790,7 @@ class NativeSession:
                 evidence["observation"] = reply["observation"]
             if reply.get("reason_code") is None or reply.get("trigger_attempted"):
                 break
-            if attempt < WAKE_DELIVERY_ATTEMPTS:
+            if attempt < attempts:
                 time.sleep(min(WAKE_RETRY_BACKOFF_SECONDS,
                                max(0.0, deadline - time.monotonic())))
         self.wake_evidence = evidence

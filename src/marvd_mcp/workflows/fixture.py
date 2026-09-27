@@ -91,11 +91,27 @@ class FixtureRunner:
         self.native_unit = str(self.config.get("native_unit") or "mm")
         self.timeout = float(self.config.get("timeout_per_call") or 120.0)
         self.operations: list[dict[str, Any]] = []
+        self.stages = None
+        self.stage_parent = None
 
     # -- entry points ------------------------------------------------------------
     def handler(self):
         def execute(payload, *, cancel=lambda: False):
             action = (payload or {}).get("action")
+            if action == "resume_stages":
+                fields = {"action", "fixture_execution_id", "previous_stage_ref"}
+                if set(payload) != fields:
+                    raise ValueError("FIXTURE_STAGE_FIELDS_INVALID")
+                parent = payload['previous_stage_ref']
+                for phase in ('raw_observe', 'restore_catalog', 'verify'):
+                    result = self.run_stage({'action': 'run_stage', 'stage': phase,
+                        'fixture_execution_id': payload['fixture_execution_id'], 'previous_stage_ref': parent}, cancel=cancel)
+                    if result.get('status') != 'ok':
+                        return result
+                    parent = result['next_stage_ref']
+                return result
+            if action == "run_stage":
+                return self.run_stage(payload, cancel=cancel)
             if action == CREATE:
                 return self.create(payload, cancel=cancel)
             if action == REOPEN:
@@ -104,6 +120,72 @@ class FixtureRunner:
                     "effect_state": "none"}
 
         return execute
+
+    def _phase_result(self, stage, ref, record):
+        return {"status": "ok", "phase_completed": stage, "fixture_complete": stage == "VERIFIED",
+                "next_stage_ref": ref, "fixture": record, "effect_state": "applied",
+                "postcondition_state": "passed", "native_started": bool(self.operations),
+                "evidence_origin": "stored_stage_receipt", "operations": self.operations,
+                "steps": self._step_facts() or [{"status": "verified", "stage_ref": ref,
+                                                 "evidence_origin": "stored_stage_receipt"}]}
+
+    def run_stage(self, payload, *, cancel=lambda: False):
+        from .fixture_stages import FixtureStages, STAGES, ACTIONS
+        common = {"action", "fixture_execution_id", "stage", "previous_stage_ref"}
+        if type(payload) is not dict or set(payload) not in (common, common | {"create_payload"}):
+            raise ValueError("FIXTURE_STAGE_FIELDS_INVALID")
+        action = payload["stage"]
+        if action not in ACTIONS:
+            raise ValueError("FIXTURE_STAGE_UNKNOWN")
+        ordinal = ACTIONS.index(action)
+        if (ordinal == 0) != ("create_payload" in payload) or (ordinal == 0) != (payload['previous_stage_ref'] is None):
+            raise ValueError("FIXTURE_STAGE_INPUT_INVALID")
+        self.stages = FixtureStages(self.session, self.config, payload["fixture_execution_id"])
+        existing = self.stages.existing(STAGES[ordinal])
+        if existing is not None:
+            value = self.stages.load(existing)
+            if value['parent_stage_ref'] != payload['previous_stage_ref']:
+                raise ValueError("STAGE_PARENT_CHANGED")
+            return self._phase_result(STAGES[ordinal], existing, value['record'])
+        if ordinal == 0:
+            started = self.stages.substep('creation_started')
+            if started is not None:
+                if started['payload_sha256'] != digest(payload['create_payload']):
+                    raise ValueError('STAGE_CREATION_INPUT_CHANGED')
+                prepared = self.stages.substep('save_prepared')
+                if prepared is None:
+                    raise ValueError('STAGE_CREATION_INTERRUPTED_NO_REPLAY')
+                record = prepared['record']
+                staging = self._owned_target(record['target'], must_exist=True)
+                operation = self.session.operation('save_project', {'path': str(staging)})
+                with self.stages.primitive((self.stages.execution_id, 'SAVED', 'save'), operation) as cached:
+                    if cached is None:
+                        raise ValueError('STAGE_SAVE_REQUEST_UNAVAILABLE')
+                    record['save_result'] = {'valid': True, 'result': cached}
+                record['artifact'] = {'path': str(staging), 'sha256': sha256_file(staging), 'size': staging.stat().st_size}
+                ref = self.stages.complete('SAVED', record, operations=prepared['operations'])
+                return self._phase_result('SAVED', ref, record)
+            self.stages.substep('creation_started', {'payload_sha256': digest(payload['create_payload'])})
+            return self.create(payload['create_payload'], cancel=cancel)
+        parent = self.stages.load(payload['previous_stage_ref'], expected=STAGES[ordinal - 1])
+        self.stages.admit(parent)
+        record = parent['record']
+        staging = self._owned_target(record['artifact']['path'], must_exist=True)
+        with self.session.writer():
+            if ordinal == 1:
+                self.raw_observe(record, staging)
+            elif ordinal == 2:
+                self.restore_catalog(record, staging)
+            else:
+                result = self.verify(record)
+                if result['status'] != 'ok':
+                    return result
+            ref = self.stages.complete(STAGES[ordinal], record,
+                                      parent=payload['previous_stage_ref'], operations=self.operations)
+        result = self._phase_result(STAGES[ordinal], ref, record)
+        if ordinal == 3:
+            result = {**self.verify(record), **result}
+        return result
 
     # -- guards ------------------------------------------------------------------
     def _grant_roots(self) -> tuple[str, ...]:
@@ -278,9 +360,24 @@ class FixtureRunner:
             # Capture the actual catalog, including unused entries, before native export.
             record["fabric_checkpoint"] = FabricCatalogCheckpoint(self.session).capture(
                 self.session.inspect().value, self.session.new_id())
-            saved = self.session.save_copy(str(staging))
+            if self.stages is not None:
+                self.stages.substep('save_prepared', {'record': record, 'operations': self.operations})
+            if self.stages is None:
+                saved = self.session.save_copy(str(staging))
+            else:
+                operation = self.session.operation("save_project", {"path": str(staging)})
+                with self.stages.primitive((self.stages.execution_id, "SAVED", "save"), operation) as cached:
+                    if cached is not None:
+                        raise ValueError("STAGE_SAVE_RECONSTRUCTION_REQUIRED")
+                    saved = self.session.save_copy(str(staging))
             if not saved.get("valid"):
                 raise ValueError("ARTIFACT_MISSING_OR_INVALID")
+            record["save_result"] = saved
+            record["artifact"] = {"path": str(staging), "sha256": sha256_file(staging),
+                                  "size": staging.stat().st_size}
+            if self.stages is not None:
+                ref = self.stages.complete("SAVED", record, operations=self.operations)
+                return self._phase_result("SAVED", ref, record)
             return self._finish_create(record, staging, cancel=cancel)
 
     def _finish_create(self, record: dict[str, Any], staging: Path, *,
@@ -289,20 +386,33 @@ class FixtureRunner:
         saved_sha256 = sha256_file(staging)
         record["artifact"] = {"path": str(staging), "sha256": saved_sha256,
                               "size": staging.stat().st_size}
-        reopened = self._reopen(staging, operation_context="fixture_reopen")
-        record["reopen"] = reopened
-        # What the import itself delivered, before anything is put back: measured, never assumed.
+        self.raw_observe(record, staging)
+        self.restore_catalog(record, staging)
+        return self.verify(record)
+
+    def raw_observe(self, record, staging):
+        imported = self.stages.substep('import_receipted') if self.stages is not None else None
+        if imported is None:
+            imported = self._reopen(staging, operation_context="fixture_reopen")
+            if self.stages is not None:
+                self.stages.substep('import_receipted', imported)
+        record["reopen"] = imported
         after_import = self.session.inspect().value
         record["catalog_after_reopen"] = self._readback_facts(after_import)
         record["raw_reopen_observation"] = record["catalog_after_reopen"]
         record["raw_snapshot"] = after_import
         record["source_sha256_after_raw_reopen"] = sha256_file(staging)
-        record["supplemented_fabrics"] = FabricCatalogCheckpoint(self.session).restore_missing(
-            record["fabric_checkpoint"])
+
+    def restore_catalog(self, record, staging):
+        catalog = FabricCatalogCheckpoint(self.session)
+        record["supplemented_fabrics"] = (catalog.restore_missing(record["fabric_checkpoint"])
+            if self.stages is None else catalog.restore_missing(record["fabric_checkpoint"], stages=self.stages))
         readback = self.session.inspect().value
         record["readback"] = self._readback_facts(readback)
         record["restored_reopen_observation"] = record["readback"]
         record["source_sha256_after_reopen"] = sha256_file(staging)
+
+    def verify(self, record):
         checks = self._checks(record, expect=None)
         record["checks"] = checks
         self._separate_checks(record, expect=None)
@@ -378,6 +488,27 @@ class FixtureRunner:
         from ..adapters.project import compile_open_project
         from ..broker.worker import issue_job_restore_grant
 
+        if self.stages is not None:
+            key = (self.stages.execution_id, "RAW_OBSERVED", "import")
+            if self.stages.primitive_ref(key) is not None:
+                prepared = self.stages.substep('import_prepared')
+                if prepared is None or self.session.document_id != prepared['document_id']:
+                    raise ValueError('STAGE_IMPORT_TRANSITION_UNCONFIRMED')
+                with self.stages.primitive(key, compile_open_project(str(path))) as result:
+                    if result is None:
+                        raise ValueError('STAGE_IMPORT_REQUEST_UNAVAILABLE')
+                generation = prepared['document_generation']
+                if self.session.document_generation not in {generation, generation + 1}:
+                    raise ValueError('STAGE_DOCUMENT_CHANGED')
+                self.session._accept_native_project_path(result)
+                transition = (self.session.record_document_transition('reopen_confirmed', observed_path=str(path))
+                    if self.session.document_generation == generation else
+                    {'generation': generation + 1, 'document_id': self.session.document_id,
+                     'reconstructed_from_original_receipt': result['request_id']})
+                self.operations.append({'capability_id': 'api.import_api.ImportZprjW', 'result': result})
+                return {'valid': True, 'path': str(path), 'sha256': sha256_file(path),
+                        'grant_id': prepared['grant_id'], 'native_return': returned(result),
+                        'document_transition': transition}
         # Observe once, then capture the document identity from that same observation: inspecting
         # the scene can re-bind the document session (a saved copy is a new artifact), and a
         # checkpoint built from the identity before the observation then no longer matches the
@@ -400,7 +531,12 @@ class FixtureRunner:
             {"plan_sha256": digest({"operation": operation_context, "path": str(path)}),
              "output_path": None}, self.session.inspect().value)
         self.session.authorize_restore({"checkpoint": checkpoint, "approval_scope": scope})
-        result = self.session.call(compile_open_project(str(path)), internal_restore=True,
+        if self.stages is not None:
+            self.stages.substep('import_prepared', {'document_id': document_id,
+                'document_generation': document_generation, 'grant_id': self.session.bridge.restore_grant['grant_id']})
+        caller = self.session.call if self.stages is None else lambda operation, **options: self.stages.call(
+            (self.stages.execution_id, "RAW_OBSERVED", "import"), operation, **options)
+        result = caller(compile_open_project(str(path)), internal_restore=True,
                                    observed_preconditions=("project_load_semantics_explicit",
                                                            "checkpoint_valid",
                                                            "import_zprj_codec_registered"))

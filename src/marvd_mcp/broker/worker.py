@@ -280,6 +280,8 @@ def record_created_fixture(*, kind: str, request: dict, result: Any, root: Path,
     """
     if kind != FIXTURE_KIND or not isinstance(result, Mapping):
         return None
+    if "phase_completed" in result and (result.get("phase_completed") != "VERIFIED" or result.get("fixture_complete") is not True):
+        return {"status": "not_registered", "reason_code": "FIXTURE_STAGE_NOT_VERIFIED"}
     fixture = result.get("fixture")
     if not isinstance(fixture, Mapping) or fixture.get("action") != "create":
         return None
@@ -383,6 +385,9 @@ def default_runner(job: dict) -> dict:
         # The broker binds the job and its broker-owned grant: a candidate install needs it to
         # issue one v4 command, while a legacy install ignores it (04.F).
         with runtime.bridge.job(job_binding(job)):
+            if request.get('domain') == 'qualification' and (request.get('payload') or {}).get('action') in {'run_stage', 'resume_stages'}:
+                from ..workflows.fixture_stages import preflight_stage_payload
+                preflight_stage_payload(runtime.bridge, request['payload'], request.get('pid'), request['profile_id'])
             from ..workflows.final_scenarios import FINAL_SCENARIOS
             if request["domain"] == "recipe" and request["profile_id"] in FINAL_SCENARIOS:
                 return run_domain(runtime, request["domain"], request["profile_id"],
@@ -708,6 +713,9 @@ def _read_batch(job: dict, runtime, workflows: tuple[str, ...], *, max_calls: in
 
     request = job["request"]
     session = runtime.bridge.session(request.get("pid"))
+    # A minimal scene-only read has one code-owned wake attempt, no caller override.
+    session._incident_probe = (workflows == ("scene_info",) and
+                               getattr(runtime.bridge, "_incident_context", None) is not None)
     values: dict[str, object] = {}
     errors: dict[str, dict[str, str]] = {}
     attempted: list[str] = []

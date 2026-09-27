@@ -110,11 +110,18 @@ class FabricCatalogCheckpoint:
             if path.parent != directory or sha256_file(path) != entry['sha256']:
                 raise ValueError('FABRIC_CHECKPOINT_ASSET_CHANGED')
 
-    def restore_missing(self, record):
+    def restore_missing(self, record, *, stages=None):
         self.validate(record)
         rows = checked_catalog(self.session.read('list_fabrics'))
         expected_names = {item['name'] for item in record['entries']}
-        if any(row['name'] not in expected_names for row in rows):
+        unfinished_added_indices = set()
+        if stages is not None:
+            for ordinal, entry in enumerate(record['entries']):
+                key = (stages.execution_id, 'RESTORED', entry['sha256'], 'AddFabric', ordinal)
+                if stages.primitive_ref(key) is not None:
+                    with stages.primitive(key, operation('AddFabric', [entry['path']])) as prior:
+                        unfinished_added_indices.add(returned(prior))
+        if any(row['name'] not in expected_names and row['index'] not in unfinished_added_indices for row in rows):
             raise ValueError('FABRIC_RESTORE_UNEXPECTED_ENTRY')
         mapping, receipts = {}, []
         from .atomic import atomic_write_json
@@ -123,10 +130,17 @@ class FabricCatalogCheckpoint:
         def persist():
             atomic_write_json(progress_path, progress)
         persist()
-        for entry in record['entries']:
+        for ordinal, entry in enumerate(record['entries']):
+            def call(function, args, **options):
+                op = operation(function, args)
+                if stages is None:
+                    return self.session.call(op, **options)
+                return stages.call((stages.execution_id, "RESTORED", entry['sha256'], function, ordinal), op, **options)
             matches = [row for row in rows if row['name'] == entry['name']]
-            if not matches:
-                added = self.session.call(operation('AddFabric', [entry['path']]),
+            prior_add = stages is not None and stages.primitive_ref(
+                (stages.execution_id, 'RESTORED', entry['sha256'], 'AddFabric', ordinal)) is not None
+            if not matches or prior_add:
+                added = call('AddFabric', [entry['path']],
                     observed_preconditions=('owned_fixture_checkpoint',))
                 receipts.append(added)
                 persist()
@@ -136,8 +150,15 @@ class FabricCatalogCheckpoint:
                 if len(selected) != 1:
                     raise ValueError('FABRIC_RESTORE_INDEX_UNOBSERVED')
                 row = selected[0]
+                if stages is not None:
+                    # A recorded AddFabric index alone is not material identity.
+                    source_info = self.session.call(operation('GetFabricInfo', [index]))
+                    receipts.append(source_info)
+                    persist()
+                    if material_properties(returned(source_info)) != entry['properties']:
+                        raise ValueError('FABRIC_RESTORE_PROPERTIES_MISMATCH')
                 if row['name'] != entry['name']:
-                    renamed = self.session.call(operation('SetFabricNameW', [index, entry['name']]),
+                    renamed = call('SetFabricNameW', [index, entry['name']],
                         target_preconditions=fabric_guard(row, rows))
                     receipts.append(renamed)
                     persist()

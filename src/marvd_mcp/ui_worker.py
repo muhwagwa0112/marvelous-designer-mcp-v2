@@ -7,6 +7,7 @@ own reviewed adapter; this worker cannot confirm authentication dialogs.
 from __future__ import annotations
 
 import math
+import json
 import os
 import re
 import subprocess
@@ -24,9 +25,38 @@ MAX_DIAGNOSTIC_STDERR_BYTES = 16384
 MAX_DIAGNOSTIC_FRAMES = 32
 _DIAGNOSTIC_STAGES = frozenset({"trace_armed", "trace_unavailable", "dependency_import",
     "identity_verification", "owner_resolution", "owner_wrapper", "input_lock", "focus",
-    "menu_roots", "plugin_selector", "entry_selector", "nested_selector", "plugin_menu_input", "entry_input"})
+    "menu_roots", "plugin_selector", "entry_selector", "nested_selector", "plugin_menu_input", "entry_input", "worker_return"})
 _diagnostic_active = False
 _diagnostic_stage_count = 0
+_diagnostic_context = None
+
+
+def sanitize_transport_trace(value):
+    """Bounded observations from one child clock; never native proof."""
+    if type(value) is not dict or type(value.get('events')) is not list:
+        return None
+    try:
+        request_id = str(uuid.UUID(value.get('request_id')))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    events = []
+    truncated = value.get('truncated') is True or len(value['events']) > 64
+    for row in value['events'][:64]:
+        keys = ('monotonic_ns', 'elapsed_ms', 'remaining_budget_ms')
+        if (type(row) is not dict or row.get('phase') not in _DIAGNOSTIC_STAGES
+                or type(row.get('sequence')) is not int or row['sequence'] != len(events)
+                or any(type(row.get(k)) is not int or not 0 <= row[k] < 2**63 for k in keys)):
+            truncated = True
+            break
+        if events and (row['monotonic_ns'] < events[-1]['monotonic_ns']
+                       or row['remaining_budget_ms'] > events[-1]['remaining_budget_ms']):
+            truncated = True
+            break
+        events.append({k: row[k] for k in ('sequence', 'phase', *keys)})
+    return {'request_id': request_id, 'authoritative': False, 'events': events,
+            'truncated': truncated, 'sdk_entry': 'unknown',
+            'top_menu_input_attempted': any(e['phase'] == 'plugin_menu_input' for e in events),
+            'dispatcher_entry_input_attempted': any(e['phase'] == 'entry_input' for e in events)}
 
 
 def _diagnostic_stage(stage: str) -> None:
@@ -35,7 +65,18 @@ def _diagnostic_stage(stage: str) -> None:
         if _diagnostic_active and stage in _DIAGNOSTIC_STAGES and _diagnostic_stage_count < 32:
             _diagnostic_stage_count += 1
             sys.stderr.write("MARVD_UI_STAGE " + stage + "\n")
+            if _diagnostic_context is not None:
+                now = time.monotonic_ns()
+                event = {'sequence': len(_diagnostic_context['events']), 'phase': stage,
+                         'monotonic_ns': now,
+                         'elapsed_ms': max(0, (now - _diagnostic_context['start_ns']) // 1000000),
+                         'remaining_budget_ms': max(0, (_diagnostic_context['deadline_ns'] - now) // 1000000)}
+                _diagnostic_context['events'].append(event)
+                sys.stderr.write('MARVD_UI_EVENT ' + json.dumps(
+                    {'request_id': _diagnostic_context['request_id'], **event}) + '\n')
             sys.stderr.flush()
+        elif _diagnostic_context is not None and _diagnostic_stage_count >= 32:
+            _diagnostic_context['truncated'] = True
     except Exception:
         pass  # Diagnostic availability never changes the UI action.
 
@@ -44,9 +85,20 @@ def _stderr_diagnostic(stderr: bytes | None) -> dict[str, Any]:
     """Retain only fixed stage names and bounded frame locations, never raw stderr text."""
     available = isinstance(stderr, bytes)
     raw = stderr if available else b""
-    stages, frames = [], []
+    stages, frames, events = [], [], []
+    trace_request = None
     in_dump = False
     for line in raw[-MAX_DIAGNOSTIC_STDERR_BYTES:].decode("utf-8", errors="replace").splitlines():
+        if line.startswith("MARVD_UI_EVENT "):
+            try:
+                event = json.loads(line.removeprefix("MARVD_UI_EVENT "))
+                rid = event.pop("request_id")
+                if trace_request is None:
+                    trace_request = rid
+                if trace_request == rid:
+                    events.append(event)
+            except (ValueError, KeyError, TypeError):
+                pass
         if line.startswith("MARVD_UI_STAGE "):
             stage = line.removeprefix("MARVD_UI_STAGE ")
             if stage in _DIAGNOSTIC_STAGES and len(stages) < 32:
@@ -65,7 +117,7 @@ def _stderr_diagnostic(stderr: bytes | None) -> dict[str, Any]:
             "stderr_available": available, "stderr_bytes": len(raw) if available else None,
             "stderr_truncated": len(raw) > MAX_DIAGNOSTIC_STDERR_BYTES,
             "stages": stages, "frames": frames, "stack_observed": bool(frames),
-            "input_delivery": "unknown"}
+            "input_delivery": "unknown", "transport_trace": sanitize_transport_trace({"request_id": trace_request, "events": events})}
 
 
 _SAFE_EXCEPTION_FILES = frozenset({"ui_worker.py", "uia_element_info.py", "uia_defines.py",
@@ -144,6 +196,18 @@ def _with_caught_exception(reply, error):
                 "authoritative":False, "input_delivery":"unknown"})["caught_exception"] = caught
     except Exception:
         pass
+    try:
+        current = error
+        for _ in range(4):
+            observation = sanitize_selector_observation(getattr(current, "observation", None))
+            if observation is not None:
+                reply["selector_observation"] = observation
+                break
+            current = current.__cause__ or current.__context__
+            if current is None:
+                break
+    except Exception:
+        pass
     return reply
 
 
@@ -152,6 +216,7 @@ def _with_diagnostic(reply: dict[str, Any], stderr: bytes | None) -> dict[str, A
         previous = reply.get("ui_worker_diagnostic")
         diagnostic = _stderr_diagnostic(stderr)
         if type(previous) is dict:
+            diagnostic["transport_trace"] = sanitize_transport_trace(previous.get("transport_trace")) or diagnostic.get("transport_trace")
             caught = sanitize_caught_exception(previous.get("caught_exception"))
             if caught is not None:
                 diagnostic["caught_exception"] = caught
@@ -734,7 +799,8 @@ def sanitize_selector_observation(value):
             "visible": row.get("visible") if type(row.get("visible")) is bool else None,
             "enabled": row.get("enabled") if type(row.get("enabled")) is bool else None})
     return {"kind":"unsigned_owned_menu_selector", "authoritative":False,
-            "candidates":result, "truncated":value.get("truncated") is True,
+            "candidates":result, "truncated":value.get("truncated") is True or (type(rows) is list and len(rows) > 16),
+            "substep": value.get("substep") if value.get("substep") in {"element_info", "control_type", "window_text", "visible", "enabled", "runtime_id", "complete"} else None,
             "selector_phase":value.get("selector_phase") if value.get("selector_phase") in {"entry", "nested"} else None,
             "input_delivery":"unknown", "sdk_entry":"unknown"}
 
@@ -773,31 +839,50 @@ def resolve_scoped_selector(roots: list[Any], *, titles: set[str], deadline: flo
     matches, candidates = [], []
     seen = set()
     truncated = False
-    for root in roots:
-        for item in _bounded_controls(root, deadline=deadline):
-            if item.element_info.control_type != "MenuItem":
-                continue
-            title = item.window_text()
-            if diagnostic:
-                if len(candidates) < 16:
-                    candidates.append({"label":title.strip(), "control_type":"MenuItem",
-                                       "visible":item.is_visible(), "enabled":item.is_enabled()})
-                else:
-                    truncated = True
-            if (title if exact_titles else title.strip()) in titles:
-                if item.is_visible() and item.is_enabled():
-                    identity = tuple(item.element_info.runtime_id or ())
+    substep = "element_info"
+    try:
+        for root in roots:
+            for item in _bounded_controls(root, deadline=deadline):
+                substep = "element_info"
+                info = item.element_info
+                substep = "control_type"
+                if info.control_type != "MenuItem":
+                    continue
+                row = {"label": "<other_menu_label>", "visible": None, "enabled": None}
+                if diagnostic:
+                    if len(candidates) < 16:
+                        candidates.append(row)
+                    else:
+                        truncated = True
+                substep = "window_text"
+                title = item.window_text()
+                row["label"] = title.strip()
+                substep = "visible"
+                visible = item.is_visible()
+                row["visible"] = visible
+                substep = "enabled"
+                enabled = item.is_enabled()
+                row["enabled"] = enabled
+                if (title if exact_titles else title.strip()) in titles and visible and enabled:
+                    substep = "runtime_id"
+                    identity = tuple(info.runtime_id or ())
                     if identity == excluded_runtime_id or (identity and identity in seen):
                         continue
                     if identity:
                         seen.add(identity)
                     matches.append(item)
-    if len(matches) != 1:
-        error = UIWorkerError("UI_TARGET_AMBIGUOUS" if matches else "UI_TARGET_NOT_FOUND")
+                substep = "complete"
+        if len(matches) != 1:
+            raise UIWorkerError("UI_TARGET_AMBIGUOUS" if matches else "UI_TARGET_NOT_FOUND")
+    except Exception as error:
         if diagnostic:
-            error.observation = sanitize_selector_observation({"kind":"unsigned_owned_menu_selector",
-                "candidates":candidates, "truncated":truncated, "selector_phase":diagnostic})
-        raise error
+            try:
+                error.observation = sanitize_selector_observation({"kind": "unsigned_owned_menu_selector",
+                    "candidates": candidates, "truncated": truncated, "selector_phase": diagnostic,
+                    "substep": substep})
+            except Exception:
+                pass
+        raise
     return matches[0]
 
 
@@ -860,6 +945,8 @@ def _menu_roots(window: Any, *, owner: int, pid: int, handles: list[int],
 
 def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     _validate_worker_payload(payload)
+    deadline = (_diagnostic_context["deadline_ns"] / 1e9 if _diagnostic_context is not None
+                else time.monotonic() + min(8.0, float(payload["timeout"])))
     if os.name != "nt":
         raise UIWorkerError("WINDOWS_HOST_REQUIRED")
     # All UIA/Windows dependencies load inside the disposable child only.
@@ -939,7 +1026,6 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             raise UIWorkerError("UI_WINDOW_LIMIT")
         return found
 
-    deadline = time.monotonic() + float(payload["timeout"])
     desktop = Desktop(backend="uia")
 
     def menu_bar_host(hwnd: int) -> bool:
@@ -1397,12 +1483,15 @@ def invoke_bounded_action(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _worker_main() -> None:
-    global _diagnostic_active, _diagnostic_stage_count
+    global _diagnostic_active, _diagnostic_stage_count, _diagnostic_context
     from .shared.codec import canonical_bytes, loads
     payload = loads(sys.stdin.buffer.read(64 * 1024 + 1))
     _validate_worker_payload(payload)
     _diagnostic_active, _diagnostic_stage_count = True, 0
-    trace_armed = _arm_timeout_trace(float(payload["timeout"]))
+    start = time.monotonic_ns()
+    _diagnostic_context = {"request_id": payload["request_id"], "start_ns": start,
+        "deadline_ns": start + int(min(8.0, float(payload["timeout"])) * 1e9), "events": []}
+    trace_armed = _arm_timeout_trace(min(8.0, float(payload["timeout"])))
     try:
         reply = invoke_bounded_action(payload)
     except UIWorkerError as error:
@@ -1419,7 +1508,10 @@ def _worker_main() -> None:
     finally:
         if trace_armed:
             _cancel_timeout_trace()
+        _diagnostic_stage("worker_return")
         _diagnostic_active = False
+    reply.setdefault("ui_worker_diagnostic", {})["transport_trace"] = sanitize_transport_trace(_diagnostic_context)
+    _diagnostic_context = None
     raw = canonical_bytes(reply)
     if len(raw) > MAX_REPLY_BYTES:
         raise ValueError("Worker response too large")
