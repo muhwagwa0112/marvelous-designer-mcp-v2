@@ -294,9 +294,10 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
     attempt("animation_bindings", "animation", lambda: builders.animation_bindings(
         runtime, profile_id="animation-final"), profile_id="animation-final",
         capabilities=("animation",))
-    from marvd_mcp.animation_motion import motion_load_profile
+    from marvd_mcp.animation_motion import MOTION_OBSERVER, motion_load_profile
     motion_load = attempt('animation_motion_load', 'animation', lambda:
-        motion_load_profile(runtime, profile_id='animation-final'), shape='simulation',
+        motion_load_profile(runtime, profile_id='animation-final',
+                            motion_observer=MOTION_OBSERVER), shape='simulation',
         profile_id='animation-final', capabilities=('animation',))
     if motion_load:
         profiles['animation']['motion_load'] = motion_load['profile']

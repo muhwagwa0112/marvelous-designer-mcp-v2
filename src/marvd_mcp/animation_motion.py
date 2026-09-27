@@ -14,9 +14,12 @@ CAPABILITY = 'api.import_api.ImportFBXW'
 SIGNATURE = 'ImportFBXW(arg0: str, arg1: Marvelous::ImportExportOption) -> bool'
 FRAMES = ('GetStartAnimationFrame', 'GetEndAnimationFrame', 'GetCurrentAnimationFrame',
           'GetTotalEndAnimationFrame')
+#: The semantic observer this profile requires. Until a run registers it, the workflow
+#: refuses before any side effect instead of reporting an unverified import.
+MOTION_OBSERVER = 'motion_loaded_v1'
 
 
-def motion_load_profile(runtime, *, profile_id):
+def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER):
     # This existing parser pins every DTO field/type/value to the observed ABI.
     # Its avatar postcondition is deliberately not reused for an FBX import.
     from .avatar_import_profile import avatar_import_binding
@@ -37,7 +40,28 @@ def motion_load_profile(runtime, *, profile_id):
     return {'bindings': {CAPABILITY: binding}, 'profile': {
         'kind': 'motion_load', 'capability_id': CAPABILITY, 'options': options,
         'runtime_fingerprint': schema['runtime_fingerprint'], 'timeout': 120,
-        'motion_observer': None}}
+        'motion_observer': motion_observer}}
+
+
+def resolve_motion_observer(session, config):
+    """Resolve the configured semantic observer before the workflow starts.
+
+    The loaded clip, skeleton and timebase cannot be inferred from the import's boolean, so
+    a run without a registered observer is a configuration error of this job - not an
+    "unverified" outcome of an import that already changed the document. An adapter may
+    declare ``required_bindings``; every declared capability must exist in this runtime.
+    """
+    name = config.get('motion_observer')
+    if not isinstance(name, str) or not name:
+        raise ValueError('MOTION_OBSERVER_NOT_CONFIGURED')
+    observer = session.bridge.observation_adapters.get(name)
+    if observer is None:
+        raise ValueError('MOTION_OBSERVER_UNAVAILABLE:' + name)
+    missing = sorted(capability for capability in getattr(observer, 'required_bindings', ())
+                     if capability not in session.bridge.bindings)
+    if missing:
+        raise ValueError('MOTION_OBSERVER_BINDINGS_MISSING:' + ','.join(missing))
+    return observer
 
 
 @dataclass(frozen=True)
@@ -61,6 +85,9 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
     motion.validate_file()
     if cancel():
         return {'status': 'cancelled', 'effect_state': 'none', 'loaded_verified': False}
+    # The observer is resolved before the writer, the checkpoint and the import: a run that
+    # cannot observe the loaded motion must not change the document at all.
+    observer = resolve_motion_observer(session, config)
     with session.writer():
         runtime = session.read('runtime_manifest')
         expected = motion_load_profile(runtime, profile_id='motion-live')['profile']
@@ -112,9 +139,6 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
                 receipt = call_with_frame_observation(session, op, timeout=config['timeout'])
                 report['frame_observations'].append({'function': function, 'receipt': receipt,
                                                      'value': returned(receipt)})
-            observer = session.bridge.observation_adapters.get(config.get('motion_observer'))
-            if observer is None:
-                return report
             snapshot = session.inspect()
             observed = observer(session, snapshot, result)
             if (not isinstance(observed, LoadedMotionObservation) or observed.source is not session
