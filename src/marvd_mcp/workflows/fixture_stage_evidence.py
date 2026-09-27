@@ -69,6 +69,38 @@ class StageEvidence:
                         and a.get('sha256') == entry['sha256'] for a in exported['artifacts']),
                     'STAGE_CAPTURE_EXPORT_BYTES_UNPROVEN')
 
+    def creation_history(self, prepared, save_request_id, creation_capabilities):
+        """Use original issued order and detect omitted target mutations before Save."""
+        _, _, saved, _, save_sequence = self.read(save_request_id)
+        relevant = set(creation_capabilities) | {
+            'api.pattern_api.SetPatternPieceName', 'api.fabric_api.AssignFabricToPattern',
+            'api.fabric_api.SetFabricNameW', 'api.fabric_api.AddFabric', 'api.fabric_api.ReplaceFabric'}
+        operations, referenced = [], set()
+        for row in prepared['operations']:
+            request_id = row['result']['request_id']
+            require(request_id not in referenced, 'STAGE_CREATION_HISTORY_DUPLICATE')
+            referenced.add(request_id)
+            _, observed, original, operation, sequence = self.read(request_id)
+            require(all(original[k] == saved[k] for k in ('job_id', 'document_id', 'document_generation'))
+                    and operation['capability_id'] == row['capability_id'],
+                    'STAGE_CREATION_HISTORY_MISMATCH')
+            require(sequence < save_sequence, 'STAGE_CREATION_AFTER_SAVE')
+            operation = {**operation, 'kwargs': {k: v for k, v in operation['kwargs'].items()
+                                                if k != '__marvd_guard_v3'}}
+            operations.append((operation, observed, sequence))
+        with self.client.execution.database.connection() as db:
+            rows = db.execute('SELECT c.request_id FROM commands_v4 c JOIN execution_events_v4 e '
+                "ON c.request_id=e.request_id WHERE c.job_id=? AND e.kind='issued' AND e.seq<?",
+                (saved['job_id'], save_sequence)).fetchall()
+        for row in rows:
+            request_id = row['request_id']
+            _, _, parsed = _original(self.client, request_id)
+            if parsed.request_view['operation']['capability_id'] in relevant:
+                # Authenticate the original even when the submitted projection omits it.
+                self.read(request_id)
+                require(request_id in referenced, 'STAGE_CREATION_HISTORY_INCOMPLETE')
+        return sorted(operations, key=lambda item: item[2])
+
     def _unit(self, owner, before):
         runtime = []
         for pin in owner['native_receipts']:

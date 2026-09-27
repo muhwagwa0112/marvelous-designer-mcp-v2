@@ -38,7 +38,10 @@ class ActionLedger:
                 fixture_execution_id TEXT, at REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS continuations (
                 predecessor_action TEXT PRIMARY KEY, predecessor_job_id TEXT NOT NULL,
-                successor_action TEXT NOT NULL UNIQUE);''')
+                successor_action TEXT NOT NULL UNIQUE);
+                CREATE TABLE IF NOT EXISTS repair_extensions (
+                authorization_id TEXT PRIMARY KEY, defect TEXT NOT NULL,
+                additional_repairs INTEGER NOT NULL, instruction TEXT NOT NULL, at REAL NOT NULL);''')
             old = db.execute('SELECT hypothesis FROM defects WHERE id=?', (defect_id,)).fetchone()
             if old is not None and old[0] != hypothesis:
                 raise ValueError('DEFECT_HYPOTHESIS_CHANGED_REQUIRES_INDEPENDENT_EPOCH_REVIEW')
@@ -68,7 +71,7 @@ class ActionLedger:
             if db.execute('SELECT 1 FROM actions WHERE id=?', (action_id,)).fetchone():
                 raise ValueError('ACTION_ALREADY_RESERVED_NO_REPLAY')
             used = self._used(db)
-            for key, limit in {'repair_cycles': 2, 'transport_campaigns': 3}.items():
+            for key, limit in self._limits(db).items():
                 if used.get(key, 0) + charges.get(key, 0) > limit:
                     raise ValueError('DEFECT_EPOCH_EXHAUSTED:' + key)
             db.execute('INSERT INTO actions(id,defect,charges,at,note) VALUES(?,?,?,?,?)',
@@ -140,7 +143,7 @@ class ActionLedger:
             elif predecessor_job_id is not None:
                 raise ValueError('CONTINUATION_PREDECESSOR_REQUIRED')
             used = self._used(db)
-            for key, limit in {'repair_cycles': 2, 'transport_campaigns': 3}.items():
+            for key, limit in self._limits(db).items():
                 if used.get(key, 0) + charges.get(key, 0) > limit:
                     raise ValueError('DEFECT_EPOCH_EXHAUSTED:' + key)
             db.execute('INSERT INTO actions(id,defect,charges,at,note) VALUES(?,?,?,?,?)',
@@ -211,6 +214,23 @@ class ActionLedger:
             db.execute('INSERT OR IGNORE INTO settlements VALUES(?,?,?,?,?)',
                        (action_id, rid, digest(result), json.dumps(result, sort_keys=True), time.time()))
 
+    def authorize_additional_repairs(self, authorization_id, count, instruction):
+        """Record an explicit user limit change; cooperative control, not product authority.
+
+        Existing charges and failures remain immutable. Callers must have actual user
+        authorization; this same-account ledger cannot enforce a permission boundary.
+        """
+        if not authorization_id or type(count) is not int or count <= 0 or not instruction.strip():
+            raise ValueError('EXPLICIT_REPAIR_AUTHORIZATION_REQUIRED')
+        with self.connect() as db:
+            db.execute('INSERT INTO repair_extensions VALUES(?,?,?,?,?)',
+                       (authorization_id, self.defect_id, count, instruction, time.time()))
+
+    def _limits(self, db):
+        additional = db.execute('SELECT COALESCE(SUM(additional_repairs),0) FROM repair_extensions WHERE defect=?',
+                                (self.defect_id,)).fetchone()[0]
+        return {'repair_cycles': 2 + additional, 'transport_campaigns': 3}
+
     def _used(self, db):
         used = {}
         for row in db.execute('SELECT charges FROM actions WHERE defect=?', (self.defect_id,)):
@@ -228,4 +248,7 @@ class ActionLedger:
                                 'request_ids': sorted(requests), 'settled_request_ids': sorted(settled)})
             return {'status': 'ACTIVE', 'goal_id': GOAL_ID, 'product_ready': False,
                     'wall_budget_exhausted': False, 'used': self._used(db), 'actions': actions,
+                    'limits': self._limits(db),
+                    'repair_extensions': [dict(r) for r in db.execute('SELECT * FROM repair_extensions WHERE defect=?',
+                                                                     (self.defect_id,))],
                     'defect_id': self.defect_id, 'ledger_path': str(self.path)}

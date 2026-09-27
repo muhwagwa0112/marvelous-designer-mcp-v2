@@ -2,6 +2,19 @@
 
 Root goal ACTIVE; product_ready=false. 이 문서는 제품 완료나 승인 영수증이 아니다.
 
+## 명시적 추가 수정 승인 반영
+
+사용자가 R1, C01/R4, R6 각각 추가 수정 1회를 승인했다. 원장의 원래 epoch·사용 이력을 유지한 채 별도 repair extension으로 기록하고 실행 전에 차감했다. transport 상한은 변경하지 않았다. 이 원장은 협력용 제어이며 제품 권한/승인 증거가 아니다.
+
+- SAVED: 원 issued 순서로 생성·최종 이름/할당·Save를 검사한다. 같은 job의 Save 이전 관련 원 요청과 대조해 누락된 변경도 거부한다. geometry/catalog 원 응답 검증은 유지한다.
+- Release: 기존 잠금과 exclusive 최초 파일 생성을 사용한다. 최초 생성자만 dispatch하고 경합자는 저장된 원 ID를 재인가·관측한다. receipt/archive/latest projection도 직렬화한다. 외부 controller는 연결하지 않았다.
+- 후보 준비: 현재 등록을 읽기·대조하며, 앞으로의 새 run에서 실제 preflight와 prelaunch 연결 기록을 launch 전에 생성한다. 과거 launch가 있으면 누락된 preflight를 사후 생성하지 않는다.
+- 새 owned-readonly 종료: 원 service·launcher identity를 보존하고 실제 OS 종료를 확인한다. 같은 증거를 등록 rollback 전에도 요구한다. 기존 다른 abort adapter의 discovery-only 경로는 유지했으며, 이를 실제 프로세스 종료 보장으로 승격하지 않는다.
+
+집중 검증: R1/R6 신규·기존 관련 사례 9 passed. Lifecycle 배치 최초 13 passed / 8 failed(신규 11개와 기존 owner 2개 통과). 여덟 실패는 기존 시험의 acquisition 입력 대역 누락으로 보호 predicate 전에 발생했다. 독립 평가 후 원본을 보존하고 입력 두 문장만 보완했으며 전체 test 함수/decorator AST 불변을 확인했다. 실패 사례 delta는 7 passed, 별도 남은 1 passed다. 원 실패 이력은 보존한다. 서로 다른 배치 결과를 전체 suite 합격으로 합산하지 않는다.
+
+현재 9190694 설치 후보의 과거 preflight 부재는 그대로다. 새 코드로 그 run을 종료하거나 등록을 복원하지 않았고 사용자의 정상 종료 확인을 기다린다. 새 immutable 후보의 fixture/SAVED 분리/resume과 C04–C11 실앱·전체 검증·승인은 여전히 미완료다.
+
 ## 4a14741 Pro delta 결과와 R2 후속 수정
 
 Pro는 R3(BOM)·R5(빠른 제출자 종료)의 원 지적을 소스상 해결로 판단했다. R1의 SAVED 최종 이름/할당 순서, R4의 현재 plugin 등록 검사, release 동시 호출의 중복 dispatch, close-only의 실제 broker/launcher 종료 확인 및 prospective preflight 누락은 잔여다. 실앱/HMAC 승인은 발행되지 않았다. 기존 R1·lifecycle·R6 수정 원장은 각각 2/2이며 추가 수정 허가를 요청한 상태다. 이름을 바꿔 예산을 초기화하지 않았다.

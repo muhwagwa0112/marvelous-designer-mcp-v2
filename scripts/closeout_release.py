@@ -11,12 +11,21 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+import os
 from pathlib import Path
+from threading import Lock
 from typing import Callable, Protocol
 from uuid import uuid4
 
 from scripts.closeout_common import write
 from marvd_mcp.atomic import atomic_write_json
+from marvd_mcp.lock import InterProcessLock
+
+
+# Explicit in-process exclusion complements the platform file locks. These
+# independent locks cover only local intent/receipt IO, never controller calls.
+_INTENT_THREAD_LOCK = Lock()
+_RECEIPT_THREAD_LOCK = Lock()
 
 
 @dataclass(frozen=True)
@@ -72,15 +81,21 @@ def release(args, *, controller: ReleaseController | None = None,
         # Every observation is immutable, including the first uncertain dispatch.
         # The stable path is only a latest-observation projection, never authority.
         history = args.output_root / 'release-observations' / request_id
-        if path.exists():
-            previous = json.loads(path.read_text(encoding='utf-8'))
-            previous_digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            archived = history / ('prior-' + previous_digest + '.json')
-            if not archived.exists():
-                write(archived, previous)
-        event = history / (str(uuid4()) + '.json')
-        write(event, result)
-        atomic_write_json(path, {**result, 'observation_receipt': str(event)})
+        receipt_lock = InterProcessLock(hashlib.sha256(request_id.encode('utf-8')).hexdigest(),
+            directory=args.output_root / 'release-observations' / 'locks')
+        # This request lock is independent of intent creation, including failures
+        # before an intent exists. Archive, event and projection are one section.
+        with _RECEIPT_THREAD_LOCK, receipt_lock:
+            if path.exists():
+                previous_raw = path.read_bytes()
+                previous = json.loads(previous_raw)
+                previous_digest = hashlib.sha256(previous_raw).hexdigest()
+                archived = history / ('prior-' + previous_digest + '.json')
+                if not archived.exists():
+                    write(archived, previous)
+            event = history / (str(uuid4()) + '.json')
+            write(event, result)
+            atomic_write_json(path, {**result, 'observation_receipt': str(event)})
         print(json.dumps({**result, "receipt": str(path)}, ensure_ascii=False))
         return code
 
@@ -111,16 +126,32 @@ def release(args, *, controller: ReleaseController | None = None,
             'contract_id': request.contract_id, 'submission_sha256': request.submission_sha256,
             'evidence_root': request.evidence_root}, sort_keys=True).encode()).hexdigest()
         intent_path = args.output_root / 'release-intents' / (identity + '.json')
-        original_intent = None
-        if intent_path.exists():
-            original_intent = json.loads(intent_path.read_text(encoding='utf-8'), object_pairs_hook=_strict_pairs,
-                                         parse_constant=_invalid_constant)
-            original_request = ReleaseRequest(**original_intent['request'])
+        intent_lock = InterProcessLock(identity, directory=intent_path.parent / 'locks')
+
+        def read_original_intent():
+            intent = json.loads(intent_path.read_text(encoding='utf-8'), object_pairs_hook=_strict_pairs,
+                                parse_constant=_invalid_constant)
+            if (type(intent) is not dict or intent.get('state') != 'dispatch_may_begin'
+                    or intent.get('product_ready') is not False):
+                raise ValueError('RELEASE_INTENT_INVALID')
+            original_request = ReleaseRequest(**intent['request'])
             if (original_request.submission_sha256 != request.submission_sha256
                     or original_request.evidence_root != request.evidence_root
-                    or original_request.contract_id != request.contract_id):
+                    or original_request.contract_id != request.contract_id
+                    or original_request.protocol != request.protocol
+                    or type(original_request.request_id) is not str
+                    or not original_request.request_id):
                 raise ValueError('RELEASE_INTENT_SCOPE_CHANGED')
-            request = original_request
+            return original_request
+
+        # Readers share the creation lock so they cannot observe an in-progress
+        # write. A crash leaves the file in place; malformed bytes fail closed.
+        original_intent = None
+        with _INTENT_THREAD_LOCK, intent_lock:
+            if intent_path.exists():
+                original_intent = read_original_intent()
+        if original_intent is not None:
+            request = original_intent
             request_id = request.request_id
             result['request_id'] = request_id
         result["request"] = asdict(request)
@@ -136,6 +167,27 @@ def release(args, *, controller: ReleaseController | None = None,
     # An exception after dispatch begins may mean the external request was accepted.
     # Preserve its identity and never retry automatically or report success.
     try:
+        if original_intent is None:
+            with _INTENT_THREAD_LOCK, intent_lock:
+                # Authorization may have overlapped another caller's creation.
+                # Never replace that caller's intent, even if it has not dispatched.
+                if intent_path.exists():
+                    original_intent = read_original_intent()
+                else:
+                    with intent_path.open('xb') as stream:
+                        stream.write(json.dumps({'request': asdict(request),
+                            'state': 'dispatch_may_begin', 'product_ready': False},
+                            ensure_ascii=False, allow_nan=False).encode('utf-8'))
+                        stream.flush()
+                        os.fsync(stream.fileno())
+            if original_intent is not None:
+                request = original_intent
+                request_id = request.request_id
+                result['request_id'] = request_id
+                result['request'] = asdict(request)
+                # Approval for the losing proposal does not authorize the original.
+                if authorize_controller(controller, request) is not True:
+                    return finish('EXTERNAL_CONTROLLER_UNTRUSTED_OR_UNAPPROVED')
         if original_intent is not None:
             observer = getattr(controller, 'observe_release', None)
             if not callable(observer):
@@ -144,8 +196,6 @@ def release(args, *, controller: ReleaseController | None = None,
             if tracking_id is None:
                 return finish('ORIGINAL_RELEASE_OUTCOME_UNCONFIRMED_NO_REDISPATCH')
         else:
-            atomic_write_json(intent_path, {'request': asdict(request), 'state': 'dispatch_may_begin',
-                                            'product_ready': False})
             tracking_id = controller.dispatch_release(request)
         if type(tracking_id) is not str or not tracking_id.strip() or len(tracking_id) > 1024:
             raise ValueError("CONTROLLER_TRACKING_ID_REQUIRED_NOT_APPROVAL_JSON")

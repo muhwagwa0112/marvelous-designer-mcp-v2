@@ -425,7 +425,90 @@ def authenticated_no_recorded_work_scope(*, run_root, run_id, dispatcher, owners
         guard.release()
 
 
-def _require_broker_absent(root):
+def validate_broker_process_identity(expected, observed):
+    """Exact original kernel identity, including executable path; PID reuse is a refusal."""
+    for key in ("pid", "process_created_at", "executable_identity", "executable_path"):
+        _abort_require(expected.get(key) is not None and observed.get(key) == expected[key],
+                       "ORIGINAL_BROKER_PROCESS_IDENTITY_CHANGED:" + key)
+
+
+def capture_original_broker_processes(record):
+    """Retain original service/launcher Process objects before ordinary shutdown."""
+    import psutil
+    from marvd_mcp.shared.bootstrap import observe_process_identity
+    captured = {}
+    for role, key in (("service", "process"), ("launcher", "launcher_process")):
+        expected = record[key]
+        if not psutil.pid_exists(expected["pid"]):
+            captured[role] = None
+            continue
+        validate_broker_process_identity(expected, observe_process_identity(expected["pid"]))
+        process = psutil.Process(expected["pid"])
+        validate_broker_process_identity(expected, observe_process_identity(expected["pid"]))
+        captured[role] = process
+    return captured
+
+
+def require_original_broker_exited(root, record, *, processes=None, timeout=0.0):
+    """Actual OS exit of BOTH recorded processes, then auxiliary discovery checks.
+
+    No kill/terminate, no autostart, no PID-only adoption. Observation failures and
+    reused PIDs fail closed. A missing descriptor never substitutes for process exit.
+    """
+    import psutil
+    from marvd_mcp.broker.client import BrokerClient
+    from marvd_mcp.shared.bootstrap import observe_process_identity
+    _abort_require(Path(record["authority_root"]).resolve() == Path(root).resolve(),
+                   "ORIGINAL_BROKER_ROOT_CHANGED")
+    deadline = time.monotonic() + timeout
+    exits = {}
+    for role, key in (("service", "process"), ("launcher", "launcher_process")):
+        expected = record[key]
+        if psutil.pid_exists(expected["pid"]):
+            validate_broker_process_identity(expected, observe_process_identity(expected["pid"]))
+            process = (processes or {}).get(role)
+            _abort_require(process is not None and process.pid == expected["pid"],
+                           "ORIGINAL_BROKER_PROCESS_STILL_ALIVE:" + role)
+            try:
+                process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except psutil.TimeoutExpired:
+                raise ValueError("ORIGINAL_BROKER_PROCESS_DID_NOT_EXIT:" + role) from None
+        _abort_require(not psutil.pid_exists(expected["pid"]),
+                       "ORIGINAL_BROKER_PROCESS_STILL_PRESENT:" + role)
+        exits[role] = {"identity": dict(expected), "exited": True, "basis": "os_process_absence"}
+    broker = BrokerClient(Path(root))
+    descriptor = broker.descriptor()
+    _abort_require(broker.live() is None and (not descriptor or not psutil.pid_exists(descriptor["pid"])),
+                   "ABORT_BROKER_RESTARTED_OR_UNCERTAIN")
+    if descriptor is not None:
+        _abort_require(all(descriptor.get(k) == record["service"].get(k)
+                           for k in ("pid", "instance_id", "epoch", "root")),
+                       "ORIGINAL_BROKER_DESCRIPTOR_CHANGED")
+    return exits
+
+
+def shutdown_original_broker(run_root, run_id):
+    """Use the existing acquisition lineage and normal client shutdown, then wait."""
+    from scripts.native_driver_broker import ServiceAcquisition
+    acquisition = ServiceAcquisition(run_root, run_id)
+    original = acquisition.recorded()
+    _abort_require(original is not None, "ORIGINAL_BROKER_ACQUISITION_REQUIRED")
+    owners = acquisition.cleanup_owners()
+    processes = capture_original_broker_processes(original)
+    result = shutdown_run_broker(acquisition.root, owners)
+    exits = require_original_broker_exited(acquisition.root, original, processes=processes, timeout=15.0)
+    _abort_require(acquisition.recorded() == original, "ORIGINAL_BROKER_ACQUISITION_CHANGED")
+    return {**result, "original_acquisition": original, "process_exits": exits}
+
+
+def _require_broker_absent(root, original_record=None):
+    """With lineage, prove OS exit; without it, retain legacy discovery-only behavior.
+
+    The root-only branch is NOT proof of original service/launcher exit. Existing
+    adapters retain that limitation; owned-readonly close/rollback must supply lineage.
+    """
+    if original_record is not None:
+        return require_original_broker_exited(root, original_record)
     import psutil
     from marvd_mcp.broker.client import BrokerClient
     broker = BrokerClient(Path(root))
@@ -465,24 +548,24 @@ def _execute_abort(*, run_root, run_id, dispatcher, ownership, scope_factory, st
     try:
         with scope_factory(run_root=run_root, run_id=run_id,
                 dispatcher=dispatcher, ownership=ownership) as scope:
-            owner_ids = []
-            owner_provider = getattr(scope, "broker_owners", None)
-            for source_stage, key in (() if owner_provider is not None else
-                    (("read", "broker"), ("stdio-submitter", "broker_identity"),
-                     ("rw-052-late-receipt", "restarted"))):
-                try:
-                    record = json.loads(latest_attempt(Path(run_root), run_id, source_stage).read_bytes())
-                except FileNotFoundError:
-                    continue
-                owner = record.get(key)
-                # Service identity/epoch belongs to the run's transport, not to the native
-                # command publisher. BoundClient independently checks the actual service.
-                if isinstance(owner, dict):
-                    owner_ids.append(owner)
-            if owner_provider is not None:
-                owner_ids = owner_provider()
-            broker = shutdown_run_broker(scope.install["authority_root"], owner_ids)
-            _require_broker_absent(scope.install["authority_root"])
+            original_record = None
+            if getattr(scope, "requires_original_broker_exit", False):
+                broker = shutdown_original_broker(run_root, run_id)
+                original_record = broker["original_acquisition"]
+            else:
+                # Preserve legacy owner discovery and normal shutdown; no OS-exit claim.
+                owner_ids = []
+                for source_stage, key in (("read", "broker"), ("stdio-submitter", "broker_identity"),
+                                         ("rw-052-late-receipt", "restarted")):
+                    try:
+                        record = json.loads(latest_attempt(Path(run_root), run_id, source_stage).read_bytes())
+                    except FileNotFoundError:
+                        continue
+                    owner = record.get(key)
+                    if isinstance(owner, dict):
+                        owner_ids.append(owner)
+                broker = shutdown_run_broker(scope.install["authority_root"], owner_ids)
+            _require_broker_absent(scope.install["authority_root"], original_record)
             proof = scope.recheck()
             process = psutil.Process(scope.launch["pid"])
             hwnd = _abort_close_owned_main_window(scope.close_target())
@@ -493,7 +576,7 @@ def _execute_abort(*, run_root, run_id, dispatcher, ownership, scope_factory, st
             except psutil.TimeoutExpired:
                 raise ValueError("ABORT_PROMPT_OR_PROCESS_DID_NOT_EXIT") from None
             proof = scope.recheck(exited=True)
-            _require_broker_absent(scope.install["authority_root"])
+            _require_broker_absent(scope.install["authority_root"], original_record)
             md["closed"] = True
             payload = {"status": success_status, "broker": broker, "md": md, "proof": proof,
                        "registration_retained": True, "document_trust_unchanged": True}
@@ -667,6 +750,31 @@ def _owned_readonly_history(dispatcher, ownership, install):
 
 
 class _OwnedReadonlyScope(_AbortScope):
+    requires_original_broker_exit = True
+
+    def anchors(self):
+        from scripts.native_driver_support import latest_attempt
+        from scripts.native_driver_installation import validate_candidate_preflight
+        launch, install, anchors = super().anchors()
+        root = Path(self.run_root)
+        preflight_path = latest_attempt(root, self.run_id, "preflight")
+        binding_path = latest_attempt(root, self.run_id, "prelaunch")
+        binding = json.loads(binding_path.read_bytes())
+        _abort_require(binding.get("run_id") == self.run_id and binding.get("stage") == "prelaunch"
+            and binding["candidate_id"] == launch["candidate_id"]
+            and binding["preflight_ref"] == json.loads((root / "stages/preflight/latest.json").read_bytes())
+            and binding["install_ref"] == json.loads((root / "stages/install/latest.json").read_bytes()),
+            "READONLY_PRELAUNCH_BINDING_CHANGED")
+        preflight = json.loads(preflight_path.read_bytes())
+        # Driver deployment_destination is the run's private root, not deployment.json.
+        validate_candidate_preflight(preflight, run_id=self.run_id,
+            md_executable=binding["md_executable"], md_exe_sha256=binding["md_exe_sha256"],
+            candidate_snapshot=binding["candidate_snapshot"],
+            deployment_destination=root.parent.parent / "private" / self.run_id, launch=launch)
+        anchors.update(preflight_sha256=hashlib.sha256(preflight_path.read_bytes()).hexdigest(),
+                       prelaunch_sha256=hashlib.sha256(binding_path.read_bytes()).hexdigest())
+        return launch, install, anchors
+
     def work_proof(self):
         from marvd_mcp.shared.codec import digest
         proof = _owned_readonly_history(self.dispatcher, self.ownership, self.install)

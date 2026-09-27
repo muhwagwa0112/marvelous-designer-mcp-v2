@@ -11,6 +11,9 @@ import native_driver_teardown as protection
 
 @pytest.fixture
 def harness(tmp_path, monkeypatch):
+    import native_driver_broker
+    monkeypatch.setattr(native_driver_broker, 'ServiceAcquisition',
+        lambda *args, **kwargs: SimpleNamespace(cleanup_owners=lambda: []))
     from test_recovery_proof_v4 import Harness
     from marvd_mcp.shared import bootstrap, fence
     h = Harness(tmp_path)

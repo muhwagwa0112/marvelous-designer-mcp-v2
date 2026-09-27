@@ -304,29 +304,26 @@ class FixtureStages:
             require(prepared is not None and prepared['operations'], 'STAGE_CREATION_HISTORY_REQUIRED')
             require(all(record[k] == v for k, v in prepared['record'].items()),
                     'STAGE_SAVED_CONTEXT_CHANGED')
-            operations = []
-            for row in prepared['operations']:
-                _, observed, original, operation, _ = evidence.read(row['result']['request_id'])
-                require(original['document_id'] == command['document_id']
-                        and original['job_id'] == command['job_id']
-                        and original['document_generation'] == command['document_generation']
-                        and operation['capability_id'] == row['capability_id'],
-                        'STAGE_CREATION_HISTORY_MISMATCH')
-                operation = dict(operation)
-                operation['kwargs'] = {k: v for k, v in operation['kwargs'].items() if k != '__marvd_guard_v3'}
-                operations.append((operation, observed))
+            operations = evidence.creation_history(prepared, saved['request_id'],
+                {runner._creation_operation(p)['capability_id'] for p in runner.patterns})
             from .fixture import returned
             for target, declared in zip(record['patterns'], runner.patterns):
-                created = [(op, result) for op, result in operations
+                created = [(op, result, sequence) for op, result, sequence in operations
                            if op == runner._creation_operation(declared)
                            and type(returned(result)) is int and returned(result) == target['native_index']]
                 require(len(created) == 1, 'STAGE_PATTERN_CREATION_UNPROVEN')
-                require(any(op == runner._api('pattern_api', 'SetPatternPieceName',
-                    [target['native_index'], declared['name']]) for op, _ in operations), 'STAGE_PATTERN_NAME_UNPROVEN')
-                assigned = [op for op, _ in operations if op['capability_id'] == 'api.fabric_api.AssignFabricToPattern'
+                named = [(op, sequence) for op, _, sequence in operations
+                         if op['capability_id'] == 'api.pattern_api.SetPatternPieceName'
+                         and len(op['args']) == 2 and op['args'][0] == target['native_index']]
+                require(named and named[-1][0] == runner._api('pattern_api', 'SetPatternPieceName',
+                    [target['native_index'], declared['name']]) and named[-1][1] > created[0][2],
+                    'STAGE_PATTERN_NAME_UNPROVEN')
+                assigned = [(op, sequence) for op, _, sequence in operations
+                            if op['capability_id'] == 'api.fabric_api.AssignFabricToPattern'
                             and len(op['args']) == 3 and op['args'][1] == target['native_index']]
                 material = next(e for e in record['fabrics'] if e['declared_index'] == declared['fabric_index'])
-                require(assigned and assigned[-1]['args'] == [material['native_index'], target['native_index'], 1],
+                require(assigned and assigned[-1][0]['args'] == [material['native_index'], target['native_index'], 1]
+                        and assigned[-1][1] > created[0][2],
                         'STAGE_PATTERN_ASSIGNMENT_UNPROVEN')
             for entry in record['fabric_checkpoint']['entries']:
                 for field in ('information_receipt', 'export_receipt'):

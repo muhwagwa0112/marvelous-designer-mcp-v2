@@ -10,6 +10,38 @@ def _hash(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def validate_cached_registration(installation):
+    """Read/compare the original settings, title and wrapper; never repair registration."""
+    from marvd_mcp.shared.bootstrap import verify_registered_wrapper, verify_bundle, bundled_profile
+    manifest = verify_bundle(installation["bundle_root"], installation["bundle_id"])
+    profile = bundled_profile(manifest)
+    if installation["plugin_title"] != profile["title"]:
+        raise ValueError("CACHED_PLUGIN_TITLE_CHANGED")
+    verify_registered_wrapper(installation["registration"]["settings_path"],
+        installation["wrapper_path"], installation["wrapper_sha256"],
+        plugin_title=installation["plugin_title"])
+
+
+def validate_candidate_preflight(preflight, *, run_id, md_executable, md_exe_sha256,
+                                 candidate_snapshot, deployment_destination, launch=None):
+    """Pure receipt checks; optional launch must postdate the actual clean observation."""
+    from marvd_mcp.shared.protocol import timestamp
+    if (preflight.get("run_id") != run_id or preflight.get("stage") != "preflight"
+            or preflight.get("status") != "clean" or preflight.get("instances") != []
+            or preflight.get("md_installed") is not True
+            or preflight.get("md_exe_sha256") != md_exe_sha256
+            or Path(preflight["md_executable"]).resolve() != Path(md_executable).resolve()
+            or Path(preflight["candidate_snapshot"]).resolve() != Path(candidate_snapshot).resolve()
+            or Path(preflight["deployment_destination"]).resolve() != Path(deployment_destination).resolve()):
+        raise ValueError("CANDIDATE_PREFLIGHT_SCOPE_MISMATCH")
+    observed = timestamp(preflight["observed_at"])
+    if launch is not None and (launch.get("run_id") != run_id
+            or launch.get("md_exe_sha256") != md_exe_sha256
+            or Path(launch["md_executable"]).resolve() != Path(md_executable).resolve()
+            or not observed <= timestamp(launch["launched_at"]) <= timestamp(launch["creation_time"])):
+        raise ValueError("CANDIDATE_PREFLIGHT_NOT_BEFORE_LAUNCH")
+
+
 def rollback_registration(installation, *, run_id, private_root, settings_path):
     """Caller holds the native guard and has established a stopped broker/settled scope."""
     from marvd_mcp.install_v3 import rollback_shadow
@@ -79,7 +111,11 @@ def rollback_closed_readonly(*, run_root, run_id, dispatcher, ownership, private
             raise ValueError("READONLY_NORMAL_CLOSE_RECEIPT_REQUIRED")
         with owned_readonly_scope(run_root=run_root, run_id=run_id, dispatcher=dispatcher,
                                  ownership=ownership, exited=True) as scope:
-            _require_broker_absent(scope.install["authority_root"])
+            from scripts.native_driver_broker import ServiceAcquisition
+            original = ServiceAcquisition(run_root, run_id).recorded()
+            if original is None or original != previous["broker"].get("original_acquisition"):
+                raise ValueError("READONLY_ORIGINAL_BROKER_ACQUISITION_CHANGED")
+            process_exits = _require_broker_absent(scope.install["authority_root"], original)
             proof = scope.recheck(exited=True)
             if proof != previous.get("proof"):
                 raise ValueError("READONLY_CLOSED_HISTORY_CHANGED")
@@ -87,6 +123,7 @@ def rollback_closed_readonly(*, run_root, run_id, dispatcher, ownership, private
             result = rollback_registration(scope.install, run_id=run_id, private_root=private_root,
                                            settings_path=settings_path)
             payload = {**result, "close_only_proof": proof, "document_trust_unchanged": True,
+                       "broker_process_exits": process_exits,
                        "job_outcomes_preserved": True, "restored": False, "trusted_document_proof": False}
     except Exception as error:
         payload = {"status": "residual", "reason_code": str(error), "error_type": type(error).__name__,

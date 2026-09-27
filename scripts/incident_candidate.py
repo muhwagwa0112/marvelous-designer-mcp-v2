@@ -39,6 +39,14 @@ def retire_original(args):
         descriptor = read_descriptor(Path(client.authority_root))
         if descriptor and psutil.pid_exists(descriptor['pid']):
             raise ValueError('ORIGINAL_BROKER_STILL_RUNNING')
+        from scripts.native_driver_broker import ServiceAcquisition
+        from scripts.native_driver_teardown import require_original_broker_exited
+        registry = loads(args.source_registry.read_bytes())
+        source = registry['runs'][args.source_run_id]
+        original_service = ServiceAcquisition(Path(source['run_root']), args.source_run_id).recorded()
+        if original_service is None:
+            raise ValueError('ORIGINAL_BROKER_ACQUISITION_REQUIRED')
+        service_exits = require_original_broker_exited(client.authority_root, original_service)
         with sqlite3.connect((Path(client.authority_root) / 'jobs.sqlite3').as_uri() + '?mode=ro', uri=True) as db:
             if db.execute("SELECT 1 FROM jobs WHERE state IN ('queued','running') LIMIT 1").fetchone():
                 raise ValueError('ORIGINAL_JOBS_NOT_QUIESCENT')
@@ -63,7 +71,7 @@ def retire_original(args):
         result = rollback_registration(installation, run_id=args.source_run_id,
             private_root=Path(source['private_root']),
             settings_path=Path(installation['registration']['settings_path']))
-        return {**result, 'authenticated_receipts': authenticated,
+        return {**result, 'authenticated_receipts': authenticated, 'broker_process_exits': service_exits,
                 'old_job_verdicts_preserved': True, 'native_calls': 0}
     finally:
         guard.release()
@@ -112,12 +120,18 @@ def prepare_candidate(args, control):
     from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
     from marvd_mcp.shared.bootstrap import FINAL_CANDIDATE_PROFILE_TITLE
     from marvd_mcp.qualification.source_identity import source_manifest, require_same_content
+    from scripts.native_driver_installation import validate_cached_registration, validate_candidate_preflight
+    from marvd_mcp.atomic import sha256_file
 
     root = args.candidate_root.resolve()
     run_id = args.run_id or root.name
     run_root = root / 'native' / 'runs' / run_id
     if args.run_root.resolve() != run_root:
         raise ValueError('RUN_ROOT_MUST_MATCH_CANDIDATE_NATIVE_RUN_LAYOUT')
+    # Never backfill historical preflight after any recorded launch attempt.
+    if ((run_root / 'stages/launch').exists() or any((run_root / 'candidate').rglob('*.json'))) \
+            and not (run_root / 'stages/preflight/latest.json').is_file():
+        raise ValueError('ORIGINAL_PREFLIGHT_MISSING_NO_RETROACTIVE_OBSERVATION')
     root.mkdir(parents=True, exist_ok=True)
     build_path = root / 'CANDIDATE_BUILD.json'
     if not build_path.is_file():
@@ -154,6 +168,11 @@ def prepare_candidate(args, control):
                     or sha256_file(Path(row['wrapper_path'])) != row['wrapper_sha256']
                     or manifest['server_bundle_sha256'] != row['server_bundle_sha256']):
                 raise ValueError('CURRENT_INSTALLATION_CHANGED')
+            validate_cached_registration(row)
+        elif name == 'preflight':
+            validate_candidate_preflight(row, run_id=run_id, md_executable=args.md_exe,
+                md_exe_sha256=sha256_file(Path(args.md_exe)), candidate_snapshot=build['snapshot'],
+                deployment_destination=root / 'native/private' / run_id)
         elif name == 'launch':
             actual = observe_process_identity(row['pid'])
             if (actual['process_created_at'] != row['creation_time']
@@ -176,7 +195,8 @@ def prepare_candidate(args, control):
             existing = None
         if existing is not None:
             row = read(existing)
-            if row.get('status') not in {'installed', 'owned', 'ready'}:
+            if row.get('status') != {'install': 'installed', 'preflight': 'clean',
+                                     'launch': 'owned', 'bootstrap': 'ready'}[name]:
                 raise ValueError('PRIOR_SETUP_FAILURE_REQUIRES_SETTLEMENT:' + name)
             validate_reuse(name, row)
             return row
@@ -189,6 +209,10 @@ def prepare_candidate(args, control):
             if result['returncode'] != 0:
                 raise RuntimeError('CANDIDATE_SETUP_FAILED:' + name)
             row = read(latest_attempt(run_root, run_id, name))
+            if row.get('status') != {'install': 'installed', 'preflight': 'clean',
+                                     'launch': 'owned', 'bootstrap': 'ready'}[name]:
+                raise ValueError('SETUP_STAGE_STATUS_INVALID:' + name)
+            validate_reuse(name, row)
             control.finish(action, 'completed')
             return row
         except BaseException:
@@ -218,7 +242,31 @@ def prepare_candidate(args, control):
                 raise RuntimeError('INSTALLED_IDENTITY_OBSERVATION_FAILED')
             return result
         _seal_native(root, build, source, installation, invoke)
+    preflight = stage('preflight', {'candidate_preflights': 1})
+    prelaunch_path = run_root / 'stages/prelaunch/latest.json'
+    if not prelaunch_path.exists():
+        if (run_root / 'stages/launch').exists() or any((run_root / 'candidate').rglob('*.json')):
+            raise ValueError('ORIGINAL_PRELAUNCH_BINDING_MISSING')
+        write_attempt(run_root, run_id, 'prelaunch', {
+            'candidate_id': read(seal_path)['candidate_id'],
+            'preflight_ref': read(run_root / 'stages/preflight/latest.json'),
+            'install_ref': read(run_root / 'stages/install/latest.json'),
+            'candidate_snapshot': build['snapshot'],
+            'md_executable': str(Path(args.md_exe).resolve()),
+            'md_exe_sha256': sha256_file(Path(args.md_exe)),
+        })
+    binding = read(latest_attempt(run_root, run_id, 'prelaunch'))
+    if (binding['candidate_id'] != read(seal_path)['candidate_id']
+            or binding['preflight_ref'] != read(run_root / 'stages/preflight/latest.json')
+            or binding['install_ref'] != read(run_root / 'stages/install/latest.json')
+            or binding['md_exe_sha256'] != sha256_file(Path(args.md_exe))):
+        raise ValueError('PRELAUNCH_BINDING_CHANGED')
     launch = stage('launch', {'owned_md_launches': 1}, ['--sealed-runtime', str(seal_path)])
+    validate_candidate_preflight(preflight, run_id=run_id, md_executable=args.md_exe,
+        md_exe_sha256=binding['md_exe_sha256'], candidate_snapshot=build['snapshot'],
+        deployment_destination=root / 'native/private' / run_id, launch=launch)
+    if launch['candidate_id'] != binding['candidate_id']:
+        raise ValueError('PRELAUNCH_CANDIDATE_CHANGED')
     bootstrap = stage('bootstrap', {'setup_native_requests': 1}, ['--sealed-runtime', str(seal_path)])
     broker_code = (
         'import sys,json; from pathlib import Path; '
