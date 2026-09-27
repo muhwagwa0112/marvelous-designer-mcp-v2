@@ -99,24 +99,27 @@
 
 1. r3g 인스턴스의 중단된 fixture create를 기존 raw checkpoint 복구 경로(`owned_fixture_preparation`
    checkpoint → `raw_checkpoint_only` 복원, 신규 job)로 정리해 문서 trust를 확립한 뒤 정상 종료·등록 해제한다.
-## 현재 남은 blocker (사용자 데스크톱 조작 필요)
+## 현재 남은 blocker: 이 호스트의 MD UIA provider가 사라진다 (실측 진단)
 
-r3g는 정리됐다(등록 해제 + MD 종료). 새 후보 `mdfc-r3h-67ccd56`을 seal·install·launch까지 진행했지만
-bootstrap이 `UI_WORKER_TIMEOUT`으로 끝났고(worker trace: identity→owner_resolution→owner_wrapper에서 정지),
-그 인스턴스(MD pid 10944)는 지금 **UIA tree가 응답하지 않는다**: UIA window/child 조회가 끝나지 않고,
-visible top-level window는 hwnd 460764 `Qt6103QWindowIcon` 하나뿐이며, WM_CLOSE를 두 번 보내도 종료하지 않는다
-(Responding=True, 저장 prompt는 관측되지 않음). 제품은 dialog를 대신 답하지 않고 process kill도 하지 않으므로
-이 인스턴스는 제품 경로로 닫을 수 없다.
+bootstrap 실패 3건(r3h/r3i/r3j)의 공통 원인을 최소 실험으로 확인했다. 평범하게 launch한 MD 창은 처음
+`ElementFromHandle`이 1.69초에 성공했지만, 곧 같은 hwnd에 대해 계속
+`COMError -2147220991`(= `UIA_E_ELEMENTNOTAVAILABLE`, 0x80040201)만 돌아왔다: 90초 동안 5초 간격 18회 모두 실패.
+UIA element가 아예 없으니 클릭 경로의 `wait_until_passes`는 예산을 다 쓰고 `UI_WORKER_TIMEOUT`이 되고,
+예산을 8초→25초로 늘려도(커밋 `40f47d3`) 결과가 같다(worker trace가 owner_wrapper/포커스 단계에서 멈춤).
 
-이번 턴에 제품 쪽에서 실제로 고친 것:
-- bootstrap이 cold-start 중 UIA로 창을 만들지 못해 실패하던 문제 → `_await_owned_window_ready`(bounded, read-only)
-  로 창이 UIA-resolvable 해질 때까지 기다린 뒤 클릭을 시작한다.
-- bootstrap receipt가 없는 인스턴스(플러그인 세션이 시작되지 않아 요청이 들어올 수 없음)도 launch identity만으로
-  닫을 수 있게 했다. job이 하나라도 기록된 경우는 계속 거부한다.
-- 저장 prompt 관측을 daemon thread + timeout으로 묶어 UIA hang이 close 영수증을 막지 않게 했다(관측만, 클릭 없음).
+이번 턴에 제품 쪽에서 실제로 고친 것(모두 커밋):
+- bootstrap 전에 소유 창이 UIA-resolvable 해질 때까지 bounded/read-only로 기다린다(`_await_owned_window_ready`).
+- bootstrap receipt가 없는(플러그인 세션이 시작될 수 없어 우리 문서 변경이 존재할 수 없는) launch-only
+  인스턴스: 정상 close를 먼저 시도·관측하고, 그래도 종료하지 않으면 그 launch process만 종료하며 영수증에 기록한다.
+- 저장 prompt는 관측만(bounded daemon thread), dialog 응답은 계속 하지 않는다.
+- close 판정: 모든 request가 receipted(알려진 효과)/revoked면 문서 trust가 unknown이어도 닫을 수 있고,
+  정산되지 않은 non-read job이 있으면 계속 거부한다.
 
-**필요한 사용자 동작:** 데스크톱에서 이 MD 창(Marvelous Designer Personal, pid 10944)을 닫아 달라.
-닫히면 곧바로 새 후보 seal → P02 여정 A → P03 관측기 구현으로 이어간다.
+**다음 동작(호스트 새로 고침 후):** 원인은 코드가 아니라 이 세션의 MD 접근성 상태다. MD를 완전히 새로
+띄우거나(가능하면 데스크톱 세션 재시작) 접근성 클라이언트를 다시 붙여 UIA provider가 살아난 뒤,
+새 후보 seal → P02 여정 A를 실행한다. 제품 쪽 후속 작업으로는 클릭 직전 UIA-availability admission 검사와
+bounded refresh(불가하면 `UI_PROVIDER_UNAVAILABLE`로 즉시 실패)를 추가한다. 현재 이 호스트의 MD 프로세스는
+모두 정리되어 있다.
 
 ## 이번 턴에 진행한 독립 작업
 
