@@ -159,7 +159,7 @@ def prepare_candidate(args, control):
     from scripts.closeout_native_run import _seal_native
     from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
     from marvd_mcp.shared.bootstrap import FINAL_CANDIDATE_PROFILE_TITLE
-    from marvd_mcp.qualification.source_identity import source_manifest, require_same_content
+    from marvd_mcp.qualification.source_identity import source_manifest, require_same_execution_inputs
     from scripts.native_driver_installation import validate_cached_registration, validate_candidate_preflight
     from marvd_mcp.atomic import sha256_file
 
@@ -189,7 +189,9 @@ def prepare_candidate(args, control):
             raise
     build = read(build_path)
     source = read(root / 'SOURCE_MANIFEST.json')
-    require_same_content(source, source_manifest(args.repo))
+    # The build pins the product runtime; work-order tooling may move on while this
+    # candidate is still the one being prepared, and the difference is recorded below.
+    documentation_delta = require_same_execution_inputs(source, source_manifest(args.repo))
     shared = ['--repo', str(args.repo), '--output-root', str(root / 'native'), '--run-id', run_id,
               '--build-result', str(build_path), '--md-exe', str(args.md_exe)]
     driver = args.repo / 'scripts' / 'run_native_host_cases.py'
@@ -331,6 +333,7 @@ def prepare_candidate(args, control):
     atomic_write_json(args.source_registry, registry)
     result = {'goal_status': 'ACTIVE', 'product_ready': False, 'run_id': run_id,
               'deployment': installation['deployment_path'], 'sealed_runtime': str(seal_path),
-              'launch': launch, 'bootstrap': bootstrap, 'broker_service': service}
+              'launch': launch, 'bootstrap': bootstrap, 'broker_service': service,
+              'documentation_delta': documentation_delta}
     write_attempt(run_root, run_id, 'candidate-ready', result)
     return result
