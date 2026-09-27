@@ -25,7 +25,8 @@ MAX_DIAGNOSTIC_STDERR_BYTES = 16384
 MAX_DIAGNOSTIC_FRAMES = 32
 _DIAGNOSTIC_STAGES = frozenset({"trace_armed", "trace_unavailable", "dependency_import",
     "identity_verification", "owner_resolution", "owner_wrapper", "input_lock", "focus",
-    "menu_roots", "plugin_selector", "entry_selector", "nested_selector", "plugin_menu_input", "entry_input", "worker_return"})
+    "menu_roots", "plugin_selector", "entry_selector", "nested_selector", "plugin_menu_input", "entry_input",
+    "menu_popup_open", "menu_popup_absent", "worker_return"})
 _diagnostic_active = False
 _diagnostic_stage_count = 0
 _diagnostic_context = None
@@ -56,7 +57,9 @@ def sanitize_transport_trace(value):
     return {'request_id': request_id, 'authoritative': False, 'events': events,
             'truncated': truncated, 'sdk_entry': 'unknown',
             'top_menu_input_attempted': any(e['phase'] == 'plugin_menu_input' for e in events),
-            'dispatcher_entry_input_attempted': any(e['phase'] == 'entry_input' for e in events)}
+            'dispatcher_entry_input_attempted': any(e['phase'] == 'entry_input' for e in events),
+            'menu_popup_opened': any(e['phase'] == 'menu_popup_open' for e in events),
+            'menu_popup_absent': any(e['phase'] == 'menu_popup_absent' for e in events)}
 
 
 def _diagnostic_stage(stage: str) -> None:
@@ -1400,6 +1403,25 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                 _diagnostic_stage("entry_selector")
                 return _passive_menu_selector(resolve_entry, check_menu_scope, deadline=deadline)
 
+            def menu_popup_open() -> bool:
+                """Whether this window's own menu popup is open right now (menu roots only).
+
+                The dispatcher entry exists only inside that popup, so a reviewed click that
+                left no popup open delivered no entry input: a refusal after it is recorded as
+                one that happened before the entry click instead of one that may have landed.
+                """
+                try:
+                    if owned_menu_popup(user32.GetForegroundWindow()):
+                        return True
+                    return any(node.element_info.control_type == "Menu" for node in roots())
+                except Exception:  # noqa: BLE001 - an unreadable menu is not an opened menu
+                    return False
+
+            def observe_menu_popup() -> bool:
+                opened = menu_popup_open()
+                _diagnostic_stage("menu_popup_open" if opened else "menu_popup_absent")
+                return opened
+
             menu_opened = owned_menu_popup(user32.GetForegroundWindow())
             target = None
             if menu_opened:
@@ -1423,12 +1445,15 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                     check_menu_scope()
                     nested_open.click_input()
                     check_menu_scope()
+                    menu_opened = observe_menu_popup() or menu_opened
                     target = acquire_entry()  # live submenu leaf, or refuse without toggling top
             if target is None:
                 check_menu_scope()
                 _diagnostic_stage("plugin_menu_input")
                 top.click_input()
-                menu_opened = True
+                # The top-level click only opens the menu; the entry inside it is the reviewed
+                # trigger. What that click actually produced decides the delivery flag.
+                menu_opened = observe_menu_popup() or menu_opened
                 for depth in range(2):
                     check_menu_scope()
                     try:
@@ -1440,6 +1465,7 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                         nested_open = resolve_nested()
                         check_menu_scope()
                         nested_open.click_input()
+                        menu_opened = observe_menu_popup() or menu_opened
                 if target is None:
                     raise UIWorkerError("UI_TARGET_NOT_FOUND")
             check_menu_scope()

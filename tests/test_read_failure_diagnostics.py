@@ -143,3 +143,24 @@ def test_v4_trigger_retains_sanitized_worker_reply_without_retry_change(monkeypa
     assert calls==[request_id] and session.wake_evidence['attempts']==1
     assert session.wake_evidence['worker_replies'][0]['reason_code']=='UI_WORKER_TIMEOUT'
     assert session.wake_evidence['worker_replies'][0]['ui_worker_diagnostic']['stack_observed']
+
+
+def test_v4_trigger_redelivers_once_when_the_click_delivered_no_entry_input(monkeypatch):
+    """A click that opened no menu cannot have triggered the entry: it is re-delivered once."""
+    request_id=str(uuid4())
+    monkeypatch.setattr('marvd_mcp.shared.bootstrap.retire_expired_bootstrap_intent',lambda *a,**k:None)
+    sleeps=[]
+    replies=[{'request_id':request_id,'reason_code':'UI_TARGET_NOT_FOUND','trigger_attempted':False,
+              'ui_worker_diagnostic':{'stages':['plugin_menu_input','menu_popup_absent']}},
+             {'request_id':request_id,'reason_code':None,'trigger_attempted':True}]
+    calls=[]
+    ui=SimpleNamespace(timeout=None,
+        invoke_dispatcher=lambda rid:calls.append(rid) or replies[min(len(calls)-1,len(replies)-1)])
+    session=SimpleNamespace(bridge=SimpleNamespace(deployment={'sidecar_path':'unused'},secret=b'test'),
+        instance=SimpleNamespace(pid=1),ui=ui,wake_evidence=None)
+    monkeypatch.setattr('marvd_mcp.native_runtime.time.sleep',lambda delay:sleeps.append(delay))
+    NativeSession._v4_trigger(session,request_id,8)
+    assert calls==[request_id,request_id] and session.wake_evidence['attempts']==2
+    assert sleeps==[0.75]
+    assert session.wake_evidence['reason_code'] is None
+    assert session.wake_evidence['worker_replies'][0]['reason_code']=='UI_TARGET_NOT_FOUND'

@@ -26,7 +26,8 @@ def menu_phase():
     raise AssertionError('Production menu phase not found')
 
 
-def run_phase(initial, fault=None, *, delay=0.0, direct=False, clock=None, budget=8.0):
+def run_phase(initial, fault=None, *, delay=0.0, direct=False, clock=None, budget=8.0,
+              menu_appears=True):
     state = {'phase': initial, 'events': [], 'root_reads': []}
     identity = {'pid': 9, 'process_created_at': 'original', 'executable_identity': 'original-hash'}
 
@@ -37,7 +38,7 @@ def run_phase(initial, fault=None, *, delay=0.0, direct=False, clock=None, budge
         def click_input(self):
             state['events'].append(self.action)
             if self.action == 'top':
-                state['phase'] = 'top_open' if state['phase'] == 'closed' else 'closed'
+                state['phase'] = ('top_open' if menu_appears else 'closed') if state['phase'] == 'closed' else 'closed'
             elif self.action == 'nested':
                 state['phase'] = 'leaf_ready'
 
@@ -57,6 +58,10 @@ def run_phase(initial, fault=None, *, delay=0.0, direct=False, clock=None, budge
         if clock is not None and clock.monotonic() < delay:
             for item in nodes:
                 if item.title == 'Candidate': item.visible = False
+        if state['phase'] == 'closed' and not menu_appears:
+            # The reviewed click was dropped by a busy UI: no popup ever opened, so no entry
+            # input could have been delivered and the menu tree holds only its menu bar.
+            return [bar]
         return [Window('Menu', (20,), children=nodes)]
 
     def focus(**kwargs):
@@ -116,9 +121,19 @@ def test_original_closed_top_path_still_opens_top_then_nested_then_leaf():
     assert state['events'] == ['top', 'nested', 'leaf']
 
 
+def test_click_that_opened_no_menu_is_not_a_delivered_entry_input():
+    """A click a busy UI dropped cannot have activated the entry, so the caller may wake again."""
+    run, state = run_phase('closed', menu_appears=False)
+    with pytest.raises(worker.UIWorkerError) as error:
+        run()
+    assert state['events'] == ['top']
+    assert error.value.delivery_uncertain is False
+
+
 class Clock:
     def __init__(self): self.now=0.0; self.sleeps=[]
     def monotonic(self): return self.now
+    def monotonic_ns(self): return int(self.now * 1e9)
     def sleep(self,delay): self.sleeps.append(delay); self.now+=delay
 
 
