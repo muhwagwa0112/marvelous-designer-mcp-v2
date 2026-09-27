@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 
-def _build_registered_guards(*,phase,session,client,ownership,registration_ref,expected_python,expected_package_root,verification_ref=None,prefix_request_id=None,prefix_control_ref=None):
+def _build_registered_guards(*,phase,session,client,ownership,registration_ref,expected_python,expected_package_root,verification_ref=None,prefix_request_id=None,prefix_control_ref=None,prefix_observation_ref=None):
     import marvd_mcp
     from marvd_mcp.native_runtime import NativeBridge,NativeSession
     from marvd_mcp.atomic import canonical_json_bytes
@@ -26,7 +26,7 @@ def _build_registered_guards(*,phase,session,client,ownership,registration_ref,e
         'REGISTERED_OPERATOR_CONTEXT_MISMATCH')
     if prefix_request_id is not None:
         from marvd_mcp.broker.registered_prefix_recovery import _proof,_history
-        _proof(session,client,ownership,registration_ref,prefix_request_id,prefix_control_ref)
+        _proof(session,client,ownership,registration_ref,prefix_request_id,prefix_control_ref,prefix_observation_ref)
         history,_=_history(client,prefix_request_id,control_ref=prefix_control_ref)
     else:history=authenticated_history(client)
     require([pin(r) for r in history[:len(value['original_receipts'])]]==value['original_receipts'],'REGISTERED_OPERATOR_HISTORY_CHANGED')
@@ -185,3 +185,80 @@ def build_registered_prefix_material_guards(*,phase,session,client,ownership,reg
                 raise RuntimeError('PREFIX_MATERIAL_UNREVIEWED_OR_EXTRA_SDK_CALL')
             position+=1
     return audit,profile,{**provenance,'phase':'independent_prefix_material_acquisition','restore_allowed':False,'sdk_read_budget':5}
+
+
+def build_preserved_prefix_guards(*,phase,session,client,ownership,registration_ref,request_id,
+                                  host_control_ref,observation_ref,expected_python,expected_package_root):
+    """One explicit preservation checkpoint, then one original restore. No old guard disabled."""
+    from uuid import UUID
+    from marvd_mcp.native_runtime import NativeSession,NativeBridge
+    from marvd_mcp.broker.preserved_prefix_recovery import prepare_preserving_prefix_recovery
+    from marvd_mcp.adapters.project import compile_open_project
+    from marvd_mcp.broker.registered_recovery_evidence import READS
+    from marvd_mcp.broker.checkpoint_authority import require
+    prepared=prepare_preserving_prefix_recovery(session=session,client=client,ownership=ownership,
+        registration_ref=registration_ref,host_control_ref=host_control_ref,observation_ref=observation_ref)
+    cp=prepared['proof']['checkpoint']
+    class PreservationPhase:
+        def get(self,key,default=None):
+            if key=='name':return 'recover_registered_prefix' if phase.get('name')=='preserve_restore_prefix' else 'prepare_registered_prefix'
+            return default
+    base_audit,_,provenance=_build_registered_guards(phase=PreservationPhase(),session=session,client=client,ownership=ownership,
+        registration_ref=registration_ref,expected_python=expected_python,expected_package_root=expected_package_root,
+        prefix_request_id=request_id,prefix_control_ref=host_control_ref,prefix_observation_ref=observation_ref)
+    catalog_root=(session.bridge.output_roots[0]/'checkpoint-fabrics').resolve()
+    project_root=(session.bridge.root/'checkpoints').resolve()
+    existing_dirs={p.resolve() for p in catalog_root.iterdir()} if catalog_root.exists() else set()
+    existing_projects={p.resolve() for p in project_root.glob('*.zprj')}
+    backup_id=None;checkpoints=0;restores=0
+    def new_backup_path(path):
+        nonlocal backup_id
+        p=Path(path).resolve()
+        if p.parent.parent==catalog_root:
+            directory=p.parent
+            if directory in existing_dirs:return False
+            key=directory.name
+        elif p.parent==project_root and p.suffix.lower()=='.zprj':
+            if p in existing_projects:return False
+            key=p.stem
+        else:return False
+        try:UUID(key)
+        except ValueError:return False
+        if backup_id is None:backup_id=key
+        return key==backup_id
+    def audit(event,args):
+        if event=='open' and args and isinstance(args[0],(str,bytes,os.PathLike)):
+            p=Path(os.fsdecode(os.fspath(args[0])))
+            if phase.get('name')=='preserve_restore_prefix' and checkpoints==1 and new_backup_path(p):return
+        base_audit(event,args)
+    call_code=NativeSession.call.__code__
+    def profile(frame,event,arg):
+        nonlocal checkpoints,restores
+        if event!='call':return
+        code=frame.f_code
+        if code in (NativeBridge.session.__code__,NativeSession.save_copy.__code__):raise RuntimeError('PRESERVATION_BOOTSTRAP_OR_EXTRA_SAVE_FORBIDDEN')
+        if code is NativeSession.checkpoint.__code__:
+            require(phase.get('name')=='preserve_restore_prefix' and checkpoints==0 and restores==0,'PRESERVATION_CHECKPOINT_REPLAY')
+            checkpoints+=1
+        if code is NativeSession.restore.__code__:
+            value=frame.f_locals['checkpoint']
+            require(phase.get('name')=='preserve_restore_prefix' and checkpoints==1 and restores==0
+                and value['path']==cp['path'] and value['sha256']==cp['sha256'] and value.get('fabric_catalog')==cp['fabric_catalog'],
+                'PRESERVATION_ONLY_ORIGINAL_RESTORE')
+            restores+=1
+        if code is call_code:
+            require(phase.get('name')=='preserve_restore_prefix','PRESERVATION_SDK_OUTSIDE_PHASE')
+            op=frame.f_locals['operation'];cap=op['capability_id']
+            if cap in READS:require(session.bridge.bindings[cap]['effects']==['scene_read'],'PRESERVATION_READ_CONTRACT')
+            elif cap=='api.fabric_api.ExportZFabW':
+                require(checkpoints==1 and restores==0 and op['args'][1]==0 and new_backup_path(op['args'][0])
+                    and Path(op['args'][0]).name=='0.zfab' and not Path(op['args'][0]).exists(),'PRESERVATION_EXPORT_SCOPE')
+            elif cap=='workflow.checkpoint':
+                require(checkpoints==1 and restores==0 and frame.f_locals.get('internal_checkpoint') is True
+                    and new_backup_path(op['kwargs']['path']) and not Path(op['kwargs']['path']).exists(),'PRESERVATION_SAVE_SCOPE')
+            elif cap=='api.import_api.ImportZprjW':require(restores==1 and op==compile_open_project(cp['path']),'PRESERVATION_IMPORT_SCOPE')
+            elif cap=='api.fabric_api.AddFabric':require(restores==1 and op['args'] in [[e['path']] for e in cp['fabric_catalog']['entries']],'PRESERVATION_SUPPLEMENT_SCOPE')
+            elif cap=='api.fabric_api.SetFabricNameW':require(restores==1 and len(op['args'])==2 and op['args'][1] in {e['name'] for e in cp['fabric_catalog']['entries']},'PRESERVATION_NAME_SCOPE')
+            else:raise RuntimeError('PRESERVATION_UNPLANNED_SDK_OPERATION')
+    return audit,profile,{**provenance,'purpose':prepared['purpose'],'backup_reopen_allowed':False,
+        'preserved_catalog_root':str(catalog_root),'preserved_project_root':str(project_root)}

@@ -30,6 +30,14 @@ def sample(tmp_path, monkeypatch, request):
     fabric = catdir/'0.zfab'; fabric.write_bytes(b'original default fabric')
     policy = {'policy_id':'owned','job_kind':'qualification.fixture','profile':'fixture', 'mutation':True,
         'fixture_ref':'F-A','fixture_manifest_sha256':'a'*64,'document_session_ref':None,'allowed_output_roots':[str(output)]}
+    if getattr(request,'param',{}).get('source_manifest'):
+        from marvd_mcp.workorder.policy import record_owned_fixture,PACKAGE_ID
+        from marvd_mcp.policy.fixture_refs import manifest_digest
+        source=output/'source.obj';source.write_bytes(b'owned source remains unchanged')
+        sha=hashlib.sha256(source.read_bytes()).hexdigest()
+        manifest=record_owned_fixture(h.store.root,'F-A',{'work_order_id':PACKAGE_ID,'owner':'cdwo',
+            'canonical_path':str(source),'sha256':sha,'staging_root':str(output),'files':{'source.obj':sha}})
+        policy['fixture_manifest_sha256']=manifest_digest(manifest)
     gh = validate_policy_grant(policy)
     bindings = {}
     for cap in sorted(recovery.READS | recovery.FILES | {recovery.REPLACE,'api.import_api.ImportZprjW','api.fabric_api.AddFabric','api.fabric_api.SetFabricNameW'}):
