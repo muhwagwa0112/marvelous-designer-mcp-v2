@@ -116,22 +116,52 @@ def _sampler(session, *, mode, evidence_root):
                                sampler_id='motion-observation', evidence_root=evidence_root, mode=mode)
 
 
-def _sample_frames(source_frames, *, document_start, document_end):
-    """The frames the host is sampled at: the source clip's own sampled frames.
+def host_timebase(session):
+    """The host timeline rate the motion profile sealed from a positive-control measurement.
 
-    The host exposes no clip-range getter for an imported avatar motion (measured 2026-09-28:
-    the animation-list getter answers with the documented invalid sentinel and the document
-    range is 0..100 while the clip occupies its own first frames), so the clip's own frame
-    numbers are the phase authority. A source frame the document range does not contain is a
-    measured refusal rather than a silently shifted sample.
+    This runtime exposes no frame-rate getter. A host rate is admitted only as a sealed profile
+    value carrying the evidence of the control that measured it; nothing is assumed from the
+    source file or from documentation.
     """
-    samples = [int(round(float(frame))) for frame in (source_frames or [])]
-    if len(samples) < 2 or len(set(samples)) < 2:
+    profiles = getattr(session.bridge, 'domain_profiles', None) or {}
+    entry = ((profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {})
+    value = entry.get('host_timebase')
+    if (not isinstance(value, dict) or type(value.get('fps')) not in (int, float) or value['fps'] <= 0
+            or type(value.get('frame_start')) not in (int, float)
+            or not isinstance(value.get('evidence_id'), str) or not value['evidence_id']):
+        return None
+    return {'fps': float(value['fps']), 'frame_start': float(value['frame_start']),
+            'evidence_id': value['evidence_id']}
+
+
+def _sample_frames(source_timebase, host, *, document_start, document_end):
+    """Host frames at the same physical times as the source clip's own samples.
+
+    Frame numbers are not times: source frame f is t=(f-source_start)/source_fps seconds into the
+    clip, and the host frame for t is host_start + t*host_fps. Without a measured host rate there
+    is no mapping, and equal frame numbers are never taken as equal times (a 24 fps source and a
+    30 fps host differ at every frame but the first). A time outside the host document range is
+    a measured refusal rather than a silently shifted sample.
+    """
+    source_timebase = source_timebase or {}
+    frames = [float(frame) for frame in (source_timebase.get('sample_frames') or [])]
+    if len(frames) < 2 or len(set(frames)) < 2:
         raise ValueError('MOTION_OBSERVE_SOURCE_FRAMES_UNOBSERVED')
-    outside = [frame for frame in samples if frame < document_start or frame > document_end]
+    source_fps, source_start = source_timebase.get('fps'), source_timebase.get('frame_start')
+    if type(source_fps) not in (int, float) or source_fps <= 0 or type(source_start) not in (int, float):
+        raise ValueError('MOTION_OBSERVE_SOURCE_TIMEBASE_UNOBSERVED')
+    if host is None:
+        raise ValueError('MOTION_OBSERVE_HOST_TIMEBASE_UNOBSERVED')
+    samples = []
+    for frame in frames:
+        seconds = (frame - float(source_start)) / float(source_fps)
+        samples.append({'source_frame': frame, 'seconds': seconds,
+                        'host_frame': round(host['frame_start'] + seconds * host['fps'], 6)})
+    outside = [s['host_frame'] for s in samples
+               if s['host_frame'] < document_start or s['host_frame'] > document_end]
     if outside:
         raise ValueError('MOTION_OBSERVE_SOURCE_FRAME_OUTSIDE_HOST_RANGE:'
-                         + ','.join(map(str, outside)))
+                         + ','.join('%g' % frame for frame in outside))
     return samples
 
 
@@ -263,11 +293,12 @@ def observe_loaded_motion(session, snapshot, result):
     measured_source = source_sampler(str(source), {})
     if measured_source.get('state') != 'passed':
         raise ValueError('MOTION_OBSERVE_SOURCE_READ_FAILED:' + str(measured_source.get('reason_code')))
-    source_frames = ((measured_source['measurements'].get('timebase') or {}).get('sample_frames')
-                     or [])
-    samples = _sample_frames(source_frames, document_start=document_start,
+    host = host_timebase(session)
+    samples = _sample_frames(measured_source['measurements'].get('timebase'), host,
+                             document_start=document_start,
                              document_end=document_end)
-    range_source = 'source_clip_frames'
+    range_source = 'source_clip_seconds_mapped_to_host_frames'
+    host_frames = [sample['host_frame'] for sample in samples]
     output_root = Path(session.bridge.output_roots[0])
     directory = output_root / 'motion-observation' / request_id
     directory.mkdir(parents=True, exist_ok=True)
@@ -277,15 +308,15 @@ def observe_loaded_motion(session, snapshot, result):
                                      document_end=document_end, timeout=timeout)
     # The host exposes no clip-range getter, so the reviewed recording entry point is what turns
     # the loaded motion into a host-side artifact with its own native range readback.
-    recorded = _record_animation(session, samples[0], samples[-1], timeout=timeout)
+    recorded = _record_animation(session, host_frames[0], host_frames[-1], timeout=timeout)
     exports, receipts = [], []
-    for frame in samples:
+    for frame in host_frames:
         moved = session.call(_operation('utility_api', FRAME_MOVE_FUNCTION, [float(frame)]),
                              timeout=timeout, observed_preconditions=FRAME_SET_PRECONDITIONS)
         receipts.append(moved)
         if moved.get('transport_state') != 'responded':
             raise ValueError('MOTION_OBSERVE_FRAME_MOVE_UNSETTLED:' + str(frame))
-        target = directory / ('pose-%d.fbx' % frame)
+        target = directory / ('pose-%s.fbx' % ('%g' % frame).replace('.', '_'))
         if target.exists():
             raise ValueError('MOTION_OBSERVE_EXPORT_TARGET_EXISTS')
         exported = session.call(_export_operation(session, target), timeout=timeout,
@@ -324,8 +355,10 @@ def observe_loaded_motion(session, snapshot, result):
                 'skeleton': first['skeleton'],
                 'pose_samples': [sample for read in pose_reads for sample in read['pose_samples']],
                 'timebase': {'sample_frames': [row['frame'] for row in exports],
-                             'frame_start': samples[0], 'frame_end': samples[-1],
-                             'timecode_origin': 'source_clip_frame_numbers'}}
+                             'frame_start': host_frames[0], 'frame_end': host_frames[-1],
+                             'sample_seconds': [sample['seconds'] for sample in samples],
+                             'fps': host['fps'], 'host_timebase_evidence': host['evidence_id'],
+                             'timecode_origin': 'host_frames_at_source_sample_seconds'}}
     combined['samples'] = combined['pose_samples']
     comparison = compare_motion(measured_source['measurements'], combined)
     # The comparison is written beside the sampler responses: a refusal has to be readable as

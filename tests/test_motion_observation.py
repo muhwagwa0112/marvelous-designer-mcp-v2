@@ -262,9 +262,24 @@ def test_an_absent_layer_range_is_reported_absent_not_read_as_a_frame(monkeypatc
     assert observation._layer_range(unbound, timeout=5) is None
 
 
-def test_the_host_is_sampled_at_the_source_clips_own_frames():
-    assert observation._sample_frames([1, 13, 25], document_start=0.0, document_end=100.0) == [1, 13, 25]
-    with pytest.raises(ValueError, match='MOTION_OBSERVE_SOURCE_FRAME_OUTSIDE_HOST_RANGE:120'):
-        observation._sample_frames([1, 13, 120], document_start=0.0, document_end=100.0)
+def test_the_host_is_sampled_at_the_same_physical_times_as_the_source():
+    source = {'sample_frames': [1, 13, 25], 'frame_start': 1.0, 'fps': 24.0}
+    host = {'fps': 30.0, 'frame_start': 0.0, 'evidence_id': 'control'}
+    samples = observation._sample_frames(source, host, document_start=0.0, document_end=100.0)
+    # 24 fps source frames 1/13/25 are 0.0/0.5/1.0 s; at 30 fps those are host frames 0/15/30,
+    # not 1/13/25.
+    assert [s['seconds'] for s in samples] == [0.0, 0.5, 1.0]
+    assert [s['host_frame'] for s in samples] == [0.0, 15.0, 30.0]
+    same = observation._sample_frames(source, {**host, 'fps': 24.0, 'frame_start': 1.0},
+                                      document_start=0.0, document_end=100.0)
+    assert [s['host_frame'] for s in same] == [1.0, 13.0, 25.0]
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_HOST_TIMEBASE_UNOBSERVED'):
+        observation._sample_frames(source, None, document_start=0.0, document_end=100.0)
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_SOURCE_TIMEBASE_UNOBSERVED'):
+        observation._sample_frames({'sample_frames': [1, 13]}, host, document_start=0.0, document_end=100.0)
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_SOURCE_FRAME_OUTSIDE_HOST_RANGE:150'):
+        observation._sample_frames({**source, 'sample_frames': [1, 121]}, host,
+                                   document_start=0.0, document_end=100.0)
     with pytest.raises(ValueError, match='MOTION_OBSERVE_SOURCE_FRAMES_UNOBSERVED'):
-        observation._sample_frames([7], document_start=0.0, document_end=100.0)
+        observation._sample_frames({**source, 'sample_frames': [7]}, host,
+                                   document_start=0.0, document_end=100.0)
