@@ -184,6 +184,29 @@
 
 ## 바로 다음 동작
 
+## r4 실제 여정(2026-09-28 11:39~, 같은 날 후보 재구축)
+
+- 후보 `D:\mdfc-r4-7874f52`(소스 `7874f52`, 설치 환경
+  `D:\MarvD-full-environments\MarvD-v3-final-0bcb54b3-dbe1afebb7`).
+  `prepare-candidate`가 launch(pid 6988)→**bootstrap**→broker-service까지 returncode 0.
+- P01 `read` completed. `prepare`(fixture 선언/등록) prepared.
+- **fixture 생성 여정이 stage 안에서 completed**로 끝났다(지난 r3r은 관측 한도에 걸려
+  late-continuation이 필요했지만, 드라이버 한도를 900초로 올린 뒤 처음으로 한 번에 끝났다).
+  생성·서명 Save·재개방·readback·catalog가 같은 job 안에서 검증됐다.
+- `edit` 단계: `rw-049-journey` completed + checkpoint 권위 pin + `rw-050-restore` completed.
+- `readback`(편집본 재개방 검증) **completed** — 커밋 `7874f52`의 fabric restore 수정이
+  라이브에서 검증됐다. 수정 내용: record의 exported .zfab을 재추가하면 이 런타임에서는
+  `styleChipList`가 빈 채로 돌아오므로(원본 asset으로 만든 기록과 다름), 빈 slot은
+  `material_unverified`로 기록하고 `hidden_properties_verified=false`를 유지하며,
+  채워진 값이 실제로 다른 경우에만 `FABRIC_RESTORE_PROPERTIES_MISMATCH`로 거부한다.
+- 치수 편집 계획 여정: `dimension-request.json`(rename `front-bodice-renamed`→
+  `front-bodice-dimensioned`, resize 110×160mm, 출력 `staging/dimension-result.zprj`)을
+  `submit-detached --kind domain.plan`으로 제출했다. job `0b07d71c-53bb-4492-93c8-5cc0b8b06e79`는
+  **진행 중**이다(마지막 관측 415 command: 414 receipted, 1 in flight, 실패 없음).
+  **다음 동작: 이 job을 계속 관측해 완료/실패를 판정하고, 같은 요청을 재발행하지 않는다.**
+  완료되면 계획의 step·resize postcondition과 저장된 `dimension-result.zprj`를 확인하고,
+  이어서 OBJ export + Blender consumer 여정을 같은 후보에서 수행한다.
+
 1. `FABRIC_RESTORE_PROPERTIES_MISMATCH` 원인 규명: r3r checkpoint의 fabric entry `properties`와
    재개방 시점 `GetFabricInfo` 실측값을 필드별로 비교한다. 코드가 휘발성 필드(예: id/thumbnail)를
    함께 비교하는 결함이면 `material_properties`의 비교 범위를 실측 의미에 맞게 고친다.
