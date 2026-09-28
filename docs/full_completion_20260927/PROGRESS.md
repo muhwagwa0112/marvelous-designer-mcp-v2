@@ -489,3 +489,21 @@
 - 현재 상태: r13 후보(`D:\mdfc-r13-cf99058`)와 MD/브로커는 다음 단계를 위해 살아 있다(등록 유지).
   제품 상태는 여전히 **NOT_READY**이며, P03의 양성 여정은 위 관측 공백 때문에 완료로 계산하지 않는다.
 
+
+### r14 준비: 녹화 경로를 관측기에 연결(2026-09-28 21:xx)
+
+- export 경로가 프레임 무관임을 스켈레톤(**9개 export 동일 서명**)과 **메시** 양쪽에서 확인했다: 소스
+  `walk-mesh.fbx`의 스킨 메시는 프레임 1/13/25에서 서로 다른 digests(`cb40bda3…`→`821a97b6…`→`cb40bda3…`)를
+  내지만, MD export의 메시는 pose-13/pose-25가 **같은 digest `d24a1e24…`**(정점 81개 동일, centroid는 1/10 축척).
+- 그래서 다음 관측 경로를 구현했다: `RunAnimationRecording(start,end)`만 호출한다(사전 측정 2026-09-22:
+  `SetAnimationRecording`은 이 빌드에 readback이 없어 writer를 격리시키므로 **호출하지 않는다**). 이 호출은
+  binding이 같은 호출에서 레이어 범위(0..15) before/after를 되읽고 요청 구간을 덮는 레이어가 생겼는지
+  판정하는 postcondition(`animation_layer_recorded`)을 가지므로, settled receipt는 **호스트가 요청 구간을
+  녹화했다는 네이티브 관측**이다. 관측기는 그 receipt·레이어 범위·요청 구간을 관측 기록에 남기고,
+  미정산이면 `MOTION_OBSERVE_RECORDING_UNSETTLED`로 거부한다. REQUIRED_BINDINGS에
+  `RunAnimationRecording`/`GetAnimationLayerFrameRange` 추가.
+- 집중 시험 26+2 passed(녹화 settled/미정산, 레이어 범위, 사전조건 전달).
+- 다음: r14 후보로 같은 여정을 실행해 (a) 녹화가 실제로 레이어 범위를 만드는지, (b) 녹화 후 export가
+  프레임 의존적이 되는지 측정한다. (b)가 참이면 모션 내용 비교가 성립하고, 거짓이면 내용 관측 불가를
+  이름 있는 거부로 남긴다.
+

@@ -151,16 +151,58 @@ class FrameSession:
     def __init__(self, results):
         self.bridge = bridge(bindings={'api.utility_api.GetAnimationLayerFrameRange': {},
                                        'api.utility_api.GetStartAnimationFrame': {},
-                                       'api.utility_api.GetEndAnimationFrame': {}})
+                                       'api.utility_api.GetEndAnimationFrame': {},
+                                       'api.utility_api.RunAnimationRecording': {}})
         self.results = list(results)
         self.calls = []
+        self.preconditions = []
 
     def call(self, operation, *, timeout, observed_preconditions=()):
         self.calls.append(operation['capability_id'])
+        self.preconditions.append(tuple(observed_preconditions))
         value = self.results.pop(0)
         return {'transport_state': 'responded', 'api_outcome': 'success',
                 'postcondition_state': 'not_applicable', 'effect_state': 'none',
                 'request_id': 'r' + str(len(self.calls)), 'result': value}
+
+
+class RecordingSession(FrameSession):
+    """A settled recording receipt plus the layer range the same call observed."""
+
+    def call(self, operation, *, timeout, observed_preconditions=()):
+        if operation['function'] == 'RunAnimationRecording':
+            self.calls.append(operation['capability_id'])
+            self.preconditions.append(tuple(observed_preconditions))
+            return {'transport_state': 'responded', 'api_outcome': 'success',
+                    'postcondition_state': 'passed', 'effect_state': 'applied',
+                    'request_id': 'recording', 'result': None}
+        return super().call(operation, timeout=timeout,
+                            observed_preconditions=observed_preconditions)
+
+
+def test_the_recording_is_a_native_observation_over_the_clip_span():
+    session = RecordingSession([[1.0, 25.0]])
+    recorded = observation._record_animation(session, 1, 25, timeout=5)
+    assert recorded['requested_range'] == [1.0, 25.0]
+    assert recorded['layer_after_recording']['frame_end'] == 25.0
+    assert session.calls == ['api.utility_api.RunAnimationRecording',
+                             'api.utility_api.GetAnimationLayerFrameRange']
+    assert session.preconditions[0] == ('owned_fixture_checkpoint',)
+
+
+def test_an_unsettled_recording_is_refused():
+    class Unsettled(RecordingSession):
+        def call(self, operation, *, timeout, observed_preconditions=()):
+            if operation['function'] == 'RunAnimationRecording':
+                self.calls.append(operation['capability_id'])
+                return {'transport_state': 'responded', 'api_outcome': 'success',
+                        'postcondition_state': 'failed', 'effect_state': 'unknown',
+                        'request_id': 'recording', 'result': None, 'reason_code': 'READBACK_MISMATCH'}
+            return super().call(operation, timeout=timeout,
+                                observed_preconditions=observed_preconditions)
+
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_RECORDING_UNSETTLED:READBACK_MISMATCH'):
+        observation._record_animation(Unsettled([[1.0, 25.0]]), 1, 25, timeout=5)
 
 
 def test_the_animation_layer_range_wins_over_the_document_range():

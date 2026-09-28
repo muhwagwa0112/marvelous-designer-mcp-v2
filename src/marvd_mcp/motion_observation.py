@@ -17,7 +17,9 @@ REQUIRED_BINDINGS = (
     'api.utility_api.GetStartAnimationFrame',
     'api.utility_api.GetEndAnimationFrame',
     'api.utility_api.GetCurrentAnimationFrame',
+    'api.utility_api.GetAnimationLayerFrameRange',
     'api.utility_api.MoveAnimationFrame',
+    'api.utility_api.RunAnimationRecording',
     'api.utility_api.SetCurrentAnimationFrame',
     'api.export_api.ExportFBXW',
 )
@@ -132,6 +134,28 @@ def _sample_frames(source_frames, *, document_start, document_end):
     return samples
 
 
+def _record_animation(session, start, end, *, timeout):
+    """Bake the loaded motion into an animation layer over the clip's own span.
+
+    RunAnimationRecording is the reviewed recording entry point: its binding carries a same-call
+    readback that an animation layer covers the requested span, so a settled receipt is native
+    evidence that the host recorded over that span, and the layer ranges it read are kept here.
+    The recording toggle is deliberately not used - measured 2026-09-22 on this build it has no
+    readback at all, so calling it is an unknown-effect mutation that quarantines the writer.
+    """
+    receipt = session.call(
+        _operation('utility_api', 'RunAnimationRecording', [float(start), float(end)]),
+        timeout=timeout, observed_preconditions=FRAME_SET_PRECONDITIONS)
+    settled = (receipt.get('transport_state') == 'responded' and receipt.get('api_outcome') == 'success'
+               and receipt.get('postcondition_state') == 'passed'
+               and receipt.get('effect_state') == 'applied')
+    if not settled:
+        raise ValueError('MOTION_OBSERVE_RECORDING_UNSETTLED:' + str(receipt.get('reason_code')))
+    return {'requested_range': [float(start), float(end)], 'receipt': receipt,
+            'layer_after_recording': _layer_range(session, timeout=timeout),
+            'evidence': 'RunAnimationRecording same-call animation layer range readback'}
+
+
 def export_profile(session):
     """The reviewed avatar export profile this motion load declares, or a refusal."""
     profiles = getattr(session.bridge, 'domain_profiles', None) or {}
@@ -200,6 +224,9 @@ def observe_loaded_motion(session, snapshot, result):
     samples = _sample_frames(source_frames, document_start=document_start,
                              document_end=document_end)
     range_source = 'source_clip_frames'
+    # The host exposes no clip-range getter, so the reviewed recording entry point is what turns
+    # the loaded motion into a host-side artifact with its own native range readback.
+    recorded = _record_animation(session, samples[0], samples[-1], timeout=timeout)
     output_root = Path(session.bridge.output_roots[0])
     directory = output_root / 'motion-observation' / request_id
     directory.mkdir(parents=True, exist_ok=True)
@@ -277,10 +304,16 @@ def observe_loaded_motion(session, snapshot, result):
                                          'document_frame_end': document_end,
                                          'sample_frames': combined['timebase']['sample_frames']},
                                 'source': measured_source['measurements'].get('timebase')},
-                  'frame_range': {'source': range_source, 'sample_frames': samples,
+                   'frame_range': {'source': range_source, 'sample_frames': samples,
                                   'document': {'frame_start': document_start,
                                                'frame_end': document_end},
                                   'animation_layer': layer},
+                  'recording': {'requested_range': recorded['requested_range'],
+                                'layer_after_recording': recorded['layer_after_recording'],
+                                'request_id': recorded['receipt'].get('request_id'),
+                                'evidence': recorded['evidence'],
+                                'observation': ((recorded['receipt'].get('operation_result') or {})
+                                                .get('result'))},
                    'comparison': comparison,
                    'frame_restore': frame_restore,
                    'evidence': {'exports': exports, 'source_read': measured_source.get('response_path'),
