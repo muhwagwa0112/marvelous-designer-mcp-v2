@@ -90,7 +90,7 @@ class FinalScenarioRunner:
         self.require("api.pattern_api.SetArrangement", "api.pattern_api.GetArrangementList",
                      "api.pattern_api.GetArrangementOfPattern")
         snapshot = self.session.inspect().value
-        catalog = self.call("pattern_api", "GetArrangementList")
+        catalog = self.call("pattern_api", "GetArrangementList", (), ("scene_observed",))
         seen = set()
         for placement in placements:
             _fields(placement, {"pattern_name", "arrangement_name"}, {"arrangement_index"})
@@ -104,7 +104,7 @@ class FinalScenarioRunner:
             native_index = int(catalog_matches[0]["ArrangementIndex"])
             point = select_arrangement(catalog, index=placement.get("arrangement_index",native_index), name=placement["arrangement_name"])
             self.call("pattern_api", "SetArrangement", [index, int(point["ArrangementIndex"])],
-                      ("scene_observed", "target_resolved"))
+                      ("scene_observed", "target_resolved", "arrangement_point_observed"))
             readback = self.call("pattern_api", "GetArrangementOfPattern", [index], ("scene_observed", "target_resolved"))
             if readback.get("ArrangementName") != point["ArrangementName"]:
                 raise ValueError("FINAL_ARRANGEMENT_READBACK_MISMATCH")
@@ -145,12 +145,12 @@ class FinalScenarioRunner:
         if callable(method):
             inventory = method(self.session, self.session.inspect())
             inventory.require(self.session, self.session.instance.key, self.session.document_id, self.session.topology_epoch)
-            count = self.call("pattern_api", "GetSeamlinePairGroupCount")
+            count = self.call("pattern_api", "GetSeamlinePairGroupCount", (), ("scene_observed",))
             if type(count) is not int or not 0 <= count <= 1024:
                 raise ValueError("FINAL_SEAM_GROUP_COUNT_INVALID")
             groups, group_requests = {}, {}
             for i in range(count):
-                groups[self.call("pattern_api","GetSeamlinePairGroupName",[i])] = i
+                groups[self.call("pattern_api","GetSeamlinePairGroupName",[i],("target_resolved",))] = i
                 group_requests[str(i)] = self.report["native_results"][-1]["request_id"]
             value.update(seam_request_id=inventory.observation_id, group_requests=group_requests)
             value["seams"] = [{"first":str(s.first.pattern_index), "second":str(s.second.pattern_index),

@@ -39,8 +39,13 @@ def scenario_port(tmp_path, monkeypatch):
             return {"fixture":"synthetic-runtime"}
         def call(self, operation, **kwargs):
             assert self.bridge.job_context["policy_grant"]["mutation"]
-            if operation["function"] == "GetFabricIndexForPattern":
-                assert "target_resolved" in kwargs.get("observed_preconditions", ())
+            # Each call declares exactly what its installed binding requires (r35, r39).
+            required = {"GetFabricIndexForPattern": {"target_resolved"},
+                        "GetSeamlinePairGroupCount": {"scene_observed"},
+                        "GetSeamlinePairGroupName": {"target_resolved"},
+                        "GetArrangementList": {"scene_observed"},
+                        "SetArrangement": {"target_resolved", "arrangement_point_observed"}}
+            assert required.get(operation["function"], set()) <= set(kwargs.get("observed_preconditions", ()))
             self.calls.append(operation)
             fn,args = operation["function"],operation["args"]
             if fn == "ImportZpac":

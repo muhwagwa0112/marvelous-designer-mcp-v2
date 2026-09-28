@@ -36,8 +36,11 @@ def run_domain(context, domain: str, profile_id: str, payload: dict[str, Any], p
         except Exception as error:
             # Preserve partial raw observations. Never auto-restore after unknown entry.
             started = bool(runner.report.get("checkpoint") or runner.report["native_results"])
+            # A native read that never answered carries its wake diagnostic on the error; keep it
+            # with the job like a plain read job does, so the reason is not lost (r39).
+            from .read_failure_diagnostics import failure_fields
             return {**runner.report, "status":"failed" if started else "precondition_failed", "effect_state":"unknown" if started else "none",
-                    "reason_code":str(error), "error_type":type(error).__name__}
+                    "reason_code":str(error), "error_type":type(error).__name__, **failure_fields(error)}
     factory = context.domain_factories.get(domain)
     if factory is None:
         return {"status": "precondition_failed", "reason_code": "RUNTIME_DOMAIN_PROFILE_UNCONFIGURED",
