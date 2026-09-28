@@ -3,7 +3,7 @@
 제품 상태: **NOT_READY**. 전체 필수 기능과 최종 설치 가능한 산출물 검증은 미완료다.
 활성 규칙은 `docs/AUTONOMOUS_EXECUTION_AUTHORITY.md` 상단의 사용자 r3 지시다.
 기준 `34e8024faf653e9ac34c7796016aec0849e11b83`은 현재 브랜치의 조상이며 reset하지 않았다.
-작업 브랜치: `codex/md-mcp-full-completion-20260927`, 생산 코드 HEAD `2a02b60`.
+작업 브랜치: `codex/md-mcp-full-completion-20260927`, 생산 코드 HEAD `80b48c7`.
 과거 상세 기록은 Git 이력과 `PROGRESS_HISTORY_20260926.md`에 남아 있다.
 
 ## 현재 후보와 실제 실행본
@@ -731,3 +731,25 @@
   `settling_observations`의 실제 변위/정지점을 얻는다(재기동 금지; 끊기면 fixture부터 다시).
   (2) P04 캐시 경로는 USD `m_bExportSimulationData`처럼 시뮬레이션 데이터를 담는 표면을 후보 프로파일에
   추가해 측정한다. (3) read/bindings 증거 단계의 `UI_FOCUS_MISMATCH`는 재시도로만 해소된다(제품 결함 아님).
+
+### r32: 같은 세션에서 정착 잡까지 시도, fixture가 포커스로 미정산(2026-09-28 19:5x)
+
+- r32(`D:\mdfc-r32-80b48c7`, 소스 80b48c7)에서 read=completed·bindings=captured·prepare=prepared까지 정상이었다.
+- fixture 시도 1: `unknown`/`FABRIC_CHECKPOINT_NATIVE_OUTCOME_UNSETTLED`, host 진단의 wake는
+  `UI_FOCUS_MISMATCH`(attempts 1, trigger_attempted true) — 즉 검토 클릭 경로가 MD 창 전면 상태를 잃었다.
+  제품 결함이 아니라 이 Windows 세션의 포커스 경합이다(같은 코드가 r29·r30·r31에서 fixture를 완주했다).
+- fixture 시도 2(같은 인스턴스, 오염된 문서): `FIXTURE_EMPTY_DOCUMENT_WITH_ZERO_OR_ONE_FABRIC_REQUIRED`.
+  실패한 fixture는 문서에 패턴/원단을 남기므로 같은 인스턴스에서 그대로 재시도할 수 없다(설계된 거부).
+- fixture 시도 3(MD 종료 후 드라이버 `launch`로 재기동한 새 인스턴스): `RECOVERY_OTHER_INSTANCE`.
+  **fixture 잡은 그 run이 기록한 인스턴스에 묶여 있어 재기동한 인스턴스에서는 실행되지 않는다(중요).**
+  즉 "한 사이클 = 한 MD 인스턴스"가 규칙이고, 끊기면 새 run을 시작해야 한다.
+- 정착 잡 3회는 모두 `phase=policy`/`FIXTURE_NOT_OWNED`로 즉시 거부됐다: `installation_policy.json`의
+  `fixtures`에 `cdwo-owned`는 **fixture 잡이 완주할 때만** 등록된다(r32 정책에는 `cdwo-source`만 있다).
+  정책 검증은 네이티브 호출 전이라 문서는 변하지 않았다.
+- 재확인(측정 2회: r31·r32): 이 런타임의 fixture 패턴은 `GetArrangementOfPattern` = `Arrangement Point`
+  (Offset 50/50/50, Curved)이고 `GetArrangementList` 카탈로그는 비어 있다. `final.simulation`은 placements 없이
+  성립한다(패널 배치가 이미 채워져 있으므로).
+- 정리: r32 MD 종료·브로커 정지·등록 퇴역(설정 f9e59d61…, native 호출 0). 모든 잡 terminal.
+- 다음 동작(구체적): 새 run에서 fixture를 **재기동 없이** 완주시킨 뒤(포커스 경합 회피: fixture 동안 다른 명령을
+  실행하지 않는다) 같은 세션에서 시뮬레이션 판독 → 정착 잡을 이어서 돌려 `settling_observations`를 얻는다.
+  fixture가 완주하면 정책이 `cdwo-owned`를 등록하므로 정착 잡의 `FIXTURE_NOT_OWNED`도 사라진다.
