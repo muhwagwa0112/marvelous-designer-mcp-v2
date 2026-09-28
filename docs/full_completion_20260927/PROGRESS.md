@@ -534,3 +534,18 @@
      *영향*을 관측한다(소스와의 내용 동일성은 아님).
   4. `ExportSnapshot3DW` — 문서상 모달 다이얼로그를 띄우므로 리뷰된 UI 경로가 필요하다(현재 바인딩 없음).
 
+
+### r15 준비: Alembic 내보내기로 "모션이 존재하는가"를 측정(2026-09-28 23:xx)
+
+- `ExportAlembicW`(런타임에 존재, 서명 `ExportAlembicW(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]`)를
+  export 프로파일로 바인딩했다: `register_candidate._general_mesh_profiles`에 `alembic_export`(아바타 스코프,
+  `.abc`) 엔트리를 추가하고, `prepare_final_policy`가 런타임 manifest에서 서명을 해석해
+  `build_calibration_binding`으로 바인딩하며(서명 미관측 시 unresolved로 기록), 프로파일 전체를
+  `animation.motion_load.alembic_export_profile`로 motion 프로필에 싣는다. `FORMATS`에 alembic 추가.
+- 관측기는 녹화 직후 **Alembic 내보내기 증거 단계**를 수행한다: 문서 범위로 `.abc` 한 파일을 내보내고
+  receipt 축·파일 sha/크기·문서 범위를 `alembic-export.json`과 관측 기록에 남긴다. 이 단계는 **성공 게이트가
+  아니다**(한 프레임만 담는 형식을 모션으로 읽지 않기 위해). 파일 내용은 pinned Blender reader로 사후 판독한다.
+- 집중 시험 29 passed(컴파일러 경로, alembic 증거 기록, 프로파일 부재 시 None, FORMATS).
+- 다음: r15 후보로 여정을 실행해 (a) `ExportAlembicW`가 실제로 `.abc`를 쓰는지, (b) 그 안에 프레임별
+  아바타 변환이 담겨 있는지(즉 MD에 모션이 존재하는지)를 측정한다. 참이면 모션 내용 비교 경로가 열린다.
+

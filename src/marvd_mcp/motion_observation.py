@@ -8,6 +8,7 @@ export that cannot be read is a measured refusal - never a loaded_verified claim
 from pathlib import Path
 import json
 
+from .atomic import sha256_file
 from .fabric_checkpoint import returned
 
 MOTION_OBSERVER = 'motion_loaded_v1'
@@ -190,6 +191,49 @@ def _export_operation(session, target):
     return export_operation(profile, Path(target), options)
 
 
+def export_alembic_evidence(session, directory, *, document_start, document_end, timeout):
+    """Ask the host for frame samples in the one animation-carrying format it exports.
+
+    Alembic is the format that carries animation rather than one static pose, so it is the
+    surface that can still answer "is there a loaded motion at all". The export is recorded as
+    evidence beside the poses (receipt axes, file hash, size) and read by the pinned reader
+    afterwards; it is deliberately not a success gate, because a format that turns out to write
+    one frame must not be read as motion.
+    """
+    from .adapters.export import compile_export_options, export_operation
+    from .presets.export_profiles import ReviewedExportBinding, profile_from_mapping
+
+    profiles = getattr(session.bridge, 'domain_profiles', None) or {}
+    entry = ((profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {})
+    entry = entry.get('alembic_export_profile')
+    if (not isinstance(entry, dict) or not isinstance(entry.get('profile'), dict)
+            or not isinstance(entry.get('binding'), dict)):
+        return None
+    profile = profile_from_mapping(entry['profile'])
+    values = dict(entry['binding'])
+    for key in ('inactive_fields', 'unavailable_fields'):
+        values[key] = frozenset(values.get(key, []))
+    options = compile_export_options(profile, ReviewedExportBinding(**values),
+                                     runtime_fingerprint=values['runtime_fingerprint'])
+    target = Path(directory) / 'motion.abc'
+    if target.exists():
+        raise ValueError('MOTION_OBSERVE_ALEMBIC_TARGET_EXISTS')
+    receipt = session.call(export_operation(profile, target, options), timeout=timeout,
+                           observed_preconditions=EXPORT_PRECONDITIONS)
+    evidence = {'target': str(target), 'exists': target.is_file(),
+                'sha256': sha256_file(target) if target.is_file() else None,
+                'size': target.stat().st_size if target.is_file() else None,
+                'transport_state': receipt.get('transport_state'),
+                'api_outcome': receipt.get('api_outcome'),
+                'postcondition_state': receipt.get('postcondition_state'),
+                'effect_state': receipt.get('effect_state'),
+                'reason_code': receipt.get('reason_code'), 'request_id': receipt.get('request_id'),
+                'document_frame_range': [document_start, document_end]}
+    (Path(directory) / 'alembic-export.json').write_text(
+        json.dumps(evidence, ensure_ascii=False, indent=1, default=str), encoding='utf-8')
+    return evidence
+
+
 def observe_loaded_motion(session, snapshot, result):
     """Semantic observation of the motion this job imported (see module docstring)."""
     from .animation_motion import LoadedMotionObservation
@@ -230,6 +274,8 @@ def observe_loaded_motion(session, snapshot, result):
     output_root = Path(session.bridge.output_roots[0])
     directory = output_root / 'motion-observation' / request_id
     directory.mkdir(parents=True, exist_ok=True)
+    alembic = export_alembic_evidence(session, directory, document_start=document_start,
+                                     document_end=document_end, timeout=timeout)
     exports, receipts = [], []
     for frame in samples:
         moved = session.call(_operation('utility_api', FRAME_MOVE_FUNCTION, [float(frame)]),
@@ -314,6 +360,7 @@ def observe_loaded_motion(session, snapshot, result):
                                 'evidence': recorded['evidence'],
                                 'observation': ((recorded['receipt'].get('operation_result') or {})
                                                 .get('result'))},
+                  'alembic_export': alembic,
                    'comparison': comparison,
                    'frame_restore': frame_restore,
                    'evidence': {'exports': exports, 'source_read': measured_source.get('response_path'),

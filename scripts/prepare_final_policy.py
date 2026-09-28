@@ -314,6 +314,19 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
         attempt(function, "export", lambda function=function, signature=signature: {
             "api.export_api." + function: builders.build_calibration_binding(runtime, profile_id="final",
                 **({"function": function, "signature": signature} if signature else {}))})
+    # Alembic carries animation samples, so the motion observation can ask the host for frames
+    # rather than one pose. The signature is resolved from this runtime's own manifest.
+    alembic_entries = [row for row in runtime.get("modules", {}).get("export_api", {}).get("functions", [])
+                       if row.get("name") == "ExportAlembicW"]
+    alembic_signatures = (alembic_entries[0].get("signatures") if len(alembic_entries) == 1 else None) or []
+    if len(alembic_entries) == 1 and len(alembic_signatures) == 1:
+        attempt("ExportAlembicW", "export", lambda: {"api.export_api.ExportAlembicW":
+            builders.build_calibration_binding(runtime, profile_id="final", function="ExportAlembicW",
+                                               signature=alembic_signatures[0])})
+    else:
+        inventory.append({"id": "ExportAlembicW", "domain": "export", "required": False,
+                          "status": "unresolved", "reason_code": "ALEMBIC_SIGNATURE_UNOBSERVED",
+                          "native_verified": False})
     attempt("ExportUSDW", "export", lambda: {"api.export_api.ExportUSDW":
         builders.build_usd_calibration_binding(runtime, profile_id="final")})
     for name, domain, capability in (("garment_import_binding", "garment_import", "api.import_api.ImportZpac"),
@@ -356,6 +369,10 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
                 # whole avatar export profile (options, coordinates, binding) travels with the
                 # motion profile it belongs to.
                 profiles["animation"]["motion_load"]["export_profile"] = motion_export
+            alembic_export = general.get("alembic_export")
+            if ("animation" in profiles and "motion_load" in profiles["animation"]
+                    and isinstance(alembic_export, dict)):
+                profiles["animation"]["motion_load"]["alembic_export_profile"] = alembic_export
     else:
         inventory.append({"id": "general_mesh_profiles", "domain": "export", "required": True,
                           "status": "unresolved", "reason_code": "BLENDER_OR_FBX_INSPECTOR_UNAVAILABLE",

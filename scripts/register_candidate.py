@@ -186,7 +186,12 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
         # avatar scope (bExportAvatar true with bExportGarment false, the same pairing the
         # simulation silhouette profile requires) at the scale the FBX calibration measured.
         'motion_export': entry('motion_export', 'fbx', 0.1, 'export-consumer-calibration-0ec519b8-fbx',
-                               'motion.fbx', False, False, garment=False)}
+                               'motion.fbx', False, False, garment=False),
+        # Alembic is the animation-carrying format: the same avatar scope exported as .abc is how
+        # the observation can ask the host for frame samples instead of one static pose.
+        'alembic_export': entry('alembic_export', 'alembic', 0.1,
+                                'export-consumer-calibration-0ec519b8-fbx',
+                                'motion.abc', False, False, garment=False)}
     # MD writes named g records for bSingleObject=False. The measured Blender 4.5
     # route needs split_groups to retain those pattern identities. At 0.1/0.15 m
     # dimensions observed float32 error was below 2e-8; 1e-6 also covers OBJ's

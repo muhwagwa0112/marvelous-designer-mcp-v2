@@ -1,5 +1,6 @@
 """P03 observer: the registry seam and the refusals that must precede any native call."""
 import hashlib
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -143,6 +144,44 @@ def test_the_observation_export_is_built_by_the_reviewed_export_compiler(tmp_pat
                                   if key != 'bThin'}
     with pytest.raises(ExportError, match='EXPLICIT_EXPORT_OPTIONS_REQUIRED'):
         observation._export_operation(SimpleNamespace(bridge=bridge(domain_profiles=incomplete)), target)
+
+
+def test_the_alembic_export_is_recorded_as_evidence_not_as_a_gate(tmp_path):
+    class ExportSession:
+        """A session whose export call writes the target, like the host does."""
+
+        def __init__(self, profiles):
+            self.bridge = bridge(domain_profiles=profiles)
+            self.calls = []
+
+        def call(self, operation, *, timeout, observed_preconditions=()):
+            self.calls.append(operation)
+            Path(operation['args'][0]).write_bytes(b'alembic-archive')
+            return {'transport_state': 'responded', 'api_outcome': 'success',
+                    'postcondition_state': 'passed', 'effect_state': 'applied',
+                    'request_id': 'abc-1', 'reason_code': None}
+
+    profiles = {'animation': {'motion_load': {
+        'alembic_export_profile': avatar_export_profile(
+            profile={'id': 'alembic_export', 'format': 'alembic',
+                     'coordinates': {'unit': 'mm', 'meters_per_unit': 0.001, 'scale': 0.1,
+                                     'axes': ['X', 'Y', 'Z'], 'native_axes': [0, 1, 2],
+                                     'invert': [False, False, False], 'evidence_id': 'e'},
+                     'options': avatar_export_profile()['profile']['options'],
+                     'required_level': 'dependency_closure', 'require_uv': False,
+                     'require_materials': False, 'material_scope': 'current_colorway',
+                     'expected_files': ['motion.abc']})}}}
+    session = ExportSession(profiles)
+    evidence = observation.export_alembic_evidence(session, tmp_path, document_start=0.0,
+                                                   document_end=100.0, timeout=5)
+    assert evidence['exists'] is True and evidence['size'] == len(b'alembic-archive')
+    assert evidence['document_frame_range'] == [0.0, 100.0]
+    assert session.calls[0]['function'] == 'ExportAlembicW'
+    assert session.calls[0]['args'][0].endswith('motion.abc')
+    written = tmp_path / 'alembic-export.json'
+    assert written.is_file() and '"api_outcome": "success"' in written.read_text(encoding='utf-8')
+    assert observation.export_alembic_evidence(SimpleNamespace(bridge=bridge()), tmp_path,
+                                               document_start=0.0, document_end=1.0, timeout=5) is None
 
 
 class FrameSession:

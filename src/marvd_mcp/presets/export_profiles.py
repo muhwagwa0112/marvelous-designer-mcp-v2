@@ -40,7 +40,7 @@ USD_FIELD_TYPES = {"m_avatarPrimPath": "str", "m_bAssignAvatar": "bool",
     "m_sceneNPropPrimPath": "str", "m_upAxis": "int"}
 USD_OPTION_EVIDENCE = "usd-option-probe-20260922"
 FORMATS = {"obj": ("ExportOBJW", ".obj"), "fbx": ("ExportFBXW", ".fbx"),
-           "usd": ("ExportUSDW", ".usd")}
+           "usd": ("ExportUSDW", ".usd"), "alembic": ("ExportAlembicW", ".abc")}
 
 
 class ExportError(ValueError):
