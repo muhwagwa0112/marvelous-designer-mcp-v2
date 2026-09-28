@@ -3,7 +3,7 @@
 제품 상태: **NOT_READY**. 전체 필수 기능과 최종 설치 가능한 산출물 검증은 미완료다.
 활성 규칙은 `docs/AUTONOMOUS_EXECUTION_AUTHORITY.md` 상단의 사용자 r3 지시다.
 기준 `34e8024faf653e9ac34c7796016aec0849e11b83`은 현재 브랜치의 조상이며 reset하지 않았다.
-작업 브랜치: `codex/md-mcp-full-completion-20260927`, 생산 코드 HEAD `85853c4`.
+작업 브랜치: `codex/md-mcp-full-completion-20260927`, 생산 코드 HEAD `2a02b60`.
 과거 상세 기록은 Git 이력과 `PROGRESS_HISTORY_20260926.md`에 남아 있다.
 
 ## 현재 후보와 실제 실행본
@@ -700,3 +700,30 @@
   연결했고 집중 시험 21 passed. 아직 실제 문서에서 실행하지 않았다(다음 사이클의 첫 측정).
 - 정리: r30 MD 종료·브로커 정지·등록 퇴역 완료(`f9e59d6165e04265a7839019975126ae25857d18134a9b58037ca45faf69d71d`,
   native 호출 0). 미정산 요청 없음(모든 잡이 completed/unknown으로 정산됐고 자동 재생은 만들지 않았다).
+
+### r31: 시뮬레이션 입력 판독 성공, 정착 잡은 기하 되읽기에서 거부(2026-09-28 18:5x)
+
+- r31(`D:\mdfc-r31-2a02b60`, 소스 2a02b60)에서 fixture 여정은 completed였다
+  (`cdwo-owned.zprj` sha `05ab99ed99dc930a27c3929869318c4026ce9b83d5714ee9e3a62c83d9911620`).
+  다만 이번에는 드라이버 read/bindings 단계가 `UI_FOCUS_MISMATCH`(BootstrapMismatch)로 멈췄다 —
+  증거 단계만 실패했고 mutation(fixture)은 정상 진행했다. prepare-candidate 출력에는 attempt 분류
+  한 줄(`CODE_DEFECT`/`RuntimeError`)이 함께 찍혔지만 빌드·설치·launch는 모두 성공했다(빌드 산출물 확인).
+- `domain.read`/`{"inspection": "simulation"}`이 실제 관측을 돌려줬다: avatar_count 0,
+  **배치 포인트 라이브러리 목록(`arrangement_points`)이 비어 있음**, 그러나 각 패턴의
+  `GetArrangementOfPattern` 값은 `{"ArrangementName": "Arrangement Point", Offset 50/50/50, Curved}`로
+  이미 채워져 있다. 즉 이 런타임의 fixture 패턴은 이름 있는 카탈로그 배치가 아니라 기본 Arrangement Point를
+  갖는다 → `final.simulation`의 `placements`는 이 문서에서 불필요하다(스키마상 선택 항목).
+- 정착 잡(`domain.recipe`/`final.simulation`, `bounded_native`, steps=16, `avatar_source`=소유 .avt)은
+  `SEAM_JSON_PATTERN_IDENTITY_INVALID`(GeometryError)로 실패했다. 실패 지점은 `observe("before_lifecycle")`의
+  기하/봉제 되읽기이며 **Simulate 이전**이다(`settling_observations=[]`, native 호출 3건: checkpoint·
+  GetAvatarCount·ImportAvatar). 즉 fixture 문서의 패턴 JSON과 기하 파서의 패턴 신원 매핑이 맞지 않는다 —
+  새 관측기를 실행하기 전에 고쳐야 할 통합 결함이다(관측기 자체 결함이 아니다).
+- 재기동 중 확인한 운영 사실: 체인 프로세스 세션에 Ctrl+C를 보내면 같은 콘솔 프로세스 그룹의 MD까지 종료된다.
+  드라이버 `launch` 단계로 재기동했고(pid가 달라져 요청 신원도 갱신됨) 정착 잡을 다시 제출했다.
+  MD가 죽은 상태에서 제출된 잡 `c37477e1`은 `LookupError: PID 28000 is not running`으로 unknown 정산됐다(자동 재생 없음).
+- 정리: r31 MD 종료·브로커 정지·등록 퇴역(설정 f9e59d61…, native 호출 0). 모든 잡 terminal
+  (fixture completed / read completed / read unknown / recipe unknown / recipe failed).
+- 다음 동작(구체적): (1) `observe()`의 기하·봉제 되읽기가 fixture 패턴에서 실패하는 원인을 최소 재현으로 분리한다
+  (패턴 JSON 신원 vs `parse_shapes`/`parse_seams` 요구). (2) 그 뒤 같은 정착 잡을 다시 돌려
+  `settling_observations`의 실제 변위/정지점을 얻는다. (3) P04 캐시 경로는 USD `m_bExportSimulationData`처럼
+  시뮬레이션 데이터를 담는 표면을 후보 프로파일에 추가해 측정한다.
