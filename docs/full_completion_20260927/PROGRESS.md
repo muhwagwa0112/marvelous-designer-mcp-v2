@@ -715,15 +715,19 @@
   갖는다 → `final.simulation`의 `placements`는 이 문서에서 불필요하다(스키마상 선택 항목).
 - 정착 잡(`domain.recipe`/`final.simulation`, `bounded_native`, steps=16, `avatar_source`=소유 .avt)은
   `SEAM_JSON_PATTERN_IDENTITY_INVALID`(GeometryError)로 실패했다. 실패 지점은 `observe("before_lifecycle")`의
-  기하/봉제 되읽기이며 **Simulate 이전**이다(`settling_observations=[]`, native 호출 3건: checkpoint·
-  GetAvatarCount·ImportAvatar). 즉 fixture 문서의 패턴 JSON과 기하 파서의 패턴 신원 매핑이 맞지 않는다 —
-  새 관측기를 실행하기 전에 고쳐야 할 통합 결함이다(관측기 자체 결함이 아니다).
+  봉제 되읽기이며 **Simulate 이전**이다(`settling_observations=[]`, native 호출 3건: checkpoint·
+  GetAvatarCount·ImportAvatar). 원인은 결함이 아니라 **문서가 비어 있었기 때문**이다: 그 잡의 체크포인트
+  스냅샷은 `patterns_count=0`(fabrics 1)이고 document_id가 재기동 후의 새 문서(b659b8f1…)였다.
+  즉 MD를 재기동하면 소유 fixture 문서가 아니라 빈 문서가 열리며, 그 상태의 기하/봉제 되읽기는
+  `SEAM_JSON_PATTERN_IDENTITY_INVALID`(패턴 목록이 빈 경우의 문서화된 거부)로 멈춘다.
+  교훈: 한 사이클 = 한 MD 세션. 세션이 끊기면 fixture를 다시 만들거나 소유 문서를 다시 연 뒤에 mutation을
+  제출한다. (fixture↔파서 신원 결함은 아니다 — 그 가설은 위 스냅샷으로 반증됐다.)
 - 재기동 중 확인한 운영 사실: 체인 프로세스 세션에 Ctrl+C를 보내면 같은 콘솔 프로세스 그룹의 MD까지 종료된다.
   드라이버 `launch` 단계로 재기동했고(pid가 달라져 요청 신원도 갱신됨) 정착 잡을 다시 제출했다.
   MD가 죽은 상태에서 제출된 잡 `c37477e1`은 `LookupError: PID 28000 is not running`으로 unknown 정산됐다(자동 재생 없음).
 - 정리: r31 MD 종료·브로커 정지·등록 퇴역(설정 f9e59d61…, native 호출 0). 모든 잡 terminal
   (fixture completed / read completed / read unknown / recipe unknown / recipe failed).
-- 다음 동작(구체적): (1) `observe()`의 기하·봉제 되읽기가 fixture 패턴에서 실패하는 원인을 최소 재현으로 분리한다
-  (패턴 JSON 신원 vs `parse_shapes`/`parse_seams` 요구). (2) 그 뒤 같은 정착 잡을 다시 돌려
-  `settling_observations`의 실제 변위/정지점을 얻는다. (3) P04 캐시 경로는 USD `m_bExportSimulationData`처럼
-  시뮬레이션 데이터를 담는 표면을 후보 프로파일에 추가해 측정한다.
+- 다음 동작(구체적): (1) 한 세션에서 fixture → 시뮬레이션 판독 → 정착 잡을 연속 실행해
+  `settling_observations`의 실제 변위/정지점을 얻는다(재기동 금지; 끊기면 fixture부터 다시).
+  (2) P04 캐시 경로는 USD `m_bExportSimulationData`처럼 시뮬레이션 데이터를 담는 표면을 후보 프로파일에
+  추가해 측정한다. (3) read/bindings 증거 단계의 `UI_FOCUS_MISMATCH`는 재시도로만 해소된다(제품 결함 아님).
