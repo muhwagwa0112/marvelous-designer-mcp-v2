@@ -271,9 +271,9 @@ class FinalScenarioRunner:
                 before = self.observe("before_lifecycle", payload["recipe_profile"])
                 domain = profile.split(".")[1]
                 if profile == "final.simulation" and payload["profile_id"] == "bounded_native":
-                    from ..adapters.simulation import completed_step_count
+                    from ..settling_observation import observe_settling
                     _fields(payload["payload"], {"steps"})
-                    self.require("api.utility_api.Simulate")
+                    self.require("api.utility_api.Simulate", "api.utility_api.GetClothPositions")
                     binding = self.session.bridge.bindings["api.utility_api.Simulate"]
                     steps = payload["payload"]["steps"]
                     if (type(steps) is not int or not 1 <= steps <= binding.get("max_call_steps",0)
@@ -281,15 +281,15 @@ class FinalScenarioRunner:
                         or before["avatar_count"] < 1 or not before["panels"]
                         or any(not p.get("arrangement") for p in before["panels"])):
                         raise ValueError("FINAL_BOUNDED_SIMULATION_PRECONDITIONS_UNOBSERVED")
-                    self.call("utility_api","Simulate",[steps],("simulation_preconditions_observed",))
-                    receipt = self.report["native_results"][-1]
-                    completed = completed_step_count(receipt, steps)
-                    if completed != steps:
-                        raise ValueError("FINAL_SIMULATION_COMPLETED_STEPS_UNOBSERVED")
-                    native = {"status":"completed", "completed_steps":completed,
-                        "attempted_chunks":[{"requested_steps":steps,"result":receipt}],
-                        "observations":[], "settled":None,
-                        "lifecycle_scope":"synchronous bounded Simulate entry/return; physical settling not inferred"}
+                    # The solver receipt says steps ran; it never says the cloth moved or came to
+                    # rest. The host own complete cloth XYZ is sampled between equal chunks, and
+                    # the measured trajectory decides what this run can claim (P04).
+                    observation = observe_settling(self.session, steps=steps, timeout=120,
+                        on_receipt=self.report["native_results"].append)
+                    native = {"status":"completed", "completed_steps":observation["completed_steps"],
+                        "attempted_chunks":observation["chunks"],
+                        "observations":[observation], "settled":observation["settled"],
+                        "lifecycle_scope":"bounded Simulate chunks with the host complete cloth XYZ read between them; unit scale, topology and temporal vertex identity stay unverified"}
                 else:
                     native = self.domain(domain, payload["profile_id"], payload["payload"], cancel)
                 self.report["lifecycle"] = native

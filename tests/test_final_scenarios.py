@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from marvd_mcp.shared.cloth_coordinates import full_cloth_observation
 from marvd_mcp.shared.codec import NativeCodec, digest
 from marvd_mcp.workflows.final_scenarios import FinalScenarioRunner
 
@@ -271,8 +272,17 @@ def test_bounded_simulation_uses_native_completion_contract_without_inventing_se
     session.state["patterns"]=[{"index":i,"ref":str(i),"name":n,"resolution":"resolved"} for i,n in enumerate(("front","back"))]
     session.placements={0:"Front",1:"Back"}
     session.bridge.bindings["api.utility_api.Simulate"]={"max_call_steps":16,"postcondition_adapter":"fixed_steps_completed"}
+    session.bridge.bindings["api.utility_api.GetClothPositions"]={"effects":["scene_read"],
+        "required_postconditions":["cloth_positions_sampled"]}
+    resting=[0.,0.,0.,10.,0.,0.,0.,20.,0.]
     original=session.call
     def call(operation,**kwargs):
+        if operation["function"]=="GetClothPositions":
+            session.calls.append(operation)
+            observation=full_cloth_observation(resting,resting)
+            return dict(request_id=str(uuid4()),transport_state="responded",api_outcome="success",
+                postcondition_state="passed",effect_state="none",native_started=True,
+                result=NativeCodec().encode({"native_return":None,"postcondition":observation}))
         if operation["function"]!="Simulate":return original(operation,**kwargs)
         session.calls.append(operation)
         return dict(request_id=str(uuid4()),transport_state="responded",api_outcome="success",postcondition_state="passed",
@@ -282,5 +292,10 @@ def test_bounded_simulation_uses_native_completion_contract_without_inventing_se
     result=FinalScenarioRunner(context,session,restore).run("final.simulation",{
         "profile_id":"bounded_native","payload":{"steps":3},"recipe_profile":"observed"},lambda:False)
     assert result["completed_steps"]==3 and session.restores==1
-    assert len([c for c in session.calls if c["function"]=="Simulate"])==1
-    assert result["settling_observations"]==[] and "SIMULATION_SETTLING_NOT_OBSERVED" in result["unavailable_contracts"]
+    assert len([c for c in session.calls if c["function"]=="Simulate"])==3
+    settling=result["settling_observations"]
+    # A cloth that never moves can never be reported as settled, however many steps ran.
+    assert len(settling)==1 and settling[0]["moved"] is False and settling[0]["settled"] is False
+    assert settling[0]["displacement_per_chunk"]==[0.0,0.0,0.0]
+    assert settling[0]["negative_control"]["displacement"]==0.0
+    assert "SIMULATION_SETTLING_NOT_OBSERVED" in result["unavailable_contracts"]
