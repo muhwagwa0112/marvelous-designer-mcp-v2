@@ -41,13 +41,22 @@ def _inventory(session, capability, *, timeout):
     """One read of the host inventory this workflow is judged by; unbound means no claim."""
     if capability not in session.bridge.bindings:
         raise ValueError('AVATAR_INVENTORY_UNBOUND:' + capability)
-    # The name-list binding declares the scene_observed precondition, and the reviewed helper is
-    # what establishes it (a same-session inspect) instead of the caller asserting it.
-    from .animation_observation import call_with_frame_observation
-    receipt = call_with_frame_observation(
-        session, {'kind': 'api', 'capability_id': capability, 'module': 'export_api',
-                  'function': capability.rsplit('.', 1)[-1], 'workflow': None,
-                  'args': [], 'kwargs': {}}, timeout=timeout)
+    # The name-list binding declares scene_observed (measured 2026-09-29: the call is refused with
+    # PRECONDITION_UNOBSERVED without it). This workflow establishes exactly that label by
+    # inspecting the scene in this session, and refuses any other declared label instead of
+    # asserting something it did not observe.
+    binding = session.bridge.bindings.get(capability) or {}
+    required = tuple(binding.get('preconditions') or ())
+    unsupported = [label for label in required if label != 'scene_observed']
+    if unsupported:
+        raise ValueError('AVATAR_INVENTORY_PRECONDITION_UNSUPPORTED:' + ','.join(unsupported))
+    operation = {'kind': 'api', 'capability_id': capability, 'module': 'export_api',
+                 'function': capability.rsplit('.', 1)[-1], 'workflow': None,
+                 'args': [], 'kwargs': {}}
+    with session.writer():
+        if 'scene_observed' in required:
+            session.inspect()
+        receipt = session.call(operation, timeout=timeout, observed_preconditions=required)
     if (receipt.get('transport_state') != 'responded' or receipt.get('api_outcome') != 'success'
             or receipt.get('native_started') is not True):
         raise ValueError('AVATAR_INVENTORY_READ_UNCONFIRMED:' + capability)

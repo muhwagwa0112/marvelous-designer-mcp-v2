@@ -41,7 +41,8 @@ class FakeSession:
         self.calls = []
         self.transitions = []
         bridge = SimpleNamespace(
-            bindings={CAPABILITY: binding, AVATAR_COUNT: {}, AVATAR_NAMES: {}},
+            bindings={CAPABILITY: binding, AVATAR_COUNT: {},
+                      AVATAR_NAMES: {'preconditions': ['scene_observed']}},
             job_context={'policy_grant': ({'mutation': True, 'fixture_ref': 'cdwo-source'}
                                           if grant else {})},
             verify_authority_root=lambda: 'unused')
@@ -79,6 +80,10 @@ class FakeSession:
 
     def checkpoint(self, payload):
         return {'valid': True, 'sha256': 'b' * 64, 'purpose': payload.get('purpose')}
+
+    def inspect(self):
+        self.inspections = getattr(self, 'inspections', 0) + 1
+        return SimpleNamespace(value={'patterns': [], 'fabrics': []}, source=self)
 
     def record_document_transition(self, kind):
         self.transitions.append(kind)
@@ -134,3 +139,19 @@ def test_an_inventory_that_does_not_show_one_avatar_is_refused(tmp_path):
     report = load_avatar(session, profile, avatar)
     assert report['reason_code'] == 'AVATAR_IMPORT_INVENTORY_UNVERIFIED'
     assert report['imported_verified'] is False and report['avatar_count_after'] == 2
+
+
+def test_the_name_read_declares_exactly_the_label_its_binding_requires(tmp_path):
+    session, profile, avatar = prepared(tmp_path, counts=[0, 1])
+    report = load_avatar(session, profile, avatar)
+    assert report['status'] == 'imported'
+    names_call = [call for call in session.calls if call[0] == AVATAR_NAMES][0]
+    assert names_call[1] == ('scene_observed',)
+    assert session.inspections >= 1
+
+
+def test_a_declared_label_this_workflow_cannot_observe_is_refused(tmp_path):
+    session, profile, avatar = prepared(tmp_path, counts=[0])
+    session.bridge.bindings[AVATAR_COUNT] = {'preconditions': ['target_resolved']}
+    with pytest.raises(ValueError, match='AVATAR_INVENTORY_PRECONDITION_UNSUPPORTED:target_resolved'):
+        load_avatar(session, profile, avatar)
