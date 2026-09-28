@@ -41,9 +41,13 @@ def _inventory(session, capability, *, timeout):
     """One read of the host inventory this workflow is judged by; unbound means no claim."""
     if capability not in session.bridge.bindings:
         raise ValueError('AVATAR_INVENTORY_UNBOUND:' + capability)
-    receipt = session.call({'kind': 'api', 'capability_id': capability, 'module': 'export_api',
-                            'function': capability.rsplit('.', 1)[-1], 'workflow': None,
-                            'args': [], 'kwargs': {}}, timeout=timeout)
+    # The name-list binding declares the scene_observed precondition, and the reviewed helper is
+    # what establishes it (a same-session inspect) instead of the caller asserting it.
+    from .animation_observation import call_with_frame_observation
+    receipt = call_with_frame_observation(
+        session, {'kind': 'api', 'capability_id': capability, 'module': 'export_api',
+                  'function': capability.rsplit('.', 1)[-1], 'workflow': None,
+                  'args': [], 'kwargs': {}}, timeout=timeout)
     if (receipt.get('transport_state') != 'responded' or receipt.get('api_outcome') != 'success'
             or receipt.get('native_started') is not True):
         raise ValueError('AVATAR_INVENTORY_READ_UNCONFIRMED:' + capability)
