@@ -315,3 +315,36 @@ def test_session_less_close_admits_jobs_only_without_a_published_command(harness
     else:
         assert result["md"]["closed"] is False
         assert result["md"].get("residual_reason") or result["md"].get("error_type")
+
+
+@pytest.mark.parametrize("case", ["discard", "identity_changed", "native_in_flight"])
+def test_discard_ends_only_the_exact_owned_process(harness, monkeypatch, tmp_path, case):
+    """Operator direction 2026-09-29: owned run instances are closed without asking; the run's own
+    unsaved test document is discarded, but never another process and never mid native call."""
+    import sqlite3
+    import psutil
+    from marvd_mcp.shared import bootstrap
+    h, observed, _, shutdowns = harness
+    ended = []
+    monkeypatch.setattr(psutil, "Process", lambda pid: SimpleNamespace(
+        pid=pid, terminate=lambda: ended.append(pid), kill=lambda: ended.append(("kill", pid)),
+        wait=lambda timeout=None: 0))
+    state = tmp_path / "discard-state"
+    state.mkdir()
+    with sqlite3.connect(state / "state-v3.sqlite3") as db:
+        db.execute("CREATE TABLE commands_v4 (request_id TEXT, state TEXT)")
+        db.execute("INSERT INTO commands_v4 VALUES ('done', 'receipted')")
+        if case == "native_in_flight":
+            db.execute("INSERT INTO commands_v4 VALUES ('live', 'entering')")
+    if case == "identity_changed":
+        monkeypatch.setattr(bootstrap, "observe_process_identity",
+                            lambda _: {**observed, "process_created_at": "2099-01-01T00:00:00+00:00"})
+    install = {**driver._install(), "state_root": str(state)}
+    if case == "discard":
+        result = protection.discard_owned_instance(driver._launch(), install, [])
+        assert ended == [observed["pid"]] and result["md"]["document_discarded"] is True
+        assert result["md"]["termination"] == "owned_instance_discarded" and shutdowns
+    else:
+        with pytest.raises(ValueError):
+            protection.discard_owned_instance(driver._launch(), install, [])
+        assert ended == []

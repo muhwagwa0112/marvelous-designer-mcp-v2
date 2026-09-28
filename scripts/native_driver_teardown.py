@@ -297,6 +297,46 @@ def teardown(launch, install, owner_ids, *, close_md, close_window, observe_save
             "broker": broker, "md": md, "user_instances_touched": 0, "installed_state_kept": True}
 
 
+def discard_owned_instance(launch, install, owner_ids):
+    """End this run's own MD process and discard its unsaved test document.
+
+    Used after a normal close stopped at the owned window's save prompt or at an unsettled slot.
+    The operator directed that owned run instances are closed without asking (2026-09-29), so the
+    document the run itself created is discarded; nothing else is touched. Only the exact launched
+    process (pid + kernel creation time + executable) is ended, and never while a native call is
+    entering (a command in state 'entering' is still inside MD).
+    """
+    import psutil
+    from marvd_mcp.shared.bootstrap import observe_process_identity
+
+    pid = int(launch["pid"])
+    require_process_match(launch, observe_process_identity(pid))
+    state = Path(install["state_root"]) / "state-v3.sqlite3"
+    entering = []
+    if state.is_file():
+        with sqlite3.connect(state.resolve().as_uri() + "?mode=ro", uri=True) as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='commands_v4'").fetchone():
+                entering = [row[0] for row in db.execute(
+                    "SELECT request_id FROM commands_v4 WHERE state='entering'")]
+    if entering:
+        raise ValueError("NATIVE_CALL_IN_FLIGHT:" + ",".join(entering[:4]))
+    broker = shutdown_run_broker(Path(install["authority_root"]), owner_ids)
+    require_process_match(launch, observe_process_identity(pid))
+    process = psutil.Process(pid)
+    process.terminate()
+    try:
+        process.wait(timeout=15.0)
+        forced = False
+    except psutil.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=15.0)
+        forced = True
+    return {"status": "torn_down", "broker": broker, "user_instances_touched": 0,
+            "installed_state_kept": True,
+            "md": {"pid": pid, "closed": True, "left_running": False, "forced_kill": forced,
+                   "termination": "owned_instance_discarded", "document_discarded": True}}
+
+
 def _abort_require(condition, reason):
     if not condition:
         raise ValueError(reason)

@@ -925,6 +925,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="run identifier recorded in native-run.json (defaults to a UTC stamp)")
     parser.add_argument("--close-md", action="store_true",
                         help="gracefully close the owned MD after the run (never a prompt)")
+    parser.add_argument("--discard-owned", action="store_true",
+                        help="if the close stops at a save prompt or an unsettled slot, end the exact "
+                             "owned MD process and discard the run's own test document")
     parser.add_argument("--candidate-label", default=CANDIDATE_LABEL,
                         help="label for a candidate rebuild (scripts/build_candidate.py)")
     parser.add_argument("--force-build", action="store_true",
@@ -2301,6 +2304,13 @@ def stage_teardown(args) -> dict:
                        close_window=_close_owned_main_window,
                        observe_save_prompt=_observe_owned_save_prompt,
                        terminate_when_no_session=True)
+    if payload["status"] != "torn_down" and getattr(args, "discard_owned", False) and args.close_md:
+        from native_driver_teardown import discard_owned_instance
+        first = payload
+        try:
+            payload = {**discard_owned_instance(_launch(), _install(), owners), "first_attempt": first}
+        except Exception as error:  # noqa: BLE001 - the residual stays recorded with its reason
+            payload = {**first, "discard_error": str(error), "discard_error_type": type(error).__name__}
     write_receipt("teardown", payload)
     return payload
 
