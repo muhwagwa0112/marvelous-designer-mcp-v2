@@ -74,6 +74,110 @@ def latest_attempt(root: Path, run_id: str, stage: str) -> Path:
     return target
 
 
+#: A command in one of these states may still enter, or has entered without a receipt.
+UNSETTLED_COMMAND_STATES = ("issued", "entering", "unknown")
+ACTIVE_JOB_STATES = ("queued", "running")
+
+
+def launch_reentry(prior: dict | None, *, alive) -> dict:
+    """Decide what a `launch` call may do in a run that may already have launched MD.
+
+    One run owns one MD process. A live recorded instance is reused, never relaunched; a recorded
+    instance that has gone ends this run's native execution (r32: a relaunch into the same run was
+    refused later as RECOVERY_OTHER_INSTANCE, after work had already been submitted to it).
+    ``alive(pid, creation_time)`` answers for the exact recorded process identity.
+    """
+    if not prior or prior.get("status") != "owned":
+        return {"action": "launch", "reason_code": None}
+    pid, created = int(prior["pid"]), prior.get("creation_time")
+    if alive(pid, created):
+        return {"action": "reuse", "reason_code": "RUN_INSTANCE_ALIVE_REUSED", "pid": pid,
+                "creation_time": created}
+    return {"action": "refuse", "reason_code": "RUN_INSTANCE_ENDED_NEW_RUN_REQUIRED", "pid": pid,
+            "creation_time": created}
+
+
+def fixture_reentry(prior_jobs: list[dict]) -> dict:
+    """Decide whether a fixture create may be submitted, given this run's earlier fixture jobs.
+
+    ``prior_jobs`` are this run's fixture jobs from the durable JobStore, oldest first, each with
+    ``job_id``, ``state`` and the ``effect_state`` of its result. A job still in flight is
+    observed, never duplicated. A completed fixture is not built twice. A job whose outcome is
+    unknown, or that failed after touching the document, leaves a document the empty-scene guard
+    correctly refuses (r32 attempt 2), so no new create goes to the same document.
+    """
+    if not prior_jobs:
+        return {"action": "submit", "reason_code": None}
+    last = prior_jobs[-1]
+    state, effect = last.get("state"), last.get("effect_state")
+    if state in ACTIVE_JOB_STATES:
+        return {"action": "observe", "reason_code": "FIXTURE_JOB_IN_FLIGHT", "job_id": last["job_id"]}
+    if state == "completed":
+        return {"action": "refuse", "reason_code": "FIXTURE_ALREADY_COMPLETED_IN_RUN", "job_id": last["job_id"]}
+    if state in {"failed", "cancelled"} and effect == "none":
+        # Refused before any native effect: the document is the one the guard accepted.
+        return {"action": "submit", "reason_code": "FIXTURE_PRIOR_REFUSED_WITHOUT_EFFECT",
+                "job_id": last["job_id"]}
+    if state == "unknown":
+        return {"action": "refuse", "reason_code": "FIXTURE_PRIOR_OUTCOME_UNKNOWN_SETTLE_ORIGINAL",
+                "job_id": last["job_id"]}
+    return {"action": "refuse", "reason_code": "FIXTURE_PRIOR_DOCUMENT_TOUCHED_NEW_RUN_REQUIRED",
+            "job_id": last["job_id"]}
+
+
+def followon_preflight(*, launch: dict | None, alive, request: dict, deployment_path: str,
+                       fixture_stage: dict | None, policy_fixtures: dict, owned_fixture_ref: str,
+                       fixture_file_sha256, jobs: list[dict], unsettled_commands: list[dict],
+                       ownership: list[dict]) -> dict:
+    """Read-only admission of one dependent native job, before anything is published.
+
+    Every check reads the run's own receipts and stores; nothing is inferred from a report. The
+    native same-call guards still run inside the job: this only stops the driver from submitting a
+    job the recorded state already says cannot be correct (r31/r32/r35 follow-on submissions).
+    """
+    checks, reasons = {}, []
+
+    def check(name, ok, reason):
+        checks[name] = bool(ok)
+        if not ok:
+            reasons.append(reason)
+
+    owned = bool(launch) and launch.get("status") == "owned"
+    check("launch_owned", owned, "FOLLOWON_NO_OWNED_LAUNCH")
+    check("instance_alive", owned and alive(int(launch["pid"]), launch.get("creation_time")),
+          "FOLLOWON_RUN_INSTANCE_ENDED_NEW_RUN_REQUIRED")
+    check("request_pid_matches_launch", owned and request.get("pid") == int(launch["pid"]),
+          "FOLLOWON_REQUEST_PID_NOT_RUN_INSTANCE")
+    check("request_deployment_matches", str(request.get("deployment")) == str(deployment_path),
+          "FOLLOWON_REQUEST_DEPLOYMENT_MISMATCH")
+    ref = request.get("owned_fixture_ref")
+    if ref == owned_fixture_ref:
+        registered = policy_fixtures.get(ref)
+        check("fixture_stage_completed", bool(fixture_stage) and fixture_stage.get("status") == "completed",
+              "FOLLOWON_FIXTURE_NOT_COMPLETED_IN_RUN")
+        check("fixture_registered", registered is not None, "FOLLOWON_FIXTURE_NOT_REGISTERED")
+        check("fixture_bytes_match", registered is not None
+              and fixture_file_sha256(registered.get("canonical_path")) == registered.get("sha256"),
+              "FOLLOWON_FIXTURE_BYTES_CHANGED")
+        reopened = ((fixture_stage or {}).get("catalog_after_reopen") or {}).get("instance") or {}
+        check("fixture_same_instance", owned and reopened.get("pid") == int(launch["pid"])
+              and reopened.get("process_created_at") == launch.get("creation_time"),
+              "FOLLOWON_FIXTURE_FROM_OTHER_INSTANCE")
+    active = [job["job_id"] for job in jobs if job.get("state") in ACTIVE_JOB_STATES]
+    check("no_active_job", not active, "FOLLOWON_JOB_IN_FLIGHT")
+    check("no_unsettled_command", not unsettled_commands, "FOLLOWON_UNSETTLED_COMMAND")
+    # One run owns one instance, so every slot row of the run's store must be idle and trusted.
+    slots = [{"instance_key": row.get("instance_key"), "native_state": row.get("native_state") or "idle",
+              "native_job_id": row.get("native_job_id"), "document_trust": row.get("document_trust")}
+             for row in ownership]
+    check("native_slot_idle", all(slot["native_state"] == "idle" for slot in slots),
+          "FOLLOWON_NATIVE_SLOT_NOT_IDLE")
+    check("document_not_in_recovery", all(slot["document_trust"] != "recovery_required" for slot in slots),
+          "FOLLOWON_DOCUMENT_RECOVERY_REQUIRED")
+    return {"admitted": not reasons, "checks": checks, "reason_codes": reasons,
+            "active_jobs": active, "unsettled_commands": unsettled_commands, "ownership": slots}
+
+
 def reap_child(child, *, timeout=15):
     """Use only the Popen-owned handle; preserve both streams and cleanup failures."""
     errors = []

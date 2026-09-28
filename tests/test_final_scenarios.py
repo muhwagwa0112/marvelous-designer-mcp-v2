@@ -39,6 +39,8 @@ def scenario_port(tmp_path, monkeypatch):
             return {"fixture":"synthetic-runtime"}
         def call(self, operation, **kwargs):
             assert self.bridge.job_context["policy_grant"]["mutation"]
+            if operation["function"] == "GetFabricIndexForPattern":
+                assert "target_resolved" in kwargs.get("observed_preconditions", ())
             self.calls.append(operation)
             fn,args = operation["function"],operation["args"]
             if fn == "ImportZpac":

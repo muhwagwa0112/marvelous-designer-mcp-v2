@@ -46,13 +46,49 @@ def select_instance(pid: int | None = None) -> dict[str, Any]:
     return instances[0]
 
 
+#: Windows creation flags, spelled out so a platform without them still imports this module.
+_DETACHED_PROCESS = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+_CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+_CREATE_BREAKAWAY_FROM_JOB = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+
+
+def spawn_detached(argv: list[str], *, cwd: str | Path | None = None) -> tuple[subprocess.Popen, dict]:
+    """Start a long-lived host process whose lifetime is not tied to the launching console.
+
+    A Ctrl+C in the observer's console, or the observer shell's job object closing, must not
+    reach MD (measured r31: a Ctrl+C in the chain session ended MD). The child gets its own
+    process group, no console, no inherited stdio, and leaves the caller's job object when the
+    job allows breakaway. The accepted flags are returned so the launch receipt records what the
+    OS actually granted instead of assuming independence.
+    """
+    if os.name != "nt":
+        process = subprocess.Popen(argv, cwd=None if cwd is None else str(cwd), close_fds=True,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL, start_new_session=True)
+        return process, {"creation_flags": "new_session", "flags": 0, "job_breakaway": False}
+    base = _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP
+    attempts = (("breakaway", base | _CREATE_BREAKAWAY_FROM_JOB, True), ("detached", base, False))
+    last: OSError | None = None
+    for label, flags, breakaway in attempts:
+        try:
+            process = subprocess.Popen(argv, cwd=None if cwd is None else str(cwd), close_fds=True,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                       stderr=subprocess.DEVNULL, creationflags=flags)
+        except OSError as error:  # a job without JOB_OBJECT_LIMIT_BREAKAWAY_OK refuses breakaway
+            last = error
+            continue
+        return process, {"creation_flags": label, "flags": flags, "job_breakaway": breakaway,
+                         "breakaway_refused": None if breakaway else repr(last)}
+    raise OSError(f"DETACHED_SPAWN_FAILED:{last}")
+
+
 def launch_md() -> dict[str, Any]:
     if find_md_instances():
         raise RuntimeError("Marvelous Designer is already running")
     if not MD_EXE.exists():
         raise FileNotFoundError(MD_EXE)
-    process = subprocess.Popen([str(MD_EXE)], close_fds=True)
-    return {"pid": process.pid, "exe": str(MD_EXE)}
+    process, spawn = spawn_detached([str(MD_EXE)], cwd=MD_EXE.parent)
+    return {"pid": process.pid, "exe": str(MD_EXE), "spawn": spawn}
 
 
 def executable_version(path: str | Path) -> str | None:

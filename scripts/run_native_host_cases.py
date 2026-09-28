@@ -38,6 +38,7 @@ from pathlib import Path
 # Resolve configuration without touching environment-specific locations at import time.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from native_driver_support import DriverConfig, latest_attempt, reap_child, write_attempt, snapshot_matches, sealed_runtime_identity
+from native_driver_support import followon_preflight, fixture_reentry, launch_reentry, UNSETTLED_COMMAND_STATES
 
 _READ_DEPENDENCIES = {}
 _FIXTURE_CONTINUATION = None
@@ -626,7 +627,20 @@ def stage_launch() -> dict:
         acquire_owned_host, discover_host, load_launch_receipts, write_launch_receipt,
         canonical_process_identity)
 
+    from marvd_mcp.process import spawn_detached
+
     install_psutil_session_shim()
+    # A run owns exactly one MD process: reuse it while it lives, end the run when it is gone.
+    # The decision is written to its own stage so a refusal never replaces the owned launch
+    # receipt that every later stage reads.
+    prior = _run_owned_launch()
+    reentry = launch_reentry(prior, alive=_instance_alive)
+    if reentry["action"] != "launch":
+        write_receipt("launch-reentry", {**reentry, "status": reentry["action"],
+                                         "owned_launch_receipt_id": prior.get("receipt_id")})
+        if reentry["action"] == "reuse":
+            return prior
+        raise SystemExit(2)
     observation = discover_host(receipt_root=CANDIDATE_ARTIFACT_ROOT)
     if observation["instances"]:
         fail("launch", "UNOWNED_RUNNING_MD", instances=observation["instances"])
@@ -637,7 +651,9 @@ def stage_launch() -> dict:
                                      deployment=Path(install["deployment_path"]))
     exe_sha256 = sha256_file(MD_EXE)
     started = datetime.now(UTC).isoformat()
-    process = subprocess.Popen([str(MD_EXE)], cwd=str(MD_EXE.parent), close_fds=True)
+    # Detached from this driver's console, process group and (when allowed) job object, so ending
+    # an observer never ends MD (r31). The granted flags go into the launch receipt.
+    process, spawn = spawn_detached([str(MD_EXE)], cwd=MD_EXE.parent)
     pid = None
     deadline = time.monotonic() + 120.0
     while time.monotonic() < deadline:
@@ -670,7 +686,7 @@ def stage_launch() -> dict:
     selection = acquire_owned_host(observation=observation, launch=receipt,
                                    receipt_root=CANDIDATE_ARTIFACT_ROOT)
     payload = {"status": "owned" if selection["status"] == "owned" else "stopped",
-               "launched_at": started, "launcher_pid": process.pid, "pid": pid,
+               "launched_at": started, "launcher_pid": process.pid, "pid": pid, "spawn": spawn,
                "creation_time": creation_time, "session_id": session_id,
                "creation_time_source": kernel_identity["creation_time_source"],
                "md_executable": str(MD_EXE), "md_exe_sha256": exe_sha256,
@@ -975,6 +991,40 @@ def _launch() -> dict:
     return loads((_receipt_path("launch")).read_bytes())
 
 
+def _run_owned_launch() -> dict | None:
+    """The first owned launch receipt of this run, read from every attempt, or None.
+
+    `latest.json` alone is not enough: a later refused launch attempt must not hide the instance
+    this run already owns.
+    """
+    from marvd_mcp.shared.codec import loads
+
+    owned = []
+    for receipt in sorted((NATIVE_ROOT / "stages" / "launch").glob("*/receipt.json")):
+        try:
+            record = loads(receipt.read_bytes())
+        except (OSError, ValueError):
+            continue
+        if record.get("status") == "owned" and record.get("run_id") == CONFIG.run_id:
+            owned.append(record)
+    owned.sort(key=lambda record: str(record.get("launched_at")))
+    return owned[0] if owned else None
+
+
+def _instance_alive(pid: int, creation_time: str | None) -> bool:
+    """The exact recorded process (pid + kernel creation time) still exists."""
+    from marvd_mcp.qualification.host_runner import canonical_process_identity
+
+    try:
+        return canonical_process_identity(int(pid))["creation_time"] == creation_time
+    except (OSError, ValueError, LookupError, RuntimeError):
+        return False
+    except Exception as error:  # psutil.NoSuchProcess / AccessDenied are not OSError subclasses
+        if type(error).__module__.startswith("psutil"):
+            return False
+        raise
+
+
 def _stage(name: str) -> dict:
     from marvd_mcp.shared.codec import loads
 
@@ -1101,6 +1151,49 @@ def _entry_counts(job_id: str) -> dict:
                                "LEFT JOIN execution_events_v4 e ON e.request_id=c.request_id "
                                "AND e.kind='entered' WHERE c.job_id=? GROUP BY c.request_id",
                                (job_id,)).fetchall())
+
+
+def _run_jobs(kind: str | None = None) -> list[dict]:
+    """This run's broker jobs from its durable store, oldest first (read-only)."""
+    rows = _readonly_query(_authority_root() / "jobs.sqlite3",
+                           "SELECT id AS job_id, kind, state, result_json FROM jobs ORDER BY created_at, rowid", ())
+    jobs = []
+    for row in rows:
+        if kind is not None and row["kind"] != kind:
+            continue
+        try:
+            result = json.loads(row.pop("result_json") or "null") or {}
+        except ValueError:
+            result = {}
+        row["effect_state"] = result.get("effect_state") if isinstance(result, dict) else None
+        row["reason_code"] = result.get("reason_code") if isinstance(result, dict) else None
+        jobs.append(row)
+    return jobs
+
+
+def _unsettled_commands() -> list[dict]:
+    placeholders = ",".join("?" for _ in UNSETTLED_COMMAND_STATES)
+    return _readonly_query(_state_database_path(),
+        "SELECT request_id, job_id, step_id, state FROM commands_v4 WHERE state IN (" + placeholders + ") "
+        "ORDER BY created_at, rowid", tuple(UNSETTLED_COMMAND_STATES))
+
+
+def _followon_admission(request: dict) -> dict:
+    """Refuse a dependent job before publication when this run's recorded state cannot host it."""
+    from marvd_mcp.workorder.policy import load_installation_policy
+
+    def file_sha256(path):
+        try:
+            return sha256_file(Path(path)) if path else None
+        except OSError:
+            return None
+    ownership = _readonly_query(_authority_root() / "jobs.sqlite3",
+        "SELECT instance_key, native_state, native_job_id, document_trust FROM ownership", ())
+    return followon_preflight(launch=_run_owned_launch(), alive=_instance_alive, request=request,
+        deployment_path=_install()["deployment_path"], fixture_stage=_stage_or_none("fixture") or None,
+        policy_fixtures=load_installation_policy(_authority_root()).get("fixtures") or {},
+        owned_fixture_ref=FIXTURE_REF, fixture_file_sha256=file_sha256, jobs=_run_jobs(),
+        unsettled_commands=_unsettled_commands(), ownership=ownership)
 
 
 def _submit(kind: str, request: dict, *, job_id: str | None = None) -> dict:
@@ -1249,6 +1342,21 @@ def stage_fixture() -> dict:
     only the fabrics the patterns reference.
     """
     prepare = _stage("prepare")
+    # One fixture create per document: an in-flight job is observed, and an unknown, touched or
+    # completed one is never followed by another create on the same document (r32).
+    reentry = fixture_reentry(_run_jobs("qualification.fixture"))
+    if reentry["action"] == "refuse":
+        write_receipt("fixture-reentry", {**reentry, "status": "refused"})
+        raise SystemExit(2)
+    if reentry["action"] == "observe":
+        settled = _await_job(reentry["job_id"])
+        write_receipt("fixture-reentry", {**reentry, "status": "observed", "settled_state": settled["state"],
+                                          "elapsed_seconds": settled["elapsed_seconds"]})
+        raise SystemExit(0 if settled["state"] == "completed" else 2)
+    if not _instance_alive(int(_launch()["pid"]), _launch().get("creation_time")):
+        write_receipt("fixture-reentry", {"action": "refuse", "status": "refused",
+                                          "reason_code": "RUN_INSTANCE_ENDED_NEW_RUN_REQUIRED"})
+        raise SystemExit(2)
     # A fixture build writes fixed file names inside this run's own staging root, and the save
     # refuses to overwrite an existing artifact (fail-closed). Outputs of an earlier build are
     # archived with their hashes rather than deleted, so the new build starts from a clean stage
@@ -1622,8 +1730,16 @@ def stage_submit_detached(args) -> dict:
         raise SystemExit("--request is required for submit-detached")
     import asyncio
     from native_driver_faults import stdio_calls
-    broker_environment = _ensure_broker_environment()
     request = read_json(Path(args.request))
+    admission = _followon_admission(request)
+    if not admission["admitted"]:
+        # Nothing is published: the recorded state already says this job cannot be correct.
+        write_receipt("followon-admission", {**admission, "status": "refused", "kind": args.kind,
+                                             "request_path": str(args.request)})
+        raise SystemExit(2)
+    write_receipt("followon-admission", {**admission, "status": "admitted", "kind": args.kind,
+                                         "request_path": str(args.request)})
+    broker_environment = _ensure_broker_environment()
     transcript = asyncio.run(stdio_calls(python=sys.executable,
         deployment=Path(_install()["deployment_path"]), environment=dict(os.environ),
         calls=[("md_broker_submit", {"kind": args.kind, "request": request})]))

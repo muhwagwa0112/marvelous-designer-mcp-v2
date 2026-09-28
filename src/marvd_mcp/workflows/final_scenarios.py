@@ -128,7 +128,8 @@ class FinalScenarioRunner:
             panel = {"id":str(pattern["index"]), "name":pattern["name"], "index":pattern["index"],
                 "width_mm":max(p[0] for p in points)-min(p[0] for p in points),
                 "height_mm":max(p[1] for p in points)-min(p[1] for p in points),
-                "fabric_index":self.call("fabric_api", "GetFabricIndexForPattern", [pattern["index"]])}
+                "fabric_index":self.call("fabric_api", "GetFabricIndexForPattern", [pattern["index"]],
+                                         ("target_resolved",))}
             panel["fabric_request_id"] = self.report["native_results"][-1]["request_id"]
             if "api.pattern_api.GetArrangementOfPattern" in self.session.bridge.bindings:
                 arrangement = self.call("pattern_api", "GetArrangementOfPattern", [pattern["index"]], ("scene_observed", "target_resolved"))
