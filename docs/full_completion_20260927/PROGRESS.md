@@ -232,6 +232,36 @@
   분리 재개방·원단 sidecar 복원·OBJ export와 실제 consumer 대조)이 **같은 후보 r4에서** 끝났다.
   다음은 P03 `motion_loaded_v1` MD 쪽 관측기·비교·등록(이제 라이브 가능), 이어서 P04·P05·P06.
 
+### P03 착수: 설치 runtime 관측 표면 확정(2026-09-28 12:1x)
+
+- r4 sealed runtime/정책에서 확인한 실제 표면:
+  - import: `ImportFBXW(path, ImportExportOption) -> bool`(motion profile의 capability, **bound**),
+    `ImportFBX`, `ImportAvatar`, `ImportPose`/`ImportPoseW`.
+  - frame/time: `GetStartAnimationFrame`·`GetEndAnimationFrame`·`GetTotalEndAnimationFrame`·
+    `GetCurrentAnimationFrame`·`GetAnimationLayerFrameRange(int)`(**bound**, getter는 사전조건 관측 필요),
+    setter `SetCurrentAnimationFrame`·`MoveAnimationFrame`·`SetStartAnimationFrame`·`SetEndAnimationFrame`.
+  - 기록: `SetAnimationRecording(bool)`·`RunAnimationRecording(float,float)`.
+  - 관측/export: `ExportPoseW(path) -> str`·`ExportPose`(설치 runtime에 **존재하지만 sealed binding에는 없음**),
+    `ExportAVT(W)`, `ExportFBXW(path, option) -> List[str]`, `ExportAnimationVideoW`, `GetAvatarCount`(export_api).
+- 발견 실험에서 확인한 제약(문서 변경 없음):
+  - 직접 `session.call`은 `PRECONDITION_UNOBSERVED`(frame getter) 또는 `JOB_CONTEXT_REQUIRED`
+    (`GetAnimationLayerFrameRange`)로 **게시 전에 거부**됐고, `ImportFBXW`도 같은 사전조건 거부로
+    native 요청을 만들지 않았다. r4 상태 DB에 새 command가 없어 문서는 그대로다(거부 규율 확인).
+  - 따라서 관측 호출은 제품 경로(`call_with_frame_observation`, job context/policy grant)로만 유효하다.
+- 구현 계획(다음 동작):
+  1. `animation_bindings`에 pose 관측 binding(`api.export_api.ExportPoseW`, 필요 시 `GetAvatarCount`)을
+     runtime manifest 서명으로 추가하고, motion profile이 그 이름을 요구하게 한다(현재는 미바인딩이라
+     관측기가 쓸 수 없다).
+  2. `motion_loaded_v1` 관측기를 구현: 프레임 getter로 timebase 대응 → 표본 3프레임으로 이동
+     (선언된 효과 + 현재 프레임 복원 계획) → `ExportPoseW`로 pose 증거 파일/해시 → 세 표본의 구별성과
+     소스 표본(이미 구현한 `motion_source_sampler`) 비교 → `LoadedMotionObservation`에
+     `identity_kind=semantic_signature`와 대응 근거를 담는다(엔진 ID를 가장하지 않는다).
+  3. `bridge.observation_adapters`에 등록하고 `required_bindings`를 선언한 뒤,
+     새 후보에서 `domain.animation` 모션 로딩 여정을 실행한다(양성 + 소스 변경/다른 rest pose/
+     다른 skeleton/정지 clip 거부).
+- 기존 도구: `scripts/live_animation_probe_v3.py`가 checkpoint→owned avatar/garment import→frame
+  getter/setter→기록 토글→복원까지 수행하는 제한적 발견 프로브로 이미 존재한다(다음 발견 실험 도구).
+
 1. `FABRIC_RESTORE_PROPERTIES_MISMATCH` 원인 규명: r3r checkpoint의 fabric entry `properties`와
    재개방 시점 `GetFabricInfo` 실측값을 필드별로 비교한다. 코드가 휘발성 필드(예: id/thumbnail)를
    함께 비교하는 결함이면 `material_properties`의 비교 범위를 실측 의미에 맞게 고친다.
