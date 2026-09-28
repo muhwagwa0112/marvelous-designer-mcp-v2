@@ -207,6 +207,31 @@
   완료되면 계획의 step·resize postcondition과 저장된 `dimension-result.zprj`를 확인하고,
   이어서 OBJ export + Blender consumer 여정을 같은 후보에서 수행한다.
 
+### r4 결과(이어서, 2026-09-28 12:0x)
+
+- 치수 편집 계획 job `0b07d71c-53bb-4492-93c8-5cc0b8b06e79`가 **completed**로 정산됐다
+  (plan_status completed, effect_state applied, checkpoint_recorded true, command 440 전부 receipted).
+  계획 `ce111748`의 step-1~4 readback이 요청값과 일치한다:
+  step-1 rename → `front-bodice-dimensioned`(area 15000.0039),
+  step-2 points `[[0,0],[110,0],[100,150],[0,150]]`,
+  step-3 `[[0,0],[110,0],[110,160],[0,150]]`,
+  step-4 `[[0,0],[110,0],[110,160],[0,160]]` = 요청한 110×160mm 사각형.
+  저장 결과 `dimension-result.zprj` 46388 bytes, sha256
+  `fbd25c4d38a65e6a67dec5bcf317dafa87cf8c01b41f8094d96666edce761cce`(기록값과 파일 실측 일치),
+  Save api_outcome success / effect applied / postcondition passed.
+- OBJ export + Blender consumer 여정(profile `obj_export`, job `c840ea0f-938d-441d-8f4d-65f8ed113137`)이
+  **completed**. verification levels는 presence·dependency_closure·structure·**consumer 모두 passed**
+  (required_level=consumer), `original_protection=passed`, issues 없음.
+  consumer 비교는 두 패턴 모두 dimensions/materials/polygons/uv/vertices=true이고
+  `back-bodice` 오차 [0, 1.64e-08, 1.47e-08], `front-bodice-dimensioned` 오차 [0, 1.43e-08, 6.04e-09]다.
+  산출물: `export-13e8aa94-4bd3-4fe8-87d3-82335affec89/garment.obj`
+  (24601 bytes, sha256 `49c1b3cdda2653e03205d6b734a4f9cef57cc07302179f577987feb94f045110`),
+  `garment.mtl` sha256 `c1c8e4e2658bf666504dcd38dc304eb43a336ad3f057821894ec1522cc6533ae`.
+  절대 축 방향은 `absolute_axes_verified=false`로 주장하지 않는다.
+- 따라서 P02 필수 여정(생성·이름/치수 확인·서로 다른 원단 할당·계획 경로 이름/치수 편집·자체 파일 Save·
+  분리 재개방·원단 sidecar 복원·OBJ export와 실제 consumer 대조)이 **같은 후보 r4에서** 끝났다.
+  다음은 P03 `motion_loaded_v1` MD 쪽 관측기·비교·등록(이제 라이브 가능), 이어서 P04·P05·P06.
+
 1. `FABRIC_RESTORE_PROPERTIES_MISMATCH` 원인 규명: r3r checkpoint의 fabric entry `properties`와
    재개방 시점 `GetFabricInfo` 실측값을 필드별로 비교한다. 코드가 휘발성 필드(예: id/thumbnail)를
    함께 비교하는 결함이면 `material_properties`의 비교 범위를 실측 의미에 맞게 고친다.
