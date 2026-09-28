@@ -3,7 +3,7 @@
 제품 상태: **NOT_READY**. 전체 필수 기능과 최종 설치 가능한 산출물 검증은 미완료다.
 활성 규칙은 `docs/AUTONOMOUS_EXECUTION_AUTHORITY.md` 상단의 사용자 r3 지시다.
 기준 `34e8024faf653e9ac34c7796016aec0849e11b83`은 현재 브랜치의 조상이며 reset하지 않았다.
-작업 브랜치: `codex/md-mcp-full-completion-20260927`, 생산 코드 HEAD `33a9588`.
+작업 브랜치: `codex/md-mcp-full-completion-20260927`, 생산 코드 HEAD `85853c4`.
 과거 상세 기록은 Git 이력과 `PROGRESS_HISTORY_20260926.md`에 남아 있다.
 
 ## 현재 후보와 실제 실행본
@@ -664,3 +664,39 @@
   이 경로는 P04의 cache 관측(시뮬레이션/녹화 → 캐시 export → 프레임 샘플 판독)과 자연스럽게 이어진다. 필요 작업:
   export 도메인에 alembic 프로파일 등록(profiles["export"]["alembic_export"])과 ExportAlembicW 호출 경로.
 - 정리: ImportAlembic은 ENTERED_UNRESOLVED(진입 후 미응답)로 기록, MD 종료·브로커 정지·r29 퇴역(설정 f9e59d61…).
+
+### r30: P02 재실증, 아바타 4번째 성공, 알렘빅 export 검사기 공백 수정, FBX 모션 관측 2회(2026-09-28 17:xx)
+
+- r30(`D:\mdfc-r30-0ee9c65`, 소스 0ee9c65)에서 P02 fixture 여정을 다시 완주했다(qualification.fixture completed).
+  같은 인스턴스에서 아바타 임포트가 4번째로 성공했다(status="imported", imported_verified=true,
+  count 0→1, names ["Mara_09_eye_Joint"], document_transition generation 3).
+- **export 도메인 알렘빅 공백**: 소유 문서에서 `domain.export`/`alembic_export` 잡을 제출하면 ExportRunner가
+  `FORMAT_INSPECTOR_UNAVAILABLE: alembic`으로 거부했다(네이티브 호출 전, 문서 불변). 원인은
+  `format_inspectors`가 비어 structure 검사기가 없다는 것. 수정: `artifacts/alembic_format.py`의
+  `AlembicContainerInspector`(측정된 컨테이너 매직: Ogawa `4f 67 61 77 61 ff 00 01`, HDF5 시그니처)를
+  `native_runtime.format_inspectors`에 `alembic`·`abc` 두 키로 등록했다(커밋 85853c4, 집중 시험 4 passed).
+  같은 파일을 판독해 실측한 매직이 근거이며, 장면 내용·프레임은 이 검사기가 해석하지 않는다.
+- **FBX 모션 관측 2회**: `domain.animation`/`motion_load`로 keyed FBX fixture(24fps, root/mid/tip, frames 1..25)를
+  임포트했다. 두 번 모두 같은 결과였다.
+  - `ImportFBXW` 어셉트(responded/success/native_started/returned true), 문서 전이 기록(generation 3→4,
+    topology_epoch 2), 아바타 수 1→1.
+  - `RunAnimationRecording(1.0, 25.0)`이 settled: 동일 호출 readback `adapter=animation_layer_recorded`,
+    `layer_ranges_before` 16개 전부 -FLT_MAX → `layer_ranges_after` layer 0 = **[1.0, 25.0]**.
+    즉 이 런타임에서 녹화는 실제로 레이어를 만들고 그 범위를 스스로 보고한다.
+  - 그런데도 관측기는 `MOTION_OBSERVE_HOST_POSE_FRAME_INDEPENDENT`로 거부했다: `MoveAnimationFrame`으로
+    프레임(1/13/25)을 옮기고 `ExportFBXW`(아바타 스코프)로 받은 자세 3개가 동일 서명이었다.
+  - `GetTotalEndAnimationFrame`은 `{"state": "non_finite", "raw": "-inf"}`, 문서 범위는 0..100이다.
+- **호스트 자체 알렘빅 판독**(Blender 4.5.8 `_alembic_probe.py`, 프레임 0/1/13/25/50): 두 런의
+  `ExportAlembicW` 산출물(7016/7017 bytes)에 애니메이션 데이터가 없다 — 모든 객체 `animation_data: false`,
+  `modifiers: []`, 메시(MotionSheet, 81정점) digest가 모든 프레임에서 `6147cd9f…`로 동일하다.
+  두 번째 export는 문서에 이미 녹화 레이어 [1,25]가 있는 상태에서 수행했는데도 같았다.
+  즉 MD 2026.1 Personal의 `ExportFBXW`·`ExportAlembicW`는 이 런타임에서 프레임 표본을 담지 않는다.
+- 결론(측정 누적): 로드된 클립의 프레임 내용은 호스트 표면으로 관측할 수 없다. 녹화 자체(레이어 범위 생성)는
+  영수증 readback으로 관측 가능하지만 클립 신원/모션 비교는 불가능하므로 `loaded_verified=true` 경로가 없고
+  관측기는 설계대로 거부한다. 성공 판정을 약화하지 않는다. 다음 후보는 이 사실을 근거로 P04 캐시 경로
+  (시뮬레이션 → 녹화 → 내보낸 캐시의 시간 표본 판독)에 집중한다.
+- 새 코드: `settling_observation.py`(커밋 c8e4253) — 같은 크기 청크 사이에 호스트 cloth XYZ를 읽어 이동과
+  정지점을 측정한다(무단계 대조 2회 읽기 + 청크별 변위, 임의 임계값 없음). `final.simulation`/`bounded_native`에
+  연결했고 집중 시험 21 passed. 아직 실제 문서에서 실행하지 않았다(다음 사이클의 첫 측정).
+- 정리: r30 MD 종료·브로커 정지·등록 퇴역 완료(`f9e59d6165e04265a7839019975126ae25857d18134a9b58037ca45faf69d71d`,
+  native 호출 0). 미정산 요청 없음(모든 잡이 completed/unknown으로 정산됐고 자동 재생은 만들지 않았다).
