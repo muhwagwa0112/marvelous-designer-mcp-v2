@@ -333,6 +333,14 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
                                       ("avatar_import_binding", "avatar", "api.import_api.ImportAvatar")):
         attempt(name, domain, lambda name=name, capability=capability: {
             capability: getattr(builders, name)(runtime, profile_id="final")[0]})
+    # The reviewed ImportAvatar binding needs a job path: the avatar workflow observes the empty
+    # inventory itself, requires the plugin's own settled readback and re-reads the inventory.
+    from marvd_mcp.avatar_import import avatar_load_profile
+    avatar_load = attempt("avatar_import_profile", "avatar",
+                          lambda: avatar_load_profile(runtime, profile_id="final"),
+                          shape="simulation", profile_id="final", capabilities=("avatar",))
+    if avatar_load:
+        profiles["avatar"]["import"] = avatar_load["profile"]
     attempt("arrangement_binding", "arrangement", lambda: {"api.pattern_api.SetArrangement":
         builders.arrangement_binding(runtime, profile_id="final")})
     from marvd_mcp.pattern_dimension import pattern_dimension_bindings

@@ -33,7 +33,7 @@ from ..policy.paths import is_within
 
 JOB_KINDS = ("broker.selftest", "domain.read", "domain.plan", "domain.recipe", "domain.export",
              "domain.simulation", "domain.animation", "domain.advanced", "recovery.inspect",
-             "qualification.fixture")
+             "qualification.fixture", "domain.avatar")
 READ_ONLY_JOB_KINDS = ("broker.selftest", "domain.read", "recovery.inspect")
 MUTATION_JOB_KINDS = tuple(kind for kind in JOB_KINDS if kind not in READ_ONLY_JOB_KINDS)
 DEPRECATED_AUTHORITY_FIELDS = ("allow_local_edits", "allow_local_restore")

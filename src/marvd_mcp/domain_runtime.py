@@ -279,6 +279,19 @@ def build_domain_factories(bridge):
         from .advanced_runtime import build_advanced_handler
         return build_advanced_handler(session, profile_id, configuration('advanced', profile_id))
 
+    def avatar_factory(session, profile_id):
+        """Import one owned avatar asset; the inventory readback is the observation (M05)."""
+        from .adapters.avatar import AvatarSource
+        from .avatar_import import load_avatar
+        config = configuration('avatar', profile_id)
+        if config.get('kind') != 'avatar_import':
+            raise ValueError('AVATAR_PROFILE_UNSUPPORTED')
+        def execute_import(payload, *, cancel=lambda: False):
+            if type(payload) is not dict or set(payload) != {'avatar'}:
+                raise ValueError('AVATAR_IMPORT_PAYLOAD_FIELDS_INVALID')
+            return load_avatar(session, config, AvatarSource(**payload['avatar']), cancel=cancel)
+        return execute_import
+
     def qualification_factory(session, profile_id):
         """Owned-fixture preparation and reopen readback (M07): the fixture is built natively.
 
@@ -292,4 +305,4 @@ def build_domain_factories(bridge):
 
     return {"export": export_factory, "recipe": recipe_factory, "simulation": simulation_factory,
             "animation": animation_factory, "advanced": advanced_factory,
-            "qualification": qualification_factory}
+            "qualification": qualification_factory, "avatar": avatar_factory}
