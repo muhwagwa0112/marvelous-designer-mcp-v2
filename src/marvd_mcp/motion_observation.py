@@ -268,14 +268,16 @@ def observe_loaded_motion(session, snapshot, result):
     samples = _sample_frames(source_frames, document_start=document_start,
                              document_end=document_end)
     range_source = 'source_clip_frames'
-    # The host exposes no clip-range getter, so the reviewed recording entry point is what turns
-    # the loaded motion into a host-side artifact with its own native range readback.
-    recorded = _record_animation(session, samples[0], samples[-1], timeout=timeout)
     output_root = Path(session.bridge.output_roots[0])
     directory = output_root / 'motion-observation' / request_id
     directory.mkdir(parents=True, exist_ok=True)
+    # The animation-carrying export is measured before the recording attempt: a recording that
+    # produces no layer would otherwise take this measurement with it.
     alembic = export_alembic_evidence(session, directory, document_start=document_start,
                                      document_end=document_end, timeout=timeout)
+    # The host exposes no clip-range getter, so the reviewed recording entry point is what turns
+    # the loaded motion into a host-side artifact with its own native range readback.
+    recorded = _record_animation(session, samples[0], samples[-1], timeout=timeout)
     exports, receipts = [], []
     for frame in samples:
         moved = session.call(_operation('utility_api', FRAME_MOVE_FUNCTION, [float(frame)]),
