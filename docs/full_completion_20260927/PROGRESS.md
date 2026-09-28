@@ -507,3 +507,30 @@
   프레임 의존적이 되는지 측정한다. (b)가 참이면 모션 내용 비교가 성립하고, 거짓이면 내용 관측 불가를
   이름 있는 거부로 남긴다.
 
+
+### r14: 녹화도 레이어를 만들지 않음 — export/recording 경로 모두 측정으로 닫힘(2026-09-28 22:xx)
+
+- r14(`D:\mdfc-r14-3531493`, 소스 `3531493`)에서 `RunAnimationRecording(1,25)`를 실행했다. 같은 호출에서
+  레이어 범위를 되읽는 postcondition이 **실패**했다: `layer_ranges_before`/`after` 모두 16개 레이어가
+  `-FLT_MAX` sentinel 그대로였다. 즉 이 런타임에서 녹화 호출은 **애니메이션 레이어를 만들지 않는다**.
+- 같은 후보에서 두 번째 모션 job을 실행해 "녹화가 나중에(비동기로) 반영됐는지"까지 확인했다: 두 번째 job의
+  녹화 **이전** 레이어 판독도 전부 sentinel이었고, 문서 범위는 0..100, `GetTotalEndAnimationFrame`은 `-inf`
+  (애니메이션 목록 비어 있음) 그대로였다. 인스턴스와 writer는 살아 있었다(read job completed).
+- 함께 확정한 것: export된 **메시**도 프레임 무관이다(소스 스킨 메시는 프레임 1/13/25에서 서로 다른 digest,
+  MD export는 pose-13/pose-25가 동일 digest, 정점 81개 동일·centroid 1/10 축척). 스켈레톤은 9개 export 동일 서명.
+- `SetAnimationRecording`(녹화 토글)은 사전 측정(2026-09-22)에서 readback이 없는 unknown-effect mutation이라
+  기본 경로에서 호출하지 않는다(호출하면 job 정산이 미정산으로 남는다). 따라서 "토글로 녹화를 켠 뒤" 경로는
+  이 호스트의 settle 규칙과 충돌한다.
+- 결론: 현재 바인딩된 표면(FBX import/export + frame getter/setter + recording)으로는 **로드된 모션의 프레임별
+  내용을 관측할 수 없다**. 관측기는 이를 `MOTION_OBSERVE_RECORDING_UNSETTLED` /
+  `MOTION_OBSERVE_HOST_POSE_FRAME_INDEPENDENT`로 이름 있게 거부한다.
+- 다음 관측 후보(런타임에 존재하나 아직 바인딩/측정 전):
+  1. `ExportAlembicW`(런타임에 존재, 바인딩 없음) — Alembic은 애니메이션 샘플을 담는 형식이므로, 리뷰된
+     Alembic export 프로파일 + Blender Alembic consumer를 만들어 프레임별 변환을 소스와 비교한다. 새 export
+     프로파일·consumer가 필요하다(P05 형식별 consumer 범위와 겹침).
+  2. `ImportAlembic`/`ImportFileW`(런타임에 존재) — 애니메이션을 담은 Alembic을 MD의 애니메이션 목록/캐시로
+     들여보내 `GetTotalEndAnimationFrame`/`GetAnimationLayerFrameRange`가 실제 값을 내는지 측정한다.
+  3. `GetClothPositions`(바인딩 존재) — 의복 시뮬레이션이 있는 문서에서 프레임별 cloth 정점으로 모션의
+     *영향*을 관측한다(소스와의 내용 동일성은 아님).
+  4. `ExportSnapshot3DW` — 문서상 모달 다이얼로그를 띄우므로 리뷰된 UI 경로가 필요하다(현재 바인딩 없음).
+
