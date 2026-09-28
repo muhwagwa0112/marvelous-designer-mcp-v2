@@ -927,6 +927,15 @@ class NativeSession:
                               or "synchronous")
             settled = (result.get("effect_state") in {"none", "applied"}
                        and result.get("postcondition_state") in {"passed", "not_applicable"})
+            binding = (getattr(self.bridge, "bindings", None) or {}).get(step_id) or {}
+            if (not settled and binding.get("effects") == ["scene_read"]
+                    and result.get("effect_state") == "none"
+                    and result.get("native_entry_state") == "returned"
+                    and result.get("api_outcome") in {"success", "failed"}):
+                # A read-only binding returned with no effect but its observation failed (r40: an
+                # empty cloth read). The call is over and changed nothing, so the document is not
+                # put into recovery; the job still fails on the refused observation.
+                settled = True
             if return_kind != "synchronous":
                 # The API returned but the work it started is still running: the reservation stays
                 # held and the return is recorded as its own observation instead of being promoted

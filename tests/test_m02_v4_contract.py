@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
@@ -322,3 +323,30 @@ def test_rw_018_a_terminal_backlog_cannot_starve_a_pending_command(tmp_path):
     assert harness.execution.command(pending["request_id"])["state"] == "issued"
     assert all(harness.execution.command(row["request_id"])["state"] == "receipted"
                for row in issued if row["request_id"] != pending["request_id"])
+
+
+@pytest.mark.parametrize("effects,expected", [(["scene_read"], "completed"),
+                                              (["scene_read", "scene_write"], "unknown")])
+def test_a_returned_read_with_a_failed_observation_is_not_an_unknown_effect(effects, expected):
+    """r40: an empty cloth read returned with effect none; only a read-only binding settles it."""
+    session = object.__new__(NativeSession)
+    session.instance = InstanceIdentity(4242, "2030-01-01T00:00:00+00:00", "a" * 64, str(uuid4()))
+    session.bridge = SimpleNamespace(bindings={"api.utility_api.GetClothPositions": {"effects": effects}})
+    recorded = []
+
+    class Ownership:
+        def enter_native_v4(self, *args, **kwargs):
+            recorded.append(("enter", None))
+
+        def finish_native(self, instance_key, *, outcome, evidence=None):
+            recorded.append(("finish", outcome))
+
+        def mark_native_unknown(self, instance_key, *, reason_code, evidence=None):
+            recorded.append(("unknown", reason_code))
+
+    result = {"transport_state": "responded", "effect_state": "none", "api_outcome": "success",
+              "postcondition_state": "failed", "native_entry_state": "returned",
+              "transport_meta": {"return_kind": "synchronous"}}
+    session._reconcile_v4(Ownership(), {"request_id": str(uuid4())}, result, job_id=str(uuid4()),
+                          step_id="api.utility_api.GetClothPositions", permit_id=str(uuid4()))
+    assert ("finish", expected) in recorded
