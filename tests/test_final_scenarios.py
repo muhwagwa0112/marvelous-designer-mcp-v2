@@ -60,7 +60,7 @@ def scenario_port(tmp_path, monkeypatch):
     session = Session()
     def geometry(actual, ref):
         assert actual is session
-        return {"geometry":{"outline":{"edges":[{"start_mm":p} for p in [[0,0],[100,0],[100,150],[0,150]]]}},
+        return {"geometry":{"outline":{"area_mm2":15000.0,"edges":[{"start_mm":p} for p in [[0,0],[100,0],[100,150],[0,150]]]}},
                 "unit_binding":{"unit":"mm"},"native_receipts":[]}
     monkeypatch.setattr("marvd_mcp.workflows.final_scenarios.inspect_pattern_geometry",geometry)
     monkeypatch.setattr("marvd_mcp.garment_import_probe.garment_import_binding",lambda *a,**k:({}, {"typed-options":"fixture"}))
@@ -297,7 +297,42 @@ def test_bounded_simulation_uses_native_completion_contract_without_inventing_se
     assert len([c for c in session.calls if c["function"]=="Simulate"])==3
     settling=result["settling_observations"]
     # A cloth that never moves can never be reported as settled, however many steps ran.
-    assert len(settling)==1 and settling[0]["moved"] is False and settling[0]["settled"] is False
-    assert settling[0]["displacement_per_chunk"]==[0.0,0.0,0.0]
-    assert settling[0]["negative_control"]["displacement"]==0.0
+    assert len(settling)==1 and settling[0]["array_changed"] is False
+    assert [c["difference"]["linf"] for c in settling[0]["chunks"]]==[0.0,0.0,0.0]
+    assert settling[0]["noop_control"]["noise_linf"]==0.0
+    calibration=result["settling_calibration"]
+    assert calibration["settling_verified"] is False
+    # Without an installed garment OBJ profile there is no topology: correspondence stays unverified.
+    assert result["settling_pairs"]["before"]["reason_code"]=="SETTLING_OBJ_EXPORT_PROFILE_UNAVAILABLE"
+    assert "SETTLING_VERTEX_CORRESPONDENCE_UNVERIFIED" in calibration["limits"]
+    assert "SETTLING_NO_MOTION_BEYOND_RESOLUTION" in calibration["limits"]
     assert "SIMULATION_SETTLING_NOT_OBSERVED" in result["unavailable_contracts"]
+
+
+def test_bounded_simulation_cancel_keeps_completed_chunks_without_restore(scenario_port):
+    session,context,restore=scenario_port
+    session.state["patterns"]=[{"index":i,"ref":str(i),"name":n,"resolution":"resolved"} for i,n in enumerate(("front","back"))]
+    session.placements={0:"Front",1:"Back"}
+    session.bridge.bindings["api.utility_api.Simulate"]={"max_call_steps":16,"postcondition_adapter":"fixed_steps_completed"}
+    session.bridge.bindings["api.utility_api.GetClothPositions"]={"effects":["scene_read"],
+        "required_postconditions":["cloth_positions_sampled"]}
+    resting=[0.,0.,0.,10.,0.,0.,0.,20.,0.]
+    original=session.call
+    def call(operation,**kwargs):
+        if operation["function"]=="GetClothPositions":
+            observation=full_cloth_observation(resting,resting)
+            return dict(request_id=str(uuid4()),transport_state="responded",api_outcome="success",
+                postcondition_state="passed",effect_state="none",native_started=True,
+                result=NativeCodec().encode({"native_return":None,"postcondition":observation}))
+        if operation["function"]!="Simulate":return original(operation,**kwargs)
+        session.calls.append(operation)
+        return dict(request_id=str(uuid4()),transport_state="responded",api_outcome="success",postcondition_state="passed",
+            effect_state="applied",native_started=True,result=NativeCodec().encode({"native_return":True,
+                "postcondition":{"adapter":"fixed_steps_completed","observation_level":"native_completion_contract","completed_steps":operation["args"][0]}}))
+    session.call=call
+    polls=iter([False]+[False]*2+[True]*8)
+    result=FinalScenarioRunner(context,session,restore).run("final.simulation",{
+        "profile_id":"bounded_native","payload":{"steps":8},"recipe_profile":"observed"},lambda:next(polls))
+    assert result["status"]=="cancelled" and result["effect_state"]=="applied"
+    assert result["completed_steps"]==4 and len(result["simulation_native_chunks"])==2
+    assert session.restores==0 and "restore" not in result
