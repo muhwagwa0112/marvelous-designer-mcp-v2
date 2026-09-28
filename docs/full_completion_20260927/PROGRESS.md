@@ -426,3 +426,16 @@
 - 교훈: fixture 여정 없이도 `cdwo-source` ref로 모션 여정을 반복 검증할 수 있다(사이클 ~6분).
   최종 후보 검증에서는 계획대로 `cdwo-owned`와 fixture 여정을 함께 쓴다.
 
+
+### r10 사이클: 관측 export가 reviewed compiler를 거치도록 수정(2026-09-28 17:xx)
+
+- r10(`cdwo-source` ref로 fixture 여정 생략)에서 setter/export 사전조건은 통과했고, export 호출이
+  `DISPATCH_PRECONDITION_FAILED`(`native_started=false`)로 거부됐다. 원인: 관측기가 옵션을 **평범한 dict**로
+  넘겼는데 `ExportFBXW`의 arg1은 리뷰된 native DTO envelope이어야 한다(export 여정은
+  `compile_export_options`/`export_operation`으로 만든다).
+- 수정: `animation.motion_load.export_profile`에 avatar export 프로파일 전체(options+coordinates+binding)를
+  선언하고, 관측기는 `_export_operation`에서 **같은 reviewed compiler**(profile_from_mapping +
+  ReviewedExportBinding + compile_export_options + export_operation)로 호출을 만든다. 옵션 누락·대상 불일치는
+  관측기 자체 코드가 아니라 그 컴파일러가 거부한다. 집중 시험 25 passed(컴파일러 경로 포함).
+- 다음: 같은 방식(r11)으로 여정 재실행.
+

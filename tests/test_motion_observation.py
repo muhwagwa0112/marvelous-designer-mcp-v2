@@ -19,7 +19,9 @@ def bridge(**overrides):
 def profile():
     return {'kind': 'motion_load', 'capability_id': 'api.import_api.ImportFBXW',
             'options': {}, 'runtime_fingerprint': 'a' * 64, 'timeout': 120,
-            'motion_observer': MOTION_OBSERVER, 'export_options': {'bExportAvatar': True}}
+            'motion_observer': MOTION_OBSERVER,
+            'export_profile': {'profile': {'options': {'bExportAvatar': True, 'bExportGarment': False}},
+                               'binding': {'runtime_fingerprint': 'a' * 64}}}
 
 
 def test_the_observer_is_the_name_the_profile_requires_and_declares_its_bindings():
@@ -50,26 +52,30 @@ def test_a_session_without_a_job_is_refused_before_any_native_call():
         observation.observe_loaded_motion(session, None, {'request_id': 'x'})
 
 
-def test_sealed_export_options_and_a_pinned_reader_are_required(tmp_path):
+def test_sealed_export_profile_and_a_pinned_reader_are_required(tmp_path):
     session = SimpleNamespace(bridge=bridge())
-    with pytest.raises(ValueError, match='MOTION_OBSERVE_AVATAR_EXPORT_OPTIONS_UNOBSERVED'):
-        observation._export_options(session)
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_AVATAR_EXPORT_PROFILE_UNOBSERVED'):
+        observation.export_profile(session)
     with pytest.raises(ValueError, match='MOTION_OBSERVE_CONSUMER_UNAVAILABLE'):
         observation._sampler(session, mode='clip', evidence_root=tmp_path)
-    garment_only = {'animation': {'motion_load': {
-        'export_options': {'bExportGarment': True, 'bExportAvatar': False}}}}
-    with pytest.raises(ValueError, match='MOTION_OBSERVE_AVATAR_EXPORT_OPTIONS_UNOBSERVED'):
-        observation._export_options(SimpleNamespace(bridge=bridge(domain_profiles=garment_only)))
-    avatar = {'animation': {'motion_load': {
-        'export_options': {'bExportGarment': False, 'bExportAvatar': True}}}}
+    garment_only = {'animation': {'motion_load': {'export_profile': {
+        'profile': {'options': {'bExportGarment': True, 'bExportAvatar': False}},
+        'binding': {'runtime_fingerprint': 'a' * 64}}}}}
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_AVATAR_EXPORT_PROFILE_UNOBSERVED'):
+        observation.export_profile(SimpleNamespace(bridge=bridge(domain_profiles=garment_only)))
+    avatar = {'animation': {'motion_load': {'export_profile': {
+        'profile': {'options': {'bExportGarment': False, 'bExportAvatar': True}},
+        'binding': {'runtime_fingerprint': 'a' * 64}}}}}
     sealed = SimpleNamespace(bridge=bridge(domain_profiles=avatar))
-    assert observation._export_options(sealed) == {'bExportGarment': False, 'bExportAvatar': True}
+    assert observation.export_profile(sealed)['profile']['options']['bExportAvatar'] is True
     reader = tmp_path / 'reader.exe'
     reader.write_bytes(b'reader')
     consumer = {'kind': 'blender_mesh_import', 'executable': str(reader),
                 'executable_sha256': hashlib.sha256(b'reader').hexdigest()}
     with_both = SimpleNamespace(bridge=bridge(domain_profiles={
-        'animation': {'motion_load': {'export_options': {'bExportAvatar': True}}},
+        'animation': {'motion_load': {'export_profile': {
+            'profile': {'options': {'bExportAvatar': True, 'bExportGarment': False}},
+            'binding': {'runtime_fingerprint': 'a' * 64}}}},
         'export': {'obj_export': {'consumer': consumer}}}))
     sampler = observation._sampler(with_both, mode='pose', evidence_root=tmp_path / 'evidence')
     assert sampler.mode == 'pose'
@@ -85,6 +91,58 @@ def test_a_changed_source_file_is_refused_before_reading_frames(tmp_path, monkey
     session = SimpleNamespace(bridge=bridge())
     with pytest.raises(ValueError, match='MOTION_OBSERVE_SOURCE_CHANGED'):
         observation.observe_loaded_motion(session, None, {'request_id': 'x'})
+
+
+def avatar_export_profile(**overrides):
+    from marvd_mcp.presets.export_profiles import EXPORT_FIELD_TYPES
+
+    options = {name: False for name, kind in EXPORT_FIELD_TYPES.items() if kind == 'bool'}
+    options.update(bExportAvatar=True, bExportGarment=False, bExportFabric=True, bThin=True,
+                   bSingleObject=False, unifiedTextureSize=2048.0, unifiedTextureFillSeamSize=0,
+                   unifiedTextureBakeMargin=0.0, scale=0.1, axisX=0, axisY=1, axisZ=2,
+                   bInvertX=False, bInvertY=False, bInvertZ=False)
+    options.pop('bExportAnimation', None)
+    options.update(overrides.pop('options', {}))
+    entry = {'profile': {'id': 'motion_export', 'format': 'fbx',
+                         'coordinates': {'unit': 'mm', 'meters_per_unit': 0.001, 'scale': 0.1,
+                                         'axes': ['X', 'Y', 'Z'], 'native_axes': [0, 1, 2],
+                                         'invert': [False, False, False], 'evidence_id': 'e'},
+                         'options': options, 'required_level': 'dependency_closure',
+                         'require_uv': False, 'require_materials': False,
+                         'material_scope': 'current_colorway', 'expected_files': ['motion.fbx']},
+             'binding': {'approval_id': 'a', 'runtime_fingerprint': 'f' * 64,
+                         'coordinate_evidence_id': 'e',
+                         'option_fields': {'ImportExportOption':
+                                           {name: kind for name, kind in EXPORT_FIELD_TYPES.items()
+                                            if name != 'bExportAnimation'}},
+                         'inactive_fields': [], 'unavailable_fields': ['bExportAnimation'],
+                         'unavailable_field_evidence': {'bExportAnimation': 'AttributeError'}}}
+    entry.update(overrides)
+    return entry
+
+
+def test_the_observation_export_is_built_by_the_reviewed_export_compiler(tmp_path):
+    from marvd_mcp.presets.export_profiles import ExportError
+
+    profiles = {'animation': {'motion_load': {'export_profile': avatar_export_profile()}}}
+    live = SimpleNamespace(bridge=bridge(domain_profiles=profiles))
+    target = tmp_path / 'pose-0.fbx'
+    operation = observation._export_operation(live, target)
+    assert operation['capability_id'] == 'api.export_api.ExportFBXW'
+    assert operation['args'][0] == str(target)
+    envelope = operation['args'][1]
+    assert envelope['$codec'] == 'native' and envelope['type'] == 'ImportExportOption'
+    assert envelope['fields']['bExportAvatar'] is True
+    broken = {'animation': {'motion_load': {'export_profile': avatar_export_profile(
+        options={'bExportAvatar': False, 'bExportGarment': True})}}}
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_AVATAR_EXPORT_PROFILE_UNOBSERVED'):
+        observation._export_operation(SimpleNamespace(bridge=bridge(domain_profiles=broken)), target)
+    incomplete = {'animation': {'motion_load': {'export_profile': avatar_export_profile()}}}
+    entry = incomplete['animation']['motion_load']['export_profile']
+    entry['profile']['options'] = {key: value for key, value in entry['profile']['options'].items()
+                                  if key != 'bThin'}
+    with pytest.raises(ExportError, match='EXPLICIT_EXPORT_OPTIONS_REQUIRED'):
+        observation._export_operation(SimpleNamespace(bridge=bridge(domain_profiles=incomplete)), target)
 
 
 class FrameSession:

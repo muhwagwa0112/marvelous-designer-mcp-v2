@@ -22,7 +22,8 @@ REQUIRED_BINDINGS = (
 )
 FRAME_TOLERANCE = 1e-6
 # The host's own copy of what it loaded is an avatar pose, so the export that carries it is the
-# reviewed avatar option set, not the garment FBX profile the document exports use.
+# reviewed avatar export profile the motion load declares, not the garment FBX profile the
+# document exports use.
 EXPORT_OPTIONS_PROFILE = ('animation', 'motion_load')
 #: The declarations each binding requires of its caller (the same reviewed labels the dimension
 #: and fabric-checkpoint journeys declare for the same owned-fixture scope).
@@ -105,14 +106,38 @@ def _sampler(session, *, mode, evidence_root):
                                sampler_id='motion-observation', evidence_root=evidence_root, mode=mode)
 
 
-def _export_options(session):
+def export_profile(session):
+    """The reviewed avatar export profile this motion load declares, or a refusal."""
     profiles = getattr(session.bridge, 'domain_profiles', None) or {}
-    entry = profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}
-    profile = entry.get(EXPORT_OPTIONS_PROFILE[1]) or {}
-    options = profile.get('export_options')
-    if not isinstance(options, dict) or options.get('bExportAvatar') is not True:
-        raise ValueError('MOTION_OBSERVE_AVATAR_EXPORT_OPTIONS_UNOBSERVED')
-    return options
+    entry = ((profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {})
+    entry = entry.get('export_profile')
+    if (not isinstance(entry, dict) or not isinstance(entry.get('profile'), dict)
+            or not isinstance(entry.get('binding'), dict)
+            or entry['profile'].get('options', {}).get('bExportAvatar') is not True
+            or entry['profile'].get('options', {}).get('bExportGarment') is not False):
+        raise ValueError('MOTION_OBSERVE_AVATAR_EXPORT_PROFILE_UNOBSERVED')
+    return entry
+
+
+def _export_operation(session, target):
+    """One avatar export operation built exactly like the export journeys build theirs.
+
+    The native DTO envelope is compiled from the sealed profile by the same reviewed compiler
+    the export runner uses; an option set that is incomplete against the runtime contract, or a
+    target outside this format, is refused there instead of being hand-assembled here.
+    """
+    from .adapters.export import compile_export_options, export_operation
+    from .presets.export_profiles import ReviewedExportBinding, profile_from_mapping
+
+    entry = export_profile(session)
+    profile = profile_from_mapping(entry['profile'])
+    values = dict(entry['binding'])
+    for key in ('inactive_fields', 'unavailable_fields'):
+        values[key] = frozenset(values.get(key, []))
+    binding = ReviewedExportBinding(**values)
+    options = compile_export_options(profile, binding,
+                                     runtime_fingerprint=values['runtime_fingerprint'])
+    return export_operation(profile, Path(target), options)
 
 
 def observe_loaded_motion(session, snapshot, result):
@@ -144,7 +169,6 @@ def observe_loaded_motion(session, snapshot, result):
     samples = sorted({int(round(start)), int(round((start + end) / 2.0)), int(round(end))})
     if len(samples) < 2 or end <= start:
         raise ValueError('MOTION_OBSERVE_RANGE_TOO_SHORT')
-    options = _export_options(session)
     output_root = Path(session.bridge.output_roots[0])
     directory = output_root / 'motion-observation' / request_id
     directory.mkdir(parents=True, exist_ok=True)
@@ -158,8 +182,8 @@ def observe_loaded_motion(session, snapshot, result):
         target = directory / ('pose-%d.fbx' % frame)
         if target.exists():
             raise ValueError('MOTION_OBSERVE_EXPORT_TARGET_EXISTS')
-        exported = session.call(_operation('export_api', 'ExportFBXW', [str(target), options]),
-                                timeout=timeout, observed_preconditions=EXPORT_PRECONDITIONS)
+        exported = session.call(_export_operation(session, target), timeout=timeout,
+                                observed_preconditions=EXPORT_PRECONDITIONS)
         receipts.append(exported)
         if exported.get('transport_state') != 'responded' or not target.is_file():
             raise ValueError('MOTION_OBSERVE_EXPORT_UNSETTLED:' + str(frame))

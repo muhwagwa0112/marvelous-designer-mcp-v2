@@ -20,7 +20,7 @@ FRAMES = ('GetStartAnimationFrame', 'GetEndAnimationFrame', 'GetCurrentAnimation
 MOTION_OBSERVER = 'motion_loaded_v1'
 
 
-def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER, export_options=None):
+def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER, export_profile=None):
     # This existing parser pins every DTO field/type/value to the observed ABI.
     # Its avatar postcondition is deliberately not reused for an FBX import.
     from .avatar_import_profile import avatar_import_binding
@@ -42,11 +42,11 @@ def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER,
         'kind': 'motion_load', 'capability_id': CAPABILITY, 'options': options,
         'runtime_fingerprint': schema['runtime_fingerprint'], 'timeout': 120,
         'motion_observer': motion_observer}
-    if export_options is not None:
+    if export_profile is not None:
         # The observation exports the avatar the host loaded, so it needs the reviewed avatar
-        # export option set. The options are declared here, in the sealed profile, never passed
-        # by a job payload.
-        profile['export_options'] = dict(export_options)
+        # export profile (options, coordinates and the reviewed binding). The profile is declared
+        # here, in the sealed domain profiles, never passed by a job payload.
+        profile['export_profile'] = dict(export_profile)
     return {'bindings': {CAPABILITY: binding}, 'profile': profile}
 
 
@@ -82,11 +82,14 @@ def resolve_motion_observer(session, config):
     name = config.get('motion_observer')
     if not isinstance(name, str) or not name:
         raise ValueError('MOTION_OBSERVER_NOT_CONFIGURED')
-    export_options = config.get('export_options')
-    if not isinstance(export_options, dict) or export_options.get('bExportAvatar') is not True:
+    profile = config.get('export_profile')
+    options = ((profile or {}).get('profile') or {}).get('options') if isinstance(profile, dict) else None
+    if (not isinstance(options, dict) or options.get('bExportAvatar') is not True
+            or options.get('bExportGarment') is not False
+            or not isinstance(profile.get('binding'), dict)):
         # Without it the observation would export garments and could not read the host's own
         # pose at all. Refusing here keeps that a configuration error before any mutation.
-        raise ValueError('MOTION_OBSERVER_AVATAR_EXPORT_OPTIONS_REQUIRED')
+        raise ValueError('MOTION_OBSERVER_AVATAR_EXPORT_PROFILE_REQUIRED')
     observer = session.bridge.observation_adapters.get(name)
     if observer is None:
         raise ValueError('MOTION_OBSERVER_UNAVAILABLE:' + name)

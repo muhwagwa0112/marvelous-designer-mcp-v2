@@ -16,7 +16,9 @@ from marvd_mcp.animation_motion import (
 def profile():
     return {"kind": "motion_load", "capability_id": "api.import_api.ImportFBXW",
             "options": {}, "runtime_fingerprint": "a" * 64, "timeout": 120,
-            "motion_observer": MOTION_OBSERVER, "export_options": {"bExportAvatar": True}}
+            "motion_observer": MOTION_OBSERVER,
+            "export_profile": {"profile": {"options": {"bExportAvatar": True, "bExportGarment": False}},
+                               "binding": {"runtime_fingerprint": "a" * 64}}}
 
 
 class Source:
@@ -54,16 +56,18 @@ def test_unconfigured_observer_is_refused():
         resolve_motion_observer(session({}, {}), {"kind": "motion_load", "motion_observer": None})
 
 
-def test_avatar_export_options_are_required_before_any_side_effect():
+def test_avatar_export_profile_is_required_before_any_side_effect():
     def observer(session, snapshot, result):
         raise AssertionError("never called")
 
     live = session({MOTION_OBSERVER: observer}, {})
-    without = {key: value for key, value in profile().items() if key != "export_options"}
-    with pytest.raises(ValueError, match="MOTION_OBSERVER_AVATAR_EXPORT_OPTIONS_REQUIRED"):
+    without = {key: value for key, value in profile().items() if key != "export_profile"}
+    with pytest.raises(ValueError, match="MOTION_OBSERVER_AVATAR_EXPORT_PROFILE_REQUIRED"):
         resolve_motion_observer(live, without)
-    garment_only = {**profile(), "export_options": {"bExportGarment": True, "bExportAvatar": False}}
-    with pytest.raises(ValueError, match="MOTION_OBSERVER_AVATAR_EXPORT_OPTIONS_REQUIRED"):
+    garment_only = {**profile(), "export_profile": {
+        "profile": {"options": {"bExportGarment": True, "bExportAvatar": False}},
+        "binding": {"runtime_fingerprint": "a" * 64}}}
+    with pytest.raises(ValueError, match="MOTION_OBSERVER_AVATAR_EXPORT_PROFILE_REQUIRED"):
         resolve_motion_observer(live, garment_only)
 
 
