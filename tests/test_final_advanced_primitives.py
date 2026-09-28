@@ -46,7 +46,7 @@ def test_runtime_signature_drift_is_refused(manifests):
 def test_actual_policy_probe_duplicate_graphic_overloads_bind_without_native_call():
     root=Path(__file__).resolve().parents[1]
     official=json.loads((root/"src/marvd_mcp/data/official_api_manifest.json").read_text(encoding="utf-8"))
-    runtime=json.loads((root/"artifacts/md-mcp-final-20260926/policy-preparation-probe/runtime.json").read_text(encoding="utf-8"))
+    runtime=json.loads((root/"tests/fixtures/host-evidence/policy-preparation-probe-runtime.json").read_text(encoding="utf-8"))
     bindings=advanced_primitive_bindings(official,runtime,family="graphic")
     binding=bindings["api.import_api.ImportGraphicStyleFromImage"]
     assert binding["signature"]=="ImportGraphicStyleFromImage(arg0: str) -> bool"

@@ -14,7 +14,7 @@ from marvd_mcp.qualification.surface_scope import (
 )
 
 REPO = Path(__file__).resolve().parents[1]
-LOCK = REPO / "artifacts/md-mcp-final-20260926/intake/inherited-scope-lock.json"
+LOCK = REPO / "docs/final_closeout_20260926/inherited-scope-lock.json"
 
 
 @pytest.fixture

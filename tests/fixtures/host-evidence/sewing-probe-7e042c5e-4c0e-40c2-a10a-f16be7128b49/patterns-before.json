@@ -1,0 +1,403 @@
+{
+"InstanceDataList" : [ {
+"OriginPatternID" : "g2n60d",
+"InstancePatternIDArray" : [  ]
+}, {
+"OriginPatternID" : "KisNIB",
+"InstancePatternIDArray" : [  ]
+} ],
+"formatVersion" : 1,
+"generator" : {
+"name" : true,
+"organization" : "CLO Virtual Fashion",
+"version" : true
+},
+"TopStitchStyleList" : [  ],
+"Unit" : "mm",
+"FabricList" : [ {
+"FabricName" : "FABRIC 1",
+"FabricUUID" : "UJhAY3",
+"FabricType" : "None",
+"strBaseColorHexCode" : "#FFFFFF",
+"FabricContent" : "None"
+} ],
+"GradingRuleTableList" : [  ],
+"PatternList" : [ {
+"ID" : "g2n60d",
+"CurrentFabricUUID" : "UJhAY3",
+"Name" : "MCP_SEW_A",
+"fGrainlineAngle" : 0.0,
+"strGrainlineOrientation" : "One Way",
+"IsClosed" : true,
+"strSuperImposeSide" : "None",
+"IsHalfSymmetric" : false,
+"ShapeInfo" : {
+"IsSlashed" : false,
+"LineList" : [ {
+"ID" : "xJTdC0",
+"PointList" : [ {
+"ID" : "Jn4MUh",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 0.0
+}
+}, {
+"ID" : "sRp3BL",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 0.0
+}
+} ]
+}, {
+"ID" : "DSixzQ",
+"PointList" : [ {
+"ID" : "sRp3BL",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 0.0
+}
+}, {
+"ID" : "VKQd6k",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "LBiIsH",
+"PointList" : [ {
+"ID" : "VKQd6k",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 150.0
+}
+}, {
+"ID" : "yXvBdn",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "4Lf9ES",
+"PointList" : [ {
+"ID" : "yXvBdn",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 150.0
+}
+}, {
+"ID" : "Jn4MUh",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 0.0
+}
+} ]
+} ]
+},
+"InternalLineList" : [ {
+"LineList" : [ {
+"ID" : "0FCNYn",
+"PointList" : [ {
+"ID" : "nIR9hk",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 0.0
+}
+}, {
+"ID" : "H3SZYF",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 0.0
+}
+} ]
+}, {
+"ID" : "lQ22UQ",
+"PointList" : [ {
+"ID" : "H3SZYF",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 0.0
+}
+}, {
+"ID" : "UotwXz",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "m7Llm2",
+"PointList" : [ {
+"ID" : "UotwXz",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 150.0
+}
+}, {
+"ID" : "QdsTOi",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "UA22m1",
+"PointList" : [ {
+"ID" : "QdsTOi",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 150.0
+}
+}, {
+"ID" : "nIR9hk",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 0.0
+}
+} ]
+} ],
+"ID" : "2xEBJK",
+"ShapeType" : 2,
+"IsClosed" : true,
+"IsLinkable" : false
+} ],
+"ButtonHeadList" : [  ],
+"ButtonHoleList" : [  ],
+"NotchList" : [  ],
+"AnnotationList" : [  ],
+"ArrangementPointDataMap" : {
+"PointName" : "Arrangement Point",
+"fOffSetX" : 0.0,
+"fOffSetY" : 0.0,
+"fAngle" : 0.0
+},
+"OuterSeamAllowanceList" : [  ],
+"SegmentTopStitchList" : [  ]
+}, {
+"ID" : "KisNIB",
+"CurrentFabricUUID" : "UJhAY3",
+"Name" : "MCP_SEW_B",
+"fGrainlineAngle" : 0.0,
+"strGrainlineOrientation" : "One Way",
+"IsClosed" : true,
+"strSuperImposeSide" : "None",
+"IsHalfSymmetric" : false,
+"ShapeInfo" : {
+"IsSlashed" : false,
+"LineList" : [ {
+"ID" : "gLn2Ix",
+"PointList" : [ {
+"ID" : "qtvEx8",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 200.0,
+"y" : 0.0
+}
+}, {
+"ID" : "J22TgC",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 300.0,
+"y" : 0.0
+}
+} ]
+}, {
+"ID" : "d12Zeh",
+"PointList" : [ {
+"ID" : "J22TgC",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 300.0,
+"y" : 0.0
+}
+}, {
+"ID" : "mqTvPg",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 300.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "xKYgV9",
+"PointList" : [ {
+"ID" : "mqTvPg",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 300.0,
+"y" : 150.0
+}
+}, {
+"ID" : "2xrZz0",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 200.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "yeGNIg",
+"PointList" : [ {
+"ID" : "2xrZz0",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 200.0,
+"y" : 150.0
+}
+}, {
+"ID" : "qtvEx8",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 200.0,
+"y" : 0.0
+}
+} ]
+} ]
+},
+"InternalLineList" : [ {
+"LineList" : [ {
+"ID" : "zSgOo8",
+"PointList" : [ {
+"ID" : "UByT9f",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 200.0,
+"y" : 0.0
+}
+}, {
+"ID" : "qJ40kQ",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 300.0,
+"y" : 0.0
+}
+} ]
+}, {
+"ID" : "4AAQUb",
+"PointList" : [ {
+"ID" : "qJ40kQ",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 300.0,
+"y" : 0.0
+}
+}, {
+"ID" : "xTEHha",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 300.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "IyubCQ",
+"PointList" : [ {
+"ID" : "xTEHha",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 300.0,
+"y" : 150.0
+}
+}, {
+"ID" : "aXixsg",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 200.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "k9IYnr",
+"PointList" : [ {
+"ID" : "aXixsg",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 200.0,
+"y" : 150.0
+}
+}, {
+"ID" : "UByT9f",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 200.0,
+"y" : 0.0
+}
+} ]
+} ],
+"ID" : "6DBkBp",
+"ShapeType" : 2,
+"IsClosed" : true,
+"IsLinkable" : false
+} ],
+"ButtonHeadList" : [  ],
+"ButtonHoleList" : [  ],
+"NotchList" : [  ],
+"AnnotationList" : [  ],
+"ArrangementPointDataMap" : {
+"PointName" : "Arrangement Point",
+"fOffSetX" : 0.0,
+"fOffSetY" : 0.0,
+"fAngle" : 0.0
+},
+"OuterSeamAllowanceList" : [  ],
+"SegmentTopStitchList" : [  ]
+} ],
+"SymmetricDataList" : [ {
+"SymmetricPatternID" : "None",
+"OriginPatternID" : "g2n60d"
+}, {
+"SymmetricPatternID" : "None",
+"OriginPatternID" : "KisNIB"
+} ],
+"SeamLinePairGroupList" : [  ],
+"POMList" : [  ]
+}

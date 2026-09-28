@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "items": [
+    {
+      "id": "U01",
+      "question": "현재 사용자 호스트의 MD/내장 Python/지원 API",
+      "owner": "WP02",
+      "resolve_with": "host bootstrap+runtime snapshot",
+      "block_scope": "native activation"
+    },
+    {
+      "id": "U02",
+      "question": "checkpoint save가 active path/dirty를 바꾸는지",
+      "owner": "WP09",
+      "resolve_with": "isolated save/reopen observation",
+      "block_scope": "transparent rollback guarantee"
+    },
+    {
+      "id": "U03",
+      "question": "native topology JSON fields와 edge indices",
+      "owner": "WP10",
+      "resolve_with": "approved local fixture export/read",
+      "block_scope": "sewing native binding"
+    },
+    {
+      "id": "U04",
+      "question": "재봉 함수 반환 충돌의 설치 빌드 실제 의미",
+      "owner": "WP04",
+      "resolve_with": "runtime signature+isolated result/readback",
+      "block_scope": "sewing success contract"
+    },
+    {
+      "id": "U05",
+      "question": "다중 colorway identity·linked 검사",
+      "owner": "WP09",
+      "resolve_with": "F-D scope fixture",
+      "block_scope": "all-colorway apply"
+    },
+    {
+      "id": "U06",
+      "question": "simulation chunk가 solver 상태를 이어가는지",
+      "owner": "WP11",
+      "resolve_with": "same fixture comparison",
+      "block_scope": "chunked native execution"
+    },
+    {
+      "id": "U07",
+      "question": "animation recording 분할/재개 연속성",
+      "owner": "WP13",
+      "resolve_with": "short approved motion",
+      "block_scope": "record resume"
+    },
+    {
+      "id": "U08",
+      "question": "Qt/Python callback 수명·thread affinity",
+      "owner": "WP07",
+      "resolve_with": "host callback probe",
+      "block_scope": "external callback runtime"
+    },
+    {
+      "id": "U09",
+      "question": "Windows UIA focus·DPI·권한/장비 조건",
+      "owner": "WP14",
+      "resolve_with": "host UI worker gate",
+      "block_scope": "UI fallback"
+    },
+    {
+      "id": "U10",
+      "question": "각 output profile의 실제 소비 프로그램 호환",
+      "owner": "WP12",
+      "resolve_with": "selected consumer import",
+      "block_scope": "consumer_verified label"
+    }
+  ]
+}

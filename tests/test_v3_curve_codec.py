@@ -17,7 +17,7 @@ from marvd_mcp.geometry.curve_codec import (BEZIER, POLYLINE, STRAIGHT, classifi
 from marvd_mcp.geometry.seam_json import parse_shapes
 
 MULTIPOINT = "curve-multipoint-d27f53de-a783-497c-bc2e-1b92a6c2419c"
-FIXTURES = Path(__file__).resolve().parents[1] / "artifacts/host-fixtures/curve-probe-9c0dbeb3-57de-48fc-ae8e-04060e36ca60"
+FIXTURES = Path(__file__).resolve().parent / "fixtures/host-evidence/curve-probe-9c0dbeb3-57de-48fc-ae8e-04060e36ca60"
 
 
 def _shape(file_name, index):

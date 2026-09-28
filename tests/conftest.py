@@ -13,6 +13,20 @@ def _no_broker_autostart(monkeypatch):
     return None
 
 
+@pytest.fixture(autouse=True)
+def _isolate_marvd_environment():
+    """Driver code run in-process (owned_context, ServiceAcquisition, submitters) sets MARVD_*
+    process variables as its CLI does; restore them so one test's broker root never becomes the
+    next test's expected service (full-suite broker_expected_root_mismatch)."""
+    import os
+    saved = {key: value for key, value in os.environ.items() if key.startswith("MARVD_")}
+    yield
+    for key in [key for key in os.environ if key.startswith("MARVD_")]:
+        if key not in saved:
+            del os.environ[key]
+    os.environ.update(saved)
+
+
 @pytest.fixture
 def grant_mutation(tmp_path):
     """Broker-owned execution grant for a mutation job (work order D038).

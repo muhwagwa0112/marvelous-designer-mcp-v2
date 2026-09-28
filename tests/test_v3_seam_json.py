@@ -11,7 +11,7 @@ from pathlib import Path
 from marvd_mcp.geometry import GeometryError
 from marvd_mcp.geometry.seam_json import parse_seams, parse_shapes, shape_by_id
 
-LIVE_SEWING_PAYLOAD = (Path(__file__).resolve().parents[1] / "artifacts/host-fixtures"
+LIVE_SEWING_PAYLOAD = (Path(__file__).resolve().parent / "fixtures/host-evidence"
                        / "sewing-probe-7e042c5e-4c0e-40c2-a10a-f16be7128b49/patterns-after.json")
 
 

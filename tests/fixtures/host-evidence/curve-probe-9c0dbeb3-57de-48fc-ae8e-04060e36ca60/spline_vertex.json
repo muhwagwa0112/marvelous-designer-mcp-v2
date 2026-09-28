@@ -1,0 +1,639 @@
+{
+"InstanceDataList" : [ {
+"OriginPatternID" : "BzjqpK",
+"InstancePatternIDArray" : [  ]
+} ],
+"formatVersion" : 1,
+"generator" : {
+"name" : true,
+"organization" : "CLO Virtual Fashion",
+"version" : true
+},
+"TopStitchStyleList" : [  ],
+"Unit" : "mm",
+"FabricList" : [ {
+"FabricName" : "FABRIC 1",
+"FabricUUID" : "a8YvFI",
+"FabricType" : "None",
+"strBaseColorHexCode" : "#FFFFFF",
+"FabricContent" : "None"
+} ],
+"GradingRuleTableList" : [  ],
+"PatternList" : [ {
+"ID" : "BzjqpK",
+"CurrentFabricUUID" : "a8YvFI",
+"Name" : "Pattern_337700",
+"fGrainlineAngle" : 0.0,
+"strGrainlineOrientation" : "One Way",
+"IsClosed" : true,
+"strSuperImposeSide" : "None",
+"IsHalfSymmetric" : false,
+"ShapeInfo" : {
+"IsSlashed" : false,
+"LineList" : [ {
+"ID" : "bqZiBC",
+"PointList" : [ {
+"ID" : "SZ9Cd6",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 0.0
+}
+}, {
+"ID" : "qd6G2G",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 0.0
+}
+}, {
+"ID" : "MVkUDB",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "u6OJXn",
+"PointList" : [ {
+"ID" : "MVkUDB",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 150.0
+}
+}, {
+"ID" : "OKQzt2",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "ngOnWz",
+"PointList" : [ {
+"ID" : "OKQzt2",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 150.0
+}
+}, {
+"ID" : "SZ9Cd6",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 0.0
+}
+} ]
+} ]
+},
+"InternalLineList" : [ {
+"LineList" : [ {
+"ID" : "ekEXGL",
+"PointList" : [ {
+"ID" : "KYrRTM",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 0.0
+}
+}, {
+"ID" : "WrfmAW",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 4.1380196,
+"y" : -0.68823242
+}
+}, {
+"ID" : "T2SsO3",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 8.2709236,
+"y" : -1.371666
+}
+}, {
+"ID" : "h6PEgx",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 12.393806,
+"y" : -2.0453873
+}
+}, {
+"ID" : "5uuhyX",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 16.501762,
+"y" : -2.7044601
+}
+}, {
+"ID" : "bFPmXj",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 20.58989,
+"y" : -3.3439407
+}
+}, {
+"ID" : "Naa179",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 24.653275,
+"y" : -3.9589233
+}
+}, {
+"ID" : "HvybE8",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 28.687016,
+"y" : -4.5444641
+}
+}, {
+"ID" : "DMBbgc",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 32.686211,
+"y" : -5.0956268
+}
+}, {
+"ID" : "17iVDr",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 36.645943,
+"y" : -5.6074982
+}
+}, {
+"ID" : "atyRKf",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 40.561321,
+"y" : -6.0751419
+}
+}, {
+"ID" : "hFhYD4",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 44.427429,
+"y" : -6.4936218
+}
+}, {
+"ID" : "O5incJ",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 48.239372,
+"y" : -6.8580093
+}
+}, {
+"ID" : "mXX23d",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 51.992222,
+"y" : -7.1633835
+}
+}, {
+"ID" : "K7mB4p",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 55.681087,
+"y" : -7.4048157
+}
+}, {
+"ID" : "9aoBFp",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 59.301071,
+"y" : -7.5773544
+}
+}, {
+"ID" : "Ov6jZ9",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 62.847252,
+"y" : -7.6760864
+}
+}, {
+"ID" : "7LljTE",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 66.314743,
+"y" : -7.6960907
+}
+}, {
+"ID" : "KYkyEp",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 69.698601,
+"y" : -7.6324234
+}
+}, {
+"ID" : "DXhVP6",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 72.993973,
+"y" : -7.4801483
+}
+}, {
+"ID" : "hDy6J2",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 76.195908,
+"y" : -7.2343521
+}
+}, {
+"ID" : "vtlP1o",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 79.299515,
+"y" : -6.8900986
+}
+}, {
+"ID" : "GI3Jsd",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 82.299904,
+"y" : -6.4424591
+}
+}, {
+"ID" : "yR3lct",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 85.192146,
+"y" : -5.8864975
+}
+}, {
+"ID" : "WnHNr5",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 87.971352,
+"y" : -5.2172928
+}
+}, {
+"ID" : "XvnU2d",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 90.632599,
+"y" : -4.4299088
+}
+}, {
+"ID" : "js9OyP",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 93.170998,
+"y" : -3.5194168
+}
+}, {
+"ID" : "yoSjQC",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 95.581635,
+"y" : -2.4808884
+}
+}, {
+"ID" : "pL1W7H",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 97.859604,
+"y" : -1.3093948
+}
+}, {
+"ID" : "5LKPIQ",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 0.0
+}
+}, {
+"ID" : "IktZnO",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 102.94614,
+"y" : 2.2285461
+}
+}, {
+"ID" : "ZsmEdC",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 105.582,
+"y" : 4.7668839
+}
+}, {
+"ID" : "N4T0DL",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 107.91869,
+"y" : 7.6039429
+}
+}, {
+"ID" : "7UZsrz",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 109.96729,
+"y" : 10.728672
+}
+}, {
+"ID" : "JLU4VE",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 111.73891,
+"y" : 14.130009
+}
+}, {
+"ID" : "mgp3hA",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 113.24462,
+"y" : 17.796909
+}
+}, {
+"ID" : "McQvxB",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 114.49553,
+"y" : 21.7183
+}
+}, {
+"ID" : "q66y9Q",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 115.50272,
+"y" : 25.883141
+}
+}, {
+"ID" : "JdPY8s",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 116.2773,
+"y" : 30.280369
+}
+}, {
+"ID" : "OFG3ug",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 116.83034,
+"y" : 34.898933
+}
+}, {
+"ID" : "Pojmgw",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 117.17294,
+"y" : 39.727768
+}
+}, {
+"ID" : "LrS8s1",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 117.3162,
+"y" : 44.755829
+}
+}, {
+"ID" : "s7CuEh",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 117.2712,
+"y" : 49.97205
+}
+}, {
+"ID" : "WtOboW",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 117.04904,
+"y" : 55.365372
+}
+}, {
+"ID" : "hVOvzD",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 116.66082,
+"y" : 60.924751
+}
+}, {
+"ID" : "uhrPrl",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 116.11761,
+"y" : 66.639122
+}
+}, {
+"ID" : "APXcqT",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 115.43053,
+"y" : 72.497452
+}
+}, {
+"ID" : "BOxIEw",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 114.61064,
+"y" : 78.488632
+}
+}, {
+"ID" : "vuvmkb",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 113.66907,
+"y" : 84.601662
+}
+}, {
+"ID" : "rLGrv6",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 112.61687,
+"y" : 90.825462
+}
+}, {
+"ID" : "vGsis1",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 111.46517,
+"y" : 97.148949
+}
+}, {
+"ID" : "lVjRUi",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 110.22504,
+"y" : 103.56112
+}
+}, {
+"ID" : "lRYFWp",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 108.90758,
+"y" : 110.0509
+}
+}, {
+"ID" : "egsJod",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 107.52388,
+"y" : 116.60721
+}
+}, {
+"ID" : "S3twOH",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 106.08502,
+"y" : 123.219
+}
+}, {
+"ID" : "Va60fn",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 104.60213,
+"y" : 129.87524
+}
+}, {
+"ID" : "bE7ln4",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 103.08626,
+"y" : 136.56488
+}
+}, {
+"ID" : "63HOV4",
+"PointType" : "Polyline",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 101.54852,
+"y" : 143.27679
+}
+}, {
+"ID" : "09HAuG",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "G5D8YQ",
+"PointList" : [ {
+"ID" : "09HAuG",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 100.0,
+"y" : 150.0
+}
+}, {
+"ID" : "M9n5x9",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 150.0
+}
+} ]
+}, {
+"ID" : "WHnniW",
+"PointList" : [ {
+"ID" : "M9n5x9",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 150.0
+}
+}, {
+"ID" : "KYrRTM",
+"PointType" : "Straight",
+"GradingRuleID" : 0,
+"Position" : {
+"x" : 0.0,
+"y" : 0.0
+}
+} ]
+} ],
+"ID" : "rfUrtb",
+"ShapeType" : 2,
+"IsClosed" : true,
+"IsLinkable" : false
+} ],
+"ButtonHeadList" : [  ],
+"ButtonHoleList" : [  ],
+"NotchList" : [  ],
+"AnnotationList" : [  ],
+"ArrangementPointDataMap" : {
+"PointName" : "Arrangement Point",
+"fOffSetX" : 0.0,
+"fOffSetY" : 0.0,
+"fAngle" : 0.0
+},
+"OuterSeamAllowanceList" : [  ],
+"SegmentTopStitchList" : [  ]
+} ],
+"SymmetricDataList" : [ {
+"SymmetricPatternID" : "None",
+"OriginPatternID" : "BzjqpK"
+} ],
+"SeamLinePairGroupList" : [  ],
+"POMList" : [  ]
+}

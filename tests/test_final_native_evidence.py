@@ -398,8 +398,8 @@ def test_wire_dimensions_tolerance(record,tmp_path,dimension,valid):
 def test_wire_existing_save_payload(record,tmp_path,capability):
     # Real historical production result shape; no native aggregate inserted in signed payload.
     from pathlib import Path
-    historical=json.loads((Path(__file__).resolve().parents[1]/
-        'artifacts/md-mcp-remaining-20260923/native/stages/rw-049-journey.json').read_text())
+    historical=json.loads((Path(__file__).resolve().parent/
+        'fixtures/host-evidence/rw-049-journey.json').read_text())
     existing=historical['artifact']['save_result']['result']
     row=record[0]['cases'][-1]
     cmdref=next(r for r in row['evidence'] if r['role']=='command')

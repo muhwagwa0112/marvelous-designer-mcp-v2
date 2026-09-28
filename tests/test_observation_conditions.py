@@ -123,7 +123,7 @@ def test_seed_script_takes_owner_and_scope_from_the_work_order(tmp_path):
         uncertainties,
     )
 
-    source = uncertainties()
+    source = uncertainties(Path(__file__).resolve().parent / "fixtures/host-evidence/work-order-20260921-uncertainties.json")
     assert source["U07"]["owner"] == "WP13" and source["U07"]["block_scope"] == "record resume"
     reg = registry(tmp_path)
     assert seed_u07(reg, build="b1", contract="c1", source=source) == "added"
