@@ -294,6 +294,10 @@ MAX_MENU_TITLE = 256
 #: forward is reported instead of retried forever.
 FOREGROUND_ROUNDS = 3
 FOREGROUND_ACQUIRE_SECONDS = 2.5
+#: MD shows a start-up window and an empty main frame for its first seconds; the reviewed click
+#: needs the window that actually carries the menu, so that window is waited for, not guessed.
+OWNER_HOST_WAIT_SECONDS = 12.0
+OWNER_HOST_POLL_SECONDS = 0.25
 
 # One per-user desktop input lock shared by every instance and config root. The disposable child
 # owns it, so a dead parent cannot leave an unlocked child injecting input; the holder is
@@ -1049,23 +1053,34 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         candidates = [hwnd for hwnd in windows() if not user32.GetWindow(hwnd, 4)]
         if not candidates:
             raise UIWorkerError("UI_OWNER_WINDOW_REQUIRED")
-        if len(candidates) == 1:
-            owner = candidates[0]
-            owner_evidence = {"owner_candidates": candidates, "menu_bar_hosts": None,
-                              "selection": "single_top_level_window"}
-        else:
-            # Several visible top-level windows of this process: the decision is made from evidence
-            # (the window that carries the menu bar the reviewed click walks) instead of from the
-            # count of windows, and a tie is refused rather than guessed at.
+        # The owner is decided by evidence - the window that carries the menu the reviewed click
+        # walks - never by the count of visible windows. A start-up window or a main frame whose
+        # title bar is still being built is waited out inside the caller's own budget instead of
+        # being taken as the click target, and a tie is refused rather than guessed at.
+        host_started = time.monotonic()
+        host_deadline = min(deadline, host_started + OWNER_HOST_WAIT_SECONDS)
+        while True:
             hosts = [hwnd for hwnd in candidates if menu_bar_host(hwnd)]
+            waited = round(time.monotonic() - host_started, 3)
             owner_evidence = {"owner_candidates": candidates, "menu_bar_hosts": hosts,
-                              "selection": "unique_menu_bar_host" if len(hosts) == 1 else None}
-            if len(hosts) != 1:
-                refusal = UIWorkerError("UI_OWNER_WINDOW_AMBIGUOUS" if hosts
-                                        else "UI_OWNER_WINDOW_REQUIRED")
+                              "selection": "unique_menu_bar_host" if len(hosts) == 1 else None,
+                              "host_wait_seconds": waited}
+            if len(hosts) == 1:
+                owner = hosts[0]
+                break
+            if len(hosts) > 1:
+                refusal = UIWorkerError("UI_OWNER_WINDOW_AMBIGUOUS")
                 refusal.observation = owner_evidence
                 raise refusal
-            owner = hosts[0]
+            remaining = host_deadline - time.monotonic()
+            if remaining <= 0:
+                refusal = UIWorkerError("UI_OWNER_WINDOW_REQUIRED")
+                refusal.observation = owner_evidence
+                raise refusal
+            time.sleep(min(OWNER_HOST_POLL_SECONDS, remaining))
+            candidates = [hwnd for hwnd in windows() if not user32.GetWindow(hwnd, 4)]
+            if not candidates:
+                raise UIWorkerError("UI_OWNER_WINDOW_REQUIRED")
     if not user32.IsWindow(owner) or pid_of(owner) != identity["pid"]:
         raise UIWorkerError("UI_OWNER_MISMATCH")
     _diagnostic_stage("owner_wrapper")
