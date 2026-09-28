@@ -27,13 +27,53 @@ def _keyed(rig, bone_name, axis, amplitude, frames):
         pose_bone.keyframe_insert('location', frame=frame)
 
 
+def _mesh_only(output, frames, constant):
+    """Baked mesh cache: no armature at all, so the archive is a garment cache, not a rig."""
+    import bpy
+
+    bpy.ops.mesh.primitive_plane_add(size=0.2, location=(0.0, 0.0, 0.1))
+    mesh = bpy.context.active_object
+    mesh.name = 'MotionSheet'
+    bpy.ops.object.mode_set(mode='EDIT')
+    bpy.ops.mesh.subdivide(number_cuts=4)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    base = [vertex.co.copy() for vertex in mesh.data.vertices]
+    mesh.shape_key_add(name='base', from_mix=False)
+    bend = mesh.shape_key_add(name='bend', from_mix=False)
+    for index, vertex in enumerate(mesh.data.vertices):
+        height = max(0.0, base[index].z)
+        angle = 0.6 * (height / 0.2) if constant is False else 0.0
+        point = base[index].copy()
+        point.y += math.sin(angle) * (height + 0.02)
+        point.z = 0.02 + math.cos(angle) * (height + 0.02)
+        bend.data[index].co = point
+    bend.value = 0.0
+    bend.keyframe_insert('value', frame=0)
+    bend.value = 0.0 if constant else 1.0
+    bend.keyframe_insert('value', frame=frames // 2)
+    bend.value = 0.0
+    bend.keyframe_insert('value', frame=frames)
+    bpy.context.view_layer.objects.active = mesh
+    bpy.ops.wm.alembic_export(filepath=str(output), start=0, end=frames,
+                              export_hair=False, export_particles=False)
+    print('WROTE', output, 'mesh-only', 'constant' if constant else 'keyed')
+
+
 def main():
-    flags = {'--static', '--constant'}
+    flags = {'--static', '--constant', '--mesh-only'}
     arguments = [value for value in sys.argv[sys.argv.index('--') + 1:] if value not in flags]
     output = Path(arguments[0])
     frames = int(arguments[1]) if len(arguments) > 1 else 24
     static = '--static' in sys.argv
     constant = '--constant' in sys.argv
+    if '--mesh-only' in sys.argv:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        scene = bpy.context.scene
+        scene.render.fps = 24
+        scene.render.fps_base = 1.0
+        scene.frame_start, scene.frame_end = 0, frames
+        _mesh_only(output, frames, constant)
+        return
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.fps = 24
