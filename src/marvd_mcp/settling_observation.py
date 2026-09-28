@@ -39,6 +39,9 @@ SIMULATE_CAPABILITY = 'api.utility_api.Simulate'
 #: reported as such.
 MAX_CHUNKS = 4
 NOOP_SAMPLES = 2
+#: The sampler's own limit (NativeObjGeometryObserver keeps at most 16 samples) minus the no-op
+#: control: the largest finite chunk recipe one observation can sample.
+MAX_SAMPLED_CHUNKS = 14
 DIFFERENCE_METRIC = ('per array index; linf = largest absolute coordinate difference, '
                      'max_vertex_l2 = largest Euclidean difference of one index, in sample units')
 #: Candidate length units and their size in millimetres, for unit identification by area.
@@ -57,10 +60,22 @@ def array_difference(before, after):
     return {'linf': linf, 'max_vertex_l2': l2}
 
 
-def _chunk_sizes(steps):
+def _chunk_sizes(steps, chunk_steps=None):
+    if chunk_steps is not None:
+        return [chunk_steps] * (steps // chunk_steps)
     count = min(MAX_CHUNKS, steps)
     base, extra = divmod(steps, count)
     return [base + (1 if index < extra else 0) for index in range(count)]
+
+
+def chunk_plan_valid(steps, chunk_steps, maximum):
+    """A finite, declared recipe: equal chunks each within the per-call bound."""
+    if type(steps) is not int or type(maximum) is not int or steps < 1:
+        return False
+    if chunk_steps is None:
+        return steps <= maximum
+    return (type(chunk_steps) is int and 1 <= chunk_steps <= maximum and steps % chunk_steps == 0
+            and 1 <= steps // chunk_steps <= MAX_SAMPLED_CHUNKS)
 
 
 def _sample_record(sample):
@@ -72,17 +87,22 @@ def _sample_record(sample):
                         'simulation_request_id')}
 
 
-def observe_settling(session, *, steps, sample, timeout=120, on_receipt=None, cancel=lambda: False):
+def observe_settling(session, *, steps, sample, chunk_steps=None, timeout=120, on_receipt=None,
+                     cancel=lambda: False):
     """Run bounded solver steps and sample the garment after every chunk (raw observation).
 
     ``sample(simulation_request_id_or_None)`` returns ``positions`` (complete vertex XYZ),
     ``faces``, ``topology_sha256`` and ``quantum`` (the sample's own coordinate resolution). When
     the no-op samples already differ, no step runs and the differences are returned as measured.
     A cancel between chunks returns the chunks that completed; it never restores.
+
+    ``chunk_steps`` declares an explicit recipe of equal chunks (each within the per-call bound,
+    at most MAX_SAMPLED_CHUNKS of them); without it the steps must fit one call's bound and are
+    split into up to four chunks.
     """
     simulate = session.bridge.bindings.get(SIMULATE_CAPABILITY) or {}
     maximum = simulate.get('max_call_steps')
-    if type(steps) is not int or type(maximum) is not int or not 1 <= steps <= maximum:
+    if type(steps) is bool or type(chunk_steps) is bool or not chunk_plan_valid(steps, chunk_steps, maximum):
         raise ValueError('SETTLING_STEPS_OUT_OF_BOUNDS')
     first = sample(None)
     baseline, record = _sample_record(first)
@@ -94,6 +114,7 @@ def observe_settling(session, *, steps, sample, timeout=120, on_receipt=None, ca
         records.append(record)
         previous = positions
     observation = {'adapter': 'garment_settling_trajectory', 'requested_steps': steps,
+                   'declared_chunk_steps': chunk_steps,
                    'max_call_steps': maximum, 'difference_metric': DIFFERENCE_METRIC,
                    'vertex_count': len(baseline), 'coordinate_count': len(baseline) * 3,
                    'faces': [list(face) for face in first['faces']],
@@ -107,7 +128,7 @@ def observe_settling(session, *, steps, sample, timeout=120, on_receipt=None, ca
         observation.update(status='refused_noop_samples_differ', completed_steps=0)
         return _seal(observation, previous)
     completed_total, status = 0, 'completed'
-    for size in _chunk_sizes(steps):
+    for size in _chunk_sizes(steps, chunk_steps):
         if cancel():
             status = 'cancelled'
             break

@@ -180,3 +180,20 @@ def test_unit_identification_is_decided_by_the_candidate_set():
     assert identify_unit(0.015, 15000.0)["unit"] == "m"
     assert identify_unit(15000.0 / 645.16, 15000.0)["unit"] == "inch"
     assert identify_unit(15000.0 * 1e4, 15000.0)["unit"] is None  # outside every candidate unit
+
+
+def test_a_declared_chunk_recipe_runs_equal_chunks_beyond_one_call_bound():
+    states = [FLAT, FLAT] + [draped(min(i, 5)) for i in range(1, 9)]
+    session, sampler = Session(), Sampler(states)
+    observation = observe_settling(session, steps=128, chunk_steps=16, sample=sampler)
+    assert [call[1] for call in session.calls] == [[16.0]] * 8
+    assert observation["chunk_steps"] == [16] * 8 and observation["completed_steps"] == 128
+    assert observation["declared_chunk_steps"] == 16
+
+
+@pytest.mark.parametrize("steps,chunk", [(20, 16), (240, 16), (32, 17), (32, 0), (0, 16), (16, True)])
+def test_a_chunk_recipe_must_be_finite_equal_and_within_the_call_bound(steps, chunk):
+    session, sampler = Session(), Sampler([FLAT])
+    with pytest.raises(ValueError, match="SETTLING_STEPS_OUT_OF_BOUNDS"):
+        observe_settling(session, steps=steps, chunk_steps=chunk, sample=sampler)
+    assert session.calls == [] and sampler.bound == []

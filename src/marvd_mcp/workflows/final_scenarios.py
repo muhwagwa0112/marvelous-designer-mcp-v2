@@ -273,11 +273,13 @@ class FinalScenarioRunner:
                 domain = profile.split(".")[1]
                 if profile == "final.simulation" and payload["profile_id"] == "bounded_native":
                     from ..settling_observation import calibrate_settling, obj_sampler, observe_settling
-                    _fields(payload["payload"], {"steps"})
+                    from ..settling_observation import chunk_plan_valid
+                    _fields(payload["payload"], {"steps"}, {"chunk_steps"})
                     self.require("api.utility_api.Simulate", "api.export_api.ExportOBJW")
                     binding = self.session.bridge.bindings["api.utility_api.Simulate"]
-                    steps = payload["payload"]["steps"]
-                    if (type(steps) is not int or not 1 <= steps <= binding.get("max_call_steps",0)
+                    steps, chunk_steps = payload["payload"]["steps"], payload["payload"].get("chunk_steps")
+                    if (type(steps) is bool or type(chunk_steps) is bool
+                        or not chunk_plan_valid(steps, chunk_steps, binding.get("max_call_steps"))
                         or binding.get("postcondition_adapter") != "fixed_steps_completed"
                         or before["avatar_count"] < 1 or not before["panels"]
                         or any(not p.get("arrangement") for p in before["panels"])):
@@ -287,7 +289,7 @@ class FinalScenarioRunner:
                     # export after every chunk (GetClothPositions returns nothing to Python, r40),
                     # and calibrate_settling decides indexing, units and rest tolerance (P04, R01).
                     observer = self.settling_observer()
-                    observation = observe_settling(self.session, steps=steps, sample=obj_sampler(observer),
+                    observation = observe_settling(self.session, steps=steps, chunk_steps=chunk_steps, sample=obj_sampler(observer),
                         timeout=120, on_receipt=self.report["native_results"].append, cancel=cancel)
                     self.report["settling_observations"] = [observation]
                     self.report["settling_exports"] = [record.get("export") for record in observer.records]
