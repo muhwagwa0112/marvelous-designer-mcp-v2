@@ -228,6 +228,15 @@ def observe_loaded_motion(session, snapshot, result):
             raise ValueError('MOTION_OBSERVE_HOST_POSE_READ_FAILED:' + str(read.get('reason_code')))
         pose_reads.append(read['measurements'])
     first = pose_reads[0]
+    pose_signatures = [digest([pose['matrix'] for pose in read['pose_samples'][0]['poses']])
+                       for read in pose_reads]
+    if len(set(pose_signatures)) < 2:
+        # Measured 2026-09-28 on this runtime: MD's ExportFBXW writes one avatar pose no matter
+        # which animation frame the session reports as current (six exports at frames
+        # 0/50/100/1/13/25 carried one identical pose signature while the getter confirmed each
+        # move). A host that exports a frame-independent pose cannot witness a loaded motion
+        # through this path, so the observation refuses instead of comparing one pose with three.
+        raise ValueError('MOTION_OBSERVE_HOST_POSE_FRAME_INDEPENDENT')
     combined = {'source_sha256': digest([row['sha256'] for row in exports]), 'mode': 'pose',
                 'blender_version': first['blender_version'], 'action': first.get('action'),
                 'skeleton': first['skeleton'],

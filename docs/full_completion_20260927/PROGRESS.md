@@ -454,3 +454,22 @@
   샘플링한다(`_sample_frames`). 문서 범위를 벗어난 소스 프레임은 측정된 거부다. 레이어 범위는 증거로만 기록.
 - 집중 시험 26 passed.
 
+
+### r12 + 결정적 측정: MD export는 프레임과 무관한 자세를 쓴다(2026-09-28 19:xx)
+
+- r12에서 소스 클립 프레임(1/13/25)으로 호스트를 샘플링했는데 r11(0/50/100)과 **동일한 delta**
+  (`[0.0116, 0.5530, 0.0116]`)가 나왔다. 원인을 직접 측정했다: 두 후보의 export 6개
+  (r11 0/50/100, r12 1/13/25)를 pinned Blender reader로 다시 읽어 pose signature를 계산한 결과
+  **전부 `f44b2ea2ebcc6df5`로 동일**했다. 즉 `SetCurrentAnimationFrame`은 getter 기준으로 프레임을
+  옮기고(각 명령 postcondition passed) receipt도 정상인데, `ExportFBXW`가 쓰는 아바타 자세는
+  프레임에 따라 변하지 않는다(바인드/현재 자세 고정). 파일 해시는 서로 다르지만(헤더/메타 차이) 자세는 같다.
+- 결론(측정): 이 런타임에서 로드된 *모션*은 `ExportFBXW + 프레임 이동` 경로로 관측할 수 없다.
+  관측기가 확인한 것은 (a) import가 아바타를 실제로 만든다(0→1), (b) export된 자세가 단위 정규화 후
+  소스의 첫 자세와 일치(rest delta 0.0, 시작 자세 delta 0.0116 ≤ 0.02), (c) 프레임별 자세는 관측 불가.
+- 그래서 관측기에 이름 있는 거부를 추가했다: 표본 자세 서명이 모두 같으면
+  `MOTION_OBSERVE_HOST_POSE_FRAME_INDEPENDENT`로 거부한다(하나의 자세를 세 표본처럼 비교하지 않는다).
+- 다음 관측 경로(구현 필요): MD의 **녹화(recording)** 경로 — `SetAnimationRecording(true)` +
+  `RunAnimationRecording(start,end)` 후 `GetAnimationLayerFrameRange(0)`로 레이어 범위를 네이티브로 읽고,
+  모션의 영향을 받는 **의복(cloth)** 상태(`GetClothPositions`)를 프레임별로 관측한다. 이는 P04의
+  recording/cache 관측 범위와 맞물린다. 이 경로는 아직 구현/측정 전이다.
+
