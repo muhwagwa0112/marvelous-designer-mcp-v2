@@ -13,7 +13,7 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-DOMAINS = ("qualification", "export", "recipe", "simulation", "animation", "advanced")
+DOMAINS = ("qualification", "export", "recipe", "simulation", "animation", "advanced", "avatar")
 BUILTIN_AVATARS = ("MarvelousDesigner/New Assets/Avatar/Female/FV2.1_Mia.avt",)
 FINAL_BINDING_PROFILE = "final-candidate"
 
