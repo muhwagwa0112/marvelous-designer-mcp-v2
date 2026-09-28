@@ -549,3 +549,22 @@
 - 다음: r15 후보로 여정을 실행해 (a) `ExportAlembicW`가 실제로 `.abc`를 쓰는지, (b) 그 안에 프레임별
   아바타 변환이 담겨 있는지(즉 MD에 모션이 존재하는지)를 측정한다. 참이면 모션 내용 비교 경로가 열린다.
 
+
+### r17: Alembic 내보내기 측정 — 아바타 계층은 보존, 애니메이션은 없음(2026-09-29 01:xx)
+
+- r17(소스 60c716c, 라이브 manifest로 재봉인)에서 관측기가 Alembic 증거 단계를 먼저 실행했다:
+  api.export_api.ExportAlembicW receipted, postcondition passed, effect applied, motion.abc 7003 bytes
+  (sha 5a81f2b4...)가 실제로 생성됐다 — Alembic export 경로는 동작한다.
+- 그 파일을 pinned Blender 4.5.8로 읽은 결과: 아카이브에 아바타 계층이 그대로 들어 있다 —
+  Avatar1355 / walk-mesh1350(원 FBX 이름) / MotionRig1343(원 리그 이름) / 뼈 root1344·mid1345·tip1346,
+  메시 MotionSheet1348 81정점, 1/10 축척(centroid -1.0 = 소스 -0.1 x 10). 그러나 프레임 0/25/50/75/100에서
+  메시 digest가 동일(6147cd9f7e6f)하고 오브젝트에 animation_data가 없다 → 문서에 애니메이션이 없다
+  (animation list 비어 있음, layer sentinel, export pose 정적, recording 무효와 일치).
+- 즉 이 런타임에서 MD의 ImportFBXW는 FBX의 메시+리그를 우리 이름 그대로 아바타로 로드하고,
+  애니메이션은 문서에 남기지 않는다(또는 어떤 getter/export에도 나타나지 않는다).
+- 다음 경로(구현 필요): 문서에 존재하는 ImportAlembic(런타임에 존재, 바인딩 없음)으로 애니메이션 .abc를
+  들여보내는 것. (a) 플러그인 옵션 프로브에 ImportAlembicOption 추가(현재는 ImportZPRJOption/
+  ImportExportOption 두 타입만 구성) → 문서화 필드로 구성/관측, (b) 그 관측 스키마로 ImportAlembic 바인딩
+  프로필 구성, (c) Blender로 애니메이션 .abc fixture 생성, (d) import 후 animation list/layer 범위와
+  프레임별 export를 관측한다. (a)는 플러그인측 변경이므로 라이브 manifest 재봉인 절차를 다시 밟는다.
+
