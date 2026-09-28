@@ -154,13 +154,13 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
                                         '(artifacts/host-fixtures/export-runtime-manifest.json)'}
 
     def entry(profile_id, fmt, scale, evidence_id, expected_file, require_uv, require_materials,
-              fbx_inspector=None):
+              fbx_inspector=None, garment=True):
         value = {
             'profile': {'id': profile_id, 'format': fmt,
                 'coordinates': {'unit': 'mm', 'meters_per_unit': 0.001, 'scale': scale,
                     'axes': ['X', 'Y', 'Z'], 'native_axes': [0, 1, 2],
                     'invert': [False, False, False], 'evidence_id': evidence_id},
-                'options': _mesh_options(scale), 'required_level': 'dependency_closure',
+                'options': _mesh_options(scale, garment=garment), 'required_level': 'dependency_closure',
                 'require_uv': require_uv, 'require_materials': require_materials,
                 'material_scope': 'current_colorway', 'expected_files': [expected_file]},
             'binding': {'approval_id': 'md-mcp-work-order-20260921-export-' + fmt + '-general',
@@ -181,7 +181,12 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
                             {'kind': 'blender_binary_fbx', 'executable': str(blender_exe),
                              'executable_sha256': sha256_file(blender_exe),
                              'addon_path': str(fbx_addon), 'addon_sha256': addon_digest(fbx_addon),
-                             'timeout': 90.0})}
+                             'timeout': 90.0}),
+        # The motion observation exports the avatar the host loaded, so it needs the reviewed
+        # avatar scope (bExportAvatar true with bExportGarment false, the same pairing the
+        # simulation silhouette profile requires) at the scale the FBX calibration measured.
+        'motion_export': entry('motion_export', 'fbx', 0.1, 'export-consumer-calibration-0ec519b8-fbx',
+                               'motion.fbx', False, False, garment=False)}
     # MD writes named g records for bSingleObject=False. The measured Blender 4.5
     # route needs split_groups to retain those pattern identities. At 0.1/0.15 m
     # dimensions observed float32 error was below 2e-8; 1e-6 also covers OBJ's

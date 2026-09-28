@@ -347,6 +347,12 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
                                       ("fbx_export", "api.export_api.ExportFBXW")):
                 if capability in bindings:
                     profiles["export"][name] = general[name]
+            motion_options = ((general.get("motion_export") or {}).get("profile") or {}).get("options")
+            if "animation" in profiles and "motion_load" in profiles["animation"] \
+                    and isinstance(motion_options, dict) and motion_options.get("bExportAvatar") is True:
+                # The loaded-motion observation reads the host's own exported avatar pose, so
+                # the avatar export option set travels with the motion profile it belongs to.
+                profiles["animation"]["motion_load"]["export_options"] = motion_options
     else:
         inventory.append({"id": "general_mesh_profiles", "domain": "export", "required": True,
                           "status": "unresolved", "reason_code": "BLENDER_OR_FBX_INSPECTOR_UNAVAILABLE",

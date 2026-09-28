@@ -19,7 +19,7 @@ def bridge(**overrides):
 def profile():
     return {'kind': 'motion_load', 'capability_id': 'api.import_api.ImportFBXW',
             'options': {}, 'runtime_fingerprint': 'a' * 64, 'timeout': 120,
-            'motion_observer': MOTION_OBSERVER}
+            'motion_observer': MOTION_OBSERVER, 'export_options': {'bExportAvatar': True}}
 
 
 def test_the_observer_is_the_name_the_profile_requires_and_declares_its_bindings():
@@ -52,20 +52,25 @@ def test_a_session_without_a_job_is_refused_before_any_native_call():
 
 def test_sealed_export_options_and_a_pinned_reader_are_required(tmp_path):
     session = SimpleNamespace(bridge=bridge())
-    with pytest.raises(ValueError, match='MOTION_OBSERVE_EXPORT_OPTIONS_UNOBSERVED'):
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_AVATAR_EXPORT_OPTIONS_UNOBSERVED'):
         observation._export_options(session)
     with pytest.raises(ValueError, match='MOTION_OBSERVE_CONSUMER_UNAVAILABLE'):
         observation._sampler(session, mode='clip', evidence_root=tmp_path)
-    profiles = {'export': {'fbx_export': {'profile': {'options': {'bExportGarment': True}}}}}
-    sealed = SimpleNamespace(bridge=bridge(domain_profiles=profiles))
-    assert observation._export_options(sealed) == {'bExportGarment': True}
+    garment_only = {'animation': {'motion_load': {
+        'export_options': {'bExportGarment': True, 'bExportAvatar': False}}}}
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_AVATAR_EXPORT_OPTIONS_UNOBSERVED'):
+        observation._export_options(SimpleNamespace(bridge=bridge(domain_profiles=garment_only)))
+    avatar = {'animation': {'motion_load': {
+        'export_options': {'bExportGarment': False, 'bExportAvatar': True}}}}
+    sealed = SimpleNamespace(bridge=bridge(domain_profiles=avatar))
+    assert observation._export_options(sealed) == {'bExportGarment': False, 'bExportAvatar': True}
     reader = tmp_path / 'reader.exe'
     reader.write_bytes(b'reader')
     consumer = {'kind': 'blender_mesh_import', 'executable': str(reader),
                 'executable_sha256': hashlib.sha256(b'reader').hexdigest()}
     with_both = SimpleNamespace(bridge=bridge(domain_profiles={
-        'export': {'fbx_export': {'profile': {'options': {'bExportGarment': True}}},
-                   'obj_export': {'consumer': consumer}}}))
+        'animation': {'motion_load': {'export_options': {'bExportAvatar': True}}},
+        'export': {'obj_export': {'consumer': consumer}}}))
     sampler = observation._sampler(with_both, mode='pose', evidence_root=tmp_path / 'evidence')
     assert sampler.mode == 'pose'
     assert sampler.executable == reader.resolve()

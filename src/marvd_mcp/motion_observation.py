@@ -20,7 +20,9 @@ REQUIRED_BINDINGS = (
     'api.export_api.ExportFBXW',
 )
 FRAME_TOLERANCE = 1e-6
-EXPORT_OPTIONS_PROFILE = ('export', 'fbx_export')
+# The host's own copy of what it loaded is an avatar pose, so the export that carries it is the
+# reviewed avatar option set, not the garment FBX profile the document exports use.
+EXPORT_OPTIONS_PROFILE = ('animation', 'motion_load')
 
 
 def _operation(module, function, args=()):
@@ -75,10 +77,10 @@ def _sampler(session, *, mode, evidence_root):
 def _export_options(session):
     profiles = getattr(session.bridge, 'domain_profiles', None) or {}
     entry = profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}
-    profile = (entry.get(EXPORT_OPTIONS_PROFILE[1]) or {}).get('profile') or {}
-    options = profile.get('options')
-    if not isinstance(options, dict) or not options:
-        raise ValueError('MOTION_OBSERVE_EXPORT_OPTIONS_UNOBSERVED')
+    profile = entry.get(EXPORT_OPTIONS_PROFILE[1]) or {}
+    options = profile.get('export_options')
+    if not isinstance(options, dict) or options.get('bExportAvatar') is not True:
+        raise ValueError('MOTION_OBSERVE_AVATAR_EXPORT_OPTIONS_UNOBSERVED')
     return options
 
 

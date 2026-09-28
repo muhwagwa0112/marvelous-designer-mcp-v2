@@ -12,6 +12,7 @@ from .shared.codec import digest
 
 CAPABILITY = 'api.import_api.ImportFBXW'
 SIGNATURE = 'ImportFBXW(arg0: str, arg1: Marvelous::ImportExportOption) -> bool'
+AVATAR_CAPABILITY = 'api.export_api.GetAvatarCount'
 FRAMES = ('GetStartAnimationFrame', 'GetEndAnimationFrame', 'GetCurrentAnimationFrame',
           'GetTotalEndAnimationFrame')
 #: The semantic observer this profile requires. Until a run registers it, the workflow
@@ -19,7 +20,7 @@ FRAMES = ('GetStartAnimationFrame', 'GetEndAnimationFrame', 'GetCurrentAnimation
 MOTION_OBSERVER = 'motion_loaded_v1'
 
 
-def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER):
+def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER, export_options=None):
     # This existing parser pins every DTO field/type/value to the observed ABI.
     # Its avatar postcondition is deliberately not reused for an FBX import.
     from .avatar_import_profile import avatar_import_binding
@@ -37,10 +38,16 @@ def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER)
         'option_fields': schema['option_fields'], 'runtime_fingerprint': schema['runtime_fingerprint'],
         'scope': 'native FBX import acceptance only; loaded clip, skeleton and timebase require semantic observation'}
     binding['contract_sha256'] = digest(binding)
-    return {'bindings': {CAPABILITY: binding}, 'profile': {
+    profile = {
         'kind': 'motion_load', 'capability_id': CAPABILITY, 'options': options,
         'runtime_fingerprint': schema['runtime_fingerprint'], 'timeout': 120,
-        'motion_observer': motion_observer}}
+        'motion_observer': motion_observer}
+    if export_options is not None:
+        # The observation exports the avatar the host loaded, so it needs the reviewed avatar
+        # export option set. The options are declared here, in the sealed profile, never passed
+        # by a job payload.
+        profile['export_options'] = dict(export_options)
+    return {'bindings': {CAPABILITY: binding}, 'profile': profile}
 
 
 def resolve_motion_observer(session, config):
@@ -54,6 +61,11 @@ def resolve_motion_observer(session, config):
     name = config.get('motion_observer')
     if not isinstance(name, str) or not name:
         raise ValueError('MOTION_OBSERVER_NOT_CONFIGURED')
+    export_options = config.get('export_options')
+    if not isinstance(export_options, dict) or export_options.get('bExportAvatar') is not True:
+        # Without it the observation would export garments and could not read the host's own
+        # pose at all. Refusing here keeps that a configuration error before any mutation.
+        raise ValueError('MOTION_OBSERVER_AVATAR_EXPORT_OPTIONS_REQUIRED')
     observer = session.bridge.observation_adapters.get(name)
     if observer is None:
         raise ValueError('MOTION_OBSERVER_UNAVAILABLE:' + name)
@@ -62,6 +74,34 @@ def resolve_motion_observer(session, config):
     if missing:
         raise ValueError('MOTION_OBSERVER_BINDINGS_MISSING:' + ','.join(missing))
     return observer
+
+
+def _avatar_inventory(session, *, timeout):
+    """The host's own avatar inventory when this runtime binds it; auxiliary, never the proof.
+
+    The loaded-motion proof is the semantic observation of the host's exported pose. The count
+    is recorded beside it because a run that reports a loaded motion while the host reports no
+    avatar at all is a different fact than one that reports both, and a reader of the report
+    should not have to guess which happened.
+    """
+    capability = AVATAR_CAPABILITY
+    if capability not in session.bridge.bindings:
+        return {'capability': capability, 'bound': False, 'value': None}
+    operation = {'kind': 'api', 'capability_id': capability, 'module': 'export_api',
+                 'function': 'GetAvatarCount', 'workflow': None, 'args': [], 'kwargs': {}}
+    try:
+        receipt = session.call(operation, timeout=timeout)
+    except Exception as error:  # noqa: BLE001 - an auxiliary read never replaces the report
+        return {'capability': capability, 'bound': True, 'value': None,
+                'error': type(error).__name__ + ': ' + str(error)[:200]}
+    value = None
+    try:
+        value = returned(receipt)
+    except ValueError:
+        value = None
+    return {'capability': capability, 'bound': True, 'value': value,
+            'request_id': receipt.get('request_id'), 'api_outcome': receipt.get('api_outcome'),
+            'transport_state': receipt.get('transport_state')}
 
 
 @dataclass(frozen=True)
@@ -108,6 +148,7 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
         if cancel():
             return {'status': 'cancelled', 'checkpoint': checkpoint,
                     'effect_state': 'none', 'loaded_verified': False}
+        avatars_before = _avatar_inventory(session, timeout=config['timeout'])
         operation = {'kind': 'api', 'capability_id': CAPABILITY, 'module': 'import_api',
             'function': 'ImportFBXW', 'workflow': None,
             'args': [motion.path, config['options']], 'kwargs': {}}
@@ -117,10 +158,26 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
             'checkpoint': checkpoint, 'result': result, 'loaded_verified': False,
             'animation_complete': False, 'effect_state': result.get('effect_state', 'unknown'),
             'source_sha256': motion.source_sha256, 'automatic_replay_allowed': False,
-            'native_started': result.get('native_started'), 'frame_observations': []}
+            'native_started': result.get('native_started'), 'frame_observations': [],
+            'avatar_inventory_before': avatars_before}
+        try:
+            accepted = returned(result)
+        except ValueError:
+            accepted = None
         if not settled_result(result):
-            return report
-        if returned(result) is not True:
+            # The host plugin never certifies a mutation by itself: a mutating receipt without a
+            # postcondition observation reads as effect_state=unknown. The boolean it does report
+            # cannot settle the import, so this profile's own authority decides instead - the
+            # semantic observation below reads the host's exported pose through the pinned reader.
+            # Anything less than a returned true, a successful transport and a started native call
+            # stays unsettled and is refused; the boolean alone is never a loaded-motion claim.
+            if (result.get('transport_state') != 'responded' or result.get('api_outcome') != 'success'
+                    or result.get('native_started') is not True or accepted is not True):
+                return report
+            report['import_settlement'] = 'semantic_observation_required'
+        else:
+            report['import_settlement'] = 'receipt_postcondition'
+        if accepted is not True:
             report['reason_code'] = 'MOTION_IMPORT_NOT_ACCEPTED'
             return report
         # Import changes document generation even when loaded clip identity cannot
@@ -159,4 +216,6 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
             report.update(status='recovery_required' if 'document_transition' not in report else 'unverified',
                           reason_code='MOTION_IMPORT_READBACK_FAILED',
                           error=str(error), error_type=type(error).__name__)
+        finally:
+            report['avatar_inventory_after'] = _avatar_inventory(session, timeout=config['timeout'])
         return report
