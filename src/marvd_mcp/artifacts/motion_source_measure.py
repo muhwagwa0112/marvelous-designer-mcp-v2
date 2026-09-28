@@ -111,10 +111,18 @@ def main():
         animation = armature.animation_data
         action = animation.action if animation is not None else None
         if action is None:
-            raise _Refusal('MOTION_SOURCE_NO_ACTION')
-        start, end = (float(value) for value in action.frame_range)
+            if (request.get('mode') or 'clip') != 'pose':
+                raise _Refusal('MOTION_SOURCE_NO_ACTION')
+            # Pose mode reads the rig's own current pose(s): a host export of a loaded motion
+            # carries the pose without necessarily carrying an action to play it back.
+            frames = [int(value) for value in (request.get('frames') or [bpy.context.scene.frame_current])]
+            if not frames or len(set(frames)) != len(frames):
+                raise _Refusal('MOTION_SOURCE_POSE_FRAME_INVALID')
+            start = end = None
+        else:
+            start, end = (float(value) for value in action.frame_range)
+            frames = _sample_frames(start, end, int(request.get('sample_count') or SAMPLE_COUNT))
         rate = _fps(bpy.context.scene)
-        frames = _sample_frames(start, end, int(request.get('sample_count') or SAMPLE_COUNT))
         bones, samples = _pose_rows(bpy, armature, frames)
     except _Refusal as stop:
         if hashlib.sha256(source.read_bytes()).hexdigest() != before_hash:
@@ -132,8 +140,10 @@ def main():
         raise ValueError('MOTION_SOURCE_INPUT_CHANGED')
     result = {'nonce': request['nonce'], 'source_sha256': before_hash, 'format': 'fbx',
         'blender_version': bpy.app.version_string, 'import_axes': 'auto_detected_by_importer',
+        'mode': request.get('mode') or 'clip',
         'armature': armature.name, 'bone_count': len(bones), 'bones': bones, 'rest': rest,
-        'action': action.name, 'frame_start': start, 'frame_end': end,
+        'action': action.name if action is not None else None,
+        'frame_start': start, 'frame_end': end,
         'fps_numerator': rate.numerator, 'fps_denominator': rate.denominator,
         'sample_frames': [sample['frame'] for sample in samples],
         'sample_seconds': [float(Fraction(sample['frame']) / rate) for sample in samples],

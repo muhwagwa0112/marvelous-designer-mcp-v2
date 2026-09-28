@@ -286,6 +286,19 @@
   MD export가 프레임에 따라 달라지지 않으면 그 자체가 측정된 거부 사유가 된다
   (`MOTION_OBSERVED_CLIP_IS_STATIC`/`MOTION_SAMPLE_POSE_DIFFERS`) — 성공으로 계산하지 않는다.
 
+### P03 pose 판독기(2026-09-28 12:3x)
+
+- MD가 내보낸 FBX는 action 없이 pose만 담을 수 있으므로, 같은 pinned Blender reader에
+  **pose 모드**를 추가했다(`motion_source_measure.py`의 `mode='pose'`, `MotionSourceSampler(mode='pose')`,
+  `evaluate_pose_response`). 실측 검증(Blender 4.5.8):
+  - `motion_static.fbx`(action 없음): clip 모드는 `MOTION_SOURCE_NO_ACTION`으로 거부(기존 계약 유지),
+    pose 모드는 **passed**(mode=pose, action=None, bones `['mid','root','tip']`, frame [1],
+    pose_digest `bfd3a65b…`).
+  - `motion_fixture.fbx`(키프레임): 두 모드 모두 passed, pose 모드는 frame [1,13,25]를 읽고
+    정지 파일과 다른 digest를 냈다.
+- 집중 시험: 모션 배터리 **18 passed**(pose 판독·모드 전달·비교 계층 포함).
+- 이로써 관측기의 비교 한쪽(MD export 판독)이 실제로 준비됐다. 다음은 `motion_loaded_v1` 구현이다.
+
 1. `FABRIC_RESTORE_PROPERTIES_MISMATCH` 원인 규명: r3r checkpoint의 fabric entry `properties`와
    재개방 시점 `GetFabricInfo` 실측값을 필드별로 비교한다. 코드가 휘발성 필드(예: id/thumbnail)를
    함께 비교하는 결함이면 `material_properties`의 비교 범위를 실측 의미에 맞게 고친다.

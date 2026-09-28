@@ -9,6 +9,7 @@ import pytest
 from marvd_mcp.artifacts.motion_source_sampler import (
     MotionSourceSampler,
     evaluate_motion_source_response,
+    evaluate_pose_response,
     MOTION_SUFFIX,
 )
 from marvd_mcp.atomic import sha256_file
@@ -143,3 +144,64 @@ def test_sampler_requires_a_finite_bounded_timeout(tmp_path):
     with pytest.raises(ValueError, match='MOTION_SAMPLER_CONFIGURATION_INVALID'):
         MotionSourceSampler(executable=str(tmp_path / 'missing.exe'), executable_sha256='1' * 64,
                             sampler_id='test-blender', evidence_root=tmp_path / 'evidence', timeout=0)
+
+
+def pose_response(**overrides):
+    rest = [{'bone': 'root', 'parent': None, 'matrix_local': _identity()},
+            {'bone': 'tip', 'parent': 'root', 'matrix_local': _identity(1.0)}]
+    samples = [{'frame': 1, 'poses': [
+        {'bone': 'root', 'matrix': _identity(), 'values': [0.0] * 10},
+        {'bone': 'tip', 'matrix': _identity(0.25), 'values': [0.0] * 10}]}]
+    value = {'nonce': NONCE, 'source_sha256': SOURCE_SHA, 'format': 'fbx',
+             'blender_version': '4.5.8', 'mode': 'pose', 'armature': 'Rig',
+             'bone_count': len(BONES), 'bones': list(BONES), 'rest': rest, 'action': None,
+             'frame_start': None, 'frame_end': None, 'fps_numerator': 24, 'fps_denominator': 1,
+             'sample_frames': [1], 'samples': samples, 'distinct_pose': False,
+             'measurement_scope': 'host export read as one armature-space pose',
+             'animation_scope': 'pose only; no action playback claim'}
+    value.update(overrides)
+    return value
+
+
+def test_pose_reader_accepts_one_host_pose_without_claiming_movement():
+    measurements = evaluate_pose_response(pose_response(), nonce=NONCE, source_sha256=SOURCE_SHA)
+    assert measurements['mode'] == 'pose' and measurements['action'] is None
+    assert measurements['skeleton']['bones'] == BONES
+    assert measurements['pose_digest'] and measurements['skeleton']['rest_pose_digest']
+    assert len(measurements['pose_samples']) == 1
+    assert measurements['fps']['numerator'] == 24 and measurements['fps']['denominator'] == 1
+
+
+def test_pose_reader_refuses_wrong_mode_unbound_or_empty_answers():
+    with pytest.raises(ValueError, match='MOTION_SOURCE_RESPONSE_MODE_MISMATCH'):
+        evaluate_pose_response(response(), nonce=NONCE, source_sha256=SOURCE_SHA)
+    with pytest.raises(ValueError, match='MOTION_SOURCE_RESPONSE_NOT_BOUND'):
+        evaluate_pose_response(pose_response(), nonce='3b1f0d16-0b34-4a1a-9b0f-1f0a1a2b3c4d',
+                               source_sha256=SOURCE_SHA)
+    with pytest.raises(ValueError, match='MOTION_SOURCE_SAMPLES_UNOBSERVED'):
+        evaluate_pose_response(pose_response(samples=[], sample_frames=[]), nonce=NONCE,
+                               source_sha256=SOURCE_SHA)
+    with pytest.raises(ValueError, match='MOTION_SOURCE_NO_ACTION'):
+        evaluate_pose_response(pose_response(refusal='MOTION_SOURCE_NO_ACTION'), nonce=NONCE,
+                               source_sha256=SOURCE_SHA)
+    with pytest.raises(ValueError, match='MOTION_SOURCE_SAMPLE_BONE_MISMATCH'):
+        shuffled = pose_response()
+        shuffled['samples'][0]['poses'] = list(reversed(shuffled['samples'][0]['poses']))
+        evaluate_pose_response(shuffled, nonce=NONCE, source_sha256=SOURCE_SHA)
+
+
+def test_pose_mode_is_stored_and_sent_to_the_reader(tmp_path):
+    source = tmp_path / ('pose' + MOTION_SUFFIX)
+    source.write_bytes(b'not an fbx yet')
+    reader = Path(__file__).resolve().parents[1] / '.venv' / 'Scripts' / 'python.exe'
+    with pytest.raises(ValueError, match='MOTION_SAMPLER_CONFIGURATION_INVALID'):
+        MotionSourceSampler(executable=str(reader), executable_sha256=sha256_file(reader),
+                            sampler_id='test-blender', evidence_root=tmp_path / 'evidence', mode='clip+')
+    sampler = MotionSourceSampler(executable=str(reader), executable_sha256=sha256_file(reader),
+                                 sampler_id='test-blender', evidence_root=tmp_path / 'evidence',
+                                 mode='pose')
+    assert sampler.mode == 'pose'
+    result = sampler(source, {})
+    assert result['reason_code'] == 'MOTION_SAMPLER_PROCESS_FAILED'
+    request = json.loads((Path(result['evidence_path']) / 'request.json').read_text(encoding='utf-8'))
+    assert request['mode'] == 'pose'
