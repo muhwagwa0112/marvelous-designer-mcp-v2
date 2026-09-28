@@ -1,0 +1,183 @@
+"""P03: decide whether the host really loaded the source motion, from its own measurements.
+
+The observation runs inside a real motion-load job: it reads the frame range the host reports,
+walks three sampled frames (declared scene_write), exports the host's own pose at each frame, and
+compares those exports with the source through one pinned reader. A mismatch, a static range or an
+export that cannot be read is a measured refusal - never a loaded_verified claim.
+"""
+from pathlib import Path
+
+from .fabric_checkpoint import returned
+
+MOTION_OBSERVER = 'motion_loaded_v1'
+#: Required before any side effect; resolve_motion_observer refuses a run without them.
+REQUIRED_BINDINGS = (
+    'api.import_api.ImportFBXW',
+    'api.utility_api.GetStartAnimationFrame',
+    'api.utility_api.GetEndAnimationFrame',
+    'api.utility_api.GetCurrentAnimationFrame',
+    'api.utility_api.SetCurrentAnimationFrame',
+    'api.export_api.ExportFBXW',
+)
+FRAME_TOLERANCE = 1e-6
+EXPORT_OPTIONS_PROFILE = ('export', 'fbx_export')
+
+
+def _operation(module, function, args=()):
+    return {'kind': 'api', 'capability_id': 'api.%s.%s' % (module, function), 'module': module,
+            'function': function, 'workflow': None, 'args': list(args), 'kwargs': {}}
+
+
+def _job_motion(session):
+    """The motion source this job declared, read from the broker's own job record."""
+    from .broker.store import JobStore
+
+    context = getattr(session.bridge, 'job_context', None) or {}
+    job_id = context.get('job_id')
+    if not job_id:
+        raise ValueError('MOTION_OBSERVE_JOB_REQUIRED')
+    row = JobStore(Path(session.bridge.verify_authority_root())).status(str(job_id))
+    payload = ((row or {}).get('request') or {}).get('payload') or {}
+    motion = payload.get('motion') or {}
+    if motion.get('authorized_local_source') is not True:
+        raise ValueError('MOTION_OBSERVE_AUTHORIZED_SOURCE_REQUIRED')
+    for key in ('path', 'source_sha256', 'rest_pose_sha256'):
+        if not isinstance(motion.get(key), str) or not motion[key]:
+            raise ValueError('MOTION_OBSERVE_SOURCE_UNOBSERVED')
+    return motion
+
+
+def _frame(session, function, *, timeout):
+    from .animation_observation import call_with_frame_observation
+    receipt = call_with_frame_observation(session, _operation('utility_api', function), timeout=timeout)
+    value = returned(receipt)
+    if type(value) not in (int, float):
+        raise ValueError('MOTION_OBSERVE_FRAME_UNOBSERVED:' + function)
+    return float(value)
+
+
+def _sampler(session, *, mode, evidence_root):
+    from .artifacts.motion_source_sampler import MotionSourceSampler
+    from .shared.protocol import sha256
+
+    profiles = getattr(session.bridge, 'domain_profiles', None) or {}
+    consumer = ((profiles.get('export') or {}).get('obj_export') or {}).get('consumer') or {}
+    executable, digest = consumer.get('executable'), consumer.get('executable_sha256')
+    if not isinstance(executable, str) or not isinstance(digest, str) or not digest:
+        raise ValueError('MOTION_OBSERVE_CONSUMER_UNAVAILABLE')
+    sha256(digest)
+    if not Path(executable).is_file():
+        raise ValueError('MOTION_OBSERVE_CONSUMER_EXECUTABLE_MISSING')
+    return MotionSourceSampler(executable=executable, executable_sha256=digest,
+                               sampler_id='motion-observation', evidence_root=evidence_root, mode=mode)
+
+
+def _export_options(session):
+    profiles = getattr(session.bridge, 'domain_profiles', None) or {}
+    entry = profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}
+    profile = (entry.get(EXPORT_OPTIONS_PROFILE[1]) or {}).get('profile') or {}
+    options = profile.get('options')
+    if not isinstance(options, dict) or not options:
+        raise ValueError('MOTION_OBSERVE_EXPORT_OPTIONS_UNOBSERVED')
+    return options
+
+
+def observe_loaded_motion(session, snapshot, result):
+    """Semantic observation of the motion this job imported (see module docstring)."""
+    from .animation_motion import LoadedMotionObservation
+    from .atomic import sha256_file
+    from .motion_comparison import compare_motion, semantic_identity
+    from .scene.snapshots import snapshot_hash
+    from .shared.codec import digest
+
+    motion = _job_motion(session)
+    request_id = str(result.get('request_id') or '')
+    if not request_id:
+        raise ValueError('MOTION_OBSERVE_IMPORT_REQUEST_REQUIRED')
+    source = Path(motion['path']).resolve()
+    if not source.is_file():
+        raise ValueError('MOTION_OBSERVE_SOURCE_MISSING')
+    if sha256_file(source) != motion['source_sha256']:
+        raise ValueError('MOTION_OBSERVE_SOURCE_CHANGED')
+    timeout = float((session.bridge.bindings.get('api.import_api.ImportFBXW') or {}).get('timeout') or 120)
+    start = _frame(session, 'GetStartAnimationFrame', timeout=timeout)
+    end = _frame(session, 'GetEndAnimationFrame', timeout=timeout)
+    original = _frame(session, 'GetCurrentAnimationFrame', timeout=timeout)
+    samples = sorted({int(round(start)), int(round((start + end) / 2.0)), int(round(end))})
+    if len(samples) < 2 or end <= start:
+        raise ValueError('MOTION_OBSERVE_RANGE_TOO_SHORT')
+    options = _export_options(session)
+    output_root = Path(session.bridge.output_roots[0])
+    directory = output_root / 'motion-observation' / request_id
+    directory.mkdir(parents=True, exist_ok=True)
+    exports, receipts = [], []
+    for frame in samples:
+        moved = session.call(_operation('utility_api', 'SetCurrentAnimationFrame', [float(frame)]),
+                             timeout=timeout)
+        receipts.append(moved)
+        if moved.get('transport_state') != 'responded':
+            raise ValueError('MOTION_OBSERVE_FRAME_MOVE_UNSETTLED:' + str(frame))
+        target = directory / ('pose-%d.fbx' % frame)
+        if target.exists():
+            raise ValueError('MOTION_OBSERVE_EXPORT_TARGET_EXISTS')
+        exported = session.call(_operation('export_api', 'ExportFBXW', [str(target), options]),
+                                timeout=timeout)
+        receipts.append(exported)
+        if exported.get('transport_state') != 'responded' or not target.is_file():
+            raise ValueError('MOTION_OBSERVE_EXPORT_UNSETTLED:' + str(frame))
+        exports.append({'frame': frame, 'path': str(target), 'sha256': sha256_file(target)})
+    restored = session.call(_operation('utility_api', 'SetCurrentAnimationFrame', [float(original)]),
+                            timeout=timeout)
+    receipts.append(restored)
+    observed_back = _frame(session, 'GetCurrentAnimationFrame', timeout=timeout)
+    frame_restore = {'original': original, 'restored': observed_back,
+                     'verified': abs(observed_back - original) <= FRAME_TOLERANCE}
+    if frame_restore['verified'] is not True:
+        raise ValueError('MOTION_OBSERVE_FRAME_RESTORE_UNVERIFIED')
+    source_sampler = _sampler(session, mode='clip', evidence_root=directory / 'source-read')
+    pose_sampler = _sampler(session, mode='pose', evidence_root=directory / 'host-read')
+    measured_source = source_sampler(str(source), {})
+    if measured_source.get('state') != 'passed':
+        raise ValueError('MOTION_OBSERVE_SOURCE_READ_FAILED:' + str(measured_source.get('reason_code')))
+    pose_reads = []
+    for row in exports:
+        read = pose_sampler(row['path'], {})
+        if read.get('state') != 'passed':
+            raise ValueError('MOTION_OBSERVE_HOST_POSE_READ_FAILED:' + str(read.get('reason_code')))
+        pose_reads.append(read['measurements'])
+    first = pose_reads[0]
+    combined = {'source_sha256': digest([row['sha256'] for row in exports]), 'mode': 'pose',
+                'blender_version': first['blender_version'], 'action': first.get('action'),
+                'skeleton': first['skeleton'],
+                'pose_samples': [sample for read in pose_reads for sample in read['pose_samples']],
+                'timebase': {'sample_frames': [row['frame'] for row in exports],
+                             'frame_start': start, 'frame_end': end,
+                             'timecode_origin': 'host_frame_zero'}}
+    combined['samples'] = combined['pose_samples']
+    comparison = compare_motion(measured_source['measurements'], combined)
+    if comparison.get('matches') is not True:
+        raise ValueError('MOTION_OBSERVE_COMPARISON_FAILED:' + str(comparison.get('reason_code')))
+    identity = semantic_identity(measured_source['measurements'], combined, comparison)
+    evidence_id = digest({'request_id': request_id, 'exports': exports,
+                          'comparison': comparison, 'clip_identity': identity['clip_identity']})
+    observation = {'identity_kind': identity['identity_kind'],
+                  'provenance': {'source_path': str(source), 'source_sha256': motion['source_sha256'],
+                                 'rest_pose_sha256': motion['rest_pose_sha256'],
+                                  'rest_pose_source': 'declared_input',
+                                  'import_request_id': request_id},
+                   'timebase': {'host': {'frame_start': start, 'frame_end': end,
+                                         'sample_frames': combined['timebase']['sample_frames']},
+                                'source': measured_source['measurements'].get('timebase')},
+                   'comparison': comparison,
+                   'frame_restore': frame_restore,
+                   'evidence': {'exports': exports, 'source_read': measured_source.get('response_path'),
+                                'host_reads': [read.get('response_path') for read in pose_reads],
+                                'receipt_request_ids': [row.get('request_id') for row in receipts if isinstance(row, dict)]}}
+    return LoadedMotionObservation(source=session, snapshot_sha256=snapshot_hash(snapshot.value),
+        import_request_id=request_id, motion_sha256=motion['source_sha256'],
+        rest_pose_sha256=motion['rest_pose_sha256'], clip_identity=identity['clip_identity'],
+        skeleton_identity=identity['skeleton_identity'], evidence_id=evidence_id,
+        observation=observation)
+
+
+observe_loaded_motion.required_bindings = REQUIRED_BINDINGS

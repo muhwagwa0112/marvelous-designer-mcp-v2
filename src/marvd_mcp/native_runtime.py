@@ -118,6 +118,10 @@ class NativeBridge:
         self.observation_adapters.setdefault('animation_record_v1', animation_record_observed)
         self.observation_adapters.setdefault('animation_record_v1_preconditions',
                                              animation_record_preconditions)
+        # P03: the semantic observer a motion load requires. Registering the callable grants no
+        # authority - resolve_motion_observer still refuses a run whose capabilities are unbound.
+        from .motion_observation import MOTION_OBSERVER, observe_loaded_motion
+        self.observation_adapters.setdefault(MOTION_OBSERVER, observe_loaded_motion)
         # A sewing contract is exposed only for profiles that also declare the seam
         # observer, and only when the installed bindings carry the resolved runtime
         # overloads with the live-probe return rule (never from documentation alone).

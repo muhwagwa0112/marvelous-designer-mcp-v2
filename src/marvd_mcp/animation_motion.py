@@ -75,6 +75,7 @@ class LoadedMotionObservation:
     clip_identity: str
     skeleton_identity: str
     evidence_id: str
+    observation: object = None
 
 
 def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
@@ -152,6 +153,8 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
             report.update(status='imported', reason_code=None, loaded_verified=True,
                           clip_identity=observed.clip_identity, skeleton_identity=observed.skeleton_identity,
                           evidence_id=observed.evidence_id)
+            if observed.observation is not None:
+                report['observation'] = observed.observation
         except (ValueError, OSError, KeyError, TypeError) as error:
             report.update(status='recovery_required' if 'document_transition' not in report else 'unverified',
                           reason_code='MOTION_IMPORT_READBACK_FAILED',

@@ -299,6 +299,26 @@
 - 집중 시험: 모션 배터리 **18 passed**(pose 판독·모드 전달·비교 계층 포함).
 - 이로써 관측기의 비교 한쪽(MD export 판독)이 실제로 준비됐다. 다음은 `motion_loaded_v1` 구현이다.
 
+### P03 `motion_loaded_v1` 관측기 구현(2026-09-28 12:4x)
+
+- 새 코드 `src/marvd_mcp/motion_observation.py`: job 요청(broker의 `JobStore`)에서 선언된 source/rest
+  해시를 읽고, 소스 파일 해시를 재검증한 뒤, frame getter(`call_with_frame_observation`)로 범위를 읽고,
+  표본 3프레임으로 `SetCurrentAnimationFrame`(선언된 scene_write) → 각 프레임에서 `ExportFBXW`(sealed
+  `fbx_export.profile.options`, 미기재 필드 없음) → 원래 프레임 복원·검증까지 수행한다. 이어서 같은
+  pinned Blender reader로 소스(clip 모드)와 MD export(pose 모드)를 읽어 `compare_motion`으로 비교하고,
+  일치할 때만 `semantic_identity`로 파생 clip/skeleton identity와 evidence(export 파일 해시, reader
+  response 경로, 원 request id들)를 담아 `LoadedMotionObservation`을 반환한다.
+  불일치·정지 clip·export 판독 실패·프레임 복원 미검증은 전부 측정된 거부 사유로 `ValueError`가 된다.
+- `required_bindings`를 선언하고 `native_runtime`이 `observation_adapters['motion_loaded_v1']`에 등록한다
+  (`resolve_motion_observer`가 import 전에 binding 누락을 거부). `LoadedMotionObservation`에
+  `observation` 필드를 추가하고 `load_motion`이 그 관측 기록을 job 결과에 담는다.
+- 거부 경로·registry 계약·선언 binding 누락·변경된 소스 파일에 대한 집중 시험을 추가했고,
+  모션 배터리 **28 passed**.
+- 다음 동작: 이 코드로 **새 후보(r5)**를 빌드해 `domain.animation` 모션 로딩 여정을 실제로 실행한다
+  (양성 + 소스 변경/다른 rest pose/다른 skeleton/정지 clip 거부). MD의 FBX export가 skeleton 없이
+  garment만 담으면 reader가 `MOTION_SOURCE_NO_ARMATURE`로 거부하고 그 이유가 관측 기록에 남는다 —
+  성공으로 계산하지 않고, 그때는 정책의 export 옵션(bExportAvatar 등)을 실측 근거로 조정한다.
+
 1. `FABRIC_RESTORE_PROPERTIES_MISMATCH` 원인 규명: r3r checkpoint의 fabric entry `properties`와
    재개방 시점 `GetFabricInfo` 실측값을 필드별로 비교한다. 코드가 휘발성 필드(예: id/thumbnail)를
    함께 비교하는 결함이면 `material_properties`의 비교 범위를 실측 의미에 맞게 고친다.
