@@ -329,3 +329,44 @@
 2. P02 남은 범위: 편집 저장본 재개방, MD OBJ export와 실제 consumer 비교, 나머지 기본 편집/재봉 기능.
 3. P03 `motion_loaded_v1` 관측기(설치 runtime의 ImportFBXW·utility_api frame getter·export 경로 기반),
    P04 물리/기록/cache 관측, P05 고급 도메인, P06 같은 최종 후보 회귀·설치/복원·이동 재설치·최종 납품.
+
+### P03 관측기 교정 + r6 사이클(2026-09-28 13:xx)
+
+- 커밋 `6429726` "Observe the loaded motion from the host avatar pose, not from a garment export":
+  - `motion_comparison.py`를 **단위 정규화 비교**로 바꿨다. rest pose에 맞춘 전역 배율 하나(unit factor)만
+    추정해 exported 쪽 모든 translation에 적용하고, rotation은 그대로 비교하며 translation은 source의
+    rest RMS 길이로 나눈다. Blender 소스와 MD export의 단위 관례가 달라도 같은 동작이면 일치로 읽고,
+    비율이 다른 골격·다른 rest pose·다른 표본 자세는 그대로 거부한다. 실측 잡음 6.37e-3은 tolerance 근거로 유지.
+  - `motion_observation.py`: export 옵션을 garment용 `export.fbx_export`가 아니라 motion 프로필의
+    `animation.motion_load.export_options`에서 읽고, `bExportAvatar is True`를 요구한다(아바타 자세를
+    내보내야 MD가 실제로 로드한 것을 관측할 수 있다).
+  - `animation_motion.py`: plugin은 mutation을 스스로 인증하지 않으므로(모든 변경 명령의 receipt는
+    effect_state=unknown) ImportFBXW가 transport responded/success/native_started/true이면 **이 프로필의
+    의미 관측기**가 import를 정산하도록 진행하고 `import_settlement='semantic_observation_required'`를
+    기록한다. 그 외(unsettled transport/실패/boolean false)는 그대로 recovery_required로 남긴다.
+    avatar 재고(before/after)도 read-only로 기록한다. `resolve_motion_observer`가 사이드 이펙트 전에
+    export 옵션·observer·binding을 검사한다.
+  - `prepare_final_policy.py`/`register_candidate.py`: 리뷰된 avatar export 옵션 세트(`bExportAvatar=True`,
+    `bExportGarment=False`, FBX 보정 scale 0.1)를 `motion_export` 프로파일로 만들고
+    `animation.motion_load.export_options`에 넣는다. r6 후보의 domain-profiles.json에서 확인했다.
+- 집중 시험: `tests/test_motion_comparison.py` 9 passed(단위 100배 동일 동작 일치 포함),
+  `tests/test_motion_observation.py`+`tests/test_animation_motion_observer.py` 11 passed.
+  광역 배터리에서 `test_final_policy.py::test_advanced_owned_assets_are_sealed_external_inputs`와
+  `test_final_advanced_primitives.py` 1건은 **변경 전 HEAD에서도 동일하게 실패**(stash 대조)하는 기존 잔여다.
+
+- r6 후보(`D:\mdfc-r6-6429726`, 소스 `6429726`, env `D:\MarvD-full-environments\MarvD-v3-final-f526acd6-831f9bb41a`):
+  build/install/preflight/launch/bootstrap/broker/candidate-ready 전부 성공. r5 등록은 hash-guarded inverse로
+  퇴역시켰고(설정 sha `f9e59d61…`), 그 뒤 r6가 등록됐다.
+- 첫 fixture 시도에서 reviewed wake가 `UI_TARGET_NOT_FOUND`로 실패해 read 1건이 미정산
+  (`9ac82c1c…`, command/permit = issued)이 됐다. 제품 경로로 확인·정산했다:
+  `inspect-original` → `ISSUED_REVOCABLE`, `settle` → `ISSUED_REVOKED`(future_entry_blocked=true,
+  native_receipt_generated=false). 문서가 부분 생성 상태라 MD를 저장 없이 닫고 **재launch + 재bootstrap**했다.
+- 두 번째 bootstrap이 `UI_WORKER_TIMEOUT`(owner_resolution, menu_bar_host 해석 실패)로 막혔는데, 원인은
+  **포그라운드 잠금**이었다: Codex 터미널이 포그라운드를 쥐고 있어 드라이버의 SetForegroundWindow가
+  조용히 실패했고(`GetForegroundWindow()`가 터미널 그대로), MD가 전면에 있지 않으면 pywinauto의 UIA
+  메뉴바 해석이 시간 안에 끝나지 않는다. ALT 키 트릭으로 MD를 전면에 올린 뒤 bootstrap이 **ready**로 성공했다
+  (`D:\MarvD\.intake\_r6_focus_md2.py`). 이후 read/prepare도 성공.
+- 진행 중: r6 fixture 여정(`qualification.fixture` create). 성공하면 같은 후보에서
+  `domain.animation` 모션 로딩 여정을 실행하고, 관측된 프레임/수출 자세를 Blender reader로 다시 읽어
+  비교 계층의 실제 값을 확인한다.
+
