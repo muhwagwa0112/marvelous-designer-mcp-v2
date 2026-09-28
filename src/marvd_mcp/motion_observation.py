@@ -17,10 +17,17 @@ REQUIRED_BINDINGS = (
     'api.utility_api.GetStartAnimationFrame',
     'api.utility_api.GetEndAnimationFrame',
     'api.utility_api.GetCurrentAnimationFrame',
+    'api.utility_api.MoveAnimationFrame',
     'api.utility_api.SetCurrentAnimationFrame',
     'api.export_api.ExportFBXW',
 )
 FRAME_TOLERANCE = 1e-6
+#: The documented frame move that advances the animation, as opposed to the plain timeline
+#: setter. Measured 2026-09-28: with SetCurrentAnimationFrame the host reported each frame as
+#: current and exported one identical pose for every frame (0/50/100 and 1/13/25), so the
+#: sampling uses the animation move and records both, letting a run show which one moved the pose.
+FRAME_MOVE_FUNCTION = 'MoveAnimationFrame'
+FRAME_SET_FUNCTION = 'SetCurrentAnimationFrame'
 # The host's own copy of what it loaded is an avatar pose, so the export that carries it is the
 # reviewed avatar export profile the motion load declares, not the garment FBX profile the
 # document exports use.
@@ -198,7 +205,7 @@ def observe_loaded_motion(session, snapshot, result):
     directory.mkdir(parents=True, exist_ok=True)
     exports, receipts = [], []
     for frame in samples:
-        moved = session.call(_operation('utility_api', 'SetCurrentAnimationFrame', [float(frame)]),
+        moved = session.call(_operation('utility_api', FRAME_MOVE_FUNCTION, [float(frame)]),
                              timeout=timeout, observed_preconditions=FRAME_SET_PRECONDITIONS)
         receipts.append(moved)
         if moved.get('transport_state') != 'responded':
@@ -212,7 +219,7 @@ def observe_loaded_motion(session, snapshot, result):
         if exported.get('transport_state') != 'responded' or not target.is_file():
             raise ValueError('MOTION_OBSERVE_EXPORT_UNSETTLED:' + str(frame))
         exports.append({'frame': frame, 'path': str(target), 'sha256': sha256_file(target)})
-    restored = session.call(_operation('utility_api', 'SetCurrentAnimationFrame', [float(original)]),
+    restored = session.call(_operation('utility_api', FRAME_SET_FUNCTION, [float(original)]),
                             timeout=timeout, observed_preconditions=FRAME_SET_PRECONDITIONS)
     receipts.append(restored)
     observed_back = _frame(session, 'GetCurrentAnimationFrame', timeout=timeout)
