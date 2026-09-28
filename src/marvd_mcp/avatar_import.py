@@ -66,6 +66,7 @@ def _inventory(session, capability, *, timeout):
 def load_avatar(session, config, avatar, *, cancel=lambda: False):
     """Import one avatar source under an owned-fixture grant and report the measured inventory."""
     from .adapters.avatar import validate_source_files
+    from .animation_motion import _same_option_schema
     from .avatar_import_profile import SIGNATURE
     from .contracts import runtime_fingerprint
 
@@ -82,7 +83,7 @@ def load_avatar(session, config, avatar, *, cancel=lambda: False):
         if (runtime_fingerprint(runtime) != config['runtime_fingerprint']
                 or binding.get('runtime_fingerprint') != config['runtime_fingerprint']
                 or binding.get('signature') != SIGNATURE
-                or config['options'] != expected['options']):
+                or not _same_option_schema(config['options'], expected['options'])):
             raise ValueError('AVATAR_IMPORT_RUNTIME_OR_OPTIONS_CHANGED')
         grant = (session.bridge.job_context or {}).get('policy_grant') or {}
         if grant.get('mutation') is not True or not grant.get('fixture_ref'):

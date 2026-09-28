@@ -155,3 +155,34 @@ def test_a_declared_label_this_workflow_cannot_observe_is_refused(tmp_path):
     session.bridge.bindings[AVATAR_COUNT] = {'preconditions': ['target_resolved']}
     with pytest.raises(ValueError, match='AVATAR_INVENTORY_PRECONDITION_UNSUPPORTED:target_resolved'):
         load_avatar(session, profile, avatar)
+
+
+def test_a_changed_live_option_default_is_not_an_abi_change(tmp_path):
+    # Measured 2026-09-29 (r27): the same runtime reported a different value for one
+    # ImportExportOption default between runs, and the value comparison refused an unchanged
+    # profile. The ABI is the field set and the per-field types; the sealed values are sent.
+    session, profile, avatar = prepared(tmp_path, counts=[0, 1])
+    changed = {'$codec': 'native', 'type': 'ImportExportOption',
+               'fields': {name: (False if value is True else (True if value is False else value))
+                          for name, value in profile['options']['fields'].items()}}
+    session.expected_options_override = changed
+    original_read = session.read
+
+    def read(workflow):
+        manifest = original_read(workflow)
+        return manifest
+
+    import marvd_mcp.avatar_import as module
+    original_profile = module.avatar_load_profile
+
+    def patched(mantest, *, profile_id):
+        value = original_profile(mantest, profile_id=profile_id)
+        value['profile']['options'] = changed
+        return value
+
+    module.avatar_load_profile = patched
+    try:
+        report = load_avatar(session, profile, avatar)
+    finally:
+        module.avatar_load_profile = original_profile
+    assert report['status'] == 'imported' and report['imported_verified'] is True
