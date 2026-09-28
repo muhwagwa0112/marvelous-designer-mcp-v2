@@ -4,6 +4,9 @@ from pathlib import Path
 
 from .adapters.animation import MotionSource
 from .adapters.simulation import settled_result
+from .alembic_import_profile import OPTION_TYPE as ALEMBIC_OPTION_TYPE
+from .alembic_import_profile import SIGNATURE as ALEMBIC_SIGNATURE
+from .alembic_import_profile import alembic_import_binding
 from .animation_observation import call_with_frame_observation
 from .contracts import runtime_fingerprint
 from .fabric_checkpoint import returned
@@ -11,7 +14,12 @@ from .scene.snapshots import snapshot_hash
 from .shared.codec import digest
 
 CAPABILITY = 'api.import_api.ImportFBXW'
+ALEMBIC_CAPABILITY = 'api.import_api.ImportAlembic'
 SIGNATURE = 'ImportFBXW(arg0: str, arg1: Marvelous::ImportExportOption) -> bool'
+#: The reviewed source formats and the import each one goes through. Measured 2026-09-29: the FBX
+#: import loads the mesh and rig but leaves no animation anywhere observable, so the
+#: animation-carrying Alembic import is bound as a second, explicitly declared route.
+FUNCTIONS = {'.fbx': 'ImportFBXW', '.abc': 'ImportAlembic'}
 AVATAR_CAPABILITY = 'api.export_api.GetAvatarCount'
 FRAMES = ('GetStartAnimationFrame', 'GetEndAnimationFrame', 'GetCurrentAnimationFrame',
           'GetTotalEndAnimationFrame')
@@ -25,6 +33,7 @@ def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER,
     # Its avatar postcondition is deliberately not reused for an FBX import.
     from .avatar_import_profile import avatar_import_binding
     schema, options = avatar_import_binding(runtime, profile_id=profile_id)
+    alembic_binding, alembic_options = alembic_import_binding(runtime, profile_id=profile_id)
     module = runtime.get('modules', {}).get('import_api', {})
     entries = [r for r in module.get('functions', []) if r.get('name') == 'ImportFBXW']
     if module.get('available') is not True or len(entries) != 1 or entries[0].get('signatures') != [SIGNATURE]:
@@ -42,12 +51,38 @@ def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER,
         'kind': 'motion_load', 'capability_id': CAPABILITY, 'options': options,
         'runtime_fingerprint': schema['runtime_fingerprint'], 'timeout': 120,
         'motion_observer': motion_observer}
+    # The Alembic route travels with the profile: the same job kind, a source format whose own
+    # import is the only surface this runtime offers for an animation-carrying archive.
+    profile['alembic'] = {'capability_id': ALEMBIC_CAPABILITY, 'signature': ALEMBIC_SIGNATURE,
+                          'options': alembic_options, 'option_type': ALEMBIC_OPTION_TYPE}
     if export_profile is not None:
         # The observation exports the avatar the host loaded, so it needs the reviewed avatar
         # export profile (options, coordinates and the reviewed binding). The profile is declared
         # here, in the sealed domain profiles, never passed by a job payload.
         profile['export_profile'] = dict(export_profile)
-    return {'bindings': {CAPABILITY: binding}, 'profile': profile}
+    return {'bindings': {CAPABILITY: binding, ALEMBIC_CAPABILITY: alembic_binding}, 'profile': profile}
+
+
+def motion_route(path):
+    """Which reviewed import a source file goes through; the suffix is the only selector."""
+    suffix = Path(path).suffix.lower()
+    if suffix not in FUNCTIONS:
+        raise ValueError('MOTION_LOAD_SOURCE_FORMAT_UNSUPPORTED:' + (suffix or '<none>'))
+    return suffix
+
+
+def _route_settings(config, expected, suffix):
+    """Sealed and freshly computed settings of one route, so the ABI check stays per route."""
+    if suffix == '.fbx':
+        sealed = {'capability_id': config.get('capability_id'), 'signature': SIGNATURE,
+                  'options': config.get('options')}
+        live = {'options': (expected or {}).get('options')}
+        return sealed, live
+    sealed_entry = config.get('alembic') or {}
+    live_entry = (expected or {}).get('alembic') or {}
+    return ({'capability_id': sealed_entry.get('capability_id'),
+             'signature': sealed_entry.get('signature'), 'options': sealed_entry.get('options')},
+            {'options': live_entry.get('options')})
 
 
 def _same_option_schema(sealed, live):
@@ -162,8 +197,7 @@ class LoadedMotionObservation:
 def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
     if config.get('kind') != 'motion_load' or config.get('capability_id') != CAPABILITY:
         raise ValueError('MOTION_LOAD_PROFILE_INVALID')
-    if Path(motion.path).suffix.lower() != '.fbx':
-        raise ValueError('MOTION_LOAD_REQUIRES_FBX_SOURCE')
+    suffix = motion_route(motion.path)
     motion.validate_file()
     if cancel():
         return {'status': 'cancelled', 'effect_state': 'none', 'loaded_verified': False}
@@ -173,11 +207,12 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
     with session.writer():
         runtime = session.read('runtime_manifest')
         expected = motion_load_profile(runtime, profile_id='motion-live')['profile']
-        binding = session.bridge.bindings.get(CAPABILITY, {})
+        sealed, live = _route_settings(config, expected, suffix)
+        route_binding = session.bridge.bindings.get(sealed['capability_id'], {})
         if (runtime_fingerprint(runtime) != config['runtime_fingerprint']
-                or binding.get('runtime_fingerprint') != config['runtime_fingerprint']
-                or binding.get('signature') != SIGNATURE
-                or not _same_option_schema(config['options'], expected['options'])):
+                or route_binding.get('runtime_fingerprint') != config['runtime_fingerprint']
+                or route_binding.get('signature') != sealed['signature']
+                or not _same_option_schema(sealed['options'], live['options'])):
             raise ValueError('MOTION_IMPORT_RUNTIME_OR_OPTIONS_CHANGED')
         grant = (session.bridge.job_context or {}).get('policy_grant') or {}
         if grant.get('mutation') is not True or not grant.get('fixture_ref'):
@@ -191,9 +226,9 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
             return {'status': 'cancelled', 'checkpoint': checkpoint,
                     'effect_state': 'none', 'loaded_verified': False}
         avatars_before = _avatar_inventory(session, timeout=config['timeout'])
-        operation = {'kind': 'api', 'capability_id': CAPABILITY, 'module': 'import_api',
-            'function': 'ImportFBXW', 'workflow': None,
-            'args': [motion.path, config['options']], 'kwargs': {}}
+        operation = {'kind': 'api', 'capability_id': sealed['capability_id'], 'module': 'import_api',
+            'function': FUNCTIONS[suffix], 'workflow': None,
+            'args': [motion.path, sealed['options']], 'kwargs': {}}
         result = session.call(operation, timeout=config['timeout'],
             observed_preconditions=('checkpoint_valid', 'motion_source_validated'))
         report = {'status': 'recovery_required', 'reason_code': 'MOTION_IMPORT_UNSETTLED',

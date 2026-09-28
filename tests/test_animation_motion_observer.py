@@ -4,13 +4,18 @@ from types import SimpleNamespace
 import pytest
 
 from marvd_mcp.animation_motion import (
+    ALEMBIC_CAPABILITY,
     MOTION_OBSERVER,
+    SIGNATURE,
+    _route_settings,
     _native_boolean,
     _same_option_schema,
     load_motion,
+    motion_route,
     motion_load_profile,
     resolve_motion_observer,
 )
+from marvd_mcp.alembic_import_profile import OPTION_TYPE, alembic_import_binding
 
 
 def profile():
@@ -114,3 +119,46 @@ def test_the_native_boolean_is_read_without_the_effect_axes():
     assert _native_boolean({**unsettled, "result": False}) is False
     assert _native_boolean({key: value for key, value in unsettled.items() if key != "result"}) is None
     assert _native_boolean({"result": {"$codec": "native", "type": "bool", "value": True}}) is None
+
+
+def test_the_source_format_selects_the_reviewed_import_route():
+    assert motion_route("D:/fixtures/walk.fbx") == ".fbx"
+    assert motion_route("D:/fixtures/walk.ABC") == ".abc"
+    with pytest.raises(ValueError, match="MOTION_LOAD_SOURCE_FORMAT_UNSUPPORTED:.obj"):
+        motion_route("D:/fixtures/walk.obj")
+
+
+def test_the_alembic_route_reads_its_own_sealed_and_live_options():
+    config = {"capability_id": "api.import_api.ImportFBXW", "options": {"$codec": "native"},
+              "alembic": {"capability_id": ALEMBIC_CAPABILITY,
+                          "signature": "ImportAlembic(arg0: str, arg1: Marvelous::ImportAlembicOption) -> bool",
+                          "options": {"$codec": "native", "type": OPTION_TYPE, "fields": {}}}}
+    expected = {"options": {"$codec": "native", "type": "ImportExportOption", "fields": {"a": 1}},
+                "alembic": {"capability_id": ALEMBIC_CAPABILITY, "signature": "s",
+                            "options": {"$codec": "native", "type": OPTION_TYPE, "fields": {}}}}
+    sealed, live = _route_settings(config, expected, ".abc")
+    assert sealed["capability_id"] == ALEMBIC_CAPABILITY and sealed["options"]["fields"] == {}
+    assert live["options"] == {"$codec": "native", "type": OPTION_TYPE, "fields": {}}
+    sealed_fbx, live_fbx = _route_settings(config, expected, ".fbx")
+    assert sealed_fbx["capability_id"] == "api.import_api.ImportFBXW"
+    assert sealed_fbx["signature"] == SIGNATURE
+    assert live_fbx["options"] == {"$codec": "native", "type": "ImportExportOption", "fields": {"a": 1}}
+
+
+def test_the_alembic_binding_sends_the_native_defaults_and_refuses_an_unobserved_signature():
+    runtime = {"md_build": "2026.1.149.58486", "python_abi": "cpython-311", "plugin_hash": "a" * 64,
+               "option_types": [{"name": OPTION_TYPE, "fields": [], "error": None}], "modules": {
+        "import_api": {"available": True, "functions": [
+            {"name": "ImportAlembic",
+             "signatures": ["ImportAlembic(arg0: str, arg1: Marvelous::ImportAlembicOption) -> bool"]}]},
+        "export_api": {"available": True, "functions": []}}, "option_types": []}
+    binding, options = alembic_import_binding(runtime, profile_id="candidate")
+    assert binding["option_fields"] == {OPTION_TYPE: {}}
+    assert options == {"$codec": "native", "type": OPTION_TYPE, "fields": {}}
+    assert binding["function"] == "ImportAlembic" and binding["return_rule"] == "BooleanSuccess"
+    changed = {"md_build": "2026.1.149.58486", "python_abi": "cpython-311", "plugin_hash": "a" * 64,
+               "option_types": [{"name": OPTION_TYPE, "fields": [], "error": None}], "modules": {
+        "import_api": {"available": True, "functions": [
+            {"name": "ImportAlembic", "signatures": ["ImportAlembic(arg0: str) -> bool"]}]}}}
+    with pytest.raises(ValueError, match="ALEMBIC_IMPORT_SIGNATURE_UNOBSERVED"):
+        alembic_import_binding(changed, profile_id="candidate")
