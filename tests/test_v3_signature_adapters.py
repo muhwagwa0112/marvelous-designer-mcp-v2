@@ -118,6 +118,20 @@ def test_cpp_option_alias_is_lossless_and_codec_gated():
         validate_type({**value, "type": "Marvelous::ImportZPRJOption"}, spec, ("ImportZPRJOption",))
 
 
+def test_the_alembic_option_alias_parses_and_stays_gated_by_the_codec():
+    raw = "ImportAlembic(arg0: str, arg1: Marvelous::ImportAlembicOption) -> bool"
+    signature = parse_signature(raw)
+    assert signature.status == "parsed" and signature.raw == raw
+    spec = signature.parameters[1].type
+    assert spec.name == "Marvelous::ImportAlembicOption"
+    defaults = {"$codec": "native", "type": "ImportAlembicOption", "fields": {}}
+    validate_type(defaults, spec, ("ImportAlembicOption",))
+    # An alias only lets the name parse: a binding that does not declare the type is refused.
+    with pytest.raises(ContractError):
+        validate_type(defaults, spec)
+    assert parse_type("Marvelous::UnreviewedAlembicOption").status == "unknown"
+
+
 def test_recovered_manifest_first_edit_save_restore_routes():
     root = Path(__file__).resolve().parents[1]
     fixture = root / "artifacts/host-fixtures/current-runtime-manifest.json"

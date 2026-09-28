@@ -17,6 +17,11 @@ REVIEWED_OPTION_TYPE_ALIASES = {
     # Marvelous::ExportUSDOption) -> List[str]` and the option probe
     # (artifacts/host-fixtures/usd-option-probe-20260922.json) are the evidence.
     "Marvelous::ExportUSDOption": "ExportUSDOption",
+    # ImportAlembic carries its own option type in the runtime's own signature
+    # (measured 2026-09-29: `ImportAlembic(arg0: str, arg1: Marvelous::ImportAlembicOption) -> bool`).
+    # The alias only lets that type name parse; whether ApiTypes exposes the type, and which
+    # fields it has, is decided at call time by the plugin's own codec and never assumed here.
+    "Marvelous::ImportAlembicOption": "ImportAlembicOption",
 }
 
 
