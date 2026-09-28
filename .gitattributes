@@ -1,0 +1,3 @@
+# Byte-identical checkouts on every platform: source, config and data hashes (scope lock,
+# source manifest, plug-in bundle) are computed over file bytes, so the working tree keeps LF.
+* text=auto eol=lf
