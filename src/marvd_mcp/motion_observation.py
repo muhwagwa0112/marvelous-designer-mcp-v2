@@ -67,11 +67,11 @@ def _frame(session, function, *, timeout):
 def _layer_range(session, *, timeout):
     """The animation layer's own frame range when this runtime exposes one.
 
-    The imported clip lives in an animation layer, and the document range is a different
-    setting: sampling the document window would compare poses the clip does not define at
-    those positions. A layer range that is absent or not ascending is reported as absent
-    (the documented invalid-value sentinel arrives tagged, never as a frame number), and the
-    caller keeps the document range as its declared fallback.
+    Measured 2026-09-28 on the runtime this profile is pinned to: the getter answers with the
+    documented invalid-value sentinel for an imported avatar motion, and the document range
+    (0..100) is not the clip's range either, so the source clip's own sampled frames are what
+    the comparison is aligned on. The layer answer is still read and recorded as evidence of
+    what the host reports, never interpreted as a frame number when it is a tagged sentinel.
     """
     capability = 'api.utility_api.GetAnimationLayerFrameRange'
     if capability not in session.bridge.bindings:
@@ -104,6 +104,25 @@ def _sampler(session, *, mode, evidence_root):
         raise ValueError('MOTION_OBSERVE_CONSUMER_EXECUTABLE_MISSING')
     return MotionSourceSampler(executable=executable, executable_sha256=digest,
                                sampler_id='motion-observation', evidence_root=evidence_root, mode=mode)
+
+
+def _sample_frames(source_frames, *, document_start, document_end):
+    """The frames the host is sampled at: the source clip's own sampled frames.
+
+    The host exposes no clip-range getter for an imported avatar motion (measured 2026-09-28:
+    the animation-list getter answers with the documented invalid sentinel and the document
+    range is 0..100 while the clip occupies its own first frames), so the clip's own frame
+    numbers are the phase authority. A source frame the document range does not contain is a
+    measured refusal rather than a silently shifted sample.
+    """
+    samples = [int(round(float(frame))) for frame in (source_frames or [])]
+    if len(samples) < 2 or len(set(samples)) < 2:
+        raise ValueError('MOTION_OBSERVE_SOURCE_FRAMES_UNOBSERVED')
+    outside = [frame for frame in samples if frame < document_start or frame > document_end]
+    if outside:
+        raise ValueError('MOTION_OBSERVE_SOURCE_FRAME_OUTSIDE_HOST_RANGE:'
+                         + ','.join(map(str, outside)))
+    return samples
 
 
 def export_profile(session):
@@ -162,13 +181,18 @@ def observe_loaded_motion(session, snapshot, result):
     document_start = _frame(session, 'GetStartAnimationFrame', timeout=timeout)
     document_end = _frame(session, 'GetEndAnimationFrame', timeout=timeout)
     original = _frame(session, 'GetCurrentAnimationFrame', timeout=timeout)
-    if layer is not None:
-        start, end, range_source = layer['frame_start'], layer['frame_end'], 'animation_layer_0'
-    else:
-        start, end, range_source = document_start, document_end, 'document_animation_range'
-    samples = sorted({int(round(start)), int(round((start + end) / 2.0)), int(round(end))})
-    if len(samples) < 2 or end <= start:
+    if not document_end > document_start:
         raise ValueError('MOTION_OBSERVE_RANGE_TOO_SHORT')
+    source_sampler = _sampler(session, mode='clip', evidence_root=Path(session.bridge.output_roots[0])
+                              / 'motion-observation' / request_id / 'source-read')
+    measured_source = source_sampler(str(source), {})
+    if measured_source.get('state') != 'passed':
+        raise ValueError('MOTION_OBSERVE_SOURCE_READ_FAILED:' + str(measured_source.get('reason_code')))
+    source_frames = ((measured_source['measurements'].get('timebase') or {}).get('sample_frames')
+                     or [])
+    samples = _sample_frames(source_frames, document_start=document_start,
+                             document_end=document_end)
+    range_source = 'source_clip_frames'
     output_root = Path(session.bridge.output_roots[0])
     directory = output_root / 'motion-observation' / request_id
     directory.mkdir(parents=True, exist_ok=True)
@@ -196,11 +220,7 @@ def observe_loaded_motion(session, snapshot, result):
                      'verified': abs(observed_back - original) <= FRAME_TOLERANCE}
     if frame_restore['verified'] is not True:
         raise ValueError('MOTION_OBSERVE_FRAME_RESTORE_UNVERIFIED')
-    source_sampler = _sampler(session, mode='clip', evidence_root=directory / 'source-read')
     pose_sampler = _sampler(session, mode='pose', evidence_root=directory / 'host-read')
-    measured_source = source_sampler(str(source), {})
-    if measured_source.get('state') != 'passed':
-        raise ValueError('MOTION_OBSERVE_SOURCE_READ_FAILED:' + str(measured_source.get('reason_code')))
     pose_reads = []
     for row in exports:
         read = pose_sampler(row['path'], {})
@@ -213,16 +233,19 @@ def observe_loaded_motion(session, snapshot, result):
                 'skeleton': first['skeleton'],
                 'pose_samples': [sample for read in pose_reads for sample in read['pose_samples']],
                 'timebase': {'sample_frames': [row['frame'] for row in exports],
-                             'frame_start': start, 'frame_end': end,
-                             'timecode_origin': 'host_frame_zero'}}
+                             'frame_start': samples[0], 'frame_end': samples[-1],
+                             'timecode_origin': 'source_clip_frame_numbers'}}
     combined['samples'] = combined['pose_samples']
     comparison = compare_motion(measured_source['measurements'], combined)
     # The comparison is written beside the sampler responses: a refusal has to be readable as
     # measurements (deltas, bone names, ranges), not only as a reason code.
     (directory / 'comparison.json').write_text(
         json.dumps({'comparison': comparison, 'host_timebase': combined['timebase'],
-                    'exports': exports, 'frame_range': {'source': range_source, 'frame_start': start,
-                                                        'frame_end': end, 'animation_layer': layer}},
+                    'exports': exports,
+                    'frame_range': {'source': range_source, 'sample_frames': samples,
+                                    'document': {'frame_start': document_start,
+                                                 'frame_end': document_end},
+                                    'animation_layer': layer}},
                    ensure_ascii=False, indent=1, default=str), encoding='utf-8')
     if comparison.get('matches') is not True:
         raise ValueError('MOTION_OBSERVE_COMPARISON_FAILED:' + str(comparison.get('reason_code')))
@@ -234,10 +257,11 @@ def observe_loaded_motion(session, snapshot, result):
                                  'rest_pose_sha256': motion['rest_pose_sha256'],
                                   'rest_pose_source': 'declared_input',
                                   'import_request_id': request_id},
-                   'timebase': {'host': {'frame_start': start, 'frame_end': end,
+                   'timebase': {'host': {'document_frame_start': document_start,
+                                         'document_frame_end': document_end,
                                          'sample_frames': combined['timebase']['sample_frames']},
                                 'source': measured_source['measurements'].get('timebase')},
-                  'frame_range': {'source': range_source, 'frame_start': start, 'frame_end': end,
+                  'frame_range': {'source': range_source, 'sample_frames': samples,
                                   'document': {'frame_start': document_start,
                                                'frame_end': document_end},
                                   'animation_layer': layer},

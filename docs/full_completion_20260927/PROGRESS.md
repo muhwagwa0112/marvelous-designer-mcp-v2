@@ -439,3 +439,18 @@
   관측기 자체 코드가 아니라 그 컴파일러가 거부한다. 집중 시험 25 passed(컴파일러 경로 포함).
 - 다음: 같은 방식(r11)으로 여정 재실행.
 
+
+### r11 사이클: 관측 end-to-end 실행, 클립 위상 정렬 수정(2026-09-28 18:xx)
+
+- r11에서 `domain.animation` 여정이 **끝까지** 실행됐다: import 수용(아바타 0→1), 프레임 getter 4종,
+  `ExportFBXW` 3회(모두 receipted, 실제 파일 생성), 프레임 복원 검증, 소스/호스트 Blender 판독,
+  비교까지. 결과는 `MOTION_OBSERVE_COMPARISON_FAILED:MOTION_SAMPLE_POSE_DIFFERS`였고 남긴
+  `comparison.json`이 원인을 수치로 보여줬다:
+  - 본 이름 `['mid','root','tip']` 양쪽 동일, rest pose 회전/평행이동 delta **0.0**(단위 정규화 후 완전 일치),
+  - `unit_factor=10.0`(MD export가 1/10 축척), 표본 delta `[0.0116, 0.5530, 0.0116]` — 시작/끝은 맞고 중간만 불일치,
+  - `GetTotalEndAnimationFrame` = `-inf`(애니메이션 목록 비어 있음), `GetAnimationLayerFrameRange` = sentinel(무효),
+    문서 범위는 0..100인데 클립은 앞부분에 놓여 있었고, 0/50/100 표본의 중간값이 클립 밖(끝 자세 고정)이었다.
+- 수정: 호스트에 클립 범위 getter가 없으므로 **소스 클립의 자체 표본 프레임**(1/13/25)을 위상 기준으로 호스트를
+  샘플링한다(`_sample_frames`). 문서 범위를 벗어난 소스 프레임은 측정된 거부다. 레이어 범위는 증거로만 기록.
+- 집중 시험 26 passed.
+

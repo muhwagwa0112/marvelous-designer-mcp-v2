@@ -179,3 +179,11 @@ def test_an_absent_layer_range_is_reported_absent_not_read_as_a_frame(monkeypatc
     assert observation._layer_range(FrameSession([[25.0, 25.0]]), timeout=5) is None
     unbound = SimpleNamespace(bridge=bridge())
     assert observation._layer_range(unbound, timeout=5) is None
+
+
+def test_the_host_is_sampled_at_the_source_clips_own_frames():
+    assert observation._sample_frames([1, 13, 25], document_start=0.0, document_end=100.0) == [1, 13, 25]
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_SOURCE_FRAME_OUTSIDE_HOST_RANGE:120'):
+        observation._sample_frames([1, 13, 120], document_start=0.0, document_end=100.0)
+    with pytest.raises(ValueError, match='MOTION_OBSERVE_SOURCE_FRAMES_UNOBSERVED'):
+        observation._sample_frames([7], document_start=0.0, document_end=100.0)
