@@ -53,6 +53,18 @@ def main():
     if not static:
         for bone_name, axis, amplitude in (('root', 2, 0.0), ('mid', 0, 0.6), ('tip', 1, 0.35)):
             _keyed(rig, bone_name, axis, 0.0 if constant else amplitude, frames)
+    # Measured 2026-09-28: MD's ImportFBXW refuses an armature-only FBX ('no mesh information',
+    # 'cannot load the avatar'), so the fixture carries a skinned mesh the host can import.
+    bpy.ops.mesh.primitive_plane_add(size=0.2, location=(0.0, 0.0, 0.1))
+    mesh = bpy.context.active_object
+    mesh.name = 'MotionSheet'
+    subdivision = mesh.modifiers.new('Subdivision', 'SUBSURF')
+    subdivision.levels = 3
+    bpy.ops.object.select_all(action='DESELECT')
+    mesh.select_set(True)
+    rig.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.parent_set(type='ARMATURE_AUTO')
     bpy.ops.export_scene.fbx(filepath=str(output), use_selection=False, add_leaf_bones=False,
                              bake_anim=not static, bake_anim_use_all_bones=True)
     print('WROTE', output, 'static' if static else 'keyed')
