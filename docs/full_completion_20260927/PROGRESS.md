@@ -632,3 +632,20 @@
   깨끗한 인스턴스에서 Alembic을 시도하거나, (b) 아바타 임포트 직후 남는 다이얼로그를 리뷰된 UI 경로로 처리하는
   기능을 추가한다(현재는 USER_INPUT_REQUIRED로 거부 — 제품 설계상 자동 수락 안 함).
 - 정리: 미정산 요청 ISSUED_REVOKED, MD 종료·브로커 정지·r25 퇴역(설정 f9e59d61…).
+
+### r27/r28: 아바타 옵션 스키마 수정 + Alembic은 A/T 포즈 아바타를 요구(2026-09-29 06:xx)
+
+- r27에서 아바타 job이 AVATAR_IMPORT_RUNTIME_OR_OPTIONS_CHANGED로 거부됐다. 원인은 모션에서 이미 고친 것과 같은
+  결함(옵션 *값* 비교; 같은 런타임이 실행마다 ImportExportOption 기본값 하나를 다르게 보고). 수정: 아바타 경로도
+  _same_option_schema로 스키마만 비교하고 봉인된 값을 전송(커밋 304da61, 집중 시험 8 passed).
+- r28에서 수정 확인 + 아바타 여정 3번째 성공: domain.avatar job report status="imported",
+  imported_verified=true, count 0→1, names ["Mara_09_eye_Joint"] (effect applied).
+- 같은 문서에서 **베이크된 메시 캐시(.abc, 리그 없음)** 로 ImportAlembic을 시도했으나 또 entering → unknown
+  (약 120초). MD 창 캡처로 확인한 모달은 동일: "배치포인트를 아바타에 맞출 수 없습니다. A 또는 T 포즈에서만
+  정상 작동됩니다." 즉 MD의 Alembic import는 **문서 아바타가 A/T 포즈**여야 진행되고, 우리가 소유 자산(.avt)으로
+  임포트한 아바타 상태에서는 arrangement fitting이 거부된다(리그 포함/메시 전용 아카이브 모두 동일).
+- 분류/정산: 명령은 ENTERED_UNRESOLVED(진입 후 미응답)로 기록됐고(사후 영수증 없음), MD 종료·브로커 정지·r28
+  퇴역까지 마쳤다(설정 f9e59d61…). 제품 상태는 **NOT_READY**.
+- 다음 관측 경로 재정렬: 외부 fixture/포즈 요구가 없는 **MD 자체 녹화·캐시** 경로(P04 범위)가 더 유망하다 —
+  소유 의복 문서에서 시뮬레이션/녹화 후 ExportAlembicW 캐시의 프레임 샘플과 GetClothPositions로 모션 영향을
+  관측한다. Alembic import 경로는 A/T 포즈 상태를 만들 수단(포즈 파일 또는 적절한 아바타)이 확보될 때 재개한다.
