@@ -33,7 +33,13 @@ def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER,
     # Its avatar postcondition is deliberately not reused for an FBX import.
     from .avatar_import_profile import avatar_import_binding
     schema, options = avatar_import_binding(runtime, profile_id=profile_id)
-    alembic_binding, alembic_options = alembic_import_binding(runtime, profile_id=profile_id)
+    # Each route requires only its own import. A runtime without the Alembic import keeps the
+    # FBX route; an .abc source is then refused by route selection, before any side effect.
+    try:
+        alembic_binding, alembic_options = alembic_import_binding(runtime, profile_id=profile_id)
+        alembic_unavailable = None
+    except ValueError as error:
+        alembic_binding, alembic_options, alembic_unavailable = None, None, str(error)
     module = runtime.get('modules', {}).get('import_api', {})
     entries = [r for r in module.get('functions', []) if r.get('name') == 'ImportFBXW']
     if module.get('available') is not True or len(entries) != 1 or entries[0].get('signatures') != [SIGNATURE]:
@@ -53,14 +59,19 @@ def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER,
         'motion_observer': motion_observer}
     # The Alembic route travels with the profile: the same job kind, a source format whose own
     # import is the only surface this runtime offers for an animation-carrying archive.
-    profile['alembic'] = {'capability_id': ALEMBIC_CAPABILITY, 'signature': ALEMBIC_SIGNATURE,
-                          'options': alembic_options, 'option_type': ALEMBIC_OPTION_TYPE}
+    bindings = {CAPABILITY: binding}
+    if alembic_binding is None:
+        profile['alembic'] = {'unavailable': alembic_unavailable}
+    else:
+        profile['alembic'] = {'capability_id': ALEMBIC_CAPABILITY, 'signature': ALEMBIC_SIGNATURE,
+                              'options': alembic_options, 'option_type': ALEMBIC_OPTION_TYPE}
+        bindings[ALEMBIC_CAPABILITY] = alembic_binding
     if export_profile is not None:
         # The observation exports the avatar the host loaded, so it needs the reviewed avatar
         # export profile (options, coordinates and the reviewed binding). The profile is declared
         # here, in the sealed domain profiles, never passed by a job payload.
         profile['export_profile'] = dict(export_profile)
-    return {'bindings': {CAPABILITY: binding, ALEMBIC_CAPABILITY: alembic_binding}, 'profile': profile}
+    return {'bindings': bindings, 'profile': profile}
 
 
 def motion_route(path):
@@ -80,6 +91,8 @@ def _route_settings(config, expected, suffix):
         return sealed, live
     sealed_entry = config.get('alembic') or {}
     live_entry = (expected or {}).get('alembic') or {}
+    if 'capability_id' not in sealed_entry or 'options' not in live_entry:
+        raise ValueError('MOTION_LOAD_ROUTE_UNAVAILABLE:' + suffix)
     return ({'capability_id': sealed_entry.get('capability_id'),
              'signature': sealed_entry.get('signature'), 'options': sealed_entry.get('options')},
             {'options': live_entry.get('options')})

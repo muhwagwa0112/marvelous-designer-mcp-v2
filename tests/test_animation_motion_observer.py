@@ -162,3 +162,25 @@ def test_the_alembic_binding_sends_the_native_defaults_and_refuses_an_unobserved
             {"name": "ImportAlembic", "signatures": ["ImportAlembic(arg0: str) -> bool"]}]}}}
     with pytest.raises(ValueError, match="ALEMBIC_IMPORT_SIGNATURE_UNOBSERVED"):
         alembic_import_binding(changed, profile_id="candidate")
+
+
+def test_fbx_route_does_not_require_the_alembic_import(monkeypatch):
+    """R02: a runtime without ImportAlembic keeps the FBX motion route; only .abc is refused."""
+    import marvd_mcp.animation_motion as motion
+    monkeypatch.setattr("marvd_mcp.avatar_import_profile.avatar_import_binding",
+                        lambda runtime, profile_id: ({"option_fields": {}, "runtime_fingerprint": "a" * 64},
+                                                     {"$codec": "native", "type": "ImportExportOption",
+                                                      "fields": {}}))
+
+    def no_alembic(runtime, profile_id):
+        raise ValueError("ALEMBIC_IMPORT_SIGNATURE_UNOBSERVED")
+    monkeypatch.setattr(motion, "alembic_import_binding", no_alembic)
+    runtime = {"modules": {"import_api": {"available": True, "functions": [
+        {"name": "ImportFBXW", "signatures": [SIGNATURE]}]}}}
+    built = motion_load_profile(runtime, profile_id="candidate")
+    assert set(built["bindings"]) == {"api.import_api.ImportFBXW"}
+    assert built["profile"]["alembic"] == {"unavailable": "ALEMBIC_IMPORT_SIGNATURE_UNOBSERVED"}
+    sealed, live = _route_settings(built["profile"], built["profile"], ".fbx")
+    assert sealed["capability_id"] == "api.import_api.ImportFBXW"
+    with pytest.raises(ValueError, match="MOTION_LOAD_ROUTE_UNAVAILABLE:.abc"):
+        _route_settings(built["profile"], built["profile"], ".abc")
