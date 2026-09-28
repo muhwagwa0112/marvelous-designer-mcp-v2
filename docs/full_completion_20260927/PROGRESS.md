@@ -568,3 +568,20 @@
   프로필 구성, (c) Blender로 애니메이션 .abc fixture 생성, (d) import 후 animation list/layer 범위와
   프레임별 export를 관측한다. (a)는 플러그인측 변경이므로 라이브 manifest 재봉인 절차를 다시 밟는다.
 
+
+### r20/r21: Alembic import는 디스패치·성공하지만 모달(A/T 포즈)이 자동 경로를 막는다(2026-09-29 02:xx)
+
+- r20(소스 4953a3d, r19 라이브 manifest로 재봉인, bindings=captured)에서 .abc fixture로 모션 job을 실행했다.
+  첫 시도는 ImportAlembic이 entering 상태로 110초 이상 멈췄고 job은 unknown이 됐다. MD 창을 캡처하니 모달이
+  있었다: "배치포인트를 아바타에 맞출 수 없습니다. A 또는 T 포즈에서만 정상 작동됩니다."
+- 모달을 확인으로 닫자 늦은 receipt가 도착했다: api.import_api.ImportAlembic → transport responded, api success,
+  native_entry_state returned, result true (총 164.8초). 즉 시그니처/별칭 수정으로 Alembic import 호출 자체는
+  실제로 실행되고 성공한다.
+- 두 번째 job(같은 후보, 같은 요청)은 다시 모달에 막혀(자동 해제 1회 시도) runtime_manifest read가
+  REQUEST_UNCERTAIN으로 끝났고, MD는 임포트 후 Python Editor 패널을 띄운 상태였다.
+- 결론(측정): MD의 ImportAlembic은 (a) 아바타 컨텍스트를 요구하고(humanoid가 아닌 메시/리그 아카이브에는
+  arrangement point fitting 경고 모달), (b) 그 모달이 네이티브 호출을 블록해 자동 경로로는 완료할 수 없다
+  (호스트는 다이얼로그를 자동 수락하지 않는다). Alembic을 모션 경로로 쓰려면 A/T 포즈 humanoid 아바타가 있는
+  문서와 리뷰된 다이얼로그 처리 경로가 필요하다.
+- 정리: r21 job의 미정산 read 1건은 제품 경로(inspect-original→settle)로 ISSUED_REVOKED 처리했고, MD 종료·
+  브로커 정지·r20 등록 퇴역(설정 sha f9e59d61…)까지 마쳤다. 제품 상태는 여전히 NOT_READY.
