@@ -603,3 +603,17 @@
   됐다(kernel fault 0건, MD는 Python Editor 패널을 띄운 상태). 미정산 요청은 제품 경로로 ISSUED_REVOKED 정산했고
   MD 종료·브로커 정지·r23 등록 퇴역까지 마쳤다.
 - 집중 시험: tests/test_avatar_import.py 5 passed(정상/비어있지않음/그랜트없음/미정산/인벤토리불일치).
+
+### r24: 아바타 재실행과 Alembic 재시도, 이름 읽기 사전조건 정정(2026-09-29 04:xx)
+
+- r24에서 아바타 job을 다시 실행했다: ImportAvatar는 다시 정상 수용(receipted)됐고, 그 뒤 이름 목록 읽기가
+  또 PRECONDITION_UNOBSERVED로 거부됐다. 원인: 공용 call_with_frame_observation 헬퍼는 프레임 getter
+  집합만 처리하고 GetAvatarNameList는 그대로 통과시킨다. 정정: 인벤토리 읽기가 이 세션에서 scene을
+  inspect해 그 라벨을 실제로 세우고, 바인딩이 요구하는 라벨 중 관측할 수 없는 것은
+  AVATAR_INVENTORY_PRECONDITION_UNSUPPORTED로 거부한다(커밋 2263787, 집중 시험 7 passed).
+- 같은 문서(아바타 임포트됨)에서 Alembic .abc 모션 job을 다시 시도했으나 또 import 이전 read의 wake가
+  전달되지 않아 job이 REQUEST_UNCERTAIN이 됐다(자동 모달 해제 2회, MD는 Python Editor 패널 표시).
+  즉 현재 MD 인스턴스에서 아바타 임포트 이후에는 wake가 자주 실패한다 — 다음 사이클에서는 아바타 여정과
+  Alembic 여정을 같은 인스턴스에서 연속 실행하지 말고, 아바타 임포트 성공 후 새 인스턴스(재launch)에서
+  Alembic을 시도하거나 아바타+모션을 한 job/한 문서 시퀀스로 묶는 편이 낫다(측정 근거: r23·r24 모두 같은 지점 정지).
+- 정리: 미정산 요청 ISSUED_REVOKED 정산, MD 종료·브로커 정지·r24 등록 퇴역(설정 f9e59d61…).
