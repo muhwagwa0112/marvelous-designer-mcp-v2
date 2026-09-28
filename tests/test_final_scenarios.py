@@ -274,67 +274,65 @@ def test_image_commit_uses_typed_recipe_and_preserves_applied_geometry(scenario_
     assert session.restores==0 and "restore" not in result
 
 
-def test_bounded_simulation_uses_native_completion_contract_without_inventing_settling(scenario_port):
+def _bounded_session(scenario_port, monkeypatch):
     session,context,restore=scenario_port
     session.state["patterns"]=[{"index":i,"ref":str(i),"name":n,"resolution":"resolved"} for i,n in enumerate(("front","back"))]
     session.placements={0:"Front",1:"Back"}
     session.bridge.bindings["api.utility_api.Simulate"]={"max_call_steps":16,"postcondition_adapter":"fixed_steps_completed"}
-    session.bridge.bindings["api.utility_api.GetClothPositions"]={"effects":["scene_read"],
-        "required_postconditions":["cloth_positions_sampled"]}
-    resting=[0.,0.,0.,10.,0.,0.,0.,20.,0.]
+    session.bridge.bindings["api.export_api.ExportOBJW"]={}
+    resting=[[0.,0.,0.],[0.1,0.,0.],[0.,0.15,0.]]
+    samples=[]
+    def sampler(observer):
+        def sample(simulation_request_id):
+            samples.append(simulation_request_id)
+            return {"positions":resting,"faces":[[0,1,2]],"topology_sha256":"t","vertex_count":3,
+                    "quantum":0.5e-6,"evidence_id":"e","request_id":str(uuid4()),
+                    "simulation_request_id":simulation_request_id}
+        return sample
+    monkeypatch.setattr("marvd_mcp.settling_observation.obj_sampler",sampler)
+    monkeypatch.setattr(FinalScenarioRunner,"settling_observer",lambda self:SimpleNamespace(records=[]))
     original=session.call
     def call(operation,**kwargs):
-        if operation["function"]=="GetClothPositions":
-            session.calls.append(operation)
-            observation=full_cloth_observation(resting,resting)
-            return dict(request_id=str(uuid4()),transport_state="responded",api_outcome="success",
-                postcondition_state="passed",effect_state="none",native_started=True,
-                result=NativeCodec().encode({"native_return":None,"postcondition":observation}))
         if operation["function"]!="Simulate":return original(operation,**kwargs)
         session.calls.append(operation)
         return dict(request_id=str(uuid4()),transport_state="responded",api_outcome="success",postcondition_state="passed",
             effect_state="applied",native_started=True,result=NativeCodec().encode({"native_return":True,
                 "postcondition":{"adapter":"fixed_steps_completed","observation_level":"native_completion_contract","completed_steps":operation["args"][0]}}))
     session.call=call
+    return session,context,restore,samples
+
+
+def test_bounded_simulation_uses_native_completion_contract_without_inventing_settling(scenario_port,monkeypatch):
+    session,context,restore,samples=_bounded_session(scenario_port,monkeypatch)
     result=FinalScenarioRunner(context,session,restore).run("final.simulation",{
         "profile_id":"bounded_native","payload":{"steps":3},"recipe_profile":"observed"},lambda:False)
     assert result["completed_steps"]==3 and session.restores==1
     assert len([c for c in session.calls if c["function"]=="Simulate"])==3
+    assert samples[:2]==[None,None] and all(samples[2:]) and len(samples)==5
     settling=result["settling_observations"]
     # A cloth that never moves can never be reported as settled, however many steps ran.
     assert len(settling)==1 and settling[0]["array_changed"] is False
     assert [c["difference"]["linf"] for c in settling[0]["chunks"]]==[0.0,0.0,0.0]
-    assert settling[0]["noop_control"]["noise_linf"]==0.0
     calibration=result["settling_calibration"]
     assert calibration["settling_verified"] is False
-    # Without an installed garment OBJ profile there is no topology: correspondence stays unverified.
-    assert result["settling_pairs"]["before"]["reason_code"]=="SETTLING_OBJ_EXPORT_PROFILE_UNAVAILABLE"
-    assert "SETTLING_VERTEX_CORRESPONDENCE_UNVERIFIED" in calibration["limits"]
     assert "SETTLING_NO_MOTION_BEYOND_RESOLUTION" in calibration["limits"]
     assert "SIMULATION_SETTLING_NOT_OBSERVED" in result["unavailable_contracts"]
 
 
-def test_bounded_simulation_cancel_keeps_completed_chunks_without_restore(scenario_port):
+def test_bounded_simulation_without_an_installed_obj_profile_refuses_before_any_solver_call(scenario_port):
     session,context,restore=scenario_port
     session.state["patterns"]=[{"index":i,"ref":str(i),"name":n,"resolution":"resolved"} for i,n in enumerate(("front","back"))]
     session.placements={0:"Front",1:"Back"}
     session.bridge.bindings["api.utility_api.Simulate"]={"max_call_steps":16,"postcondition_adapter":"fixed_steps_completed"}
-    session.bridge.bindings["api.utility_api.GetClothPositions"]={"effects":["scene_read"],
-        "required_postconditions":["cloth_positions_sampled"]}
-    resting=[0.,0.,0.,10.,0.,0.,0.,20.,0.]
-    original=session.call
-    def call(operation,**kwargs):
-        if operation["function"]=="GetClothPositions":
-            observation=full_cloth_observation(resting,resting)
-            return dict(request_id=str(uuid4()),transport_state="responded",api_outcome="success",
-                postcondition_state="passed",effect_state="none",native_started=True,
-                result=NativeCodec().encode({"native_return":None,"postcondition":observation}))
-        if operation["function"]!="Simulate":return original(operation,**kwargs)
-        session.calls.append(operation)
-        return dict(request_id=str(uuid4()),transport_state="responded",api_outcome="success",postcondition_state="passed",
-            effect_state="applied",native_started=True,result=NativeCodec().encode({"native_return":True,
-                "postcondition":{"adapter":"fixed_steps_completed","observation_level":"native_completion_contract","completed_steps":operation["args"][0]}}))
-    session.call=call
+    session.bridge.bindings["api.export_api.ExportOBJW"]={}
+    with pytest.raises(ValueError,match="SETTLING_OBJ_EXPORT_PROFILE_UNAVAILABLE"):
+        FinalScenarioRunner(context,session,restore).run("final.simulation",{
+            "profile_id":"bounded_native","payload":{"steps":3},"recipe_profile":"observed"},lambda:False)
+    assert not [c for c in session.calls if c["function"]=="Simulate"] and session.restores==0
+
+
+def test_bounded_simulation_cancel_keeps_completed_chunks_without_restore(scenario_port,monkeypatch):
+    session,context,restore,samples=_bounded_session(scenario_port,monkeypatch)
     polls=iter([False]+[False]*2+[True]*8)
     result=FinalScenarioRunner(context,session,restore).run("final.simulation",{
         "profile_id":"bounded_native","payload":{"steps":8},"recipe_profile":"observed"},lambda:next(polls))

@@ -272,9 +272,9 @@ class FinalScenarioRunner:
                 before = self.observe("before_lifecycle", payload["recipe_profile"])
                 domain = profile.split(".")[1]
                 if profile == "final.simulation" and payload["profile_id"] == "bounded_native":
-                    from ..settling_observation import observe_settling
+                    from ..settling_observation import calibrate_settling, obj_sampler, observe_settling
                     _fields(payload["payload"], {"steps"})
-                    self.require("api.utility_api.Simulate", "api.utility_api.GetClothPositions")
+                    self.require("api.utility_api.Simulate", "api.export_api.ExportOBJW")
                     binding = self.session.bridge.bindings["api.utility_api.Simulate"]
                     steps = payload["payload"]["steps"]
                     if (type(steps) is not int or not 1 <= steps <= binding.get("max_call_steps",0)
@@ -283,14 +283,14 @@ class FinalScenarioRunner:
                         or any(not p.get("arrangement") for p in before["panels"])):
                         raise ValueError("FINAL_BOUNDED_SIMULATION_PRECONDITIONS_UNOBSERVED")
                     # The solver receipt says steps ran; it never says the cloth moved or came to
-                    # rest. The host own complete cloth XYZ is sampled after every chunk (raw), and
-                    # same-state cloth/OBJ pairs before and after decide vertex correspondence,
-                    # units and the rest tolerance for the physical claim (P04, R01).
-                    from ..settling_observation import calibrate_settling
-                    pair_before = self.settling_pair("before")
-                    observation = observe_settling(self.session, steps=steps, timeout=120,
-                        on_receipt=self.report["native_results"].append, cancel=cancel)
+                    # rest. The complete garment geometry is sampled through the installed OBJ
+                    # export after every chunk (GetClothPositions returns nothing to Python, r40),
+                    # and calibrate_settling decides indexing, units and rest tolerance (P04, R01).
+                    observer = self.settling_observer()
+                    observation = observe_settling(self.session, steps=steps, sample=obj_sampler(observer),
+                        timeout=120, on_receipt=self.report["native_results"].append, cancel=cancel)
                     self.report["settling_observations"] = [observation]
+                    self.report["settling_exports"] = [record.get("export") for record in observer.records]
                     if observation["status"] == "cancelled":
                         # Completed chunks stay recorded; the document keeps their effect and is
                         # not restored behind the caller's back.
@@ -298,15 +298,14 @@ class FinalScenarioRunner:
                             completed_steps=observation["completed_steps"],
                             simulation_native_chunks=observation["chunks"])
                         return self.report
-                    pair_after = self.settling_pair("after") if pair_before is not None else None
-                    calibration = calibrate_settling(observation, pair_before, pair_after,
+                    calibration = calibrate_settling(observation,
                         # Native outline readback of the same panels (closed straight outlines, mm).
                         expected_area_mm2=sum(abs(g["geometry"]["outline"]["area_mm2"]) for g in before["geometry"]))
                     native = {"status":"completed", "completed_steps":observation["completed_steps"],
                         "attempted_chunks":observation["chunks"],
                         "observations":[observation], "calibration":calibration,
                         "settled":calibration["settling_verified"],
-                        "lifecycle_scope":"bounded Simulate chunks with the host complete cloth XYZ read after each; physical settling only from calibrate_settling"}
+                        "lifecycle_scope":"bounded Simulate chunks with the garment OBJ geometry sampled after each; physical settling only from calibrate_settling"}
                     self.report["settling_calibration"] = calibration
                 else:
                     native = self.domain(domain, payload["profile_id"], payload["payload"], cancel)
@@ -342,13 +341,8 @@ class FinalScenarioRunner:
                 postcondition_state="passed", original_snapshot=original)
             return self.report
 
-    def settling_pair(self, label):
-        """One same-state cloth/OBJ pair through the installed garment OBJ export profile.
-
-        A refused or missing export leaves correspondence unverified and is recorded; an export
-        whose native outcome is unknown stops the journey like any other unknown mutation.
-        """
-        from ..cloth_geometry import acquire_cloth_obj_pair
+    def settling_observer(self):
+        """The authenticated garment OBJ sampler over the one installed garment OBJ profile."""
         from ..simulation_geometry import NativeObjGeometryObserver
         profiles = self.session.bridge.domain_profiles.get("export", {})
         candidates = [pid for pid, config in profiles.items()
@@ -356,31 +350,12 @@ class FinalScenarioRunner:
                       and (config.get("profile") or {}).get("options", {}).get("bExportGarment") is True
                       and (config.get("profile") or {}).get("options", {}).get("bExportAvatar") is False
                       and (config.get("profile") or {}).get("required_level") not in (None, "presence")]
-        records = self.report.setdefault("settling_pairs", {})
         if len(candidates) != 1 or "export" not in self.context.domain_factories:
-            records[label] = {"status": "unavailable", "reason_code": "SETTLING_OBJ_EXPORT_PROFILE_UNAVAILABLE",
-                              "candidates": candidates}
-            return None
-        observer = NativeObjGeometryObserver(self.session,
+            raise ValueError("SETTLING_OBJ_EXPORT_PROFILE_UNAVAILABLE")
+        self.report["settling_export_profile"] = candidates[0]
+        return NativeObjGeometryObserver(self.session,
             self.context.domain_factories["export"](self.session, candidates[0]),
             profile_config=profiles[candidates[0]])
-        try:
-            pair = acquire_cloth_obj_pair(observer)
-        except ValueError as error:
-            exports = [r.get("export") or {} for r in observer.records]
-            native = [e.get("native_result") or {} for e in exports]
-            records[label] = {"status": "refused", "reason_code": str(error), "exports": exports}
-            if any(n.get("effect_state") == "unknown" or (n and n.get("transport_state") != "responded")
-                   for n in native):
-                raise ValueError("FINAL_NATIVE_OUTCOME_UNKNOWN") from error
-            return None
-        records[label] = {"status": "acquired", "export_profile": candidates[0],
-                          "evidence_id": pair["evidence_id"],
-                          "export_request": pair["export_geometry"]["export_request"],
-                          "artifact": pair["export_geometry"]["mesh"]["artifact"],
-                          "vertex_count": pair["export_geometry"]["mesh"]["vertex_count"],
-                          "face_count": pair["export_geometry"]["mesh"].get("face_count")}
-        return pair
 
     def advanced(self, payload, cancel):
         from .advanced_scenarios import run_advanced_primitives
