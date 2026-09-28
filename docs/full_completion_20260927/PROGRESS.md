@@ -617,3 +617,18 @@
   Alembic 여정을 같은 인스턴스에서 연속 실행하지 말고, 아바타 임포트 성공 후 새 인스턴스(재launch)에서
   Alembic을 시도하거나 아바타+모션을 한 job/한 문서 시퀀스로 묶는 편이 낫다(측정 근거: r23·r24 모두 같은 지점 정지).
 - 정리: 미정산 요청 ISSUED_REVOKED 정산, MD 종료·브로커 정지·r24 등록 퇴역(설정 f9e59d61…).
+
+### r25: 아바타 여정 완전 실증, Alembic은 MD의 USER_INPUT_REQUIRED로 차단(2026-09-29 05:xx)
+
+- r25에서 아바타 job이 **완전히** 통과했다: avatar_count_before 0 → ImportAvatar settled(plugin 자체 readback
+  avatar_import_observed: 1, patterns 0→0) → 별도 GetAvatarCount 1 → GetAvatarNameList 성공,
+  report status="imported", imported_verified=true, avatar_names_after=["Mara_09_eye_Joint"], reason_code null.
+  (이름 읽기 사전조건 수정 2263787이 실제 실행에서 확인됨.)
+- 같은 문서에서 Alembic .abc 모션 job을 다시 시도했으나 첫 read(scene_info)에서 job이 uncertain이 됐고,
+  그 원인 코드는 **USER_INPUT_REQUIRED**였다(ui_worker가 MD의 다이얼로그를 사용자 입력 필요로 분류 → 호스트가
+  wake를 거부). 모달을 닫은 뒤의 read job도 같은 코드로 실패해, 그 시점 MD 인스턴스는 자동 wake가 불가한
+  상태였다. 즉 r23·r24·r25 모두 "아바타 임포트 후 MD가 사용자 입력이 필요한 다이얼로그를 띄운다"는 같은 원인이다.
+- 다음 동작(구체적): 아바타 임포트가 끝난 뒤 (a) MD를 정상 종료하고 같은 문서를 다시 열어(소유 문서 재개방)
+  깨끗한 인스턴스에서 Alembic을 시도하거나, (b) 아바타 임포트 직후 남는 다이얼로그를 리뷰된 UI 경로로 처리하는
+  기능을 추가한다(현재는 USER_INPUT_REQUIRED로 거부 — 제품 설계상 자동 수락 안 함).
+- 정리: 미정산 요청 ISSUED_REVOKED, MD 종료·브로커 정지·r25 퇴역(설정 f9e59d61…).
