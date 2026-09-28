@@ -473,3 +473,19 @@
   모션의 영향을 받는 **의복(cloth)** 상태(`GetClothPositions`)를 프레임별로 관측한다. 이는 P04의
   recording/cache 관측 범위와 맞물린다. 이 경로는 아직 구현/측정 전이다.
 
+
+### r13: MoveAnimationFrame도 같은 자세 — export 경로는 모션을 관측하지 못함(2026-09-28 20:xx)
+
+- `MoveAnimationFrame`(애니메이션 이동)으로 샘플링해도 결과는 동일했다: r13의 export 3개(프레임 1/13/25)가
+  **모두 동일한 pose signature `f44b2ea2ebcc6df5`**, 관측기는 `MOTION_OBSERVE_HOST_POSE_FRAME_INDEPENDENT`로
+  거부했다. r11(0/50/100), r12(1/13/25, SetCurrentAnimationFrame), r13(1/13/25, MoveAnimationFrame)을 합쳐
+  서로 다른 9개 프레임의 export가 하나의 자세를 보였다.
+- 따라서 이 런타임에서 `ImportFBXW` + 프레임 이동 + `ExportFBXW` 경로로는 **로드된 모션의 프레임별 자세를
+  관측할 수 없다**는 것이 측정으로 확정됐다. 관측 가능한 것은 (a) 아바타 생성(0→1), (b) export 자세가
+  소스의 첫/rest 자세와 단위 정규화 후 일치(rest delta 0.0)다.
+- 남은 관측 경로(구현 필요, 아직 측정 전): MD의 **녹화**(`SetAnimationRecording`+`RunAnimationRecording`)로
+  애니메이션 레이어를 만들고 `GetAnimationLayerFrameRange(0)`로 범위를 네이티브로 읽기, 의복 시뮬레이션을
+  동반한 `GetClothPositions` 프레임 비교, 3D 스냅샷 렌더 비교. 이들은 P04의 recording/cache 범위와 겹친다.
+- 현재 상태: r13 후보(`D:\mdfc-r13-cf99058`)와 MD/브로커는 다음 단계를 위해 살아 있다(등록 유지).
+  제품 상태는 여전히 **NOT_READY**이며, P03의 양성 여정은 위 관측 공백 때문에 완료로 계산하지 않는다.
+
