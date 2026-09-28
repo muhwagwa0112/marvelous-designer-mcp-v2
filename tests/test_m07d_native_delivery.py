@@ -181,6 +181,13 @@ class _RefreshingBridge:
         self._database = None
         self._sessions = {}
         self.session_id = "delivery-regression"
+        import tempfile
+        # session() looks for an incident context under the authority root; none exists here.
+        self._authority_root = Path(tempfile.mkdtemp(prefix="m07d-authority-"))
+        self._incident_context = None  # NativeBridge.__init__ default: no incident control
+
+    def verify_authority_root(self):
+        return self._authority_root
 
 
 @pytest.fixture

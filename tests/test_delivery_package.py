@@ -156,9 +156,12 @@ def test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched(pack
     assert manifest["default_mcp_changed"] is False
     branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=REPO,
                             capture_output=True, text=True, check=True).stdout.strip()
-    assert branch in {"codex/md-mcp-closed-decisions-20260922",
-                      "codex/md-mcp-final-close-20260926",
-                      "codex/md-mcp-full-completion-20260927"}
+    # Delivery work happens on a work branch, never on main or a detached checkout.
+    assert branch not in {"main", "master", "HEAD"}
+    main = subprocess.run(["git", "rev-parse", "main"], cwd=REPO, capture_output=True, text=True).stdout.strip()
+    origin_main = subprocess.run(["git", "rev-parse", "origin/main"], cwd=REPO,
+                                 capture_output=True, text=True).stdout.strip()
+    assert main == origin_main  # the local main branch was not moved by delivery work
     # The audited candidate tracking ref is preserved; the new final branch is local only.
     remote_branch = "codex/md-mcp-closed-decisions-20260922"
     pushed = subprocess.run(["git", "rev-parse", f"origin/{remote_branch}"], cwd=REPO,

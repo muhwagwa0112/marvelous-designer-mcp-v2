@@ -239,6 +239,10 @@ def test_detached_stdio_is_pinned_and_carries_original_acquisition_ref(scope, mo
         return {"results": [{"job_id": "offline-job"}]}
     monkeypatch.setattr(native_driver_faults, "stdio_calls", stdio)
     request = tmp_path / "request.json"; request.write_text('{}')
+    # Bootstrap readiness and follow-on admission are separate gates with their own tests.
+    monkeypatch.setattr(driver, "_require_ready_bootstrap", lambda stage: None)
+    monkeypatch.setattr(driver, "_followon_admission", lambda request: {"admitted": True, "checks": {},
+                                                                         "reason_codes": []})
     returned = driver.stage_submit_detached(SimpleNamespace(request=request, kind="domain.read"))
     emitted = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     transcript = json.loads(Path(emitted["transcript"]).read_text())

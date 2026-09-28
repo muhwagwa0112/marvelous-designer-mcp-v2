@@ -276,7 +276,7 @@ def test_advanced_owned_assets_are_sealed_external_inputs(tmp_path, monkeypatch)
     assert set(assets) == {"graphic", "trim"}
     for asset in assets.values():
         path = Path(asset["path"])
-        assert path.is_relative_to(root / "outputs/fixtures/advanced-primitives")
+        assert path.is_relative_to(root / "fixture-authority/outputs/fixtures/advanced-primitives")
         assert asset["native_verified"] is False and policy._hash(path) == asset["sha256"]
         assert any(ref["path"] == path.relative_to(root).as_posix() and ref["sha256"] == asset["sha256"]
                    for ref in result["external_inputs"])

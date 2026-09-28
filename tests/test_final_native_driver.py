@@ -350,11 +350,25 @@ def snapshot_pair(tmp_path):
 
 
 @pytest.mark.parametrize("changed", ["scripts/run.py", "tests/test_x.py", "docs/authority.json"])
-def test_snapshot_includes_execution_inputs(snapshot_pair, changed):
+def test_tooling_and_documents_may_move_on_while_the_candidate_is_prepared(snapshot_pair, changed):
+    """9eb2ccc: only the product runtime pins a sealed candidate; the delta stays recorded."""
     from native_driver_support import snapshot_matches
     repo, snapshot = snapshot_pair
     assert snapshot_matches(snapshot, repo)
     (repo / changed).write_text("changed", encoding="utf-8")
+    assert snapshot_matches(snapshot, repo)
+
+
+@pytest.mark.parametrize("change", ["repo_runtime", "snapshot_runtime", "snapshot_tooling", "runtime_added"])
+def test_snapshot_refuses_runtime_or_copied_byte_changes(snapshot_pair, change):
+    from native_driver_support import snapshot_matches
+    repo, snapshot = snapshot_pair
+    target = {"repo_runtime": repo / "src/pkg.py", "snapshot_runtime": snapshot / "src/pkg.py",
+              "snapshot_tooling": snapshot / "scripts/run.py", "runtime_added": repo / "src/new.py"}[change]
+    target.write_text("changed", encoding="utf-8")
+    if change == "runtime_added":
+        import subprocess
+        subprocess.run(["git", "-C", str(repo), "add", "src/new.py"], check=True, capture_output=True)
     assert not snapshot_matches(snapshot, repo)
 
 
@@ -434,6 +448,11 @@ def test_sealed_runtime_rejects_different_installation(tmp_path, monkeypatch):
     monkeypatch.setattr(source_identity, "source_manifest", lambda _: source)
     (root / "SOURCE_MANIFEST.json").write_text(json.dumps(source))
     (root / "EXECUTION_INPUT_MANIFEST.json").write_text(json.dumps(source))
+    # Non-runtime sealed inputs are verified against the build snapshot the candidate came from.
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    (snapshot / "source.py").write_bytes(b"source")
+    (root / "CANDIDATE_BUILD.json").write_text(json.dumps({"snapshot": str(snapshot)}))
     record = {"schema_version": 1, "source_commit": source["source_commit"],
               "source_content_manifest_sha256": source["content_sha256"],
               "execution_inputs_sha256": source["content_sha256"], "lockfile_sha256": "b"*64,
