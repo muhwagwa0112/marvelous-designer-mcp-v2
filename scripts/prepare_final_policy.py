@@ -368,6 +368,11 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
                                       ("fbx_export", "api.export_api.ExportFBXW")):
                 if capability in bindings:
                     profiles["export"][name] = general[name]
+            # The Alembic cache is also an export in its own right: the P04 cache observation
+            # exports the fixture garment with ExportAlembicW and re-imports that file, so the
+            # profile belongs to the export domain as well as to the motion observation.
+            if "api.export_api.ExportAlembicW" in bindings and isinstance(general.get("alembic_export"), dict):
+                profiles["export"]["alembic_export"] = general["alembic_export"]
             motion_export = general.get("motion_export")
             motion_options = ((motion_export or {}).get("profile") or {}).get("options")
             if ("animation" in profiles and "motion_load" in profiles["animation"]
