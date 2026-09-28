@@ -164,3 +164,62 @@ def test_v4_trigger_redelivers_once_when_the_click_delivered_no_entry_input(monk
     assert sleeps==[0.75]
     assert session.wake_evidence['reason_code'] is None
     assert session.wake_evidence['worker_replies'][0]['reason_code']=='UI_TARGET_NOT_FOUND'
+
+
+def _focus_reply(request_id, *, entry_clicked=False, reason='UI_FOCUS_MISMATCH'):
+    return {'request_id': request_id, 'reason_code': reason, 'trigger_attempted': True,
+            'observation': {'kind': 'unsigned_focus_observation', 'expected_owner': 11,
+                            'foreground_hwnd': 22, 'foreground_pid': 33, 'foreground_root_owner': 22,
+                            'allow_owned_popup': True, 'foreground_null': False,
+                            'foreground_same_process': False, 'foreground_image': 'Claude.exe',
+                            'foreground_class': 'Chrome_WidgetWin_1', 'title': 'PRIVATE-TITLE'},
+            'ui_worker_diagnostic': {'stages': ['menu_popup_open', 'entry_selector'],
+                                     'transport_trace': {'request_id': request_id,
+                                                         'dispatcher_entry_input_attempted': entry_clicked,
+                                                         'events': []}}}
+
+
+def _queue_session(tmp_path, request_id, replies, *, others=()):
+    from marvd_mcp.ipc_v4 import CommandPaths
+    from marvd_mcp.shared.protocol import InstanceIdentity
+    instance = InstanceIdentity(pid=1, process_created_at='2026-09-28T00:00:00+00:00',
+                                executable_identity='a' * 64, plugin_session_nonce=str(uuid4()))
+    paths = CommandPaths(tmp_path / 'queue', instance)
+    paths.ensure()
+    for rid in (request_id, *others):
+        paths.file('commands', rid).write_text('{}', encoding='utf-8')
+    calls = []
+    ui = SimpleNamespace(timeout=None,
+        invoke_dispatcher=lambda rid: calls.append(rid) or replies[min(len(calls) - 1, len(replies) - 1)])
+    session = SimpleNamespace(bridge=SimpleNamespace(deployment={'sidecar_path': 'unused'}, secret=b'test',
+                                                     root=tmp_path), instance=instance, ui=ui, wake_evidence=None)
+    return session, calls
+
+
+def test_focus_refusal_before_entry_click_rewakes_only_the_sole_pending_request(tmp_path, monkeypatch):
+    request_id = str(uuid4())
+    monkeypatch.setattr('marvd_mcp.shared.bootstrap.retire_expired_bootstrap_intent', lambda *a, **k: None)
+    monkeypatch.setattr('marvd_mcp.native_runtime.time.sleep', lambda delay: None)
+    session, calls = _queue_session(tmp_path, request_id,
+        [_focus_reply(request_id), {'request_id': request_id, 'reason_code': None, 'trigger_attempted': True}])
+    NativeSession._v4_trigger(session, request_id, 8)
+    assert calls == [request_id, request_id] and session.wake_evidence['reason_code'] is None
+    decision = session.wake_evidence['rewake_decisions'][0]
+    assert decision['allowed'] is True and decision['pending_requests'] == [request_id]
+    focus = session.wake_evidence['worker_replies'][0]['focus_observation']
+    assert focus['foreground_image'] == 'Claude.exe' and focus['foreground_same_process'] is False
+    assert 'PRIVATE-TITLE' not in json.dumps(session.wake_evidence['worker_replies'])
+
+
+@pytest.mark.parametrize('case', ['entry_clicked', 'other_pending', 'other_reason'])
+def test_focus_refusal_is_not_rewoken_outside_the_exact_scope(tmp_path, monkeypatch, case):
+    request_id = str(uuid4())
+    monkeypatch.setattr('marvd_mcp.shared.bootstrap.retire_expired_bootstrap_intent', lambda *a, **k: None)
+    monkeypatch.setattr('marvd_mcp.native_runtime.time.sleep', lambda delay: None)
+    reply = _focus_reply(request_id, entry_clicked=case == 'entry_clicked',
+                         reason='UI_TARGET_AMBIGUOUS' if case == 'other_reason' else 'UI_FOCUS_MISMATCH')
+    session, calls = _queue_session(tmp_path, request_id, [reply],
+                                    others=(str(uuid4()),) if case == 'other_pending' else ())
+    NativeSession._v4_trigger(session, request_id, 8)
+    assert calls == [request_id]
+    assert session.wake_evidence['rewake_decisions'][0]['allowed'] is False

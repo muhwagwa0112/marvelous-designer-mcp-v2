@@ -801,12 +801,46 @@ class NativeSession:
             evidence["window_evidence"] = reply.get("window_evidence")
             if reply.get("observation") is not None:
                 evidence["observation"] = reply["observation"]
-            if reply.get("reason_code") is None or reply.get("trigger_attempted"):
+            if reply.get("reason_code") is None:
                 break
+            if reply.get("trigger_attempted"):
+                # A click was delivered, so the default is to let the receipt decide. The one
+                # exception is a focus refusal the worker's own trace places before the entry
+                # click, while this request is the only command waiting for this instance: no
+                # dispatcher entry was input, so another wake can only serve this same request,
+                # and the permit CAS still admits at most one entry (r32/r38).
+                rewake = NativeSession._rewake_after_focus_refusal(self, reply, request_id)
+                evidence.setdefault("rewake_decisions", []).append(rewake)
+                if not rewake["allowed"]:
+                    break
             if attempt < attempts:
                 time.sleep(min(WAKE_RETRY_BACKOFF_SECONDS,
                                max(0.0, deadline - time.monotonic())))
         self.wake_evidence = evidence
+
+    def _rewake_after_focus_refusal(self, reply: Mapping[str, Any], request_id: str) -> dict[str, Any]:
+        """Whether a delivered-but-refused wake may be repeated for the same request."""
+        trace = ((reply.get("ui_worker_diagnostic") or {}).get("transport_trace") or {})
+        decision = {"reason_code": reply.get("reason_code"),
+                    "dispatcher_entry_input_attempted": trace.get("dispatcher_entry_input_attempted"),
+                    "trace_request_id_matches": trace.get("request_id") == request_id,
+                    "pending_requests": None, "allowed": False}
+        if (reply.get("reason_code") != "UI_FOCUS_MISMATCH"
+                or trace.get("dispatcher_entry_input_attempted") is not False
+                or not decision["trace_request_id_matches"]):
+            return decision
+        from .ipc_v4 import CommandPaths
+        paths = CommandPaths(self.bridge.root / "queue", self.instance)
+        try:
+            published = {p.name[:-len(".json")] for p in paths.commands.glob("*.json")}
+            answered = {p.name[:-len(".v4.json")] for p in paths.receipts.glob("*.v4.json")}
+            quarantined = {p.name[:-len(".json")] for p in paths.quarantine.glob("*.json")}
+        except OSError:
+            return decision
+        pending = sorted(published - answered - quarantined)
+        decision["pending_requests"] = pending[:8]
+        decision["allowed"] = pending == [request_id]
+        return decision
 
     def _kernel_fault(self, *, since: float) -> dict[str, Any] | None:
         """The fault the kernel recorded for this MD process since this command was published.

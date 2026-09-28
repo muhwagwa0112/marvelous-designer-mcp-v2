@@ -1021,6 +1021,22 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         user32.GetWindowThreadProcessId(hwnd, ctypes.byref(value))
         return value.value
 
+    def foreground_owner(hwnd: int) -> dict[str, Any]:
+        """Which program holds the foreground: image name and window class, never a title."""
+        owner_pid = pid_of(hwnd) if hwnd else 0
+        image = None
+        if owner_pid:
+            try:
+                import psutil
+                image = psutil.Process(owner_pid).name()
+            except Exception:  # noqa: BLE001 - an unreadable process stays unnamed
+                image = None
+        buffer = ctypes.create_unicode_buffer(128)
+        length = user32.GetClassNameW(hwnd, buffer, 128) if hwnd else 0
+        return {"foreground_null": not hwnd, "foreground_image": image,
+                "foreground_class": buffer.value[:length] if length else None,
+                "foreground_same_process": bool(owner_pid) and owner_pid == identity["pid"]}
+
     def windows() -> list[int]:
         found = []
         @enum_callback
@@ -1112,9 +1128,12 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                   and user32.GetAncestor(foreground, 3) == owner)
         if not rooted and not (allow_owned_popup and owned_menu_popup(foreground)):
             error = UIWorkerError("UI_FOCUS_MISMATCH")
-            error.observation = {"expected_owner": owner, "foreground_hwnd": foreground,
+            error.observation = {"kind": "unsigned_focus_observation",
+                                 "expected_owner": owner, "foreground_hwnd": foreground,
                                  "foreground_pid": pid_of(foreground),
-                                 "foreground_root_owner": user32.GetAncestor(foreground, 3)}
+                                 "foreground_root_owner": user32.GetAncestor(foreground, 3),
+                                 "allow_owned_popup": allow_owned_popup,
+                                 **foreground_owner(foreground)}
             raise error
         current = desktop.window(handle=owner).wrapper_object()
         if (owner, tuple(current.element_info.runtime_id or ())) != generation:

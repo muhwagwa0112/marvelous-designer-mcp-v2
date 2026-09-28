@@ -13,6 +13,26 @@ def _count(value):
     return min(value, 16) if type(value) is int and value >= 0 else None
 
 
+def _name(value):
+    return value if type(value) is str and re.fullmatch(r'[A-Za-z0-9_. :-]{1,64}', value) else None
+
+
+def focus_observation(value):
+    """Who held the foreground when a reviewed step refused: pids, handles, image, class only."""
+    if type(value) is not dict or value.get('kind') != 'unsigned_focus_observation':
+        return None
+    result = {'kind': 'unsigned_focus_observation', 'authoritative': False}
+    for key in ('expected_owner', 'foreground_hwnd', 'foreground_pid', 'foreground_root_owner'):
+        item = value.get(key)
+        result[key] = item if type(item) is int and 0 <= item < 2 ** 64 else None
+    for key in ('foreground_null', 'foreground_same_process', 'allow_owned_popup'):
+        item = value.get(key)
+        result[key] = item if type(item) is bool else None
+    result['foreground_image'] = _name(value.get('foreground_image'))
+    result['foreground_class'] = _name(value.get('foreground_class'))
+    return result
+
+
 def worker_reply(reply, attempt=None):
     """Re-use the existing stage/frame sanitizer, never serialize raw worker fields."""
     if type(reply) is not dict:
@@ -22,6 +42,9 @@ def worker_reply(reply, attempt=None):
     selector = sanitize_selector_observation(reply.get('selector_observation') or reply.get('observation'))
     if selector is not None:
         value['selector_observation'] = selector
+    focus = focus_observation(reply.get('observation')) or focus_observation(reply.get('focus_observation'))
+    if focus is not None:
+        value['focus_observation'] = focus
     raw = reply.get('ui_worker_diagnostic')
     if type(raw) is dict:
         lines = ['Timeout (0:00:00)!']
