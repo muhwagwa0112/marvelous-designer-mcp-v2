@@ -71,8 +71,19 @@ class ActionLedger:
             raise ValueError('POSITIVE_ACTION_CHARGES_REQUIRED')
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if db.execute('SELECT 1 FROM actions WHERE id=?', (action_id,)).fetchone():
-                raise ValueError('ACTION_ALREADY_RESERVED_NO_REPLAY')
+            existing = db.execute('SELECT outcome FROM actions WHERE id=?', (action_id,)).fetchone()
+            if existing is not None:
+                # A recorded action is never replayed, but a setup attempt that failed or never
+                # started is not a product result: it may be retried as its own new record. The
+                # failed attempt keeps its immutable row and the retry gets a distinct id, so the
+                # history stays append-only and the development path is not blocked by bookkeeping.
+                if existing['outcome'] not in {'failed', 'not_started'}:
+                    raise ValueError('ACTION_ALREADY_RESERVED_NO_REPLAY')
+                attempt = 2
+                while db.execute('SELECT 1 FROM actions WHERE id=?',
+                                 (action_id + '#' + str(attempt),)).fetchone():
+                    attempt += 1
+                action_id = action_id + '#' + str(attempt)
             used = self._used(db)
             signals = self._limit_signals(db, used, charges)
             db.execute('INSERT INTO actions(id,defect,charges,at,note) VALUES(?,?,?,?,?)',

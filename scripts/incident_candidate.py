@@ -176,7 +176,7 @@ def prepare_candidate(args, control):
     build_path = root / 'CANDIDATE_BUILD.json'
     if not build_path.is_file():
         action = run_id + ':build'
-        control.reserve(action, {'candidate_builds': 1})
+        action = control.reserve(action, {'candidate_builds': 1}).get('action_id', action)
         try:
             inventory(args=SimpleNamespace(output_root=root))
             result = seal(SimpleNamespace(output_root=root, runtime_manifest=args.runtime_manifest,
@@ -243,7 +243,7 @@ def prepare_candidate(args, control):
             validate_reuse(name, row)
             return row
         action = run_id + ':' + name
-        control.reserve(action, charges)
+        action = control.reserve(action, charges).get('action_id', action)
         try:
             result = command(root, 'setup-' + name,
                 [build['python'], '-I', str(driver), name, *shared, *extra],
@@ -266,7 +266,7 @@ def prepare_candidate(args, control):
         entries = loads(settings.read_text(encoding='utf-8-sig')).get('plugins', []) if settings.exists() else []
         if any(e.get('m_PlugInTitle') == FINAL_CANDIDATE_PROFILE_TITLE for e in entries):
             action = run_id + ':retire-original'
-            control.reserve(action, {'candidate_retirements': 1})
+            action = control.reserve(action, {'candidate_retirements': 1}).get('action_id', action)
             try:
                 retirement = retire_original(args)
                 write_attempt(run_root, run_id, 'retire-original', retirement)
