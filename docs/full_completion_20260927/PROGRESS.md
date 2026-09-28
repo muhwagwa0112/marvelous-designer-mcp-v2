@@ -585,3 +585,21 @@
   문서와 리뷰된 다이얼로그 처리 경로가 필요하다.
 - 정리: r21 job의 미정산 read 1건은 제품 경로(inspect-original→settle)로 ISSUED_REVOKED 처리했고, MD 종료·
   브로커 정지·r20 등록 퇴역(설정 sha f9e59d61…)까지 마쳤다. 제품 상태는 여전히 NOT_READY.
+
+### r23: 아바타 import 도메인 구현·실증(2026-09-29 03:xx)
+
+- 결손 확인: 리뷰된 ImportAvatar 바인딩(avatar_import_profile)은 있었지만 domain factory·job kind·profile이
+  모두 없어 아바타 기능에 job 경로 자체가 없었다(DOMAINS에도 avatar 없음).
+- 구현: src/marvd_mcp/avatar_import.py(빈 아바타 사전조건을 스스로 관측 → 체크포인트 → ImportAvatar 호출
+  (checkpoint_valid, empty_avatar_scene_observed 선언) → plugin의 settled readback 요구 → 별도 재판독으로
+  count/names 확인 → 문서 전이 기록), domain_runtime에 avatar_factory 추가, policy JOB_KINDS에 domain.avatar,
+  prepare_final_policy에 profiles["avatar"]["import"] + DOMAINS에 avatar.
+- r23 실행 결과(소유 아바타 자산 23.8MB .avt): GetAvatarCount 0 → ImportAvatar receipt
+  (api success, effect applied, postcondition passed, adapter avatar_import_observed, avatar_count 1,
+  patterns 0→0, native_return true, 8.5s) → 별도 GetAvatarCount == 1. 즉 **아바타 import 기능이 실제로 동작하고
+  호스트 자신의 인벤토리로 검증**됐다. 남은 결함은 이름 목록 읽기가 요구하는 scene_observed 라벨 미선언이었고
+  (PRECONDITION_UNOBSERVED), 리뷰된 call_with_frame_observation 헬퍼로 고쳤다(커밋 469295b).
+- 같은 문서에서 Alembic(.abc) 모션 job을 시도했으나 import *전* 목록 읽기(wake)에서 멈춰 job이 uncertain이
+  됐다(kernel fault 0건, MD는 Python Editor 패널을 띄운 상태). 미정산 요청은 제품 경로로 ISSUED_REVOKED 정산했고
+  MD 종료·브로커 정지·r23 등록 퇴역까지 마쳤다.
+- 집중 시험: tests/test_avatar_import.py 5 passed(정상/비어있지않음/그랜트없음/미정산/인벤토리불일치).
