@@ -50,6 +50,27 @@ def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER,
     return {'bindings': {CAPABILITY: binding}, 'profile': profile}
 
 
+def _same_option_schema(sealed, live):
+    """Whether the sealed DTO schema is still the schema this runtime exposes.
+
+    The option *values* a fresh DTO carries are session state, not ABI: measured 2026-09-28,
+    MD reported bSaveColorWaysSingleFile True before a document export and False after one,
+    so comparing the sealed values with a live probe refused an unchanged runtime. The field
+    set and each field's observed type are the ABI, and the values this profile sends stay the
+    sealed, reviewed ones.
+    """
+    if not isinstance(sealed, dict) or not isinstance(live, dict):
+        return False
+    if sealed.get('$codec') != live.get('$codec') or sealed.get('type') != live.get('type'):
+        return False
+    sealed_fields, live_fields = sealed.get('fields'), live.get('fields')
+    if not isinstance(sealed_fields, dict) or not isinstance(live_fields, dict):
+        return False
+    if set(sealed_fields) != set(live_fields):
+        return False
+    return all(type(sealed_fields[name]) is type(live_fields[name]) for name in sealed_fields)
+
+
 def resolve_motion_observer(session, config):
     """Resolve the configured semantic observer before the workflow starts.
 
@@ -135,7 +156,8 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
         binding = session.bridge.bindings.get(CAPABILITY, {})
         if (runtime_fingerprint(runtime) != config['runtime_fingerprint']
                 or binding.get('runtime_fingerprint') != config['runtime_fingerprint']
-                or binding.get('signature') != SIGNATURE or config['options'] != expected['options']):
+                or binding.get('signature') != SIGNATURE
+                or not _same_option_schema(config['options'], expected['options'])):
             raise ValueError('MOTION_IMPORT_RUNTIME_OR_OPTIONS_CHANGED')
         grant = (session.bridge.job_context or {}).get('policy_grant') or {}
         if grant.get('mutation') is not True or not grant.get('fixture_ref'):

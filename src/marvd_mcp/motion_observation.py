@@ -58,6 +58,32 @@ def _frame(session, function, *, timeout):
     return float(value)
 
 
+def _layer_range(session, *, timeout):
+    """The animation layer's own frame range when this runtime exposes one.
+
+    The imported clip lives in an animation layer, and the document range is a different
+    setting: sampling the document window would compare poses the clip does not define at
+    those positions. A layer range that is absent or not ascending is reported as absent
+    (the documented invalid-value sentinel arrives tagged, never as a frame number), and the
+    caller keeps the document range as its declared fallback.
+    """
+    capability = 'api.utility_api.GetAnimationLayerFrameRange'
+    if capability not in session.bridge.bindings:
+        return None
+    from .animation_observation import call_with_frame_observation
+    receipt = call_with_frame_observation(
+        session, _operation('utility_api', 'GetAnimationLayerFrameRange', [0]), timeout=timeout)
+    value = returned(receipt)
+    if (type(value) not in (list, tuple) or len(value) != 2
+            or any(type(item) not in (int, float) for item in value)):
+        return None
+    start, end = float(value[0]), float(value[1])
+    if not end > start:
+        return None
+    return {'layer': 0, 'frame_start': start, 'frame_end': end,
+            'request_id': receipt.get('request_id')}
+
+
 def _sampler(session, *, mode, evidence_root):
     from .artifacts.motion_source_sampler import MotionSourceSampler
     from .shared.protocol import sha256
@@ -102,9 +128,14 @@ def observe_loaded_motion(session, snapshot, result):
     if sha256_file(source) != motion['source_sha256']:
         raise ValueError('MOTION_OBSERVE_SOURCE_CHANGED')
     timeout = float((session.bridge.bindings.get('api.import_api.ImportFBXW') or {}).get('timeout') or 120)
-    start = _frame(session, 'GetStartAnimationFrame', timeout=timeout)
-    end = _frame(session, 'GetEndAnimationFrame', timeout=timeout)
+    layer = _layer_range(session, timeout=timeout)
+    document_start = _frame(session, 'GetStartAnimationFrame', timeout=timeout)
+    document_end = _frame(session, 'GetEndAnimationFrame', timeout=timeout)
     original = _frame(session, 'GetCurrentAnimationFrame', timeout=timeout)
+    if layer is not None:
+        start, end, range_source = layer['frame_start'], layer['frame_end'], 'animation_layer_0'
+    else:
+        start, end, range_source = document_start, document_end, 'document_animation_range'
     samples = sorted({int(round(start)), int(round((start + end) / 2.0)), int(round(end))})
     if len(samples) < 2 or end <= start:
         raise ValueError('MOTION_OBSERVE_RANGE_TOO_SHORT')
@@ -170,6 +201,10 @@ def observe_loaded_motion(session, snapshot, result):
                    'timebase': {'host': {'frame_start': start, 'frame_end': end,
                                          'sample_frames': combined['timebase']['sample_frames']},
                                 'source': measured_source['measurements'].get('timebase')},
+                  'frame_range': {'source': range_source, 'frame_start': start, 'frame_end': end,
+                                  'document': {'frame_start': document_start,
+                                               'frame_end': document_end},
+                                  'animation_layer': layer},
                    'comparison': comparison,
                    'frame_restore': frame_restore,
                    'evidence': {'exports': exports, 'source_read': measured_source.get('response_path'),

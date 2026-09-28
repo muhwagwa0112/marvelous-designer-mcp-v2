@@ -370,3 +370,25 @@
   `domain.animation` 모션 로딩 여정을 실행하고, 관측된 프레임/수출 자세를 Blender reader로 다시 읽어
   비교 계층의 실제 값을 확인한다.
 
+
+### r7 사이클: fixture 성공, 모션 job이 ABI 검사 오탐으로 거부(2026-09-28 14:xx)
+
+- r6는 상태 DB에 이전 인스턴스 명령이 남아 fixture가 `RECOVERY_OTHER_INSTANCE`로 거부됐다
+  (`checkpoint_authority.authenticated_history`는 한 물리 인스턴스의 큐만 인정한다). 그래서 r6 등록을
+  퇴역시키고 깨끗한 r7 런을 새로 준비했다. r7에서 `launch→bootstrap→read→prepare→fixture`가 **모두 성공**
+  했다(fixture create/save/reopen/readback/registration 완료).
+- 두 번째 launch의 bootstrap은 `UI_WORKER_TIMEOUT`(menu_bar_host 해석 실패)이었고, 원인은 포그라운드 잠금이었다
+  (Codex 터미널이 포그라운드). ALT 키 트릭(`_r6_focus_md2.py`)으로 MD를 전면에 올린 뒤 성공했다.
+- 모션 job `5640ce24…`는 `MOTION_IMPORT_RUNTIME_OR_OPTIONS_CHANGED`로 즉시 거부됐다. receipt·bundle·
+  domain-profiles·sealed runtime을 모두 대조한 결과 fingerprint/signature/필드 스키마는 동일했고,
+  **라이브 옵션 기본값 하나가 달랐다**: `bSaveColorWaysSingleFile`이 봉인 시점 True, job 시점 False.
+  MD의 내보내기 옵션 기본값은 세션 상태(내보내기 이력)에 따라 변한다 — 즉 그 검사는 ABI가 아니라 상태를
+  비교하고 있었다. 수정: `_same_option_schema`가 필드 집합과 관측된 각 필드 타입을 ABI로 보고, 값은
+  봉인된 리뷰 값(전송되는 값)을 그대로 쓴다. 미션 프로필의 observer 요구/거부 조건은 그대로다.
+- 같은 사이클에서 관측 창을 고쳤다: `motion_observation._layer_range`가 `GetAnimationLayerFrameRange(0)`로
+  **애니메이션 레이어의 자체 범위**를 먼저 읽고(유효·증가 구간일 때), 없으면 문서 범위로 폴백한다.
+  어느 쪽을 썼는지 `observation.frame_range`에 둘 다 기록한다. 결측 레이어는 문서화된 sentinel이 태그로
+  도착하므로 프레임 숫자로 읽지 않는다.
+- 집중 시험: 모션 배터리 22 passed(스키마 동일/기본값 변경/타입 변경/필드 누락, 레이어 범위 우선·sentinel·미바인딩).
+- 다음: r8 후보(소스 커밋 + 위 수정)로 read→prepare→fixture→모션 로딩 여정을 다시 실행한다.
+

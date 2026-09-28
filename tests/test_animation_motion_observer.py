@@ -5,6 +5,7 @@ import pytest
 
 from marvd_mcp.animation_motion import (
     MOTION_OBSERVER,
+    _same_option_schema,
     load_motion,
     motion_load_profile,
     resolve_motion_observer,
@@ -83,3 +84,17 @@ def test_registered_observer_with_its_bindings_resolves():
     bindings = {"api.utility_api.GetEndAnimationFrame": {}}
     assert resolve_motion_observer(session({MOTION_OBSERVER: observer}, bindings),
                                    profile()) is observer
+
+
+def test_the_option_abi_is_the_schema_not_the_live_default_values():
+    sealed = {"$codec": "native", "type": "ImportExportOption",
+              "fields": {"bExportAvatar": True, "scale": 1.0, "axisX": 0}}
+    # Measured 2026-09-28: MD reported bSaveColorWaysSingleFile True before an export and
+    # False after one, so a changed default is not an ABI change.
+    changed_default = {"$codec": "native", "type": "ImportExportOption",
+                       "fields": {"bExportAvatar": False, "scale": 0.1, "axisX": 2}}
+    assert _same_option_schema(sealed, changed_default) is True
+    assert _same_option_schema(sealed, {**sealed, "fields": {"bExportAvatar": True, "scale": 1.0}}) is False
+    assert _same_option_schema(sealed, {**sealed, "fields": {**sealed["fields"], "axisX": 0.0}}) is False
+    assert _same_option_schema(sealed, {"$codec": "native", "type": "Other", "fields": sealed["fields"]}) is False
+    assert _same_option_schema(sealed, None) is False

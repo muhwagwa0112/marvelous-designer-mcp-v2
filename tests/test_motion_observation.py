@@ -85,3 +85,39 @@ def test_a_changed_source_file_is_refused_before_reading_frames(tmp_path, monkey
     session = SimpleNamespace(bridge=bridge())
     with pytest.raises(ValueError, match='MOTION_OBSERVE_SOURCE_CHANGED'):
         observation.observe_loaded_motion(session, None, {'request_id': 'x'})
+
+
+class FrameSession:
+    """The least a frame-range read needs: bound capabilities and one receipt per call."""
+
+    def __init__(self, results):
+        self.bridge = bridge(bindings={'api.utility_api.GetAnimationLayerFrameRange': {},
+                                       'api.utility_api.GetStartAnimationFrame': {},
+                                       'api.utility_api.GetEndAnimationFrame': {}})
+        self.results = list(results)
+        self.calls = []
+
+    def call(self, operation, *, timeout, observed_preconditions=()):
+        self.calls.append(operation['capability_id'])
+        value = self.results.pop(0)
+        return {'transport_state': 'responded', 'api_outcome': 'success',
+                'postcondition_state': 'not_applicable', 'effect_state': 'none',
+                'request_id': 'r' + str(len(self.calls)), 'result': value}
+
+
+def test_the_animation_layer_range_wins_over_the_document_range():
+    session = FrameSession([[1.0, 25.0]])
+    assert observation._layer_range(session, timeout=5) == {
+        'layer': 0, 'frame_start': 1.0, 'frame_end': 25.0, 'request_id': 'r1'}
+    assert session.calls == ['api.utility_api.GetAnimationLayerFrameRange']
+
+
+def test_an_absent_layer_range_is_reported_absent_not_read_as_a_frame(monkeypatch):
+    sentinel = [{'$codec': 'animation_frame_value', 'state': 'invalid_sentinel', 'raw': -3.4e38},
+                {'$codec': 'animation_frame_value', 'state': 'invalid_sentinel', 'raw': -3.4e38}]
+    monkeypatch.setattr(observation, 'returned', lambda receipt: receipt['result'])
+    assert observation._layer_range(FrameSession([sentinel]), timeout=5) is None
+    monkeypatch.undo()
+    assert observation._layer_range(FrameSession([[25.0, 25.0]]), timeout=5) is None
+    unbound = SimpleNamespace(bridge=bridge())
+    assert observation._layer_range(unbound, timeout=5) is None
