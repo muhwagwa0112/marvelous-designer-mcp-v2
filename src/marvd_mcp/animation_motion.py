@@ -125,6 +125,23 @@ def _avatar_inventory(session, *, timeout):
             'transport_state': receipt.get('transport_state')}
 
 
+def _native_boolean(result):
+    """The host's own return value of an api receipt, read without the effect axes.
+
+    The shared settled reader requires effect_state in {none, applied}, which a mutating call
+    only carries when a same-call postcondition passed - and this import has none, by design.
+    The boolean is therefore read from the native return itself; it stays an acceptance, never a
+    loaded-motion claim, because only the semantic observation below can produce that.
+    """
+    from .shared.codec import NativeCodec
+    if not isinstance(result, dict) or 'result' not in result:
+        return None
+    try:
+        return NativeCodec().decode(result['result'])
+    except Exception:  # noqa: BLE001 - an undecodable return is not an acceptance
+        return None
+
+
 @dataclass(frozen=True)
 class LoadedMotionObservation:
     """Code-owned native/export adapter output; never accepted from the tool payload."""
@@ -183,8 +200,8 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
             'native_started': result.get('native_started'), 'frame_observations': [],
             'avatar_inventory_before': avatars_before}
         try:
-            accepted = returned(result)
-        except ValueError:
+            accepted = _native_boolean(result)
+        except Exception:  # noqa: BLE001 - acceptance stays unproven
             accepted = None
         if not settled_result(result):
             # The host plugin never certifies a mutation by itself: a mutating receipt without a
@@ -217,8 +234,15 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
                 if op['capability_id'] not in session.bridge.bindings:
                     continue
                 receipt = call_with_frame_observation(session, op, timeout=config['timeout'])
-                report['frame_observations'].append({'function': function, 'receipt': receipt,
-                                                     'value': returned(receipt)})
+                entry = {'function': function, 'receipt': receipt, 'value': None,
+                         'unreadable_reason': None}
+                try:
+                    entry['value'] = returned(receipt)
+                except ValueError as error:
+                    # A documented invalid-value sentinel arrives tagged: it is evidence about
+                    # this getter, not a reason to abandon the observation that follows.
+                    entry['unreadable_reason'] = str(error)[:200]
+                report['frame_observations'].append(entry)
             snapshot = session.inspect()
             observed = observer(session, snapshot, result)
             if (not isinstance(observed, LoadedMotionObservation) or observed.source is not session

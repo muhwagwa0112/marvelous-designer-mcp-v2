@@ -5,6 +5,7 @@ import pytest
 
 from marvd_mcp.animation_motion import (
     MOTION_OBSERVER,
+    _native_boolean,
     _same_option_schema,
     load_motion,
     motion_load_profile,
@@ -98,3 +99,14 @@ def test_the_option_abi_is_the_schema_not_the_live_default_values():
     assert _same_option_schema(sealed, {**sealed, "fields": {**sealed["fields"], "axisX": 0.0}}) is False
     assert _same_option_schema(sealed, {"$codec": "native", "type": "Other", "fields": sealed["fields"]}) is False
     assert _same_option_schema(sealed, None) is False
+
+
+def test_the_native_boolean_is_read_without_the_effect_axes():
+    # A mutating receipt carries effect_state unknown by design; the boolean is still the
+    # host's own return and is the only thing this profile treats as acceptance.
+    unsettled = {"transport_state": "responded", "api_outcome": "success", "native_started": True,
+                 "effect_state": "unknown", "postcondition_state": "not_applicable", "result": True}
+    assert _native_boolean(unsettled) is True
+    assert _native_boolean({**unsettled, "result": False}) is False
+    assert _native_boolean({key: value for key, value in unsettled.items() if key != "result"}) is None
+    assert _native_boolean({"result": {"$codec": "native", "type": "bool", "value": True}}) is None

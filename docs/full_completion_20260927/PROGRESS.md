@@ -392,3 +392,19 @@
 - 집중 시험: 모션 배터리 22 passed(스키마 동일/기본값 변경/타입 변경/필드 누락, 레이어 범위 우선·sentinel·미바인딩).
 - 다음: r8 후보(소스 커밋 + 위 수정)로 read→prepare→fixture→모션 로딩 여정을 다시 실행한다.
 
+
+### r8 사이클: ABI 검사 통과, 정산 경로 결함 발견(2026-09-28 15:xx)
+
+- r8(`D:\mdfc-r8-036717b`, 소스 `036717b`)에서 read→prepare→fixture(완료)→모션 job까지 진행했다.
+  스키마 검사 수정으로 `MOTION_IMPORT_RUNTIME_OR_OPTIONS_CHANGED`는 사라졌고, 체크포인트·`GetAvatarCount`(0)·
+  `ImportFBXW`(receipted)까지 실제로 실행됐다.
+- 그러나 결과는 다시 `MOTION_IMPORT_UNSETTLED`였다. 원인은 정산 코드의 결함: mutating receipt의 축이
+  unsettled(effect_state=unknown)라 공용 settled reader(`returned`)가 ValueError를 내고, 그 예외를
+  acceptance 미확인으로 처리해 관측으로 진행하지 못했다. 수정: `_native_boolean`이 네이티브 반환값만
+  디코드해 acceptance로 읽고(축 요구 없음), 그 다음은 이 프로필의 의미 관측기가 정산한다.
+- 함께 고친 것: `load_motion`의 프레임 증거 루프가 sentinel 태그로 예외를 내면 관측 자체가 막히던 문제
+  (이제 항목별 `unreadable_reason`으로 기록), 관측 비교 결과를 `comparison.json`으로 남겨 실패가
+  수치(delta·bone 이름·범위)로 읽히게 함.
+- 집중 시험 27 passed.
+- 다음: r9 후보로 같은 여정 재실행.
+

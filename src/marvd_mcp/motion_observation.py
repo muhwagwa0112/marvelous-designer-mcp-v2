@@ -6,6 +6,7 @@ compares those exports with the source through one pinned reader. A mismatch, a 
 export that cannot be read is a measured refusal - never a loaded_verified claim.
 """
 from pathlib import Path
+import json
 
 from .fabric_checkpoint import returned
 
@@ -188,6 +189,13 @@ def observe_loaded_motion(session, snapshot, result):
                              'timecode_origin': 'host_frame_zero'}}
     combined['samples'] = combined['pose_samples']
     comparison = compare_motion(measured_source['measurements'], combined)
+    # The comparison is written beside the sampler responses: a refusal has to be readable as
+    # measurements (deltas, bone names, ranges), not only as a reason code.
+    (directory / 'comparison.json').write_text(
+        json.dumps({'comparison': comparison, 'host_timebase': combined['timebase'],
+                    'exports': exports, 'frame_range': {'source': range_source, 'frame_start': start,
+                                                        'frame_end': end, 'animation_layer': layer}},
+                   ensure_ascii=False, indent=1, default=str), encoding='utf-8')
     if comparison.get('matches') is not True:
         raise ValueError('MOTION_OBSERVE_COMPARISON_FAILED:' + str(comparison.get('reason_code')))
     identity = semantic_identity(measured_source['measurements'], combined, comparison)
