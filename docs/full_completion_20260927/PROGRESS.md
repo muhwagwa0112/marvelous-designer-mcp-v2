@@ -649,3 +649,18 @@
 - 다음 관측 경로 재정렬: 외부 fixture/포즈 요구가 없는 **MD 자체 녹화·캐시** 경로(P04 범위)가 더 유망하다 —
   소유 의복 문서에서 시뮬레이션/녹화 후 ExportAlembicW 캐시의 프레임 샘플과 GetClothPositions로 모션 영향을
   관측한다. Alembic import 경로는 A/T 포즈 상태를 만들 수단(포즈 파일 또는 적절한 아바타)이 확보될 때 재개한다.
+
+### r29: fixture(의복)+아바타 문서에서도 Alembic import는 같은 모달(2026-09-29 07:xx)
+
+- r29에서 P02 fixture 여정을 다시 완주했다(qualification.fixture completed, cdwo-owned.zprj sha f4a08c6d… 등록)
+  위에 아바타를 임포트했고(domain.avatar imported, count 0→1, names ["Mara_09_eye_Joint"]) — 즉 **의복+아바타**
+  문서 상태에서도 mesh-only .abc 캐시 임포트가 또 entering→unknown(모달: "배치포인트를 아바타에 맞출 수
+  없습니다. A 또는 T 포즈에서만 정상 작동됩니다.").
+- 결론(측정 누적): MD의 ImportAlembic은 (i) 빈 문서, (ii) 아바타만 있는 문서, (iii) 의복+아바타 문서 모두에서 같은
+  fitting 모달로 막혔고, (iv) 리그 포함 archive와 (v) 리그 없는 베이크 메시 캐시 모두 동일했다. 즉 이 런타임에서
+  Alembic 캐시를 *짝이 되는 대상*(같은 이름/구조의 의복 또는 A/T 포즈 아바타) 없이 넣는 경로는 자동화할 수 없다.
+- 다음 경로(구체적): **MD 자신이 만든 캐시의 왕복** — fixture 문서에서 ExportAlembicW로 의복 캐시를 내보내고,
+  그 파일을 같은 문서에서 ImportAlembic으로 다시 들여보낸다(이름/구조가 같으므로 fitting이 성립할 가능성이 높다).
+  이 경로는 P04의 cache 관측(시뮬레이션/녹화 → 캐시 export → 프레임 샘플 판독)과 자연스럽게 이어진다. 필요 작업:
+  export 도메인에 alembic 프로파일 등록(profiles["export"]["alembic_export"])과 ExportAlembicW 호출 경로.
+- 정리: ImportAlembic은 ENTERED_UNRESOLVED(진입 후 미응답)로 기록, MD 종료·브로커 정지·r29 퇴역(설정 f9e59d61…).
