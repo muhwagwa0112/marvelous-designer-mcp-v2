@@ -1,3 +1,18 @@
+# r4 잔여 작업 상태 (MD-MCP-REMAINING-IMPLEMENTATION-20260928-r4, 2026-09-29)
+
+제품 상태: **NOT_READY**. 브랜치 `claude/md-mcp-r4-remaining-20260928`(기준 2c7cb93 이후).
+- 완료(커밋): R00 실행기 가드(같은 run 재launch·unknown fixture 재생성·후속 제출 차단, bootstrap 미준비 시 native stage 거부,
+  MD detached/job-breakaway 실행, 소유 인스턴스 discard teardown), R01 관측 의미 분리(원시 배열 차이 vs calibrate_settling),
+  GetClothPositions가 Python에 빈 값을 돌려주는 사실(r40 실측) → garment OBJ export 샘플러로 교체, 선언형 유한 chunk recipe,
+  R02 FBX 경로의 Alembic 의존 제거·source→host 물리 시각 매핑, 읽기 전용 실패의 unknown 오분류 수정, 포커스 진단 보존·
+  좁은 재wake, 시나리오 precondition 선언 보정, LF 고정(.gitattributes)·테스트 자립화.
+- 마지막 실측 성공: r41 settle(16 steps, 4x4) 156 정점·전 샘플 동일 faces·단위 m(면적비 1.0000)·no-op 0 →
+  chunk 6.9/15.0/10.6/10.9 mm, net 24.9 mm, 16 step 후에도 움직임(settling_verified=false).
+- 현재 결함/차단: 2026-09-29 07:57 이후 이 Windows 세션에서 MD의 UIA/MSAA provider가 응답하지 않음(다른 앱 정상,
+  MD GUI 스레드·WM_GETOBJECT 정상, ElementFromHandle은 타임아웃). bootstrap 불가 → 모든 live 단계 차단(r42–r44).
+- 다음 실행: 세션 재시작 후 r45(현 HEAD, r44 live manifest 필요 시 bindings 재봉인) → 224 steps(14x16) settle, 이후 R02/R03(UI export/import
+  대화상자 경로 필요: 이 설치 SDK에 bExportAnimation·USD 캐시 옵션 없음), R04, R05(ruff 정리 포함).
+
 # 현재 진행 — MD-MCP-IMPLEMENTATION-FIRST-20260927-r3
 
 제품 상태: **NOT_READY**. 전체 필수 기능과 최종 설치 가능한 산출물 검증은 미완료다.
