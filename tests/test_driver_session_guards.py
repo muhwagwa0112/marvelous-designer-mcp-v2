@@ -137,6 +137,7 @@ def test_launch_stage_reuses_live_owned_instance(monkeypatch, tmp_path):
 def test_fixture_stage_refuses_create_after_unknown_fixture(monkeypatch, tmp_path):
     driver = _run_driver_stage(monkeypatch, tmp_path, "fixture")
     driver.write_attempt(driver.NATIVE_ROOT, "run-a", "prepare", {"status": "prepared"})
+    driver.write_attempt(driver.NATIVE_ROOT, "run-a", "bootstrap", {"status": "ready"})
     monkeypatch.setattr(driver, "_run_jobs", lambda kind=None: [
         {"job_id": "f1", "kind": "qualification.fixture", "state": "unknown", "effect_state": "unknown"}])
     monkeypatch.setattr(driver, "_submit", lambda *a, **k: pytest.fail("no second create on the same document"))
@@ -152,6 +153,7 @@ def test_submit_detached_refuses_before_any_broker_contact(monkeypatch, tmp_path
     driver = _run_driver_stage(monkeypatch, tmp_path, "submit-detached")
     request = tmp_path / "settle-request.json"
     request.write_text(json.dumps({"pid": 30164, "owned_fixture_ref": "cdwo-owned"}), encoding="utf-8")
+    driver.write_attempt(driver.NATIVE_ROOT, "run-a", "bootstrap", {"status": "ready"})
     monkeypatch.setattr(driver, "_followon_admission", lambda req: {"admitted": False,
         "reason_codes": ["FOLLOWON_FIXTURE_NOT_REGISTERED"], "checks": {}})
     monkeypatch.setattr(driver, "_ensure_broker_environment",
@@ -214,3 +216,22 @@ def test_detached_child_survives_observer_job_kill_on_close(tmp_path):
             pass
         if observer.poll() is None:
             observer.kill()
+
+
+@pytest.mark.parametrize("stage_name", ["read", "bindings", "fixture"])
+def test_native_stages_refuse_without_a_ready_bootstrap(monkeypatch, tmp_path, stage_name):
+    """r42: read/bindings ran after a failed bootstrap; they must stop before any broker contact."""
+    import json
+    driver = _run_driver_stage(monkeypatch, tmp_path, stage_name)
+    driver.write_attempt(driver.NATIVE_ROOT, "run-a", "bootstrap",
+                         {"status": "stopped", "reason_code": "BOOTSTRAP_NOT_VERIFIED"})
+    driver.write_attempt(driver.NATIVE_ROOT, "run-a", "prepare", {"status": "prepared"})
+    monkeypatch.setattr(driver, "_ensure_broker_environment",
+                        lambda **k: pytest.fail("no broker contact without a plug-in session"))
+    monkeypatch.setattr(driver, "_run_jobs", lambda kind=None: pytest.fail("no job reads needed"))
+    call = {"read": lambda: driver.stage_read(), "bindings": lambda: driver.stage_bindings(),
+            "fixture": lambda: driver.stage_fixture()}[stage_name]
+    with pytest.raises(SystemExit):
+        call()
+    record = json.loads(driver.latest_attempt(driver.NATIVE_ROOT, "run-a", stage_name + "-refused").read_text())
+    assert record["reason_code"] == "RUN_BOOTSTRAP_NOT_READY"

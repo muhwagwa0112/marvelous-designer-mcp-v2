@@ -281,3 +281,37 @@ def test_session_less_instance_is_terminated_only_after_a_posted_close(harness, 
     without = protection.teardown(driver._launch(), driver._install(), [], close_md=True,
                                   close_window=lambda launch: 1)
     assert without["md"]["residual_reason"] == "OWNED_MD_DID_NOT_EXIT" and not events
+
+
+@pytest.mark.parametrize("case,closes", [("no_command", True), ("published", False), ("active", False)])
+def test_session_less_close_admits_jobs_only_without_a_published_command(harness, monkeypatch, tmp_path,
+                                                                           case, closes):
+    """r42: a read submitted after a failed bootstrap published nothing and must not pin MD open."""
+    import sqlite3
+    import psutil
+    from marvd_mcp.broker.store import JobStore
+    from marvd_mcp.shared import bootstrap
+    absent = tmp_path / "bootstrap-absent.json"
+    monkeypatch.setattr(bootstrap, "bootstrap_receipt_path", lambda *a: absent)
+    monkeypatch.setattr(psutil, "Process", lambda pid: SimpleNamespace(pid=pid, wait=lambda timeout=None: 0,
+                                                                        terminate=lambda: None, kill=lambda: None))
+    authority, state = tmp_path / "sessionless-auth", tmp_path / "sessionless-state"
+    state.mkdir()
+    store = JobStore(authority)
+    job = store.submit("domain.read", {})
+    if case != "active":
+        with store.connect() as db:
+            db.execute("UPDATE jobs SET state='unknown' WHERE id=?", (job["job_id"],))
+    if case == "published":
+        with sqlite3.connect(state / "state-v3.sqlite3") as db:
+            db.execute("CREATE TABLE commands_v4 (request_id TEXT)")
+            db.execute("INSERT INTO commands_v4 VALUES ('r')")
+    install = {**driver._install(), "authority_root": str(authority), "state_root": str(state)}
+    result = protection.teardown(driver._launch(), install, [], close_md=True,
+                                 close_window=lambda launch: 1, observe_save_prompt=lambda launch: None,
+                                 terminate_when_no_session=True)
+    if closes:
+        assert result["md"]["closed"] is True and result["md"]["jobs_without_published_commands"] == 1
+    else:
+        assert result["md"]["closed"] is False
+        assert result["md"].get("residual_reason") or result["md"].get("error_type")

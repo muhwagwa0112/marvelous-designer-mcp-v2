@@ -211,6 +211,7 @@ def stage_bindings() -> dict:
     the manifest is copied verbatim from the read this run performed and compared, and the install
     stage is what builds the reviewed bindings from it.
     """
+    _require_ready_bootstrap("bindings")
     from marvd_mcp.contracts import runtime_fingerprint
     from marvd_mcp.atomic import atomic_write_json
     from marvd_mcp.shared.codec import loads
@@ -788,6 +789,7 @@ def stage_bootstrap() -> dict:
 
 def stage_read(*, timeout: float = 180.0) -> dict:
     from marvd_mcp.broker.client import BrokerClient
+    _require_ready_bootstrap("read")
     from marvd_mcp.broker.store import JobStore
     from marvd_mcp.shared.codec import loads
 
@@ -1023,6 +1025,17 @@ def _instance_alive(pid: int, creation_time: str | None) -> bool:
         if type(error).__module__.startswith("psutil"):
             return False
         raise
+
+
+def _require_ready_bootstrap(stage: str) -> None:
+    """Native stages need this run's plug-in session; a failed bootstrap stops them (r42)."""
+    record = _stage_or_none("bootstrap")
+    if record.get("status") != "ready":
+        write_receipt(stage + "-refused", {"status": "refused",
+                                          "reason_code": "RUN_BOOTSTRAP_NOT_READY",
+                                          "bootstrap_status": record.get("status"),
+                                          "bootstrap_reason_code": record.get("reason_code")})
+        raise SystemExit(2)
 
 
 def _stage(name: str) -> dict:
@@ -1341,6 +1354,7 @@ def stage_fixture() -> dict:
     entries had to be put back from their recorded asset (supplemented_fabrics) - the host carries
     only the fabrics the patterns reference.
     """
+    _require_ready_bootstrap("fixture")
     prepare = _stage("prepare")
     # One fixture create per document: an in-flight job is observed, and an unknown, touched or
     # completed one is never followed by another create on the same document (r32).
@@ -1730,6 +1744,7 @@ def stage_submit_detached(args) -> dict:
         raise SystemExit("--request is required for submit-detached")
     import asyncio
     from native_driver_faults import stdio_calls
+    _require_ready_bootstrap("submit-detached")
     request = read_json(Path(args.request))
     admission = _followon_admission(request)
     if not admission["admitted"]:

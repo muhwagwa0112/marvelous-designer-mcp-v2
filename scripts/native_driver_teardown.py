@@ -197,12 +197,29 @@ def teardown(launch, install, owner_ids, *, close_md, close_window, observe_save
         else:
             # The plug-in session never started, so no request could enter this instance. The
             # launch identity is the whole evidence; nothing is invented to stand in for it.
+            # A job recorded without one published command could not have reached this instance
+            # (r42: a read submitted after a failed bootstrap never created a command); an active
+            # job or any published command still requires the bootstrap receipt.
             jobs_path = Path(install["authority_root"]) / "jobs.sqlite3"
+            recorded_jobs = 0
             if jobs_path.is_file():
                 with sqlite3.connect(jobs_path.resolve().as_uri() + "?mode=ro", uri=True) as db:
-                    if db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]:
+                    recorded_jobs = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+                    if db.execute("SELECT COUNT(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]:
                         raise ValueError("BOOTSTRAP_RECEIPT_REQUIRED_FOR_INSTALLED_WORK")
-            md.update(instance_identity="launch_only", bootstrap_receipt="absent")
+            if recorded_jobs:
+                state_path = Path(install["state_root"]) / "state-v3.sqlite3"
+                published = 0
+                if state_path.is_file():
+                    with sqlite3.connect(state_path.resolve().as_uri() + "?mode=ro", uri=True) as db:
+                        has_table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                                               "AND name='commands_v4'").fetchone()
+                        published = db.execute("SELECT COUNT(*) FROM commands_v4").fetchone()[0] if has_table else 0
+                queue = Path(install["state_root"]) / "queue"
+                if published or (queue.is_dir() and any(queue.rglob("*.json"))):
+                    raise ValueError("BOOTSTRAP_RECEIPT_REQUIRED_FOR_INSTALLED_WORK")
+            md.update(instance_identity="launch_only", bootstrap_receipt="absent",
+                      jobs_without_published_commands=recorded_jobs)
         if identity is not None:
             guard = InstanceGuard.for_instance(identity.to_dict(), timeout_ms=0)
             if not guard.acquire().acquired:
