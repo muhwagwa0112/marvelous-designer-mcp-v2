@@ -114,3 +114,71 @@ def test_missing_fabric_restored_and_renamed_with_observed_properties(tmp_path):
     altered = deepcopy(info)
     altered['styleChipList'][0]['materialFront']['roughness'] = 0.8
     assert material_properties(altered) != material_properties(info)
+
+
+def _restore_harness(tmp_path, live_info):
+    directory = tmp_path / 'checkpoint'
+    directory.mkdir()
+    path = directory / '0.zfab'
+    path.write_bytes(b'synthetic-fabric')
+    recorded = {'rollWidth': 44.0, 'styleChipList': [{'id': 1, 'thumbnail': 'old.png',
+                'materialFront': {'id': 10, 'roughness': 0.5}}]}
+    entries = [{'index': 0, 'name': 'CDWO fabric 1', 'path': str(path), 'sha256': sha256_file(path),
+                'properties': material_properties(recorded)}]
+    rows, calls = [], []
+    def call(op, **kwargs):
+        calls.append(op['function'])
+        if op['function'] == 'AddFabric':
+            rows.append({'index': 0, 'name': '0', 'field_errors': {}})
+            value = 0
+        elif op['function'] == 'SetFabricNameW':
+            rows[0]['name'] = 'CDWO fabric 1'
+            value = None
+        else:
+            value = deepcopy(live_info)
+        return {'transport_state': 'responded', 'api_outcome': 'success', 'postcondition_state': 'passed',
+                'effect_state': 'none' if op['function'] == 'GetFabricInfo' else 'applied',
+                'result': NativeCodec().encode(value)}
+    session = SimpleNamespace(bridge=SimpleNamespace(bindings=dict.fromkeys(REQUIRED_BINDINGS), output_roots=(tmp_path,)),
+                              read=lambda name: deepcopy(rows), call=call, new_id=lambda: str(uuid4()))
+    record = {'schema_version': 1, 'complete': True, 'directory': str(directory), 'entries': entries}
+    (directory / 'capture.json').write_bytes(canonical_bytes(record))
+
+    class Stages:
+        execution_id = 'exec'
+        def primitive_ref(self, key):
+            return None
+        def primitive(self, *args, **kwargs):
+            raise AssertionError('no prior primitive expected')
+        def call(self, key, op, **kwargs):
+            return call(op, **kwargs)
+
+    return FabricCatalogCheckpoint(session), record, Stages(), calls
+
+
+def test_bare_style_slot_after_restore_is_recorded_unverified_and_not_refused(tmp_path):
+    """Measured: the checkpoint's own exported copy re-adds with an empty style chip."""
+    adapter, record, stages, calls = _restore_harness(tmp_path, {'rollWidth': 44.0, 'styleChipList': []})
+    result = adapter.restore_missing(record, stages=stages)
+    assert result['index_map'] == {'0': 0}
+    assert result['hidden_properties_verified'] is False
+    assert result['material_unverified'] == [{'index': 0, 'name': 'CDWO fabric 1',
+                                             'reason_code': 'FABRIC_STYLE_CHIP_UNVERIFIED_AFTER_RESTORE'}]
+    assert calls[0] == 'AddFabric' and calls[-1] == 'GetFabricInfo'
+    canonical_bytes(result)
+
+
+def test_populated_but_different_material_is_still_refused(tmp_path):
+    live = {'rollWidth': 44.0, 'styleChipList': [{'id': 2, 'thumbnail': 'new.png',
+            'materialFront': {'id': 20, 'roughness': 0.9}}]}
+    adapter, record, stages, _ = _restore_harness(tmp_path, live)
+    with pytest.raises(ValueError, match='FABRIC_RESTORE_PROPERTIES_MISMATCH'):
+        adapter.restore_missing(record, stages=stages)
+
+
+def test_missing_style_chip_on_both_sides_is_not_a_mismatch(tmp_path):
+    adapter, record, stages, _ = _restore_harness(tmp_path, {'rollWidth': 44.0, 'styleChipList': []})
+    record['entries'][0]['properties'] = material_properties({'rollWidth': 44.0, 'styleChipList': []})
+    (tmp_path / 'checkpoint' / 'capture.json').write_bytes(canonical_bytes(record))
+    result = FabricCatalogCheckpoint(adapter.session).restore_missing(record, stages=stages)
+    assert result['material_unverified'] == []

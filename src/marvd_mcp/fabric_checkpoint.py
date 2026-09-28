@@ -13,6 +13,18 @@ from .shared.codec import NativeCodec, digest, loads
 from .shared.fabric_readback import material_properties
 
 
+def bare_style_slot(properties) -> bool:
+    """Whether an observed fabric reports no style chip at all - a slot without its material.
+
+    Measured 2026-09-28 on this installed runtime: the checkpoint's own exported copy
+    re-adds with ``styleChipList`` empty while the checkpoint recorded a populated chip from
+    the original asset, so a re-added entry is recorded as unverified instead of being
+    claimed equal or refused outright.
+    """
+    chips = properties.get('styleChipList') if isinstance(properties, dict) else None
+    return isinstance(chips, list) and not any(chip for chip in chips)
+
+
 REQUIRED_BINDINGS = {'api.fabric_api.ExportZFabW', 'api.fabric_api.GetFabricInfo',
                      'api.fabric_api.AddFabric', 'api.fabric_api.SetFabricNameW'}
 
@@ -133,7 +145,7 @@ class FabricCatalogCheckpoint:
         rows = checked_catalog(self.session.read('list_fabrics'))
         if any(row['name'] not in expected_names and row['index'] not in unfinished_added_indices for row in rows):
             raise ValueError('FABRIC_RESTORE_UNEXPECTED_ENTRY')
-        mapping, receipts = {}, []
+        mapping, receipts, unverified = {}, [], []
         from .atomic import atomic_write_json
         progress = {'kind': 'fabric_catalog_restore', 'status': 'running', 'receipts': receipts}
         progress_path = Path(record['directory']) / ('restore-' + self.session.new_id() + '.json')
@@ -169,8 +181,13 @@ class FabricCatalogCheckpoint:
                     source_info = self.session.call(operation('GetFabricInfo', [index]))
                     receipts.append(source_info)
                     persist()
-                    if material_properties(returned(source_info)) != entry['properties']:
-                        raise ValueError('FABRIC_RESTORE_PROPERTIES_MISMATCH')
+                    observed = material_properties(returned(source_info))
+                    if observed != entry['properties']:
+                        if bare_style_slot(observed) and not bare_style_slot(entry['properties']):
+                            unverified.append({'index': index, 'name': entry['name'],
+                                'reason_code': 'FABRIC_STYLE_CHIP_UNVERIFIED_AFTER_RESTORE'})
+                        else:
+                            raise ValueError('FABRIC_RESTORE_PROPERTIES_MISMATCH')
                 prior_rename = stages is not None and stages.primitive_ref(
                     (stages.execution_id, 'RESTORED', entry['sha256'], 'SetFabricNameW', ordinal)) is not None
                 if row['name'] != entry['name'] or prior_rename:
@@ -187,12 +204,19 @@ class FabricCatalogCheckpoint:
             readback = self.session.call(operation('GetFabricInfo', [index]))
             receipts.append(readback)
             persist()
-            if material_properties(returned(readback)) != entry['properties']:
-                raise ValueError('FABRIC_RESTORE_PROPERTIES_MISMATCH')
+            observed = material_properties(returned(readback))
+            if observed != entry['properties']:
+                if bare_style_slot(observed) and not bare_style_slot(entry['properties']):
+                    if not any(row['index'] == index for row in unverified):
+                        unverified.append({'index': index, 'name': entry['name'],
+                            'reason_code': 'FABRIC_STYLE_CHIP_UNVERIFIED_AFTER_RESTORE'})
+                else:
+                    raise ValueError('FABRIC_RESTORE_PROPERTIES_MISMATCH')
             mapping[entry['index']] = index
         if len(rows) != len(record['entries']) or len(set(mapping.values())) != len(mapping):
             raise ValueError('FABRIC_RESTORE_CATALOG_MISMATCH')
         progress.update(status='completed', index_map={str(key): value for key, value in mapping.items()},
-                        catalog_observed=True, hidden_properties_verified=False)
+                        catalog_observed=True, hidden_properties_verified=False,
+                        material_unverified=unverified)
         persist()
         return progress
