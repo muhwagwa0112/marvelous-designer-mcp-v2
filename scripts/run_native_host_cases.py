@@ -99,7 +99,11 @@ FIRST_PATTERN_RENAMED = "front-bodice-renamed"
 SECOND_PATTERN_RENAMED = "back-bodice-renamed"
 FABRIC_NAMES = ("CDWO fabric 1", "CDWO fabric 2", "CDWO fabric 3")
 PATTERN_MM = (100.0, 150.0)
-JOB_TIMEOUT_SECONDS = 300.0
+#: Measured 2026-09-28: the owned-fixture create action issues well over a hundred native
+#: commands at roughly 4.3s each, so a 300s observation window expires while the job is still
+#: healthy and the stage reports OWNED_FIXTURE_NOT_COMPLETED. The wait covers the real journey;
+#: the receipt still records the elapsed time, so a genuinely stuck job stays diagnosable.
+JOB_TIMEOUT_SECONDS = 900.0
 #: How long a stage waits for one already-delivered click's receipt before calling it unverified.
 RECEIPT_WAIT_SECONDS = 45.0
 

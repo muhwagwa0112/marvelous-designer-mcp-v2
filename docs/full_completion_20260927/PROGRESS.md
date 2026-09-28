@@ -143,6 +143,13 @@
 
 ## 차단 선언(2026-09-28 08:57)
 
+**정정: 이 선언은 틀렸다.** 2026-09-28 10:0x에 MD 창을 실제로 캡처해 보니 MD는
+"Autosave Recovery"(자동 저장된 파일을 불러오시겠습니까? 예/아니오) 모달에 멈춰 있었다.
+접근성 호출이 멈춘 것은 host UIA 고장이 아니라 **앱이 시작 모달에서 대기 중**이었기 때문이다.
+모달을 실제 클릭(아니오, 창 좌표 452,613 + 300,146)으로 닫은 뒤에는
+`ElementFromHandle` 0.0초, control_type 50032(Window)로 정상 동작했다.
+아래 기록은 역사로 보존한다.
+
 - 같은 호스트 조건(MD에 대한 UIA client 연결 불가)이 **5회 연속** 확인됐다
   (pid 13392 → 5132 → 12116(QT_ACCESSIBILITY=1) → 21456 → 15928). MD 재실행으로 회복되지 않는다.
 - 오프라인에서 진전시킬 수 있는 필수 항목은 모두 소진됐다: P00 지시 분리, 이번 목표의 코드 수정
@@ -153,17 +160,37 @@
   재개 조건은 이 Windows 세션의 UIA 복구(로그아웃 또는 재부팅) 하나다.
 - 재개 절차: 최소 probe로 연결 확인 → 위 "바로 다음 동작"의 새 후보 사이클.
 
+## r3r 실제 여정(2026-09-28 10:20~10:44, 모달 해소 후)
+
+- 후보 `D:\mdfc-r3r-98f2921`(소스 `98f2921`, 설치 환경
+  `D:\MarvD-full-environments\MarvD-v3-final-e72e5fcb-d70fa40ae3`).
+  `prepare-candidate`가 build→install→preflight→launch(pid 31176)→**bootstrap**→broker-service까지
+  returncode 0으로 끝났다(이전 후보 r3q는 bootstrap이 `UI_MENU_ROOT_REQUIRED`로 실패해 퇴역했다).
+- P01 `read` 단계 completed(scene_info·runtime_manifest·list_patterns·list_fabrics, broker 경유 실제 v4 요청).
+- P02 생성 여정: `fixture` job `a9107aa0`가 **completed**(원 170 command 전부 receipted).
+  드라이버 관측 한도(300초)가 짧아 stage는 `OWNED_FIXTURE_NOT_COMPLETED`로 끝났고,
+  설계된 경로 `reconcile_late_fixture`가 이를 인증해 `late_completed_authenticated` continuation
+  `stages/fixture-continuation/e8d6d166-…/receipt.json`(sha256 `7bbf589c…`)을 만들었다.
+  (드라이버 기본 관측 한도는 실측에 맞춰 900초로 고쳤다.)
+- P02 편집 여정: `edit` 단계가 `rw-049-journey` completed + checkpoint/restore 권위 pin +
+  `rw-050-restore` completed로 끝났다. domain.plan job `ec146098`·`19790899` 모두 completed.
+- P02 재개방 검증: `readback`의 reopen job `ce3efd7e`가 `unknown`으로 끝났다.
+  원 기록: `{"classification": "exception_after_submission", "error": "ValueError",
+  "error_message": "FABRIC_RESTORE_PROPERTIES_MISMATCH"}`.
+  위치는 `src/marvd_mcp/fabric_checkpoint.py`의 fabric catalog 보충 검사다
+  (`material_properties(returned(GetFabricInfo)) != entry['properties']`).
+  **미진단**: checkpoint의 `entry['properties']`와 현재 문서의 `GetFabricInfo` 값 중 어느 필드가
+  다른지 확인하지 않았다. 현재 r3r 상태 DB는 command 282개 전부 receipted라 미정산 요청은 없다.
+
 ## 바로 다음 동작
 
-1. MD UIA가 이 세션에서 다시 응답하는지 최소 probe로 확인한다(`ElementFromHandle` 또는
-   `wrapper_object`+menu bar). 응답하지 않으면 세션/호스트 복구(로그아웃·재부팅 등) 전까지
-   MD가 필요한 단계만 멈추고 오프라인 항목을 계속한다.
-2. 응답하면 **새 후보로** 한 사이클을 시작한다(r3p 등록은 이미 퇴역해 재사용할 수 없다):
-   `prepare-candidate`(새 루트, 예: `D:\mdfc-r3q-<sha>`)로 build→install→preflight→launch→bootstrap
-   → setup-broker-service. 이 후보의 정책은 해결된 USD export consumer를 싣는다.
-   이어서 P01 최소 서명 read → `dimension-request.json` 계획 여정 제출
-   (`run_native_host_cases.py submit-detached`) → 저장/재개·OBJ consumer까지 끝낸다.
-   사이클 끝에는 r3o/r3p와 같이 등록을 hash-guarded inverse로 복원한다.
+1. `FABRIC_RESTORE_PROPERTIES_MISMATCH` 원인 규명: r3r checkpoint의 fabric entry `properties`와
+   재개방 시점 `GetFabricInfo` 실측값을 필드별로 비교한다. 코드가 휘발성 필드(예: id/thumbnail)를
+   함께 비교하는 결함이면 `material_properties`의 비교 범위를 실측 의미에 맞게 고친다.
+   그 뒤 readback을 다시 실행한다(현재 미정산 요청 없음, 같은 reopen 요청은 재발행 전에 원 결과를 먼저 확인).
+2. 이어서 `dimension-request.json` 계획 여정(rename + resize)과 저장/재개·OBJ consumer 비교를
+   같은 r3r 후보에서 끝낸다.
+3. 사이클 끝에는 r3o/r3p/r3q와 같이 등록을 hash-guarded inverse로 복원한다.
 2. P02 남은 범위: 편집 저장본 재개방, MD OBJ export와 실제 consumer 비교, 나머지 기본 편집/재봉 기능.
 3. P03 `motion_loaded_v1` 관측기(설치 runtime의 ImportFBXW·utility_api frame getter·export 경로 기반),
    P04 물리/기록/cache 관측, P05 고급 도메인, P06 같은 최종 후보 회귀·설치/복원·이동 재설치·최종 납품.
