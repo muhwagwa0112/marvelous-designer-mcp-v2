@@ -262,6 +262,30 @@
 - 기존 도구: `scripts/live_animation_probe_v3.py`가 checkpoint→owned avatar/garment import→frame
   getter/setter→기록 토글→복원까지 수행하는 제한적 발견 프로브로 이미 존재한다(다음 발견 실험 도구).
 
+### P03 구현 착수(2026-09-28 12:2x)
+
+- 확정: 직접 session 호출은 어떤 capability든 **job context가 없으면 게시 전에 거부**된다
+  (`JOB_CONTEXT_REQUIRED`; `session.checkpoint`도 내부 inspect→read 경로로 같은 거부를 받는다).
+  따라서 모션 관측은 반드시 broker job 경로에서 수행한다. 발견 실험도 job 안에서 한다.
+- 바인딩된(bound) 관측 표면(78개 capability, profile final-candidate):
+  `ImportFBXW`·`ImportAvatar`, frame getter 4종 + `GetAnimationLayerFrameRange`, setter 4종,
+  기록 2종, `GetAvatarCount`/`GetAvatarNameList`/`GetAvatarProperties`,
+  **`ExportFBXW(path, ImportExportOption) -> List[str]`**.
+  미바인딩: `ExportPoseW`/`ExportAVTW`(runtime에는 존재).
+- 새 코드 `src/marvd_mcp/motion_comparison.py`: 같은 pinned Blender reader(소스 샘플러)로 읽은
+  두 측정값(소스 vs MD가 로드/내보낸 것)을 비교한다 — 본 이름 일치, rest pose/표본 pose의 최대
+  편차와 허용치 근거(실측 재수출 잡음 6.37e-3), 표본 수/이름 불일치, 정지 clip 거부,
+  그리고 `identity_kind=semantic_signature`인 파생 clip/skeleton identity(엔진 ID를 가장하지 않음).
+  시험 `tests/test_motion_comparison.py` 7개 포함 모션 관련 20 passed.
+- 다음 동작: `load_motion`이 요구하는 관측기 `motion_loaded_v1`을 job 경로로 구현한다 —
+  (1) frame getter로 timebase, (2) 표본 3프레임 이동(선언된 scene_write + 현재 프레임 복원),
+  (3) 각 프레임에서 `ExportFBXW`로 MD가 실제로 로드한 모션의 증거 확보(파일 해시·구별성),
+  (4) `MotionSourceSampler`로 소스와 MD export를 같은 reader로 읽어 `compare_motion` 비교,
+  (5) `bridge.observation_adapters`에 등록 + `required_bindings` 선언 → 새 후보에서
+  `domain.animation` 모션 로딩 여정(양성 + 소스 변경/다른 rest pose/다른 skeleton/정지 clip 거부).
+  MD export가 프레임에 따라 달라지지 않으면 그 자체가 측정된 거부 사유가 된다
+  (`MOTION_OBSERVED_CLIP_IS_STATIC`/`MOTION_SAMPLE_POSE_DIFFERS`) — 성공으로 계산하지 않는다.
+
 1. `FABRIC_RESTORE_PROPERTIES_MISMATCH` 원인 규명: r3r checkpoint의 fabric entry `properties`와
    재개방 시점 `GetFabricInfo` 실측값을 필드별로 비교한다. 코드가 휘발성 필드(예: id/thumbnail)를
    함께 비교하는 결함이면 `material_properties`의 비교 범위를 실측 의미에 맞게 고친다.
