@@ -130,7 +130,12 @@ class NativeBridge:
         self.sewing_contracts = {profile_id: contract
             for profile_id, entry in (self.domain_profiles.get('recipe') or {}).items()
             if contract is not None and isinstance(entry, dict) and entry.get('seam_observer')}
-        self.format_inspectors = {}
+        # Alembic carries the animation samples, so the export pipeline needs a container
+        # inspector keyed by the profile format and by the suffix bundle verification uses when
+        # it discovers staged .abc artifacts.
+        from .artifacts.alembic_format import AlembicContainerInspector
+        alembic_inspector = AlembicContainerInspector()
+        self.format_inspectors = {"alembic": alembic_inspector, "abc": alembic_inspector}
         self._external_services = {}
 
     def external_service(self, pid: int | None):
