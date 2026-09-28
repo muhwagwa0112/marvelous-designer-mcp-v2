@@ -408,3 +408,21 @@
 - 집중 시험 27 passed.
 - 다음: r9 후보로 같은 여정 재실행.
 
+
+### r9 사이클: 관측 경로가 끝까지 실행됨, 사전조건 선언 누락(2026-09-28 16:xx)
+
+- r9 fixture는 reviewed wake가 다시 `UI_TRIGGER_UNCERTAIN`(click_input 예외)으로 실패했고, 미정산 read 1건은
+  제품 경로(`inspect-original`→`settle`)로 `ISSUED_REVOKED` 처리했다.
+- 대신 **이미 정책에 등록된 `cdwo-source` 픽스처**로 모션 job을 제출해(정책 리졸버가 grant 발급) fixture
+  여정 없이 같은 후보에서 관측 경로를 시험했다. 결과:
+  - `MOTION_IMPORT_RUNTIME_OR_OPTIONS_CHANGED` 해소(스키마 검사 수정 확인),
+  - `import_settlement='semantic_observation_required'`로 진행, `ImportFBXW` 수용,
+  - **`GetAvatarCount` 0 → 1**: MD가 실제로 아바타를 로드했다(이전 시도에서는 없었음),
+  - 문서 애니메이션 범위 getter 4종 + `GetAnimationLayerFrameRange` 판독까지 실행,
+  - 마지막에 `PRECONDITION_UNOBSERVED`로 멈춤: 관측기가 `SetCurrentAnimationFrame`(owned_fixture_checkpoint)과
+    `ExportFBXW`(calibration_options_explicit, fresh_output_approved)의 사전조건 라벨을 선언하지 않았다.
+    P02의 dimension/fabric-checkpoint 경로도 같은 라벨을 같은 방식으로 선언한다.
+- 수정: `FRAME_SET_PRECONDITIONS`/`EXPORT_PRECONDITIONS`를 관측기 호출에 전달. 집중 시험 24 passed.
+- 교훈: fixture 여정 없이도 `cdwo-source` ref로 모션 여정을 반복 검증할 수 있다(사이클 ~6분).
+  최종 후보 검증에서는 계획대로 `cdwo-owned`와 fixture 여정을 함께 쓴다.
+

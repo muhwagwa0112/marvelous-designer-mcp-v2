@@ -24,6 +24,10 @@ FRAME_TOLERANCE = 1e-6
 # The host's own copy of what it loaded is an avatar pose, so the export that carries it is the
 # reviewed avatar option set, not the garment FBX profile the document exports use.
 EXPORT_OPTIONS_PROFILE = ('animation', 'motion_load')
+#: The declarations each binding requires of its caller (the same reviewed labels the dimension
+#: and fabric-checkpoint journeys declare for the same owned-fixture scope).
+FRAME_SET_PRECONDITIONS = ('owned_fixture_checkpoint',)
+EXPORT_PRECONDITIONS = ('calibration_options_explicit', 'fresh_output_approved')
 
 
 def _operation(module, function, args=()):
@@ -147,7 +151,7 @@ def observe_loaded_motion(session, snapshot, result):
     exports, receipts = [], []
     for frame in samples:
         moved = session.call(_operation('utility_api', 'SetCurrentAnimationFrame', [float(frame)]),
-                             timeout=timeout)
+                             timeout=timeout, observed_preconditions=FRAME_SET_PRECONDITIONS)
         receipts.append(moved)
         if moved.get('transport_state') != 'responded':
             raise ValueError('MOTION_OBSERVE_FRAME_MOVE_UNSETTLED:' + str(frame))
@@ -155,13 +159,13 @@ def observe_loaded_motion(session, snapshot, result):
         if target.exists():
             raise ValueError('MOTION_OBSERVE_EXPORT_TARGET_EXISTS')
         exported = session.call(_operation('export_api', 'ExportFBXW', [str(target), options]),
-                                timeout=timeout)
+                                timeout=timeout, observed_preconditions=EXPORT_PRECONDITIONS)
         receipts.append(exported)
         if exported.get('transport_state') != 'responded' or not target.is_file():
             raise ValueError('MOTION_OBSERVE_EXPORT_UNSETTLED:' + str(frame))
         exports.append({'frame': frame, 'path': str(target), 'sha256': sha256_file(target)})
     restored = session.call(_operation('utility_api', 'SetCurrentAnimationFrame', [float(original)]),
-                            timeout=timeout)
+                            timeout=timeout, observed_preconditions=FRAME_SET_PRECONDITIONS)
     receipts.append(restored)
     observed_back = _frame(session, 'GetCurrentAnimationFrame', timeout=timeout)
     frame_restore = {'original': original, 'restored': observed_back,
