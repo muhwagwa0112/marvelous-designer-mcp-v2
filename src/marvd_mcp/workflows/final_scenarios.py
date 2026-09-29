@@ -210,7 +210,7 @@ class FinalScenarioRunner:
             "final.animation":{"profile_id","payload","recipe_profile"},
             "final.advanced":{"domain"}}[profile]
         optional = ({"source","pattern_name","line_index"} if profile=="final.advanced" else
-                    {"avatar_source","placements","recipe"} if profile in {"final.simulation","final.animation"} else {"avatar_source"})
+                    {"avatar_source","placements","recipe","exports"} if profile in {"final.simulation","final.animation"} else {"avatar_source"})
         _fields(payload, required, optional)
         self.report["scenario_profile"] = profile
         if profile == "final.advanced":
@@ -329,6 +329,16 @@ class FinalScenarioRunner:
                 self.report["recording_native_lifecycle"] = native.get("recording", {}).get("lifecycle", [])
                 if "export" in native:
                     self.report["export"] = native["export"]
+                # R03: artifacts of the simulated/recorded state are exported now, before the
+                # checkpoint restore below; an export requested later would read the restored scene.
+                exports = payload.get("exports") or []
+                if type(exports) is not list or len(exports) > 8 or any(type(e) is not str for e in exports):
+                    raise ValueError("FINAL_LIFECYCLE_EXPORTS_INVALID")
+                for export_profile in exports:
+                    result = self.domain("export", export_profile, {}, cancel)
+                    self.report.setdefault("lifecycle_exports", []).append({
+                        "profile": export_profile, "result": result, "state": "after_lifecycle_before_restore",
+                        "lifecycle_observation": (self.report.get("settling_observations") or [{}])[0].get("evidence_id")})
             elif profile == "final.advanced":
                 self.advanced(payload, cancel)
             after = self.observe("final", payload.get("recipe_profile"))

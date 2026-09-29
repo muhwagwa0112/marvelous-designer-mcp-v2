@@ -339,3 +339,21 @@ def test_bounded_simulation_cancel_keeps_completed_chunks_without_restore(scenar
     assert result["status"]=="cancelled" and result["effect_state"]=="applied"
     assert result["completed_steps"]==4 and len(result["simulation_native_chunks"])==2
     assert session.restores==0 and "restore" not in result
+
+
+def test_lifecycle_exports_run_before_the_checkpoint_restore(scenario_port, monkeypatch):
+    """R03: a cache/export of the simulated state is taken before the scenario restores its checkpoint."""
+    session, context, restore, samples = _bounded_session(scenario_port, monkeypatch)
+    order = []
+    original_restore = restore
+    def recording_restore(*args, **kwargs):
+        order.append("restore")
+        return original_restore(*args, **kwargs)
+    session.bridge.domain_profiles["export"] = {"usd_export": {}}
+    context.domain_factories["export"] = lambda s, profile: (
+        lambda payload, cancel=lambda: False: order.append("export:" + profile) or {"status": "completed"})
+    result = FinalScenarioRunner(context, session, recording_restore).run("final.simulation", {
+        "profile_id": "bounded_native", "payload": {"steps": 3}, "recipe_profile": "observed",
+        "exports": ["usd_export"]}, lambda: False)
+    assert order == ["export:usd_export", "restore"]
+    assert result["lifecycle_exports"][0]["state"] == "after_lifecycle_before_restore"
