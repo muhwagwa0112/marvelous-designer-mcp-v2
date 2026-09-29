@@ -210,7 +210,7 @@ class FinalScenarioRunner:
             "final.animation":{"profile_id","payload","recipe_profile"},
             "final.advanced":{"domain"}}[profile]
         optional = ({"source","pattern_name","line_index"} if profile=="final.advanced" else
-                    {"avatar_source","placements"} if profile in {"final.simulation","final.animation"} else {"avatar_source"})
+                    {"avatar_source","placements","recipe"} if profile in {"final.simulation","final.animation"} else {"avatar_source"})
         _fields(payload, required, optional)
         self.report["scenario_profile"] = profile
         if profile == "final.advanced":
@@ -262,6 +262,11 @@ class FinalScenarioRunner:
                            or abs(p["width_mm"]-100)>0.1 or abs(p["height_mm"]-150)>0.1 for p in after_edit["panels"])
                     or "seams" not in before or before["seams"] != after_edit.get("seams")):
                     raise ValueError("FINAL_DIMENSION_RELATION_OR_SIZE_MISMATCH")
+            if profile in {"final.simulation", "final.animation"} and payload.get("recipe"):
+                # A declared garment (patterns + seams) is created through the recipe domain first,
+                # so the lifecycle acts on a sewn garment, not only on the fixture's loose panels.
+                self.report["recipe"] = self.domain("recipe", payload["recipe_profile"],
+                                                    {"recipe": payload["recipe"]}, cancel)
             if payload.get("avatar_source"):
                 self.import_avatar(payload["avatar_source"])
             if profile in {"final.arrangement", "final.integrated"}:
@@ -301,8 +306,8 @@ class FinalScenarioRunner:
                             simulation_native_chunks=observation["chunks"])
                         return self.report
                     calibration = calibrate_settling(observation,
-                        # Native outline readback of the same panels (closed straight outlines, mm).
-                        expected_area_mm2=sum(abs(g["geometry"]["outline"]["area_mm2"]) for g in before["geometry"]))
+                        # Native outline readback of every panel the garment export contains (mm).
+                        expected_area_mm2=self.outline_area_mm2())
                     native = {"status":"completed", "completed_steps":observation["completed_steps"],
                         "attempted_chunks":observation["chunks"],
                         "observations":[observation], "calibration":calibration,
@@ -342,6 +347,17 @@ class FinalScenarioRunner:
             self.report.update(status="completed", effect_state="applied", native_started=True,
                 postcondition_state="passed", original_snapshot=original)
             return self.report
+
+    def outline_area_mm2(self):
+        """Sum of the native outline areas of every pattern in the document (closed outlines, mm)."""
+        total = 0.0
+        for pattern in self.session.inspect().value["patterns"]:
+            observed = inspect_pattern_geometry(self.session, pattern["ref"])
+            self.report["native_results"].extend(observed["native_receipts"])
+            if observed["unit_binding"].get("unit") != "mm" or not observed["geometry"].get("outline"):
+                raise ValueError("FINAL_PATTERN_DIMENSIONS_UNOBSERVED")
+            total += abs(observed["geometry"]["outline"]["area_mm2"])
+        return total
 
     def settling_observer(self):
         """The authenticated garment OBJ sampler over the one installed garment OBJ profile."""
