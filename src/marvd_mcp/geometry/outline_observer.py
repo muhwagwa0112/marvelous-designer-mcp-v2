@@ -47,7 +47,12 @@ class OutlinePatternObserver:
         return digest(identity), document_id, epoch
 
     def _read(self, session, function: str, args: list):
-        response = session.call({'kind': 'api', 'capability_id': 'api.pattern_api.' + function,
+        capability = 'api.pattern_api.' + function
+        if function == _LENGTH and len(args) == 3:
+            # GetLineLength is overloaded on this runtime; the installed bindings keep the
+            # (pattern, shape, line) form as its own capability (r50: ARGUMENT_ARITY_MISMATCH).
+            capability += '.internal'
+        response = session.call({'kind': 'api', 'capability_id': capability,
             'module': 'pattern_api', 'function': function, 'workflow': None,
             'args': list(args), 'kwargs': {}},
             observed_preconditions=('scene_observed', 'target_resolved'))

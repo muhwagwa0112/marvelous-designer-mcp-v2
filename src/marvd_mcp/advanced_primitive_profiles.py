@@ -102,7 +102,11 @@ def generate_advanced_fixtures(output_root):
     root=Path(output_root).resolve()
     root.mkdir(parents=True,exist_ok=False)
     png=root/"graphic.png"
-    Image.new("RGBA",(16,16),(30,130,220,255)).save(png)
+    # r50: a 16x16 image was accepted (True) but added no graphic style; use a normal-size logo.
+    image=Image.new("RGBA",(512,512),(0,0,0,0))
+    from PIL import ImageDraw
+    ImageDraw.Draw(image).ellipse((64,64,448,448),fill=(30,130,220,255))
+    image.save(png)
     trim=root/"trim.obj"
     trim.write_text("o F06_owned_trim\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",encoding="ascii")
     return {name:{"path":str(path),"sha256":sha256_file(path),"native_verified":False}
