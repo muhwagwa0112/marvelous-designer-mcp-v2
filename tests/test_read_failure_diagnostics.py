@@ -234,9 +234,9 @@ def _state_db(root, request_id, step, state='issued'):
 
 @pytest.mark.parametrize('step,effects,others,allowed', [
     ('workflow.scene_info', ['scene_read'], (), True),
-    ('api.pattern_api.SetPatternPieceName', ['scene_read', 'scene_write'], (), False),
+    ('api.pattern_api.ExportPatternJSON', ['scene_read', 'file_write'], (), True),
     ('workflow.scene_info', ['scene_read'], ('other',), False)])
-def test_retrigger_only_a_sole_pending_never_entered_read(tmp_path, monkeypatch, step, effects, others, allowed):
+def test_retrigger_only_a_sole_pending_never_entered_command(tmp_path, monkeypatch, step, effects, others, allowed):
     """r35/r39/r49: a read that MD never picked up stranded its job; one more wake is safe for a read."""
     request_id = str(uuid4())
     session, calls = _queue_session(tmp_path, request_id, [{'reason_code': None, 'trigger_attempted': True}],
@@ -265,3 +265,12 @@ def test_client_retriggers_once_while_the_command_stays_issued():
     client.retrigger = lambda rid, budget: retriggers.append((rid, budget))
     result = client._wait('r', RETRIGGER_AFTER_SECONDS * 3)
     assert len(retriggers) == 1 and result['reason'] == 'REQUEST_UNCERTAIN'
+
+
+def test_retrigger_refuses_a_command_that_already_entered(tmp_path, monkeypatch):
+    request_id = str(uuid4())
+    session, calls = _queue_session(tmp_path, request_id, [{'reason_code': None, 'trigger_attempted': True}])
+    session.bridge.bindings = {'workflow.scene_info': {'effects': ['scene_read']}}
+    session.wake_evidence = {}
+    _state_db(tmp_path, request_id, 'workflow.scene_info', state='entering')
+    assert NativeSession._v4_retrigger(session, request_id, 8)['allowed'] is False and calls == []

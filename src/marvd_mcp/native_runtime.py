@@ -782,6 +782,16 @@ class NativeSession:
                 if evidence:
                     result = {**result, "transport_meta": {**(result.get("transport_meta") or {}),
                                                            **evidence}}
+                    # Kept beside the run's state for every unanswered command, whatever workflow
+                    # later swallows the exception (r49-r51 lost the reason on three paths).
+                    with suppress(Exception):
+                        from .read_failure_diagnostics import read_failure_diagnostic
+                        target = self.bridge.root / "wake-evidence" / (str(request["request_id"]) + ".json")
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(canonical_bytes({
+                            "request_id": request["request_id"], "step_id": step_id, "job_id": job_id,
+                            "diagnostic": read_failure_diagnostic(result, evidence.get("wake")),
+                            "kernel_fault": evidence.get("kernel_fault")}))
             self._reconcile_v4(ownership, request, result, job_id=job_id, step_id=step_id,
                                permit_id=permit_id, dispatcher=client)
             self._advance_topology_epoch(binding, result)
@@ -857,14 +867,15 @@ class NativeSession:
         self.wake_evidence = evidence
 
     def _v4_retrigger(self, request_id: str, budget: float) -> dict[str, Any]:
-        """One more wake for a published read-only command that was never entered.
+        """One more wake for a published command that was never entered.
 
-        Admitted only for a read-only step that is the sole pending command of this instance;
-        the permit CAS still admits at most one entry. The decision is kept with the evidence.
+        A command still 'issued' has not entered MD, and its permit CAS admits exactly one entry,
+        so another wake cannot run it twice (r51: an ExportPatternJSON stayed issued). Admitted only
+        while it is the sole pending command of this instance. The decision is kept with the evidence.
         """
-        decision = {"request_id": request_id, "read_only_step": NativeSession._read_only_step(self, request_id),
-                    "allowed": False}
-        if decision["read_only_step"]:
+        decision = {"request_id": request_id, "never_entered": NativeSession._never_entered(self, request_id),
+                    "read_only_step": NativeSession._read_only_step(self, request_id), "allowed": False}
+        if decision["never_entered"]:
             from .ipc_v4 import CommandPaths
             paths = CommandPaths(self.bridge.root / "queue", self.instance)
             try:
@@ -880,6 +891,15 @@ class NativeSession:
         if self.wake_evidence is not None:
             self.wake_evidence.setdefault("retrigger_decisions", []).append(decision)
         return decision
+
+    def _never_entered(self, request_id: str) -> bool:
+        try:
+            with sqlite3.connect("file:" + str(self.bridge.root / "state-v3.sqlite3") + "?mode=ro",
+                                 uri=True) as db:
+                row = db.execute("SELECT state FROM commands_v4 WHERE request_id=?", (request_id,)).fetchone()
+        except (sqlite3.Error, AttributeError, TypeError):
+            return False
+        return row is not None and row[0] == "issued"
 
     def _read_only_step(self, request_id: str) -> bool:
         """Whether this published command's installed binding only reads the scene."""
