@@ -65,3 +65,25 @@ def test_rate_must_be_authored_and_external_layers_are_not_composed(tmp_path):
     layer.Save()
     with pytest.raises(ExportError):
         read_usd_cache(path, mesh_paths=('/Cloth',))
+
+
+def test_a_static_pose_repeated_over_time_is_not_a_cache_animation(tmp_path):
+    """R03 negative 1: valid schedule and topology, one pose at every time sample."""
+    moving, static = tmp_path / 'moving.usda', tmp_path / 'static.usda'
+    fixture(moving)
+    layer = Sdf.Layer.CreateNew(str(static))
+    layer.timeCodesPerSecond = 24
+    prim = Sdf.CreatePrimInLayer(layer, '/Cloth')
+    prim.specifier, prim.typeName = Sdf.SpecifierDef, 'Mesh'
+    points = Sdf.AttributeSpec(prim, 'points', Sdf.ValueTypeNames.Point3fArray)
+    Sdf.AttributeSpec(prim, 'faceVertexCounts', Sdf.ValueTypeNames.IntArray).default = Vt.IntArray([3])
+    Sdf.AttributeSpec(prim, 'faceVertexIndices', Sdf.ValueTypeNames.IntArray).default = Vt.IntArray([0, 1, 2])
+    for time in (0, 1, 2):
+        layer.SetTimeSample(points.path, time, Vt.Vec3fArray([Gf.Vec3f(0, 0, 0), Gf.Vec3f(1, 0, 0), Gf.Vec3f(0, 1, 0)]))
+    layer.Save()
+    measured = read_usd_cache(moving, mesh_paths=('/Cloth',))['motion']['/Cloth']
+    assert measured['distinct_point_samples'] == 3 and measured['max_point_delta_from_first'] == 2.0
+    assert read_usd_cache(static, mesh_paths=('/Cloth',))['motion']['/Cloth']['distinct_point_samples'] == 1
+    session = SimpleNamespace(bridge=SimpleNamespace(output_roots=(tmp_path,)))
+    with pytest.raises(ValueError, match='USD_CACHE_ANIMATION_STATIC'):
+        UsdExportCacheReader(session, mesh_paths=['/Cloth'])(static, str(uuid4()), str(uuid4()))

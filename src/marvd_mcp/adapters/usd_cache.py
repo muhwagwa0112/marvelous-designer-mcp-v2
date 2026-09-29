@@ -18,6 +18,9 @@ class UsdExportCacheReader:
         strict_uuid(stop_request_id)
         source = checked_path(Path(path), tuple(Path(root).resolve() for root in self.session.bridge.output_roots))
         value = read_usd_cache(source, mesh_paths=self.mesh_paths)
+        if any(mesh["distinct_point_samples"] < 2 for mesh in value["motion"].values()):
+            # R03 negative 1: a current-frame export repeated over time is not a cache animation.
+            raise ValueError("USD_CACHE_ANIMATION_STATIC")
         return CacheObservation(self.session, recording_id, stop_request_id, value['evidence_id'],
             tuple(value['time_samples_seconds']), tuple(value['topology_hashes']),
             value['cache_sha256'], value['recorded_frame_count'])

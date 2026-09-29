@@ -138,7 +138,7 @@ def _attribute(prim, name: str):
 
 
 def _mesh_samples(layer, prim, max_samples: int, max_points: int,
-                  budget: list[int]) -> tuple[list[float], list[str]]:
+                  budget: list[int], motion: dict | None = None) -> tuple[list[float], list[str]]:
     points = _attribute(prim, "points")
     counts = _attribute(prim, "faceVertexCounts")
     indices = _attribute(prim, "faceVertexIndices")
@@ -156,7 +156,7 @@ def _mesh_samples(layer, prim, max_samples: int, max_points: int,
             raise ExportError("USD_CACHE_TOPOLOGY_DEFAULTS_REQUIRED", str(prim.path))
     elif count_times != times or index_times != times:
         raise ExportError("USD_CACHE_TOPOLOGY_SCHEDULE_UNSUPPORTED", str(prim.path))
-    hashes = []
+    hashes, first = [], None
     for time in times:
         vertices = layer.QueryTimeSample(points.path, time)
         face_counts = counts.default if static_topology else layer.QueryTimeSample(counts.path, time)
@@ -184,6 +184,15 @@ def _mesh_samples(layer, prim, max_samples: int, max_points: int,
             "schema": "usd-authored-polygon-topology-v1", "point_count": point_count,
             "face_vertex_counts": list(face_counts), "face_vertex_indices": list(face_indices),
         }))
+        if motion is not None:
+            # R03: a structurally valid cache that repeats one pose is not an animation cache.
+            rows = [tuple(float(value) for value in point) for point in vertices]
+            motion.setdefault("point_hashes", []).append(_digest(rows))
+            if first is None:
+                first = rows
+            elif len(rows) == len(first):
+                delta = max(abs(a - b) for row, base in zip(rows, first) for a, b in zip(row, base))
+                motion["max_point_delta_from_first"] = max(motion.get("max_point_delta_from_first", 0.0), delta)
     return times, hashes
 
 
@@ -236,8 +245,10 @@ def read_usd_cache(path, *, mesh_paths: tuple[str, ...],
         budget = [max_total_values]
         common_times = None
         per_mesh = {}
+        motion = {}
         for name in mesh_paths:
-            times, hashes = _mesh_samples(layer, prims[name], max_samples, max_points, budget)
+            mesh_motion = motion.setdefault(name, {})
+            times, hashes = _mesh_samples(layer, prims[name], max_samples, max_points, budget, mesh_motion)
             if common_times is not None and times != common_times:
                 raise ExportError("USD_CACHE_MESH_SAMPLE_SCHEDULE_MISMATCH", name)
             common_times = times
@@ -258,6 +269,10 @@ def read_usd_cache(path, *, mesh_paths: tuple[str, ...],
             "time_samples_seconds": seconds, "authored_time_codes": common_times,
             "topology_hashes": topology_hashes, "mesh_topology_hashes": per_mesh,
             "recorded_frame_count": len(common_times),
+            "motion": {name: {"distinct_point_samples": len(set(value.get("point_hashes", []))),
+                              "max_point_delta_from_first": value.get("max_point_delta_from_first", 0.0),
+                              "scope": "authored mesh-local points, same index against the first sample"}
+                       for name, value in sorted(motion.items())},
             "metadata": {
                 "source_scope": "authored_local_layer_mesh_samples",
                 "reader": "pxr.Sdf.Layer.OpenAsAnonymous",
