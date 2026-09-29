@@ -14,13 +14,15 @@ broker artifacts (state secret, job database, configuration, credentials, code) 
 as output roots. The revalidate_policy_grant entry point repeats every one of those checks against
 the policy installed at claim time.
 """
+
 from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from ..policy.fixture_refs import (
     REJECTED,
@@ -31,20 +33,54 @@ from ..policy.fixture_refs import (
 )
 from ..policy.paths import is_within
 
-JOB_KINDS = ("broker.selftest", "domain.read", "domain.plan", "domain.recipe", "domain.export",
-             "domain.simulation", "domain.animation", "domain.advanced", "recovery.inspect",
-             "qualification.fixture", "domain.avatar")
+JOB_KINDS = (
+    "broker.selftest",
+    "domain.read",
+    "domain.plan",
+    "domain.recipe",
+    "domain.export",
+    "domain.simulation",
+    "domain.animation",
+    "domain.advanced",
+    "recovery.inspect",
+    "qualification.fixture",
+    "domain.avatar",
+)
 READ_ONLY_JOB_KINDS = ("broker.selftest", "domain.read", "recovery.inspect")
 MUTATION_JOB_KINDS = tuple(kind for kind in JOB_KINDS if kind not in READ_ONLY_JOB_KINDS)
 DEPRECATED_AUTHORITY_FIELDS = ("allow_local_edits", "allow_local_restore")
 INDEX_FIELDS = ("pattern_index", "fabric_index")
-ALLOWED_REQUEST_FIELDS = frozenset({
-    "deployment", "pid", "domain", "profile_id", "payload", "workflows", "max_calls",
-    "compute_budget_seconds", "edits", "output_path", "execution_policy_id", "owned_fixture_ref",
-    "pattern_index", "pattern_name", "fabric_index", "fabric_name", "kind", "name", "scope",
-    "fabric_ref", "pattern_ref", "request_id", "document_session_ref", "sleep_seconds",
-    "plan_id", "approval_sha256", "rollback_plan_id",
-})
+ALLOWED_REQUEST_FIELDS = frozenset(
+    {
+        "deployment",
+        "pid",
+        "domain",
+        "profile_id",
+        "payload",
+        "workflows",
+        "max_calls",
+        "compute_budget_seconds",
+        "edits",
+        "output_path",
+        "execution_policy_id",
+        "owned_fixture_ref",
+        "pattern_index",
+        "pattern_name",
+        "fabric_index",
+        "fabric_name",
+        "kind",
+        "name",
+        "scope",
+        "fabric_ref",
+        "pattern_ref",
+        "request_id",
+        "document_session_ref",
+        "sleep_seconds",
+        "plan_id",
+        "approval_sha256",
+        "rollback_plan_id",
+    }
+)
 DEFAULTS_PATH = Path(__file__).resolve().parents[1] / "data" / "cdwo" / "DEFAULTS.json"
 INSTALLATION_POLICY_FILE = "installation_policy.json"
 FIXTURES_DIRECTORY = "fixtures"
@@ -70,22 +106,54 @@ PROTECTED_FILE_KINDS = {
     FIXTURE_MANIFEST_FILE: "fixture_manifest",
     ".env": "credentials",
 }
-PROTECTED_FILE_PREFIXES = ("api_key", "apikey", "credential", "private_key", "secret", "state_key",
-                           "statekey", "token")
+PROTECTED_FILE_PREFIXES = (
+    "api_key",
+    "apikey",
+    "credential",
+    "private_key",
+    "secret",
+    "state_key",
+    "statekey",
+    "token",
+)
 PROTECTED_FILE_SUFFIX_KINDS = {
-    ".key": "state_key", ".pem": "state_key", ".pfx": "state_key", ".p12": "state_key",
-    ".sqlite3": "database", ".sqlite": "database", ".db": "database",
-    ".py": "code", ".pyc": "code", ".pyd": "code", ".ps1": "code", ".psm1": "code",
-    ".bat": "code", ".cmd": "code", ".dll": "code", ".exe": "code", ".sys": "code",
+    ".key": "state_key",
+    ".pem": "state_key",
+    ".pfx": "state_key",
+    ".p12": "state_key",
+    ".sqlite3": "database",
+    ".sqlite": "database",
+    ".db": "database",
+    ".py": "code",
+    ".pyc": "code",
+    ".pyd": "code",
+    ".ps1": "code",
+    ".psm1": "code",
+    ".bat": "code",
+    ".cmd": "code",
+    ".dll": "code",
+    ".exe": "code",
+    ".sys": "code",
 }
-PROTECTED_DIRECTORY_NAMES = frozenset({".git", ".ssh", "credentials", "keys", "secrets",
-                                       "secrets-v3"})
-GRANT_FIELDS = frozenset({"policy_id", "job_kind", "profile", "mutation", "fixture_ref",
-                          "fixture_manifest_sha256", "document_session_ref",
-                          "allowed_output_roots"})
+PROTECTED_DIRECTORY_NAMES = frozenset(
+    {".git", ".ssh", "credentials", "keys", "secrets", "secrets-v3"}
+)
+GRANT_FIELDS = frozenset(
+    {
+        "policy_id",
+        "job_kind",
+        "profile",
+        "mutation",
+        "fixture_ref",
+        "fixture_manifest_sha256",
+        "document_session_ref",
+        "allowed_output_roots",
+    }
+)
 DOCUMENT_SESSION_REF_PATTERN = re.compile(
     r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-    r"(?::[0-9]{1,9})?\Z")
+    r"(?::[0-9]{1,9})?\Z"
+)
 
 
 class PolicyDenied(RuntimeError):
@@ -108,11 +176,16 @@ class ExecutionPolicy:
     allowed_output_roots: tuple[str, ...]
 
     def as_dict(self) -> dict[str, Any]:
-        return {"policy_id": self.policy_id, "job_kind": self.job_kind, "profile": self.profile,
-                "mutation": self.mutation, "fixture_ref": self.fixture_ref,
-                "fixture_manifest_sha256": self.fixture_manifest_sha256,
-                "document_session_ref": self.document_session_ref,
-                "allowed_output_roots": list(self.allowed_output_roots)}
+        return {
+            "policy_id": self.policy_id,
+            "job_kind": self.job_kind,
+            "profile": self.profile,
+            "mutation": self.mutation,
+            "fixture_ref": self.fixture_ref,
+            "fixture_manifest_sha256": self.fixture_manifest_sha256,
+            "document_session_ref": self.document_session_ref,
+            "allowed_output_roots": list(self.allowed_output_roots),
+        }
 
 
 def defaults() -> dict[str, Any]:
@@ -121,10 +194,16 @@ def defaults() -> dict[str, Any]:
 
 def default_installation_policy() -> dict[str, Any]:
     """The broker-owned default grant: allowlisted kinds, no fixture, no output roots."""
-    return {"schema_version": 1, "package_id": PACKAGE_ID, "policy_id": "cdwo-candidate-default",
-            "work_order_id": PACKAGE_ID, "allowed_job_kinds": list(JOB_KINDS),
-            "allowed_output_roots": [], "fixtures": {},
-            "note": "broker-owned installation policy; request values never create authority"}
+    return {
+        "schema_version": 1,
+        "package_id": PACKAGE_ID,
+        "policy_id": "cdwo-candidate-default",
+        "work_order_id": PACKAGE_ID,
+        "allowed_job_kinds": list(JOB_KINDS),
+        "allowed_output_roots": [],
+        "fixtures": {},
+        "note": "broker-owned installation policy; request values never create authority",
+    }
 
 
 def load_installation_policy(root: Path, *, write_default: bool = True) -> dict[str, Any]:
@@ -170,8 +249,9 @@ def allowed_job_kinds_for(installation_policy: Mapping[str, Any]) -> tuple[str, 
     raw = installation_policy.get("allowed_job_kinds")
     if raw is None:
         return JOB_KINDS
-    if (not isinstance(raw, (list, tuple))
-            or any(not isinstance(kind, str) or not kind for kind in raw)):
+    if not isinstance(raw, (list, tuple)) or any(
+        not isinstance(kind, str) or not kind for kind in raw
+    ):
         raise PolicyDenied("INSTALLATION_POLICY_INVALID:allowed_job_kinds")
     return tuple(raw)
 
@@ -181,8 +261,9 @@ def allowed_output_roots_for(installation_policy: Mapping[str, Any]) -> tuple[st
     raw = installation_policy.get("allowed_output_roots")
     if raw is None:
         return ()
-    if (not isinstance(raw, (list, tuple))
-            or any(not isinstance(root, str) or not root for root in raw)):
+    if not isinstance(raw, (list, tuple)) or any(
+        not isinstance(root, str) or not root for root in raw
+    ):
         raise PolicyDenied("INSTALLATION_POLICY_INVALID:allowed_output_roots")
     for root in raw:
         kind = protected_path_kind(root)
@@ -246,15 +327,18 @@ def record_owned_fixture(root: Path, ref: str, manifest: Mapping[str, Any]) -> d
     directory.mkdir(parents=True, exist_ok=True)
     payload = dict(manifest)
     (directory / FIXTURE_MANIFEST_FILE).write_text(
-        json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+        json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False), encoding="utf-8"
+    )
     policy = load_installation_policy(root)
     fixtures = dict(policy.get("fixtures") or {})
-    fixtures[validated] = {key: payload[key] for key in
-                           ("work_order_id", "owner", "canonical_path", "sha256",
-                            "staging_root")}
+    fixtures[validated] = {
+        key: payload[key]
+        for key in ("work_order_id", "owner", "canonical_path", "sha256", "staging_root")
+    }
     policy["fixtures"] = fixtures
     (Path(root) / INSTALLATION_POLICY_FILE).write_text(
-        json.dumps(policy, indent=2, sort_keys=True, ensure_ascii=False), encoding="utf-8")
+        json.dumps(policy, indent=2, sort_keys=True, ensure_ascii=False), encoding="utf-8"
+    )
     return payload
 
 
@@ -285,11 +369,15 @@ def _check_output_target(candidate: str, roots: tuple[str, ...]) -> None:
         raise PolicyDenied("OUTPUT_ROOT_NOT_ALLOWED")
 
 
-def resolve_execution_policy(*, job_kind: str, request: Mapping[str, Any],
-                             installation_policy: Mapping[str, Any],
-                             fixture_manifest: Mapping[str, Any] | None = None,
-                             profile: str = CANDIDATE_PROFILE,
-                             host_check: bool = True) -> ExecutionPolicy:
+def resolve_execution_policy(
+    *,
+    job_kind: str,
+    request: Mapping[str, Any],
+    installation_policy: Mapping[str, Any],
+    fixture_manifest: Mapping[str, Any] | None = None,
+    profile: str = CANDIDATE_PROFILE,
+    host_check: bool = True,
+) -> ExecutionPolicy:
     """Resolve the grant for one job or raise :class:`PolicyDenied` before any native work."""
     if job_kind not in JOB_KINDS:
         raise PolicyDenied("UNKNOWN_JOB_KIND")
@@ -315,13 +403,22 @@ def resolve_execution_policy(*, job_kind: str, request: Mapping[str, Any],
                 fields.add('stage')
                 if payload.get('stage') == 'create_and_save':
                     fields.add('create_payload')
-                if payload.get('stage') not in {'create_and_save', 'raw_observe', 'restore_catalog', 'verify'}:
+                if payload.get('stage') not in {
+                    'create_and_save',
+                    'raw_observe',
+                    'restore_catalog',
+                    'verify',
+                }:
                     raise PolicyDenied('FIXTURE_STAGE_UNKNOWN')
             if set(payload) != fields:
                 raise PolicyDenied('FIXTURE_STAGE_FIELDS_INVALID')
             import uuid
+
             try:
-                if str(uuid.UUID(payload['fixture_execution_id'])) != payload['fixture_execution_id']:
+                if (
+                    str(uuid.UUID(payload['fixture_execution_id']))
+                    != payload['fixture_execution_id']
+                ):
                     raise ValueError()
             except (ValueError, TypeError, AttributeError):
                 raise PolicyDenied('FIXTURE_STAGE_EXECUTION_ID_INVALID') from None
@@ -345,10 +442,16 @@ def resolve_execution_policy(*, job_kind: str, request: Mapping[str, Any],
         except ValueError:
             raise PolicyDenied("DOCUMENT_SESSION_REF_INVALID") from None
     if not mutation:
-        return ExecutionPolicy(policy_id=policy_id, job_kind=job_kind, profile=profile,
-                               mutation=False, fixture_ref=None, fixture_manifest_sha256=None,
-                               document_session_ref=session_ref,
-                               allowed_output_roots=roots)
+        return ExecutionPolicy(
+            policy_id=policy_id,
+            job_kind=job_kind,
+            profile=profile,
+            mutation=False,
+            fixture_ref=None,
+            fixture_manifest_sha256=None,
+            document_session_ref=session_ref,
+            allowed_output_roots=roots,
+        )
 
     fixture_ref = request.get("owned_fixture_ref")
     granted = request.get("execution_policy_id")
@@ -373,10 +476,13 @@ def resolve_execution_policy(*, job_kind: str, request: Mapping[str, Any],
             raise PolicyDenied("FIXTURE_MANIFEST_MISMATCH:" + key)
     if manifest.get("owner") != "cdwo":
         raise PolicyDenied("FIXTURE_NOT_OWNED")
-    source = verify_fixture_source(manifest["staging_root"],
-                                   canonical_path=manifest["canonical_path"],
-                                   sha256=manifest["sha256"], files=manifest.get("files"),
-                                   host_check=host_check)
+    source = verify_fixture_source(
+        manifest["staging_root"],
+        canonical_path=manifest["canonical_path"],
+        sha256=manifest["sha256"],
+        files=manifest.get("files"),
+        host_check=host_check,
+    )
     if source["status"] == REJECTED:
         raise PolicyDenied("FIXTURE_SOURCE_REJECTED:" + ",".join(source["reason_codes"]))
     if source["status"] != RESOLVED:
@@ -390,17 +496,27 @@ def resolve_execution_policy(*, job_kind: str, request: Mapping[str, Any],
         candidate = edit.get("output_path") if isinstance(edit, Mapping) else None
         if isinstance(candidate, str) and candidate:
             _check_output_target(candidate, fixture_roots)
-    return ExecutionPolicy(policy_id=policy_id, job_kind=job_kind, profile=profile, mutation=True,
-                           fixture_ref=fixture_ref, fixture_manifest_sha256=manifest_sha256,
-                           document_session_ref=session_ref,
-                           allowed_output_roots=fixture_roots)
+    return ExecutionPolicy(
+        policy_id=policy_id,
+        job_kind=job_kind,
+        profile=profile,
+        mutation=True,
+        fixture_ref=fixture_ref,
+        fixture_manifest_sha256=manifest_sha256,
+        document_session_ref=session_ref,
+        allowed_output_roots=fixture_roots,
+    )
 
 
-def revalidate_policy_grant(grant: Mapping[str, Any], *, root: Path,
-                            installation_policy: Mapping[str, Any] | None = None,
-                            fixture_manifest: Mapping[str, Any] | None = None,
-                            observed_session_ref: str | None = None,
-                            host_check: bool = True) -> dict[str, Any]:
+def revalidate_policy_grant(
+    grant: Mapping[str, Any],
+    *,
+    root: Path,
+    installation_policy: Mapping[str, Any] | None = None,
+    fixture_manifest: Mapping[str, Any] | None = None,
+    observed_session_ref: str | None = None,
+    host_check: bool = True,
+) -> dict[str, Any]:
     """Re-check one recorded grant against the policy installed right now (M04 / 04.4).
 
     This is the claim-time entry point: the recorded grant is only a claim about a policy, so the
@@ -446,14 +562,23 @@ def revalidate_policy_grant(grant: Mapping[str, Any], *, root: Path,
         raise PolicyDenied("JOB_KIND_NOT_ALLOWED")
     roots = allowed_output_roots_for(installation_policy)
     granted_roots = grant["allowed_output_roots"]
-    if (not isinstance(granted_roots, (list, tuple))
-            or any(not isinstance(item, str) or not item for item in granted_roots)):
+    if not isinstance(granted_roots, (list, tuple)) or any(
+        not isinstance(item, str) or not item for item in granted_roots
+    ):
         raise PolicyDenied("POLICY_GRANT_ROOTS_INVALID")
-    report: dict[str, Any] = {"policy_id": policy_id, "job_kind": job_kind, "profile": profile,
-                              "mutation": mutation, "fixture_ref": None,
-                              "fixture_manifest_sha256": None, "document_session_ref": None,
-                              "allowed_output_roots": list(roots), "session_confirmed": False,
-                              "host_check": bool(host_check), "source": None}
+    report: dict[str, Any] = {
+        "policy_id": policy_id,
+        "job_kind": job_kind,
+        "profile": profile,
+        "mutation": mutation,
+        "fixture_ref": None,
+        "fixture_manifest_sha256": None,
+        "document_session_ref": None,
+        "allowed_output_roots": list(roots),
+        "session_confirmed": False,
+        "host_check": bool(host_check),
+        "source": None,
+    }
     if not mutation:
         if grant["fixture_ref"] is not None or grant["fixture_manifest_sha256"] is not None:
             raise PolicyDenied("POLICY_GRANT_READ_MUST_NOT_BIND_A_FIXTURE")
@@ -496,9 +621,13 @@ def revalidate_policy_grant(grant: Mapping[str, Any], *, root: Path,
     manifest_sha256 = manifest_digest(manifest)
     if manifest_sha256 != str(grant["fixture_manifest_sha256"]):
         raise PolicyDenied("FIXTURE_MANIFEST_STALE")
-    source = verify_fixture_source(staging_root, canonical_path=manifest["canonical_path"],
-                                   sha256=manifest["sha256"], files=manifest.get("files"),
-                                   host_check=host_check)
+    source = verify_fixture_source(
+        staging_root,
+        canonical_path=manifest["canonical_path"],
+        sha256=manifest["sha256"],
+        files=manifest.get("files"),
+        host_check=host_check,
+    )
     if source["status"] == REJECTED:
         raise PolicyDenied("FIXTURE_SOURCE_REJECTED:" + ",".join(source["reason_codes"]))
     if source["status"] != RESOLVED:
@@ -508,8 +637,11 @@ def revalidate_policy_grant(grant: Mapping[str, Any], *, root: Path,
         raise PolicyDenied("DOCUMENT_SESSION_REF_REQUIRED")
     try:
         recorded_session = normalize_document_session_ref(recorded)
-        observed_session = (normalize_document_session_ref(observed_session_ref)
-                            if observed_session_ref is not None else None)
+        observed_session = (
+            normalize_document_session_ref(observed_session_ref)
+            if observed_session_ref is not None
+            else None
+        )
     except ValueError:
         raise PolicyDenied("DOCUMENT_SESSION_REF_INVALID") from None
     if observed_session is not None:
@@ -520,6 +652,9 @@ def revalidate_policy_grant(grant: Mapping[str, Any], *, root: Path,
     report["fixture_manifest_sha256"] = manifest_sha256
     report["document_session_ref"] = recorded_session
     report["allowed_output_roots"] = expected_roots
-    report["source"] = {"status": source["status"], "host_state": source["host_state"],
-                        "verified": dict(source["verified"])}
+    report["source"] = {
+        "status": source["status"],
+        "host_state": source["host_state"],
+        "verified": dict(source["verified"]),
+    }
     return report

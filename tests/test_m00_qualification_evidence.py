@@ -4,6 +4,7 @@ These tests pin the difference between a layer that ran and one that did not: a 
 has no exit status to report, a suite that passes without a case mapping fulfils no case, and a
 real measured host result promotes instead of collapsing to INCONCLUSIVE.
 """
+
 from __future__ import annotations
 
 import sys
@@ -36,8 +37,12 @@ CATALOG = load_case_catalog()
 
 
 def test_rw_001_a_skipped_or_dry_run_layer_is_not_run_with_no_exit_status(tmp_path):
-    ladder = qualify_candidate(verification_path=tmp_path / "QUALIFICATION_LATEST.json",
-                               phase="plan", run_id="run-rw-001", catalog=CATALOG)
+    ladder = qualify_candidate(
+        verification_path=tmp_path / "QUALIFICATION_LATEST.json",
+        phase="plan",
+        run_id="run-rw-001",
+        catalog=CATALOG,
+    )
     for gate in ("code", "offline"):
         row = ladder["gates"][gate]
         assert row["status"] == "NOT_RUN", row
@@ -49,21 +54,34 @@ def test_rw_001_a_skipped_or_dry_run_layer_is_not_run_with_no_exit_status(tmp_pa
     assert all(not row["executed"] for row in ladder["gates"].values())
     # A recorded pass cannot exist without an executed layer and a measured assertion.
     with pytest.raises(ValueError, match="NOT_EXECUTED_REQUIRES_NULL_RETURNCODE"):
-        ExecutionEvidence(layer="offline", origin="dry_run", executed=False, returncode=0,
-                          reason_code="DRY_RUN_NOT_EXECUTED")
+        ExecutionEvidence(
+            layer="offline",
+            origin="dry_run",
+            executed=False,
+            returncode=0,
+            reason_code="DRY_RUN_NOT_EXECUTED",
+        )
     with pytest.raises(ValueError, match="EXECUTED_REQUIRES_RETURNCODE"):
-        ExecutionEvidence(layer="offline", origin="pytest_suite", executed=True,
-                          selection_complete=True)
+        ExecutionEvidence(
+            layer="offline", origin="pytest_suite", executed=True, selection_complete=True
+        )
 
 
 def test_rw_001_a_skipped_test_is_recorded_as_not_measured(tmp_path):
     skipped = tmp_path / "test_skip_sample.py"
-    skipped.write_text("import pytest\n\n\n"
-                       "@pytest.mark.skip(reason='environment absent')\n"
-                       "def test_rw_999_placeholder():\n    assert True\n", encoding="utf-8")
-    records = run_offline_layer(node_ids=["test_skip_sample.py::test_rw_999_placeholder"],
-                                run_id="run-rw-001-skip", python=sys.executable, cwd=tmp_path,
-                                report_dir=tmp_path / "reports")
+    skipped.write_text(
+        "import pytest\n\n\n"
+        "@pytest.mark.skip(reason='environment absent')\n"
+        "def test_rw_999_placeholder():\n    assert True\n",
+        encoding="utf-8",
+    )
+    records = run_offline_layer(
+        node_ids=["test_skip_sample.py::test_rw_999_placeholder"],
+        run_id="run-rw-001-skip",
+        python=sys.executable,
+        cwd=tmp_path,
+        report_dir=tmp_path / "reports",
+    )
     evidence = merge_evidence(records)
     assert evidence.status == "failed"
     assert evidence.assertions and evidence.assertions[0].passed is False
@@ -71,15 +89,34 @@ def test_rw_001_a_skipped_test_is_recorded_as_not_measured(tmp_path):
 
 
 def test_rw_002_a_measured_host_result_passes_and_does_not_block_promotion(tmp_path):
-    ledger = QualificationLedger(root=tmp_path, run_id="run-rw-002",
-                                 package_id="test-package", case_catalog=CATALOG,
-                                 projection_name="LATEST.json")
-    recorded = ledger.record(ExecutionEvidence(
-        layer="host", origin="host_runner", executed=True, returncode=0, selection_complete=True,
-        assertions=(AssertionResult(name="owned scene_info readback", passed=True,
-                                    case_id="RW-044", expected="scene dict",
-                                    actual="scene dict"),),
-        command="host_runner:scene_info", case_ids=("RW-044",), run_id="run-rw-002"))
+    ledger = QualificationLedger(
+        root=tmp_path,
+        run_id="run-rw-002",
+        package_id="test-package",
+        case_catalog=CATALOG,
+        projection_name="LATEST.json",
+    )
+    recorded = ledger.record(
+        ExecutionEvidence(
+            layer="host",
+            origin="host_runner",
+            executed=True,
+            returncode=0,
+            selection_complete=True,
+            assertions=(
+                AssertionResult(
+                    name="owned scene_info readback",
+                    passed=True,
+                    case_id="RW-044",
+                    expected="scene dict",
+                    actual="scene dict",
+                ),
+            ),
+            command="host_runner:scene_info",
+            case_ids=("RW-044",),
+            run_id="run-rw-002",
+        )
+    )
     assert recorded["gates"]["host"]["status"] == "passed"
     assert recorded["cases"]["RW-044"]["verdict"] == "passed"
     # A host layer that really ran is satisfied; only the untouched cases stay unfulfilled.
@@ -90,9 +127,13 @@ def test_rw_002_a_measured_host_result_passes_and_does_not_block_promotion(tmp_p
 
 
 def test_rw_003_a_green_suite_without_case_mapping_fulfils_no_case(tmp_path):
-    ladder = qualify_candidate(verification_path=tmp_path / "LATEST.json", phase="offline",
-                               run_id="run-rw-003", catalog=CATALOG,
-                               offline_command=[sys.executable, "-c", "print('suite ok')"])
+    ladder = qualify_candidate(
+        verification_path=tmp_path / "LATEST.json",
+        phase="offline",
+        run_id="run-rw-003",
+        catalog=CATALOG,
+        offline_command=[sys.executable, "-c", "print('suite ok')"],
+    )
     offline = ladder["gates"]["offline"]
     assert offline["status"] == "passed" and offline["executed"] is True
     assert offline["returncode"] == 0
@@ -107,17 +148,35 @@ def test_rw_004_mixed_results_keep_their_own_case_states():
     # Two batches of one layer: a passing test, a failing test, a skipped test and a scoped case
     # must never average into "the layer passed".
     batch_one = ExecutionEvidence(
-        layer="offline", origin="pytest_suite", executed=True, returncode=1,
+        layer="offline",
+        origin="pytest_suite",
+        executed=True,
+        returncode=1,
         selection_complete=True,
-        assertions=(AssertionResult(name="tests/test_x.py::test_rw_004_a", passed=True,
-                                    case_id="RW-004"),
-                    AssertionResult(name="tests/test_x.py::test_rw_004_b", passed=False,
-                                    case_id="RW-005", detail="AssertionError"),
-                    AssertionResult(name="tests/test_x.py::test_rw_004_c", passed=False,
-                                    case_id="RW-006", detail="skipped: no host")))
+        assertions=(
+            AssertionResult(name="tests/test_x.py::test_rw_004_a", passed=True, case_id="RW-004"),
+            AssertionResult(
+                name="tests/test_x.py::test_rw_004_b",
+                passed=False,
+                case_id="RW-005",
+                detail="AssertionError",
+            ),
+            AssertionResult(
+                name="tests/test_x.py::test_rw_004_c",
+                passed=False,
+                case_id="RW-006",
+                detail="skipped: no host",
+            ),
+        ),
+    )
     assert batch_one.status == "failed"
-    scoped_batch = scoped("offline", "NOT_RUN_AUTH", reason_code="AUTH_UNAVAILABLE",
-                          case_ids=("RW-007", "RW-008"), run_id="run-rw-004")
+    scoped_batch = scoped(
+        "offline",
+        "NOT_RUN_AUTH",
+        reason_code="AUTH_UNAVAILABLE",
+        case_ids=("RW-007", "RW-008"),
+        run_id="run-rw-004",
+    )
     merged = merge_evidence([batch_one, scoped_batch])
     assert merged.executed is True and merged.status == "failed"
     summary = case_summary({"offline": merged}, CATALOG)
@@ -134,12 +193,25 @@ def test_rw_004_mixed_results_keep_their_own_case_states():
 def test_rw_005_residual_rows_are_rendered_from_real_keys(tmp_path):
     from scripts.build_delivery import render_residuals
 
-    payload = {"schema_version": 1, "residuals": [
-        {"id": "R-HOST", "task": "M06", "status": "not_run",
-         "detail": "unowned running MD; no candidate launch receipt",
-         "artifacts": ["docs/remaining_work_20260923/QUALIFICATION_LATEST.json"]},
-        {"id": "R-FIXED", "task": "M01", "status": "resolved",
-         "detail": "semantic projection allowlist", "artifacts": []}]}
+    payload = {
+        "schema_version": 1,
+        "residuals": [
+            {
+                "id": "R-HOST",
+                "task": "M06",
+                "status": "not_run",
+                "detail": "unowned running MD; no candidate launch receipt",
+                "artifacts": ["docs/remaining_work_20260923/QUALIFICATION_LATEST.json"],
+            },
+            {
+                "id": "R-FIXED",
+                "task": "M01",
+                "status": "resolved",
+                "detail": "semantic projection allowlist",
+                "artifacts": [],
+            },
+        ],
+    }
     lines = render_residuals(payload)
     assert len(lines) == 2
     assert all("None" not in line for line in lines)

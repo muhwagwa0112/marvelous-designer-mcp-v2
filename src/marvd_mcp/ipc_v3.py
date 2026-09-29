@@ -4,21 +4,31 @@ The trigger runs in a daemon delivery thread with a bounded wait. It must only
 deliver input to the reviewed UI worker, never execute MD native calls. A hung
 trigger may outlive submit; ownership remains quarantined until reconciled.
 """
+
 from __future__ import annotations
 
 import os
 import sqlite3
 import threading
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass  # noqa: F401 - re-exported
 from pathlib import Path
-from typing import Any, Callable
-from uuid import uuid4
+from typing import Any
+from uuid import uuid4  # noqa: F401 - re-exported
 
 from .ipc_files import QueuePaths, publish, quarantine, read_envelope, sync_directory
 from .shared.codec import canonical_bytes, loads
 from .shared.protocol import (
-    InstanceIdentity, ProtocolError, make_marker, make_receipt, positive_seconds, sha256,
-    strict_uuid, validate_marker, validate_receipt, validate_request,
+    InstanceIdentity,  # noqa: F401 - re-exported
+    ProtocolError,
+    make_marker,
+    make_receipt,
+    positive_seconds,
+    sha256,
+    strict_uuid,  # noqa: F401 - re-exported
+    validate_marker,
+    validate_receipt,
+    validate_request,
 )
 from .state.coordinator import InstanceCoordinator
 from .state.db import StateConflict
@@ -39,8 +49,17 @@ def _quarantine(paths: QueuePaths, path: Path) -> None:
 
 class DispatcherPortV3:
     """Plugin-side file/DB helpers; caller owns UI-thread/native/contract validation."""
-    def __init__(self, paths: QueuePaths, coordinator: InstanceCoordinator, *, secret: bytes,
-                 clock: Callable[[], float], config_sha256: str, contract_sha256: str):
+
+    def __init__(
+        self,
+        paths: QueuePaths,
+        coordinator: InstanceCoordinator,
+        *,
+        secret: bytes,
+        clock: Callable[[], float],
+        config_sha256: str,
+        contract_sha256: str,
+    ):
         if not isinstance(secret, bytes) or not secret:
             raise ValueError("An existing dedicated v3 key is required")
         self.paths, self.coordinator, self.secret, self.clock = paths, coordinator, secret, clock
@@ -50,7 +69,10 @@ class DispatcherPortV3:
     def _request(self, request_id: str) -> dict[str, Any]:
         row = self.coordinator.get_request(request_id)
         request = validate_request(row["payload"], self.secret, instance=self.paths.instance)
-        if request["config_sha256"] != self.config_sha256 or request["contract_sha256"] != self.contract_sha256:
+        if (
+            request["config_sha256"] != self.config_sha256
+            or request["contract_sha256"] != self.contract_sha256
+        ):
             raise ProtocolError("Plugin configuration/contract mismatch")
         return request
 
@@ -60,15 +82,17 @@ class DispatcherPortV3:
         if not source.exists():
             return None
         try:
-            request = validate_request(_read(source), self.secret, instance=self.paths.instance,
-                                       now=self.clock())
+            request = validate_request(
+                _read(source), self.secret, instance=self.paths.instance, now=self.clock()
+            )
             if request["request_id"] != request_id:
                 raise ProtocolError("Filename/request ID mismatch")
             journal_request = self._request(request_id)
             if canonical_bytes(request) != canonical_bytes(journal_request):
                 raise ProtocolError("Queue/journal payload mismatch")
-            if not self.coordinator.transition(request_id, instance=self.paths.instance,
-                                               expected="dispatching", state="claimed"):
+            if not self.coordinator.transition(
+                request_id, instance=self.paths.instance, expected="dispatching", state="claimed"
+            ):
                 return None
             destination = self.paths.file("processing", request_id)
             os.link(source, destination)
@@ -95,8 +119,9 @@ class DispatcherPortV3:
         claimed = _read(self.paths.file("markers", request_id, ".claimed.json"))
         if validate_marker(claimed, request, self.secret)["stage"] != "claimed":
             raise ProtocolError("Missing claim marker")
-        if not self.coordinator.transition(request_id, instance=self.paths.instance,
-                                           expected="claimed", state="native_started"):
+        if not self.coordinator.transition(
+            request_id, instance=self.paths.instance, expected="claimed", state="native_started"
+        ):
             raise StateConflict("Request is not a new claim; native replay forbidden")
         marker = make_marker(request, "native_started", self.clock(), self.secret)
         try:
@@ -118,37 +143,57 @@ class DispatcherPortV3:
         path = self.paths.file("responses", request_id)
         try:
             _publish(path, receipt)
-        except FileExistsError:
+        except FileExistsError as error:
             prior = _read(path)
             validate_receipt(prior, request, self.secret)
             if canonical_bytes(prior) != canonical_bytes(receipt):
-                raise StateConflict("Final receipt is immutable")
+                raise StateConflict("Final receipt is immutable") from error
         self.coordinator.reconcile_receipt(receipt, secret=self.secret)
         return receipt
 
 
 class DispatcherClientV3:
-    def __init__(self, paths: QueuePaths, coordinator: InstanceCoordinator, *, secret: bytes,
-                 trigger: Callable[[str, float], None], clock: Callable[[], float],
-                 monotonic: Callable[[], float], sleep: Callable[[float], None]):
+    def __init__(
+        self,
+        paths: QueuePaths,
+        coordinator: InstanceCoordinator,
+        *,
+        secret: bytes,
+        trigger: Callable[[str, float], None],
+        clock: Callable[[], float],
+        monotonic: Callable[[], float],
+        sleep: Callable[[float], None],
+    ):
         if not isinstance(secret, bytes) or not secret:
             raise ValueError("An existing dedicated v3 key is required")
         if coordinator.database.busy_timeout != 0:
-            raise ValueError("Transport requires fail-fast SQLite (busy_timeout=0) for its outer budget")
+            raise ValueError(
+                "Transport requires fail-fast SQLite (busy_timeout=0) for its outer budget"
+            )
         self.paths, self.coordinator, self.secret = paths, coordinator, secret
         self.trigger, self.clock, self.monotonic, self.sleep = trigger, clock, monotonic, sleep
 
     @staticmethod
-    def _outcome(request_id: str, *, submitted: bool, reason: str,
-                 native_started: bool = False) -> dict[str, Any]:
-        return {"protocol_version": 3, "request_id": request_id,
-                "transport_state": "uncertain" if submitted else "not_submitted",
-                "api_outcome": "unknown" if submitted else "not_called",
-                "postcondition_state": "not_checked", "effect_state": "unknown" if submitted else "none",
-                "native_started": native_started, "reason_code": reason, "result": None,
-                "evidence_origin": "host_observation", "artifacts": []}
+    def _outcome(
+        request_id: str, *, submitted: bool, reason: str, native_started: bool = False
+    ) -> dict[str, Any]:
+        return {
+            "protocol_version": 3,
+            "request_id": request_id,
+            "transport_state": "uncertain" if submitted else "not_submitted",
+            "api_outcome": "unknown" if submitted else "not_called",
+            "postcondition_state": "not_checked",
+            "effect_state": "unknown" if submitted else "none",
+            "native_started": native_started,
+            "reason_code": reason,
+            "result": None,
+            "evidence_origin": "host_observation",
+            "artifacts": [],
+        }
 
-    def submit_v3(self, request: dict[str, Any], owner_token: str, *, timeout: float) -> dict[str, Any]:
+    def submit_v3(
+        self, request: dict[str, Any], owner_token: str, *, timeout: float
+    ) -> dict[str, Any]:
         started = self.monotonic()
         deadline = started + positive_seconds(timeout)
         # Detach from mutable caller dictionaries before signing/correlation/journaling.
@@ -170,8 +215,13 @@ class DispatcherClientV3:
             if self.monotonic() >= deadline:
                 self.coordinator.cancel_ready(request_id, owner_token)
                 return self._outcome(request_id, submitted=False, reason="DEADLINE_EXPIRED")
-            if not self.coordinator.transition(request_id, instance=self.paths.instance,
-                                               expected="ready", state="dispatching", owner_token=owner_token):
+            if not self.coordinator.transition(
+                request_id,
+                instance=self.paths.instance,
+                expected="ready",
+                state="dispatching",
+                owner_token=owner_token,
+            ):
                 raise StateConflict("Dispatch CAS lost")
             dispatching = True  # Includes the queue publication crash window.
             if self.monotonic() >= deadline:
@@ -203,7 +253,10 @@ class DispatcherClientV3:
                     try:
                         return self.reconcile_request(request_id)
                     except sqlite3.OperationalError as error:
-                        if getattr(error, "sqlite_errorcode", None) not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                        if getattr(error, "sqlite_errorcode", None) not in {
+                            sqlite3.SQLITE_BUSY,
+                            sqlite3.SQLITE_LOCKED,
+                        }:
                             raise
                         # Observe the same immutable receipt after a short DB CAS
                         # collision. No queue publication or UI/native retry.
@@ -231,8 +284,9 @@ class DispatcherClientV3:
         if row["receipt"] is not None:
             validate_receipt(row["receipt"], row["payload"], self.secret)
             return row["receipt"]["operation_result"]
-        return self._outcome(request_id, submitted=True, reason=reason,
-                             native_started=bool(row["native_started"]))
+        return self._outcome(
+            request_id, submitted=True, reason=reason, native_started=bool(row["native_started"])
+        )
 
     def reconcile_request(self, request_id: str) -> dict[str, Any]:
         """Observe persisted receipt/markers. Never publish, trigger, claim, or call native."""

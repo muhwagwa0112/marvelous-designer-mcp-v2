@@ -6,6 +6,7 @@ view: it is replaced atomically, and a new run_id starts a new view instead of m
 set of an older run into it. Merging old and new case sets was how a case that was never executed
 in the current run kept its earlier pass.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -48,10 +49,16 @@ def _write_atomic(path: Path, data: bytes) -> None:
 class QualificationLedger:
     """Write run evidence, then republish the projection from the run's own records."""
 
-    def __init__(self, *, root: str | Path, run_id: str, package_id: str,
-                 case_catalog: Sequence[Mapping[str, Any]] = (),
-                 projection_name: str = PROJECTION_NAME,
-                 source_tree: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        root: str | Path,
+        run_id: str,
+        package_id: str,
+        case_catalog: Sequence[Mapping[str, Any]] = (),
+        projection_name: str = PROJECTION_NAME,
+        source_tree: Mapping[str, Any] | None = None,
+    ) -> None:
         self.root = Path(root)
         self.run_id = str(run_id)
         self.package_id = str(package_id)
@@ -68,13 +75,18 @@ class QualificationLedger:
         (a batch, then its merge, then a corrected re-measure) each keep their own immutable file
         while the projection shows the latest. An identical record reuses its file.
         """
-        payload = {"schema_version": SCHEMA_VERSION, "package_id": self.package_id,
-                   "run_id": self.run_id, "recorded_at": _now(),
-                   "evidence": evidence.as_dict()}
+        payload = {
+            "schema_version": SCHEMA_VERSION,
+            "package_id": self.package_id,
+            "run_id": self.run_id,
+            "recorded_at": _now(),
+            "evidence": evidence.as_dict(),
+        }
         body = json.dumps(evidence.as_dict(), indent=2, sort_keys=True, ensure_ascii=False)
         fingerprint = _sha256(body.encode("utf-8"))[:12]
-        target = self.run_dir / (evidence.layer + (f"-{suffix}" if suffix else "")
-                                 + f"-{fingerprint}.json")
+        target = self.run_dir / (
+            evidence.layer + (f"-{suffix}" if suffix else "") + f"-{fingerprint}.json"
+        )
         data = json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False).encode("utf-8")
         if target.is_file():
             # Same evidence written twice: reuse the immutable file rather than rewriting it.
@@ -88,66 +100,121 @@ class QualificationLedger:
         written = self.write_evidence(evidence, suffix=suffix)
         projection = self._load_projection()
         gates = dict(projection.get("gates") or {})
-        gates[evidence.layer] = {**evidence.as_dict(), "evidence_path": written["path"],
-                                 "evidence_sha256": written["sha256"],
-                                 "updated_at": _now()}
-        return self._publish(gates, replaced_run=projection.get("run_id"),
-                             replaced_sha=(_sha256(self.projection_path.read_bytes())
-                                           if self.projection_path.is_file() else None))
+        gates[evidence.layer] = {
+            **evidence.as_dict(),
+            "evidence_path": written["path"],
+            "evidence_sha256": written["sha256"],
+            "updated_at": _now(),
+        }
+        return self._publish(
+            gates,
+            replaced_run=projection.get("run_id"),
+            replaced_sha=(
+                _sha256(self.projection_path.read_bytes())
+                if self.projection_path.is_file()
+                else None
+            ),
+        )
 
     def _load_projection(self) -> dict[str, Any]:
         if not self.projection_path.is_file():
-            return {"schema_version": SCHEMA_VERSION, "package_id": self.package_id,
-                    "run_id": self.run_id, "gates": {}}
+            return {
+                "schema_version": SCHEMA_VERSION,
+                "package_id": self.package_id,
+                "run_id": self.run_id,
+                "gates": {},
+            }
         payload = json.loads(self.projection_path.read_text(encoding="utf-8"))
         if not isinstance(payload, dict) or not isinstance(payload.get("gates"), dict):
             raise ValueError("PROJECTION_INVALID:" + str(self.projection_path))
         if payload.get("run_id") != self.run_id:
             # A new run starts a new view: archive the replaced projection, do not merge it.
-            archive = self.root / "runs" / str(payload.get("run_id") or "unknown-run") \
+            archive = (
+                self.root
+                / "runs"
+                / str(payload.get("run_id") or "unknown-run")
                 / "projection-at-replacement.json"
+            )
             if not archive.is_file():
                 _write_atomic(archive, self.projection_path.read_bytes())
-            return {"schema_version": SCHEMA_VERSION, "package_id": self.package_id,
-                    "run_id": self.run_id, "gates": {}}
+            return {
+                "schema_version": SCHEMA_VERSION,
+                "package_id": self.package_id,
+                "run_id": self.run_id,
+                "gates": {},
+            }
         return payload
 
-    def _publish(self, gates: Mapping[str, Mapping[str, Any]], *, replaced_run: str | None,
-                 replaced_sha: str | None) -> dict[str, Any]:
+    def _publish(
+        self,
+        gates: Mapping[str, Mapping[str, Any]],
+        *,
+        replaced_run: str | None,
+        replaced_sha: str | None,
+    ) -> dict[str, Any]:
         records = {name: self._evidence_from_record(row) for name, row in gates.items()}
-        summary = case_summary(records, self.case_catalog) if self.case_catalog else {
-            "cases": {}, "passed": [], "failed": [], "scoped": [], "passed_count": 0,
-            "failed_count": 0, "scoped_count": 0, "not_run_count": 0,
-            "qualification_complete": False}
+        summary = (
+            case_summary(records, self.case_catalog)
+            if self.case_catalog
+            else {
+                "cases": {},
+                "passed": [],
+                "failed": [],
+                "scoped": [],
+                "passed_count": 0,
+                "failed_count": 0,
+                "scoped_count": 0,
+                "not_run_count": 0,
+                "qualification_complete": False,
+            }
+        )
         projection = {
-            "schema_version": SCHEMA_VERSION, "package_id": self.package_id,
-            "run_id": self.run_id, "updated_at": _now(), "gates": dict(gates),
+            "schema_version": SCHEMA_VERSION,
+            "package_id": self.package_id,
+            "run_id": self.run_id,
+            "updated_at": _now(),
+            "gates": dict(gates),
             "tested_source_tree": dict(self.source_tree),
             "cases": summary["cases"],
-            "summary": {key: summary[key] for key in ("passed_count", "failed_count",
-                                                      "scoped_count", "not_run_count",
-                                                      "qualification_complete")},
+            "summary": {
+                key: summary[key]
+                for key in (
+                    "passed_count",
+                    "failed_count",
+                    "scoped_count",
+                    "not_run_count",
+                    "qualification_complete",
+                )
+            },
             "executed_layer_statuses": {name: row.get("status") for name, row in gates.items()},
             "replaced_run_id": replaced_run if replaced_run != self.run_id else None,
             "replaced_projection_sha256": (replaced_sha if replaced_run != self.run_id else None),
             "note": "Scoped outcomes are not passes; qualification_complete requires every "
-                    "required case to be executed and measured.",
+            "required case to be executed and measured.",
         }
-        _write_atomic(self.projection_path,
-                      json.dumps(projection, indent=2, sort_keys=True,
-                                 ensure_ascii=False).encode("utf-8"))
+        _write_atomic(
+            self.projection_path,
+            json.dumps(projection, indent=2, sort_keys=True, ensure_ascii=False).encode("utf-8"),
+        )
         return projection
 
     @staticmethod
     def _evidence_from_record(row: Mapping[str, Any]) -> ExecutionEvidence:
         return ExecutionEvidence(
-            layer=str(row["layer"]), origin=str(row.get("origin") or "code_static"),
-            executed=bool(row.get("executed")), returncode=row.get("returncode"),
+            layer=str(row["layer"]),
+            origin=str(row.get("origin") or "code_static"),
+            executed=bool(row.get("executed")),
+            returncode=row.get("returncode"),
             selection_complete=bool(row.get("selection_complete")),
-            assertions=tuple(row.get("assertions") or ()), command=row.get("command"),
-            case_ids=tuple(row.get("case_ids") or ()), run_id=row.get("run_id"),
-            reason_code=row.get("reason_code"), note=row.get("note"),
-            started_at=row.get("started_at"), finished_at=row.get("finished_at"))
+            assertions=tuple(row.get("assertions") or ()),
+            command=row.get("command"),
+            case_ids=tuple(row.get("case_ids") or ()),
+            run_id=row.get("run_id"),
+            reason_code=row.get("reason_code"),
+            note=row.get("note"),
+            started_at=row.get("started_at"),
+            finished_at=row.get("finished_at"),
+        )
 
     # ------------------------------------------------------------------ read side
     def snapshot(self) -> dict[str, Any]:

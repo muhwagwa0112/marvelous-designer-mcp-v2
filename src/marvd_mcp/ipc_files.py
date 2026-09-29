@@ -4,6 +4,7 @@ Both protocols publish immutable envelopes with an atomic no-clobber link, read 
 quarantine anything they refuse instead of deleting it. Only these mechanics are shared: the v3
 contract stays exactly as it is and the v4 contract never falls back to it.
 """
+
 from __future__ import annotations
 
 import os
@@ -22,6 +23,7 @@ DEFAULT_MAX_BYTES = 4 * 1024 * 1024
 @dataclass(frozen=True)
 class QueuePaths:
     """root must be the bootstrapped, dedicated queue root (never the v2 root)."""
+
     root: Path
     instance: InstanceIdentity
 
@@ -55,8 +57,13 @@ class QueuePaths:
         return self.base / "quarantine"
 
     def ensure(self) -> None:
-        for directory in (self.inbox, self.processing, self.responses, self.markers,
-                          self.quarantine):
+        for directory in (
+            self.inbox,
+            self.processing,
+            self.responses,
+            self.markers,
+            self.quarantine,
+        ):
             directory.mkdir(parents=True, exist_ok=True)
             if not directory.resolve().is_relative_to(self.root):
                 raise ProtocolError("Queue directory escapes configured root")
@@ -83,8 +90,7 @@ def sync_directory(directory: Path) -> None:
             os.close(descriptor)
 
 
-def publish(path: Path, value: dict[str, Any], *,
-            max_bytes: int = DEFAULT_MAX_BYTES) -> None:
+def publish(path: Path, value: dict[str, Any], *, max_bytes: int = DEFAULT_MAX_BYTES) -> None:
     """Atomic no-clobber publication of one immutable envelope."""
     data = canonical_bytes(value)
     if len(data) > max_bytes:

@@ -12,14 +12,29 @@ def test_job_tools_observe_and_cancel_without_live_selection_or_replay(tmp_path)
     store = PreparedActionStore(db)
     action = store.prepare_action(
         instance=InstanceIdentity(1234, "2026-09-21T00:00:00+00:00", "a" * 64, str(uuid4())),
-        document_id="synthetic", session_id=str(uuid4()), transaction_id=str(uuid4()),
-        operation={"kind": "workflow", "capability_id": "workflow.synthetic", "module": None,
-                   "function": None, "workflow": "synthetic", "args": [], "kwargs": {}},
-        outputs=[], destination=None, plan_sha256="b" * 64, config_sha256="c" * 64,
-        contract_sha256="d" * 64)
+        document_id="synthetic",
+        session_id=str(uuid4()),
+        transaction_id=str(uuid4()),
+        operation={
+            "kind": "workflow",
+            "capability_id": "workflow.synthetic",
+            "module": None,
+            "function": None,
+            "workflow": "synthetic",
+            "args": [],
+            "kwargs": {},
+        },
+        outputs=[],
+        destination=None,
+        plan_sha256="b" * 64,
+        config_sha256="c" * 64,
+        contract_sha256="d" * 64,
+    )
+
     class NoLiveBridge:
         def __getattr__(self, name):
             raise AssertionError("Observation must not touch a live bridge")
+
     context = create_offline_runtime(tmp_path)
     context.bridge = NoLiveBridge()
     server = create_server(context)

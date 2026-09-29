@@ -12,8 +12,9 @@ import hmac
 import json
 import math
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 MAX_BYTES = 4 * 1024 * 1024
 MAX_DEPTH = 64
@@ -78,8 +79,9 @@ def canonical_bytes(value: Any) -> bytes:
     """Sorted UTF-8, compact separators, finite numbers, no coercion."""
     _validate(value)
     output = bytearray()
-    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-                               allow_nan=False)
+    encoder = json.JSONEncoder(
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    )
     for chunk in encoder.iterencode(value):
         output.extend(chunk.encode("utf-8"))
         if len(output) > MAX_BYTES:
@@ -215,8 +217,9 @@ class NativeCodec:
         if registration.name in self._by_name or registration.python_type in self._by_type:
             raise CodecError("Duplicate native registration")
         names = [field.name for field in registration.fields]
-        if len(set(names)) != len(names) or any(not re.fullmatch(r"[A-Za-z_]\w*", n)
-                                               for n in names):
+        if len(set(names)) != len(names) or any(
+            not re.fullmatch(r"[A-Za-z_]\w*", n) for n in names
+        ):
             raise CodecError("Invalid native field registration")
         self._by_name[registration.name] = registration
         self._by_type[registration.python_type] = registration
@@ -244,9 +247,12 @@ class NativeCodec:
                     return {"$codec": "tuple", "items": [visit(v, depth + 1) for v in item]}
                 if kind is dict:
                     # Tag maps as well, so user keys can never collide with wire tags.
-                    return {"$codec": "map", "items": [
-                        [visit(k, depth + 1), visit(v, depth + 1)] for k, v in item.items()
-                    ]}
+                    return {
+                        "$codec": "map",
+                        "items": [
+                            [visit(k, depth + 1), visit(v, depth + 1)] for k, v in item.items()
+                        ],
+                    }
                 registration = self._by_type.get(kind)
                 if registration is None:
                     # No repr/getattr/dir on opaque objects, including hostile properties.

@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageOps
 from pydantic import ValidationError
 
 from .atomic import atomic_write_json, read_json
-from .config import DRAFTS_DIR, ensure_state_dirs
+from .config import DRAFTS_DIR
 from .models import DraftPanel, DraftPoint, PatternDraftV1
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
@@ -44,9 +44,10 @@ def _intersects(
 ) -> bool:
     a, b = first
     c, d = second
-    return _orientation(a, b, c) * _orientation(a, b, d) < 0 and _orientation(
-        c, d, a
-    ) * _orientation(c, d, b) < 0
+    return (
+        _orientation(a, b, c) * _orientation(a, b, d) < 0
+        and _orientation(c, d, a) * _orientation(c, d, b) < 0
+    )
 
 
 def polygon_area(points: list[tuple[float, float]]) -> float:
@@ -300,18 +301,23 @@ class PatternDraftStore:
         path = self._dir(draft_id) / "scaled.json"
         atomic_write_json(path, scaled)
         record = self.record(draft_id)
-        record.update(status="previewed", scaled_sha256=_sha256(path),
-                      preview_draft_sha256=_sha256(self._dir(draft_id) / "draft.json"))
+        record.update(
+            status="previewed",
+            scaled_sha256=_sha256(path),
+            preview_draft_sha256=_sha256(self._dir(draft_id) / "draft.json"),
+        )
         atomic_write_json(self._dir(draft_id) / "record.json", record)
         return path
 
     def load_scaled(self, draft_id: str) -> dict[str, Any]:
         record = self.record(draft_id)
         directory = self._dir(draft_id)
-        if (record.get("status") != "previewed"
-                or record.get("preview_draft_sha256") != _sha256(directory / "draft.json")
-                or not (directory / "scaled.json").is_file()
-                or record.get("scaled_sha256") != _sha256(directory / "scaled.json")):
+        if (
+            record.get("status") != "previewed"
+            or record.get("preview_draft_sha256") != _sha256(directory / "draft.json")
+            or not (directory / "scaled.json").is_file()
+            or record.get("scaled_sha256") != _sha256(directory / "scaled.json")
+        ):
             raise ValueError("Preview is missing or stale; regenerate it before commit")
         value = read_json(self._dir(draft_id) / "scaled.json", None)
         if not isinstance(value, dict):
@@ -334,8 +340,7 @@ class PatternDraftStore:
             coordinates = " ".join(f"{point[0]:.3f},{point[1]:.3f}" for point in panel["points"])
             stroke = "#d97706" if float(panel["confidence"]) < 0.6 else "black"
             paths.append(
-                f'<polygon points="{coordinates}" fill="none" stroke="{stroke}" '
-                'stroke-width="1" />'
+                f'<polygon points="{coordinates}" fill="none" stroke="{stroke}" stroke-width="1" />'
             )
             for line in panel["internal_lines"]:
                 line_coordinates = " ".join(
@@ -356,15 +361,13 @@ class PatternDraftStore:
         draw = ImageDraw.Draw(image)
         for panel in scaled["panels"]:
             points = [
-                (float(point[0]) * scale, float(point[1]) * scale)
-                for point in panel["points"]
+                (float(point[0]) * scale, float(point[1]) * scale) for point in panel["points"]
             ]
             color = "#d97706" if float(panel["confidence"]) < 0.6 else "black"
             draw.polygon(points, outline=color)
             for line in panel["internal_lines"]:
                 internal = [
-                    (float(point[0]) * scale, float(point[1]) * scale)
-                    for point in line["points"]
+                    (float(point[0]) * scale, float(point[1]) * scale) for point in line["points"]
                 ]
                 draw.line(internal, fill="#2563eb", width=2)
         png_path = directory / "preview.png"

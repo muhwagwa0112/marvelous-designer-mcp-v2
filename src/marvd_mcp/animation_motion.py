@@ -1,4 +1,5 @@
 """Checkpoint-owned FBX import; native acceptance is separate from loaded motion identity."""
+
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -21,17 +22,24 @@ SIGNATURE = 'ImportFBXW(arg0: str, arg1: Marvelous::ImportExportOption) -> bool'
 #: animation-carrying Alembic import is bound as a second, explicitly declared route.
 FUNCTIONS = {'.fbx': 'ImportFBXW', '.abc': 'ImportAlembic'}
 AVATAR_CAPABILITY = 'api.export_api.GetAvatarCount'
-FRAMES = ('GetStartAnimationFrame', 'GetEndAnimationFrame', 'GetCurrentAnimationFrame',
-          'GetTotalEndAnimationFrame')
+FRAMES = (
+    'GetStartAnimationFrame',
+    'GetEndAnimationFrame',
+    'GetCurrentAnimationFrame',
+    'GetTotalEndAnimationFrame',
+)
 #: The semantic observer this profile requires. Until a run registers it, the workflow
 #: refuses before any side effect instead of reporting an unverified import.
 MOTION_OBSERVER = 'motion_loaded_v1'
 
 
-def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER, export_profile=None):
+def motion_load_profile(
+    runtime, *, profile_id, motion_observer=MOTION_OBSERVER, export_profile=None
+):
     # This existing parser pins every DTO field/type/value to the observed ABI.
     # Its avatar postcondition is deliberately not reused for an FBX import.
     from .avatar_import_profile import avatar_import_binding
+
     schema, options = avatar_import_binding(runtime, profile_id=profile_id)
     # Each route requires only its own import. A runtime without the Alembic import keeps the
     # FBX route; an .abc source is then refused by route selection, before any side effect.
@@ -42,29 +50,53 @@ def motion_load_profile(runtime, *, profile_id, motion_observer=MOTION_OBSERVER,
         alembic_binding, alembic_options, alembic_unavailable = None, None, str(error)
     module = runtime.get('modules', {}).get('import_api', {})
     entries = [r for r in module.get('functions', []) if r.get('name') == 'ImportFBXW']
-    if module.get('available') is not True or len(entries) != 1 or entries[0].get('signatures') != [SIGNATURE]:
+    if (
+        module.get('available') is not True
+        or len(entries) != 1
+        or entries[0].get('signatures') != [SIGNATURE]
+    ):
         raise ValueError('MOTION_IMPORT_SIGNATURE_UNOBSERVED')
-    binding = {'profile_id': profile_id, 'kind': 'api', 'module': 'import_api',
-        'function': 'ImportFBXW', 'workflow': None, 'signature': SIGNATURE,
-        'effects': ['scene_read', 'scene_write'], 'return_rule': 'BooleanSuccess',
+    binding = {
+        'profile_id': profile_id,
+        'kind': 'api',
+        'module': 'import_api',
+        'function': 'ImportFBXW',
+        'workflow': None,
+        'signature': SIGNATURE,
+        'effects': ['scene_read', 'scene_write'],
+        'return_rule': 'BooleanSuccess',
         'paths': [{'position': 0, 'name': 'arg0', 'direction': 'input'}],
         'preconditions': ['checkpoint_valid', 'motion_source_validated'],
-        'required_postconditions': [], 'invalidates_topology': True,
-        'option_fields': schema['option_fields'], 'runtime_fingerprint': schema['runtime_fingerprint'],
-        'scope': 'native FBX import acceptance only; loaded clip, skeleton and timebase require semantic observation'}
+        'required_postconditions': [],
+        'invalidates_topology': True,
+        'option_fields': schema['option_fields'],
+        'runtime_fingerprint': schema['runtime_fingerprint'],
+        'scope': (
+            'native FBX import acceptance only; loaded clip, skeleton and timebase require '
+            'semantic observation'
+        ),
+    }
     binding['contract_sha256'] = digest(binding)
     profile = {
-        'kind': 'motion_load', 'capability_id': CAPABILITY, 'options': options,
-        'runtime_fingerprint': schema['runtime_fingerprint'], 'timeout': 120,
-        'motion_observer': motion_observer}
+        'kind': 'motion_load',
+        'capability_id': CAPABILITY,
+        'options': options,
+        'runtime_fingerprint': schema['runtime_fingerprint'],
+        'timeout': 120,
+        'motion_observer': motion_observer,
+    }
     # The Alembic route travels with the profile: the same job kind, a source format whose own
     # import is the only surface this runtime offers for an animation-carrying archive.
     bindings = {CAPABILITY: binding}
     if alembic_binding is None:
         profile['alembic'] = {'unavailable': alembic_unavailable}
     else:
-        profile['alembic'] = {'capability_id': ALEMBIC_CAPABILITY, 'signature': ALEMBIC_SIGNATURE,
-                              'options': alembic_options, 'option_type': ALEMBIC_OPTION_TYPE}
+        profile['alembic'] = {
+            'capability_id': ALEMBIC_CAPABILITY,
+            'signature': ALEMBIC_SIGNATURE,
+            'options': alembic_options,
+            'option_type': ALEMBIC_OPTION_TYPE,
+        }
         bindings[ALEMBIC_CAPABILITY] = alembic_binding
     if export_profile is not None:
         # The observation exports the avatar the host loaded, so it needs the reviewed avatar
@@ -85,17 +117,25 @@ def motion_route(path):
 def _route_settings(config, expected, suffix):
     """Sealed and freshly computed settings of one route, so the ABI check stays per route."""
     if suffix == '.fbx':
-        sealed = {'capability_id': config.get('capability_id'), 'signature': SIGNATURE,
-                  'options': config.get('options')}
+        sealed = {
+            'capability_id': config.get('capability_id'),
+            'signature': SIGNATURE,
+            'options': config.get('options'),
+        }
         live = {'options': (expected or {}).get('options')}
         return sealed, live
     sealed_entry = config.get('alembic') or {}
     live_entry = (expected or {}).get('alembic') or {}
     if 'capability_id' not in sealed_entry or 'options' not in live_entry:
         raise ValueError('MOTION_LOAD_ROUTE_UNAVAILABLE:' + suffix)
-    return ({'capability_id': sealed_entry.get('capability_id'),
-             'signature': sealed_entry.get('signature'), 'options': sealed_entry.get('options')},
-            {'options': live_entry.get('options')})
+    return (
+        {
+            'capability_id': sealed_entry.get('capability_id'),
+            'signature': sealed_entry.get('signature'),
+            'options': sealed_entry.get('options'),
+        },
+        {'options': live_entry.get('options')},
+    )
 
 
 def _same_option_schema(sealed, live):
@@ -131,18 +171,26 @@ def resolve_motion_observer(session, config):
     if not isinstance(name, str) or not name:
         raise ValueError('MOTION_OBSERVER_NOT_CONFIGURED')
     profile = config.get('export_profile')
-    options = ((profile or {}).get('profile') or {}).get('options') if isinstance(profile, dict) else None
-    if (not isinstance(options, dict) or options.get('bExportAvatar') is not True
-            or options.get('bExportGarment') is not False
-            or not isinstance(profile.get('binding'), dict)):
+    options = (
+        ((profile or {}).get('profile') or {}).get('options') if isinstance(profile, dict) else None
+    )
+    if (
+        not isinstance(options, dict)
+        or options.get('bExportAvatar') is not True
+        or options.get('bExportGarment') is not False
+        or not isinstance(profile.get('binding'), dict)
+    ):
         # Without it the observation would export garments and could not read the host's own
         # pose at all. Refusing here keeps that a configuration error before any mutation.
         raise ValueError('MOTION_OBSERVER_AVATAR_EXPORT_PROFILE_REQUIRED')
     observer = session.bridge.observation_adapters.get(name)
     if observer is None:
         raise ValueError('MOTION_OBSERVER_UNAVAILABLE:' + name)
-    missing = sorted(capability for capability in getattr(observer, 'required_bindings', ())
-                     if capability not in session.bridge.bindings)
+    missing = sorted(
+        capability
+        for capability in getattr(observer, 'required_bindings', ())
+        if capability not in session.bridge.bindings
+    )
     if missing:
         raise ValueError('MOTION_OBSERVER_BINDINGS_MISSING:' + ','.join(missing))
     return observer
@@ -159,21 +207,37 @@ def _avatar_inventory(session, *, timeout):
     capability = AVATAR_CAPABILITY
     if capability not in session.bridge.bindings:
         return {'capability': capability, 'bound': False, 'value': None}
-    operation = {'kind': 'api', 'capability_id': capability, 'module': 'export_api',
-                 'function': 'GetAvatarCount', 'workflow': None, 'args': [], 'kwargs': {}}
+    operation = {
+        'kind': 'api',
+        'capability_id': capability,
+        'module': 'export_api',
+        'function': 'GetAvatarCount',
+        'workflow': None,
+        'args': [],
+        'kwargs': {},
+    }
     try:
         receipt = session.call(operation, timeout=timeout)
     except Exception as error:  # noqa: BLE001 - an auxiliary read never replaces the report
-        return {'capability': capability, 'bound': True, 'value': None,
-                'error': type(error).__name__ + ': ' + str(error)[:200]}
+        return {
+            'capability': capability,
+            'bound': True,
+            'value': None,
+            'error': type(error).__name__ + ': ' + str(error)[:200],
+        }
     value = None
     try:
         value = returned(receipt)
     except ValueError:
         value = None
-    return {'capability': capability, 'bound': True, 'value': value,
-            'request_id': receipt.get('request_id'), 'api_outcome': receipt.get('api_outcome'),
-            'transport_state': receipt.get('transport_state')}
+    return {
+        'capability': capability,
+        'bound': True,
+        'value': value,
+        'request_id': receipt.get('request_id'),
+        'api_outcome': receipt.get('api_outcome'),
+        'transport_state': receipt.get('transport_state'),
+    }
 
 
 def _native_boolean(result):
@@ -185,6 +249,7 @@ def _native_boolean(result):
     loaded-motion claim, because only the semantic observation below can produce that.
     """
     from .shared.codec import NativeCodec
+
     if not isinstance(result, dict) or 'result' not in result:
         return None
     try:
@@ -196,6 +261,7 @@ def _native_boolean(result):
 @dataclass(frozen=True)
 class LoadedMotionObservation:
     """Code-owned native/export adapter output; never accepted from the tool payload."""
+
     source: object
     snapshot_sha256: str
     import_request_id: str
@@ -222,34 +288,62 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
         expected = motion_load_profile(runtime, profile_id='motion-live')['profile']
         sealed, live = _route_settings(config, expected, suffix)
         route_binding = session.bridge.bindings.get(sealed['capability_id'], {})
-        if (runtime_fingerprint(runtime) != config['runtime_fingerprint']
-                or route_binding.get('runtime_fingerprint') != config['runtime_fingerprint']
-                or route_binding.get('signature') != sealed['signature']
-                or not _same_option_schema(sealed['options'], live['options'])):
+        if (
+            runtime_fingerprint(runtime) != config['runtime_fingerprint']
+            or route_binding.get('runtime_fingerprint') != config['runtime_fingerprint']
+            or route_binding.get('signature') != sealed['signature']
+            or not _same_option_schema(sealed['options'], live['options'])
+        ):
             raise ValueError('MOTION_IMPORT_RUNTIME_OR_OPTIONS_CHANGED')
         grant = (session.bridge.job_context or {}).get('policy_grant') or {}
         if grant.get('mutation') is not True or not grant.get('fixture_ref'):
             raise ValueError('MOTION_IMPORT_OWNED_FIXTURE_REQUIRED')
         checkpoint = session.checkpoint({'purpose': 'animation_motion_import'})
         if checkpoint.get('valid') is not True:
-            return {'status': 'blocked', 'reason_code': 'MOTION_CHECKPOINT_INVALID',
-                    'checkpoint': checkpoint, 'effect_state': 'none', 'loaded_verified': False}
+            return {
+                'status': 'blocked',
+                'reason_code': 'MOTION_CHECKPOINT_INVALID',
+                'checkpoint': checkpoint,
+                'effect_state': 'none',
+                'loaded_verified': False,
+            }
         motion.validate_file()
         if cancel():
-            return {'status': 'cancelled', 'checkpoint': checkpoint,
-                    'effect_state': 'none', 'loaded_verified': False}
+            return {
+                'status': 'cancelled',
+                'checkpoint': checkpoint,
+                'effect_state': 'none',
+                'loaded_verified': False,
+            }
         avatars_before = _avatar_inventory(session, timeout=config['timeout'])
-        operation = {'kind': 'api', 'capability_id': sealed['capability_id'], 'module': 'import_api',
-            'function': FUNCTIONS[suffix], 'workflow': None,
-            'args': [motion.path, sealed['options']], 'kwargs': {}}
-        result = session.call(operation, timeout=config['timeout'],
-            observed_preconditions=('checkpoint_valid', 'motion_source_validated'))
-        report = {'status': 'recovery_required', 'reason_code': 'MOTION_IMPORT_UNSETTLED',
-            'checkpoint': checkpoint, 'result': result, 'loaded_verified': False,
-            'animation_complete': False, 'effect_state': result.get('effect_state', 'unknown'),
-            'source_sha256': motion.source_sha256, 'automatic_replay_allowed': False,
-            'native_started': result.get('native_started'), 'frame_observations': [],
-            'avatar_inventory_before': avatars_before}
+        operation = {
+            'kind': 'api',
+            'capability_id': sealed['capability_id'],
+            'module': 'import_api',
+            'function': FUNCTIONS[suffix],
+            'workflow': None,
+            'args': [motion.path, sealed['options']],
+            'kwargs': {},
+        }
+        result = session.call(
+            operation,
+            timeout=config['timeout'],
+            observed_preconditions=('checkpoint_valid', 'motion_source_validated'),
+        )
+        report = {
+            'status': 'recovery_required',
+            'reason_code': 'MOTION_IMPORT_UNSETTLED',
+            'checkpoint': checkpoint,
+            'result': result,
+            'loaded_verified': False,
+            'animation_complete': False,
+            'effect_state': result.get('effect_state', 'unknown'),
+            'source_sha256': motion.source_sha256,
+            'automatic_replay_allowed': False,
+            'native_started': result.get('native_started'),
+            'frame_observations': [],
+            'avatar_inventory_before': avatars_before,
+        }
         try:
             accepted = _native_boolean(result)
         except Exception:  # noqa: BLE001 - acceptance stays unproven
@@ -261,8 +355,12 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
             # semantic observation below reads the host's exported pose through the pinned reader.
             # Anything less than a returned true, a successful transport and a started native call
             # stays unsettled and is refused; the boolean alone is never a loaded-motion claim.
-            if (result.get('transport_state') != 'responded' or result.get('api_outcome') != 'success'
-                    or result.get('native_started') is not True or accepted is not True):
+            if (
+                result.get('transport_state') != 'responded'
+                or result.get('api_outcome') != 'success'
+                or result.get('native_started') is not True
+                or accepted is not True
+            ):
                 return report
             report['import_settlement'] = 'semantic_observation_required'
         else:
@@ -275,18 +373,30 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
         report['native_import_accepted'] = True
         try:
             report['document_transition'] = session.record_document_transition('import_confirmed')
-            report.update(status='unverified', reason_code='LOADED_MOTION_SEMANTIC_OBSERVER_UNAVAILABLE')
+            report.update(
+                status='unverified', reason_code='LOADED_MOTION_SEMANTIC_OBSERVER_UNAVAILABLE'
+            )
             motion.validate_file()
             snapshot = session.inspect()
             for function in FRAMES:
-                op = {'kind': 'api', 'capability_id': 'api.utility_api.' + function,
-                      'module': 'utility_api', 'function': function, 'workflow': None,
-                      'args': [], 'kwargs': {}}
+                op = {
+                    'kind': 'api',
+                    'capability_id': 'api.utility_api.' + function,
+                    'module': 'utility_api',
+                    'function': function,
+                    'workflow': None,
+                    'args': [],
+                    'kwargs': {},
+                }
                 if op['capability_id'] not in session.bridge.bindings:
                     continue
                 receipt = call_with_frame_observation(session, op, timeout=config['timeout'])
-                entry = {'function': function, 'receipt': receipt, 'value': None,
-                         'unreadable_reason': None}
+                entry = {
+                    'function': function,
+                    'receipt': receipt,
+                    'value': None,
+                    'unreadable_reason': None,
+                }
                 try:
                     entry['value'] = returned(receipt)
                 except ValueError as error:
@@ -296,23 +406,40 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
                 report['frame_observations'].append(entry)
             snapshot = session.inspect()
             observed = observer(session, snapshot, result)
-            if (not isinstance(observed, LoadedMotionObservation) or observed.source is not session
-                    or observed.snapshot_sha256 != snapshot_hash(snapshot.value)
-                    or observed.import_request_id != result['request_id']
-                    or observed.motion_sha256 != motion.source_sha256
-                    or observed.rest_pose_sha256 != motion.rest_pose_sha256
-                    or not all(type(v) is str and v for v in
-                               (observed.clip_identity, observed.skeleton_identity, observed.evidence_id))):
+            if (
+                not isinstance(observed, LoadedMotionObservation)
+                or observed.source is not session
+                or observed.snapshot_sha256 != snapshot_hash(snapshot.value)
+                or observed.import_request_id != result['request_id']
+                or observed.motion_sha256 != motion.source_sha256
+                or observed.rest_pose_sha256 != motion.rest_pose_sha256
+                or not all(
+                    type(v) is str and v
+                    for v in (
+                        observed.clip_identity,
+                        observed.skeleton_identity,
+                        observed.evidence_id,
+                    )
+                )
+            ):
                 raise ValueError('LOADED_MOTION_OBSERVATION_MISMATCH')
-            report.update(status='imported', reason_code=None, loaded_verified=True,
-                          clip_identity=observed.clip_identity, skeleton_identity=observed.skeleton_identity,
-                          evidence_id=observed.evidence_id)
+            report.update(
+                status='imported',
+                reason_code=None,
+                loaded_verified=True,
+                clip_identity=observed.clip_identity,
+                skeleton_identity=observed.skeleton_identity,
+                evidence_id=observed.evidence_id,
+            )
             if observed.observation is not None:
                 report['observation'] = observed.observation
         except (ValueError, OSError, KeyError, TypeError) as error:
-            report.update(status='recovery_required' if 'document_transition' not in report else 'unverified',
-                          reason_code='MOTION_IMPORT_READBACK_FAILED',
-                          error=str(error), error_type=type(error).__name__)
+            report.update(
+                status='recovery_required' if 'document_transition' not in report else 'unverified',
+                reason_code='MOTION_IMPORT_READBACK_FAILED',
+                error=str(error),
+                error_type=type(error).__name__,
+            )
         finally:
             report['avatar_inventory_after'] = _avatar_inventory(session, timeout=config['timeout'])
         return report

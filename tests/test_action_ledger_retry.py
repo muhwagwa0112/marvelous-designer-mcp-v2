@@ -3,8 +3,9 @@
 The ledger's immutable history stays append-only; only a setup attempt that failed or never
 started may be retried, and it gets a distinct action id instead of replaying the old one.
 """
-from pathlib import Path
+
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -15,10 +16,12 @@ import incident_execution
 @pytest.fixture
 def ledger(tmp_path, monkeypatch):
     common = tmp_path / 'isolated-git-common'
-    monkeypatch.setattr(incident_execution.subprocess, 'check_output',
-                        lambda argv, **kwargs: str(common))
-    return incident_execution.ActionLedger(tmp_path, defect_id='R6-test-only',
-                                          hypothesis='A failed setup attempt may be retried')
+    monkeypatch.setattr(
+        incident_execution.subprocess, 'check_output', lambda argv, **kwargs: str(common)
+    )
+    return incident_execution.ActionLedger(
+        tmp_path, defect_id='R6-test-only', hypothesis='A failed setup attempt may be retried'
+    )
 
 
 def test_a_failed_attempt_is_retried_under_its_own_id(ledger):

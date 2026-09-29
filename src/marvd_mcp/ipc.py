@@ -19,19 +19,30 @@ Trigger = Callable[[str], None]
 
 
 class DispatcherClient:
-    def __init__(self, trigger: Trigger, session_id: str | None = None, *,
-                 secret: bytes | None = None, requests_dir: Path = REQUESTS_DIR,
-                 responses_dir: Path = RESPONSES_DIR) -> None:
+    def __init__(
+        self,
+        trigger: Trigger,
+        session_id: str | None = None,
+        *,
+        secret: bytes | None = None,
+        requests_dir: Path = REQUESTS_DIR,
+        responses_dir: Path = RESPONSES_DIR,
+    ) -> None:
         self.trigger = trigger
         self.session_id = session_id or str(uuid.uuid4())
         self.secret = secret if secret is not None else load_or_create_secret()
         self.requests_dir = requests_dir
         self.responses_dir = responses_dir
 
-    def submit(self, operation: DispatchOperation, risk: Risk, *,
-               timeout: float = DEFAULT_TIMEOUT_SECONDS,
-               confirmation_token: str | None = None,
-               expected_scene_fingerprint: str | None = None) -> dict[str, Any]:
+    def submit(
+        self,
+        operation: DispatchOperation,
+        risk: Risk,
+        *,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        confirmation_token: str | None = None,
+        expected_scene_fingerprint: str | None = None,
+    ) -> dict[str, Any]:
         if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("Timeout must be positive and finite")
         started = time.monotonic()
@@ -43,19 +54,27 @@ class DispatcherClient:
             changed = submitted and risk != Risk.READ_ONLY
             return {
                 "status": "unknown_outcome" if submitted else "precondition_failed",
-                "request_id": request_id, "capability_id": operation.capability_id,
-                "route": route, "changed": changed,
+                "request_id": request_id,
+                "capability_id": operation.capability_id,
+                "route": route,
+                "changed": changed,
                 "effect_state": "unknown" if changed else "none",
-                "result": None, "artifacts": [], "evidence": [],
+                "result": None,
+                "artifacts": [],
+                "evidence": [],
                 "warnings": ["Not automatically retried"],
                 "duration_ms": int((time.monotonic() - started) * 1000),
-                "scene_fingerprint": None, "error": error,
+                "scene_fingerprint": None,
+                "error": error,
             }
 
         request = DispatchRequest(
-            request_id=request_id, session_id=self.session_id,
+            request_id=request_id,
+            session_id=self.session_id,
             deadline_at=datetime.now(UTC) + timedelta(seconds=timeout),
-            operation=operation, risk=risk, confirmation_token=confirmation_token,
+            operation=operation,
+            risk=risk,
+            confirmation_token=confirmation_token,
             expected_scene_fingerprint=expected_scene_fingerprint,
         )
         payload = request.model_dump(mode="json")
@@ -70,8 +89,10 @@ class DispatcherClient:
         response_path = self.responses_dir / f"{request_id}.json"
         submitted = False
         try:
-            with InterProcessLock(timeout=max(0.0, deadline - time.monotonic()),
-                                  directory=self.requests_dir.parent / "locks"):
+            with InterProcessLock(
+                timeout=max(0.0, deadline - time.monotonic()),
+                directory=self.requests_dir.parent / "locks",
+            ):
                 if time.monotonic() >= deadline:
                     return outcome("Deadline expired before submission", False)
                 atomic_write_json(request_path, payload)
@@ -86,21 +107,34 @@ class DispatcherClient:
                             if response_path.stat().st_size > 16 * 1024 * 1024:
                                 raise ValueError("Response too large")
                             response = read_json(response_path)
-                            if not isinstance(response, dict) or not verify_mapping(response, self.secret):
+                            if not isinstance(response, dict) or not verify_mapping(
+                                response, self.secret
+                            ):
                                 raise ValueError("Response signature rejected")
-                            if (response.get("request_id") != request_id
-                                    or response.get("capability_id") != operation.capability_id
-                                    or response.get("route") != route):
+                            if (
+                                response.get("request_id") != request_id
+                                or response.get("capability_id") != operation.capability_id
+                                or response.get("route") != route
+                            ):
                                 raise ValueError("Response identity mismatch")
-                            if ("session_id" in response
-                                    and response["session_id"] != self.session_id):
+                            if (
+                                "session_id" in response
+                                and response["session_id"] != self.session_id
+                            ):
                                 raise ValueError("Response session mismatch")
-                            if ("protocol_version" in response
-                                    and response["protocol_version"] != request.protocol_version):
+                            if (
+                                "protocol_version" in response
+                                and response["protocol_version"] != request.protocol_version
+                            ):
                                 raise ValueError("Response protocol mismatch")
                             if response.get("status") not in {
-                                "ok", "input_required", "unavailable_dependency", "precondition_failed",
-                                "unknown_outcome", "cancel_requested", "error",
+                                "ok",
+                                "input_required",
+                                "unavailable_dependency",
+                                "precondition_failed",
+                                "unknown_outcome",
+                                "cancel_requested",
+                                "error",
                             }:
                                 raise ValueError("Unknown response status")
                         except (ValueError, TypeError, OSError) as error:

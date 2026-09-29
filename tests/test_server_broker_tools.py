@@ -1,4 +1,5 @@
 """MCP broker tools with MD absent: durable rows, MD-free control, no hidden autostart."""
+
 import asyncio
 import json
 from datetime import timedelta
@@ -20,7 +21,8 @@ async def _call(client, name, arguments):
 async def _control_round_trip(job_id):
     server = create_server()
     async with create_connected_server_and_client_session(
-            server, read_timeout_seconds=timedelta(seconds=60)) as client:
+        server, read_timeout_seconds=timedelta(seconds=60)
+    ) as client:
         status = await _call(client, "md_broker_status", {"job_id": job_id})
         events = await _call(client, "md_broker_events", {"job_id": job_id})
         cancelled = await _call(client, "md_broker_cancel", {"job_id": job_id})
@@ -30,9 +32,11 @@ async def _control_round_trip(job_id):
 async def _submit_without_broker():
     server = create_server()
     async with create_connected_server_and_client_session(
-            server, read_timeout_seconds=timedelta(seconds=60)) as client:
-        return await _call(client, "md_broker_submit",
-                           {"kind": "domain.recipe", "request": {"domain": "recipe"}})
+        server, read_timeout_seconds=timedelta(seconds=60)
+    ) as client:
+        return await _call(
+            client, "md_broker_submit", {"kind": "domain.recipe", "request": {"domain": "recipe"}}
+        )
 
 
 def test_control_tools_answer_without_md_or_a_broker(tmp_path, monkeypatch):
@@ -61,8 +65,12 @@ def test_job_submitted_through_mcp_is_settled_by_the_worker(tmp_path, monkeypatc
     job_id = control.submit("domain.read", {"workflows": ["scene_info"]}, root=root)["job_id"]
     assert JobStore(root).status(job_id)["state"] == "queued"
     seen = []
-    worker = JobWorker(JobStore(root), runner=lambda job: seen.append(job["job_id"])
-                       or {"status": "ok", "domain": job["request"].get("domain")})
+    worker = JobWorker(
+        JobStore(root),
+        runner=lambda job: (
+            seen.append(job["job_id"]) or {"status": "ok", "domain": job["request"].get("domain")}
+        ),
+    )
     settled = worker.run_once()
     assert settled["job_id"] == job_id and settled["state"] == "completed"
     assert seen == [job_id]

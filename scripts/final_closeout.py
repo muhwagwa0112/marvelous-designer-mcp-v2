@@ -15,8 +15,8 @@ from scripts.closeout_common import cases_from_suite as cases_from_suite  # noqa
 from scripts.closeout_inventory import inventory  # noqa: E402
 from scripts.closeout_package import package  # noqa: E402
 from scripts.closeout_qualify import qualify  # noqa: E402
-from scripts.closeout_seal import seal  # noqa: E402
 from scripts.closeout_release import release, release_local  # noqa: E402
+from scripts.closeout_seal import seal  # noqa: E402
 
 
 class CloseoutParser(argparse.ArgumentParser):
@@ -27,7 +27,9 @@ class CloseoutParser(argparse.ArgumentParser):
 
 def main(argv=None, *, release_controller=None, authorize_controller=None):
     parser = CloseoutParser(description=__doc__)
-    parser.add_argument("action", choices=("inventory", "seal", "qualify", "package", "checkpoint", "release"))
+    parser.add_argument(
+        "action", choices=("inventory", "seal", "qualify", "package", "checkpoint", "release")
+    )
     parser.add_argument("--output-root", type=Path, required=True)
     parser.add_argument(
         "--environment-root", type=Path, default=REPO.parent / "MarvD-final-environments"
@@ -35,20 +37,41 @@ def main(argv=None, *, release_controller=None, authorize_controller=None):
     parser.add_argument("--runtime-manifest", type=Path)
     parser.add_argument("--execute-owned-native", action="store_true")
     parser.add_argument("--task-results", type=Path)
-    parser.add_argument("--submission", type=Path,
-                        help="Full-completion FINAL_SUBMISSION.json; release only, never an approval")
-    parser.add_argument("--evidence-root", type=Path,
-                        help="Full-completion evidence root; release only")
-    parser.add_argument("--external-dispatch", action="store_true",
-                        help="Require the injected external supervisor; without it release records a local delivery")
-    parser.add_argument("--history-handoff", type=Path,
-                        help="Package a bounded historical delivery without promoting old runs")
-    parser.add_argument("--work-order-root", type=Path,
-                        help="Original work-order helpers for requested structural validation")
-    parser.add_argument("--candidate-root", type=Path,
-                        help="Newly sealed and installed candidate for historical packaging")
-    parser.add_argument("--extra-public-history", type=Path,
-                        help="Hash-bound allowlist of additional public history; never live replay")
+    parser.add_argument(
+        "--submission",
+        type=Path,
+        help="Full-completion FINAL_SUBMISSION.json; release only, never an approval",
+    )
+    parser.add_argument(
+        "--evidence-root", type=Path, help="Full-completion evidence root; release only"
+    )
+    parser.add_argument(
+        "--external-dispatch",
+        action="store_true",
+        help=(
+            "Require the injected external supervisor; without it release records a local delivery"
+        ),
+    )
+    parser.add_argument(
+        "--history-handoff",
+        type=Path,
+        help="Package a bounded historical delivery without promoting old runs",
+    )
+    parser.add_argument(
+        "--work-order-root",
+        type=Path,
+        help="Original work-order helpers for requested structural validation",
+    )
+    parser.add_argument(
+        "--candidate-root",
+        type=Path,
+        help="Newly sealed and installed candidate for historical packaging",
+    )
+    parser.add_argument(
+        "--extra-public-history",
+        type=Path,
+        help="Hash-bound allowlist of additional public history; never live replay",
+    )
     parser.add_argument(
         "--stress-root",
         type=Path,
@@ -67,16 +90,33 @@ def main(argv=None, *, release_controller=None, authorize_controller=None):
             # binds the submission bytes and reports the locally computed readiness.
             # An injected controller, or an explicit external request, keeps the
             # dispatch path and its external-authorization requirements.
-            if args.external_dispatch or release_controller is not None or authorize_controller is not None:
-                return release(args, controller=release_controller, authorize_controller=authorize_controller)
+            if (
+                args.external_dispatch
+                or release_controller is not None
+                or authorize_controller is not None
+            ):
+                return release(
+                    args, controller=release_controller, authorize_controller=authorize_controller
+                )
             return release_local(args)
-        return {"inventory": inventory, "seal": seal, "qualify": qualify,
-                "package": package, "checkpoint": package}[
-            args.action
-        ](args)
+        return {
+            "inventory": inventory,
+            "seal": seal,
+            "qualify": qualify,
+            "package": package,
+            "checkpoint": package,
+        }[args.action](args)
     except (ValueError, OSError, KeyError, subprocess.SubprocessError) as exc:
-        print(json.dumps({"status": "FAILED", "error": str(exc),
-                          "goal_status": "ACTIVE", "product_ready": False}))
+        print(
+            json.dumps(
+                {
+                    "status": "FAILED",
+                    "error": str(exc),
+                    "goal_status": "ACTIVE",
+                    "product_ready": False,
+                }
+            )
+        )
         return 4
 
 

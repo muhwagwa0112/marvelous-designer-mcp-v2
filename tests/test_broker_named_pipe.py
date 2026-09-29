@@ -1,4 +1,5 @@
 """Pipe transport rules for the resident broker (LR19): frames, peers and refusals."""
+
 import threading
 
 import pytest

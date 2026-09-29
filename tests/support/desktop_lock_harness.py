@@ -4,14 +4,15 @@ Python >=3.11 perf_counter_ns uses a common system clock across processes on thi
 host (Windows QPC). Sequence numbers order each journal; wall time is not used.
 Signals are published only after their journal event has been flushed.
 """
+
 from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 BOUND_SECONDS = 15
@@ -23,11 +24,18 @@ def child(root: Path, label: str, mode: str, timeout: float) -> int:
 
     sequence = 0
     with (root / f"{label}.jsonl").open("x", encoding="utf-8") as journal:
+
         def note(event: str, **extra):
             nonlocal sequence
             sequence += 1
-            row = dict(event=event, label=label, pid=os.getpid(), sequence=sequence,
-                       perf_counter_ns=time.perf_counter_ns(), **extra)
+            row = dict(
+                event=event,
+                label=label,
+                pid=os.getpid(),
+                sequence=sequence,
+                perf_counter_ns=time.perf_counter_ns(),
+                **extra,
+            )
             line = json.dumps(row)
             print(line, file=journal, flush=True)
             print(line, flush=True)
@@ -40,9 +48,11 @@ def child(root: Path, label: str, mode: str, timeout: float) -> int:
             if sys.stdin.readline().strip() != expected:
                 raise RuntimeError(f"Expected {expected}")
 
-        lock = (InterProcessLock("desktop-input", timeout=timeout,
-                                 directory=root / f"private-{label}")
-                if mode == "private" else ui_worker.desktop_input_lock(timeout))
+        lock = (
+            InterProcessLock("desktop-input", timeout=timeout, directory=root / f"private-{label}")
+            if mode == "private"
+            else ui_worker.desktop_input_lock(timeout)
+        )
         signal("ready")
         command("acquire")
         signal("attempting")
@@ -71,10 +81,17 @@ class Harness:
         stderr = (self.root / f"{label}.stderr").open("xb")
         self.streams.extend((stdout, stderr))
         env = dict(os.environ, PYTHONPATH=str(REPO / "src"), MARVD_BROKER_AUTOSTART="0")
-        args = [sys.executable, str(Path(__file__).resolve()), str(self.root), label,
-                mode, str(timeout)]
-        process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=stdout,
-                                   stderr=stderr, text=True, env=env, cwd=REPO)
+        args = [
+            sys.executable,
+            str(Path(__file__).resolve()),
+            str(self.root),
+            label,
+            mode,
+            str(timeout),
+        ]
+        process = subprocess.Popen(
+            args, stdin=subprocess.PIPE, stdout=stdout, stderr=stderr, text=True, env=env, cwd=REPO
+        )
         self.children[label] = process
         self.wait_signal(label, "ready")
 
@@ -117,7 +134,13 @@ def observations(root: Path, label: str):
 
 def interval(rows):
     assert [r["event"] for r in rows] == [
-        "ready", "attempting", "enter", "click", "before_release", "exit"]
+        "ready",
+        "attempting",
+        "enter",
+        "click",
+        "before_release",
+        "exit",
+    ]
     times = {r["event"]: r["perf_counter_ns"] for r in rows}
     assert times["enter"] <= times["click"] <= times["before_release"] <= times["exit"]
     return times["enter"], times["before_release"]
@@ -129,8 +152,12 @@ def overlaps(first, second):
 
 def run_scenario(root: Path, *, private=False):
     harness = Harness(root)
-    result = dict(passed=False, native_executed_now=False, synthetic_clicks=True,
-                  mode="private" if private else "production")
+    result = dict(
+        passed=False,
+        native_executed_now=False,
+        synthetic_clicks=True,
+        mode="private" if private else "production",
+    )
     try:
         mode = result["mode"]
         harness.spawn("holder", mode)
@@ -162,8 +189,12 @@ def run_scenario(root: Path, *, private=False):
         assert overlap is private, (first, second)
         if not private:
             assert first[1] <= second[0]
-        result.update(passed=True, overlap_detected=overlap,
-                      holder_interval_ns=first, waiter_interval_ns=second)
+        result.update(
+            passed=True,
+            overlap_detected=overlap,
+            holder_interval_ns=first,
+            waiter_interval_ns=second,
+        )
         return result
     except BaseException as error:
         result["error"] = f"{type(error).__name__}: {error}"

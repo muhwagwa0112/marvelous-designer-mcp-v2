@@ -1,4 +1,5 @@
 """Isolated fixture staging keeps the source untouched and proves the copy hash (R5 preparation)."""
+
 import sys
 from pathlib import Path
 

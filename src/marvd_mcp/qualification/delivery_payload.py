@@ -66,7 +66,9 @@ def verify_payload(
         capture_output=True,
         check=True,
     ).stdout.splitlines()
-    if len(checked) != len(names) or any(expected.get(n) != sha for n, sha in zip(names, checked)):
+    if len(checked) != len(names) or any(
+        expected.get(n) != sha for n, sha in zip(names, checked, strict=False)
+    ):
         raise ValueError("PATCH_RESULT_DOES_NOT_MATCH_SOURCE_COMMIT")
     return {
         "payload_readback_verified": True,

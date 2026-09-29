@@ -5,11 +5,11 @@ the next leader - and must never be replayed. This starts real broker processes 
 under ``artifacts/broker-qualification/<utc>/crash``, hard-kills the first one mid-job, starts a
 second, and records the whole observation. Nothing here touches Marvelous Designer.
 """
+
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from datetime import UTC, datetime
@@ -18,9 +18,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
 
-from marvd_mcp.broker.client import BrokerClient, launch_broker  # noqa: E402
+from marvd_mcp.broker.client import BrokerClient  # noqa: E402
 from marvd_mcp.broker.service import pid_alive, read_descriptor  # noqa: E402
-from marvd_mcp.broker.store import JobStore  # noqa: E402
 
 
 def wait_for_state(client: BrokerClient, job_id: str, states: set[str], *, timeout: float) -> dict:
@@ -58,14 +57,21 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = REPO / "artifacts" / "broker-qualification" / args.stamp / "crash"
     root = out_dir / "state"
     out_dir.mkdir(parents=True, exist_ok=True)
-    report: dict = {"schema_version": 1, "generated_at": args.stamp, "root": str(root),
-                    "md_started": False}
+    report: dict = {
+        "schema_version": 1,
+        "generated_at": args.stamp,
+        "root": str(root),
+        "md_started": False,
+    }
 
     first = BrokerClient(root)
     first.ensure(timeout=30.0)
     descriptor = read_descriptor(root)
-    report["first_broker"] = {"pid": descriptor["pid"], "epoch": descriptor["epoch"],
-                              "instance_id": descriptor["instance_id"]}
+    report["first_broker"] = {
+        "pid": descriptor["pid"],
+        "epoch": descriptor["epoch"],
+        "instance_id": descriptor["instance_id"],
+    }
     submitted = first.submit("broker.selftest", {"sleep_seconds": args.sleep_seconds})
     job_id = submitted["job_id"]
     running = wait_for_state(first, job_id, {"running"}, timeout=20.0)
@@ -82,8 +88,11 @@ def main(argv: list[str] | None = None) -> int:
     second = BrokerClient(root)
     second.ensure(timeout=30.0)
     second_descriptor = read_descriptor(root)
-    report["second_broker"] = {"pid": second_descriptor["pid"], "epoch": second_descriptor["epoch"],
-                               "instance_id": second_descriptor["instance_id"]}
+    report["second_broker"] = {
+        "pid": second_descriptor["pid"],
+        "epoch": second_descriptor["epoch"],
+        "instance_id": second_descriptor["instance_id"],
+    }
     settled = second.status(job_id)
     events = [row["kind"] for row in second.events(job_id)["events"]]
     report["state_after_restart"] = settled["state"]
@@ -101,12 +110,21 @@ def main(argv: list[str] | None = None) -> int:
 
     path = out_dir / "report.json"
     path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-    print(json.dumps({"report": str(path), "job": job_id,
-                      "state_after_restart": report["state_after_restart"],
-                      "started_events": report["started_events"],
-                      "replayed": report["replayed"],
-                      "first_epoch": report["first_broker"]["epoch"],
-                      "second_epoch": report["second_broker"]["epoch"]}, indent=2, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "report": str(path),
+                "job": job_id,
+                "state_after_restart": report["state_after_restart"],
+                "started_events": report["started_events"],
+                "replayed": report["replayed"],
+                "first_epoch": report["first_broker"]["epoch"],
+                "second_epoch": report["second_broker"]["epoch"],
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
     failures = []
     if report["state_after_restart"] != "unknown":
         failures.append("not_settled_unknown")

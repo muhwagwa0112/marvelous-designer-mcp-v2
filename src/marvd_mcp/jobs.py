@@ -66,8 +66,11 @@ class JobStore:
             if job.status in TERMINAL:
                 return job
             status = result.get("status")
-            job.status = {"ok": "completed", "unknown_outcome": "unknown_outcome",
-                          "input_required": "input_required"}.get(status, "failed")
+            job.status = {
+                "ok": "completed",
+                "unknown_outcome": "unknown_outcome",
+                "input_required": "input_required",
+            }.get(status, "failed")
             job.result = result
             self._write(job)
             return job
@@ -83,5 +86,8 @@ class JobStore:
             return job
 
     def list(self) -> list[dict[str, Any]]:
-        return [value for path in sorted(self.directory.glob("*.json"))
-                if isinstance(value := read_json(path), dict)]
+        return [
+            value
+            for path in sorted(self.directory.glob("*.json"))
+            if isinstance(value := read_json(path), dict)
+        ]

@@ -1,25 +1,43 @@
 """Pure window graphs through production root collection/selector; no Windows or input."""
-from types import SimpleNamespace
+
 import time
+from types import SimpleNamespace
 
 import pytest
 
 from marvd_mcp.ui_worker import (
-    UIWorkerError, _menu_roots, _owned_menu_popup_matches, resolve_scoped_selector,
+    UIWorkerError,
+    _menu_roots,
+    _owned_menu_popup_matches,
+    resolve_scoped_selector,
 )
 
 
 class Window:
-    def __init__(self, kind, runtime, *, title="", automation_id="Owner.Menu",
-                 children=(), handle=0, visible=True, enabled=True):
-        self.element_info = SimpleNamespace(control_type=kind, runtime_id=runtime,
-                                            automation_id=automation_id, handle=handle)
+    def __init__(
+        self,
+        kind,
+        runtime,
+        *,
+        title="",
+        automation_id="Owner.Menu",
+        children=(),
+        handle=0,
+        visible=True,
+        enabled=True,
+    ):
+        self.element_info = SimpleNamespace(
+            control_type=kind, runtime_id=runtime, automation_id=automation_id, handle=handle
+        )
         self.title, self.nodes = title, list(children)
         self.visible, self.enabled = visible, enabled
 
     def children(self, control_type=None):
-        return [node for node in self.nodes
-                if control_type is None or node.element_info.control_type == control_type]
+        return [
+            node
+            for node in self.nodes
+            if control_type is None or node.element_info.control_type == control_type
+        ]
 
     def window_text(self):
         return self.title
@@ -42,17 +60,23 @@ def collect(popups, *, direct=(), bar=None, pids=None, owners=None):
         return popups[hwnd]
 
     roots = _menu_roots(
-        window, owner=10, pid=100, handles=list(popups),
+        window,
+        owner=10,
+        pid=100,
+        handles=list(popups),
         pid_of=lambda hwnd: pids.get(hwnd, 100),
-        root_owner=lambda hwnd: owners.get(hwnd, hwnd), wrap_window=wrap,
+        root_owner=lambda hwnd: owners.get(hwnd, hwnd),
+        wrap_window=wrap,
         owned_menu_popup=lambda hwnd: _owned_menu_popup_matches(popups[hwnd], window),
-        deadline=time.monotonic() + 8)
+        deadline=time.monotonic() + 8,
+    )
     return roots, wrapped
 
 
 def select(roots):
-    return resolve_scoped_selector(roots, titles={"Plugin", "Plugins", "플러그인"},
-                                   deadline=time.monotonic() + 8)
+    return resolve_scoped_selector(
+        roots, titles={"Plugin", "Plugins", "플러그인"}, deadline=time.monotonic() + 8
+    )
 
 
 def test_accepted_separated_menu_target_is_reachable():
@@ -122,8 +146,10 @@ def test_limit_applies_after_all_popup_additions_and_deduplication():
 
 
 def test_selector_still_refuses_distinct_ambiguous_targets():
-    menus = {20 + n: Window("Menu", (n + 2,), children=[
-        Window("MenuItem", (n + 10,), title="Plugin")]) for n in range(2)}
+    menus = {
+        20 + n: Window("Menu", (n + 2,), children=[Window("MenuItem", (n + 10,), title="Plugin")])
+        for n in range(2)
+    }
     roots, _ = collect(menus)
     with pytest.raises(UIWorkerError, match="UI_TARGET_AMBIGUOUS"):
         select(roots)

@@ -5,6 +5,7 @@ AC-007: a runtime without a live bridge reports "unavailable" explicitly and nev
         back to a scripted backend.
 AC-046: resolving an instance without a pid returns exactly the single running instance.
 """
+
 import json
 import os
 import subprocess
@@ -24,8 +25,11 @@ def test_ac004_import_creates_no_state_with_a_different_home(tmp_path):
     state.mkdir()
     environment = {
         **os.environ,
-        "HOME": str(home), "USERPROFILE": str(home), "APPDATA": str(home / "appdata"),
-        "LOCALAPPDATA": str(home / "localappdata"), "MARVD_MCP_STATE": str(state),
+        "HOME": str(home),
+        "USERPROFILE": str(home),
+        "APPDATA": str(home / "appdata"),
+        "LOCALAPPDATA": str(home / "localappdata"),
+        "MARVD_MCP_STATE": str(state),
     }
     code = (
         "import json, os, threading;from pathlib import Path;"
@@ -35,10 +39,21 @@ def test_ac004_import_creates_no_state_with_a_different_home(tmp_path):
         "print(json.dumps({'mode': context.mode, 'state_root': str(context.state_root),"
         " 'threads_before': before, 'threads_after': threading.active_count()}))"
     )
-    completed = subprocess.run([sys.executable, "-I", "-c", code], cwd=tmp_path, env=environment,
-                               capture_output=True, text=True, encoding="utf-8", errors="replace")
-    payload = json.loads(completed.stdout.strip().splitlines()[-1]) if completed.returncode == 0 else {}
-    created = sorted(str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*") if path.is_file())
+    completed = subprocess.run(
+        [sys.executable, "-I", "-c", code],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    payload = (
+        json.loads(completed.stdout.strip().splitlines()[-1]) if completed.returncode == 0 else {}
+    )
+    created = sorted(
+        str(path.relative_to(tmp_path)) for path in tmp_path.rglob("*") if path.is_file()
+    )
     assert completed.returncode == 0, completed.stderr[-400:]
     assert payload.get("mode") == "offline" and created == []
     # AC-005: importing and constructing the offline runtime starts no worker thread either.

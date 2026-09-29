@@ -1,10 +1,10 @@
 """Scripted runner integration only; never evidence of real MD success."""
+
 from __future__ import annotations
 
 import asyncio
 from contextlib import contextmanager
 from copy import deepcopy
-from pathlib import Path
 from uuid import uuid4
 
 import pytest
@@ -21,12 +21,30 @@ class ScriptedRuntime:
 
     def __init__(self):
         self.document_id = str(uuid4())
-        self.state = {"document_id": self.document_id, "topology_epoch": 0,
-                      "patterns": [{"ref": "front", "index": 0, "name": "Front",
-                                    "fabric_index": 0, "topology_epoch": 0,
-                                    "resolution": "resolved", "field_errors": {}}],
-                      "fabrics": [{"ref": "silk", "index": 1, "name": "Silk",
-                                   "topology_epoch": 0, "resolution": "resolved"}]}
+        self.state = {
+            "document_id": self.document_id,
+            "topology_epoch": 0,
+            "patterns": [
+                {
+                    "ref": "front",
+                    "index": 0,
+                    "name": "Front",
+                    "fabric_index": 0,
+                    "topology_epoch": 0,
+                    "resolution": "resolved",
+                    "field_errors": {},
+                }
+            ],
+            "fabrics": [
+                {
+                    "ref": "silk",
+                    "index": 1,
+                    "name": "Silk",
+                    "topology_epoch": 0,
+                    "resolution": "resolved",
+                }
+            ],
+        }
         self.checkpoints = 0
         self.calls = []
         self.fail_save = False
@@ -43,8 +61,11 @@ class ScriptedRuntime:
         return []
 
     def approval_scope(self, intent, snapshot):
-        return {"intent": intent["plan_sha256"], "snapshot": digest(snapshot),
-                "document_id": self.document_id}
+        return {
+            "intent": intent["plan_sha256"],
+            "snapshot": digest(snapshot),
+            "document_id": self.document_id,
+        }
 
     def authorize(self, scope):
         if scope["document_id"] != self.document_id:
@@ -81,9 +102,15 @@ class ScriptedRuntime:
 
 
 def edits():
-    return [{"kind": "rename", "pattern_ref": "front", "name": "Bodice"},
-            {"kind": "assign_fabric", "pattern_ref": "front", "fabric_ref": "silk",
-             "scope": "current_colorway"}]
+    return [
+        {"kind": "rename", "pattern_ref": "front", "name": "Bodice"},
+        {
+            "kind": "assign_fabric",
+            "pattern_ref": "front",
+            "fabric_ref": "silk",
+            "scope": "current_colorway",
+        },
+    ]
 
 
 def prepared(tmp_path):
@@ -123,10 +150,12 @@ def test_restore_mismatch_retains_native_receipt_and_cannot_replay(tmp_path):
     backend.authorize_restore = lambda record: None
     calls = []
     receipt = {'valid': True, 'result': {'effect_state': 'applied', 'evidence_origin': 'scripted'}}
+
     def restore(checkpoint):
         calls.append(checkpoint)
         backend.state['fabrics'] = []  # Deliberately reproduce missing catalog data.
         return receipt
+
     backend.restore = restore
     with pytest.raises(ValueError, match='RESTORE_TARGET_MISMATCH'):
         runner.request_rollback(sealed['plan_id'])
@@ -173,10 +202,12 @@ def test_manual_edit_after_sealing_prevents_checkpoint(tmp_path):
 def test_fabric_replaced_after_rename_stops_before_assignment(tmp_path):
     backend, runner, sealed = prepared(tmp_path)
     original_execute = backend.execute_step
+
     def execute(step, snapshot):
         result = original_execute(step, snapshot)
         backend.state["fabrics"][0]["name"] = "Different material at reused index"
         return result
+
     backend.execute_step = execute
     result = runner.apply_plan(sealed["plan_id"], approval_sha256=sealed["approval_sha256"])
     assert result["status"] == "failed"
@@ -188,9 +219,11 @@ def test_fabric_replaced_after_rename_stops_before_assignment(tmp_path):
 def test_checkpoint_exception_after_file_write_is_unknown_not_none(tmp_path):
     backend, runner, sealed = prepared(tmp_path)
     output = tmp_path / "checkpoint-created.zprj"
+
     def checkpoint(record):
         output.write_bytes(b"scripted-project")
         raise OSError("scripted stat failure after native export")
+
     backend.checkpoint = checkpoint
     result = runner.apply_plan(sealed["plan_id"], approval_sha256=sealed["approval_sha256"])
     assert output.is_file()
@@ -204,8 +237,15 @@ def test_factory_registers_old_and_new_tools_without_creating_state(tmp_path):
     server = create_server(create_offline_runtime(root))
     try:
         names = {tool.name for tool in asyncio.run(server.list_tools())}
-        assert {"md_edit_plan", "md_api_invoke", "md_pattern_from_image", "md_scene_inspect",
-                "md_plan_seal", "md_plan_apply", "md_plan_restore"} <= names
+        assert {
+            "md_edit_plan",
+            "md_api_invoke",
+            "md_pattern_from_image",
+            "md_scene_inspect",
+            "md_plan_seal",
+            "md_plan_apply",
+            "md_plan_restore",
+        } <= names
         assert not root.exists()
     finally:
         server.close()
@@ -217,12 +257,19 @@ def test_verified_readback_advances_opaque_information_for_next_guard(tmp_path):
     runner = WorkflowRunner(backend, tmp_path / "plans", b"s" * 32)
     sealed = runner.seal_plan(edits())
     execute = backend.execute_step
+
     def native_step(step, snapshot):
         if step["action"]["kind"] == "assign_fabric":
-            assert snapshot["patterns"][0]["information"] == backend.state["patterns"][0]["information"]
+            assert (
+                snapshot["patterns"][0]["information"]
+                == backend.state["patterns"][0]["information"]
+            )
         value = execute(step, snapshot)
-        backend.state["patterns"][0]["information"] = {"synthetic_derived_label": backend.state["patterns"][0]["name"]}
+        backend.state["patterns"][0]["information"] = {
+            "synthetic_derived_label": backend.state["patterns"][0]["name"]
+        }
         return value
+
     backend.execute_step = native_step
     value = runner.apply_plan(sealed["plan_id"], approval_sha256=sealed["approval_sha256"])
     assert value["status"] == "completed"

@@ -1,7 +1,7 @@
 """Resident broker slice (R1): one instance per root, session pipe, sequential worker."""
+
 import asyncio
 import json
-import os
 import time
 from datetime import timedelta
 
@@ -51,7 +51,7 @@ def test_a_new_leader_settles_jobs_left_running_by_a_dead_one(tmp_path):
     store = JobStore(tmp_path)
     abandoned = store.submit("broker.selftest", {"sleep_seconds": 0})["job_id"]
     finished = store.submit("broker.selftest", {"sleep_seconds": 0})["job_id"]
-    assert store.claim_next()["job_id"] == abandoned          # owned by the process that died
+    assert store.claim_next()["job_id"] == abandoned  # owned by the process that died
     store.transition(finished, "completed", result={"status": "ok"})
     reconciled = JobStore(tmp_path).reconcile_running()
     assert reconciled == [abandoned]
@@ -60,7 +60,7 @@ def test_a_new_leader_settles_jobs_left_running_by_a_dead_one(tmp_path):
     assert status["result"] == {"status": "unknown", "error": "LEADER_LOST"}
     kinds = [row["kind"] for row in store.events(abandoned)]
     assert kinds == ["submitted", "started", "leader_lost"]
-    assert store.status(finished)["state"] == "completed"     # settled work is untouched
+    assert store.status(finished)["state"] == "completed"  # settled work is untouched
 
 
 def test_broker_start_reconciles_a_running_row_left_behind(tmp_path):
@@ -101,19 +101,26 @@ def test_job_settles_over_the_pipe_and_survives_the_client(service):
 
 def test_reused_request_identity_is_refused(service):
     client = BrokerClient(service.root)
-    first = client.submit("broker.selftest", {"sleep_seconds": 0}, job_id="1c9a5f14-7c3e-4b0a-9d3f-0d5f3f6a1a11")
+    first = client.submit(
+        "broker.selftest", {"sleep_seconds": 0}, job_id="1c9a5f14-7c3e-4b0a-9d3f-0d5f3f6a1a11"
+    )
     assert first["state"] == "queued"
-    second = client.submit("broker.selftest", {"sleep_seconds": 0},
-                           job_id="1c9a5f14-7c3e-4b0a-9d3f-0d5f3f6a1a11")
-    assert second == {"status": "rejected", "reason_code": "request_identity_reused",
-                      "detail": "JOB_ID_ALREADY_EXISTS"}
+    second = client.submit(
+        "broker.selftest", {"sleep_seconds": 0}, job_id="1c9a5f14-7c3e-4b0a-9d3f-0d5f3f6a1a11"
+    )
+    assert second == {
+        "status": "rejected",
+        "reason_code": "request_identity_reused",
+        "detail": "JOB_ID_ALREADY_EXISTS",
+    }
 
 
 def test_wrong_instance_nonce_is_refused(service):
     descriptor = read_descriptor(service.root)
     job_id = BrokerClient(service.root).submit("broker.selftest", {"sleep_seconds": 0})["job_id"]
-    answer = named_pipe.call(descriptor["pipe"], {"op": "status", "nonce": "stale",
-                                                 "args": {"job_id": job_id}})
+    answer = named_pipe.call(
+        descriptor["pipe"], {"op": "status", "nonce": "stale", "args": {"job_id": job_id}}
+    )
     assert answer == {"status": "rejected", "reason_code": "instance_nonce_invalid"}
 
 
@@ -134,7 +141,7 @@ def test_client_that_disappears_mid_request_leaves_the_broker_serving(service):
     import win32file
 
     win32file.WriteFile(handle, named_pipe.encode_frame({"op": "ping"}))
-    win32file.CloseHandle(handle)          # client left without reading the answer
+    win32file.CloseHandle(handle)  # client left without reading the answer
     answer = named_pipe.call(descriptor["pipe"], {"op": "ping"}, wait_ms=5000)
     assert answer["status"] == "ok" and answer["instance_id"] == descriptor["instance_id"]
 
@@ -149,10 +156,11 @@ def test_mcp_submit_reaches_the_resident_broker(service, monkeypatch):
 
         server = create_server()
         async with create_connected_server_and_client_session(
-                server, read_timeout_seconds=timedelta(seconds=60)) as client:
-            response = await client.call_tool("md_broker_submit",
-                                              {"kind": "broker.selftest",
-                                               "request": {"sleep_seconds": 0.1}})
+            server, read_timeout_seconds=timedelta(seconds=60)
+        ) as client:
+            response = await client.call_tool(
+                "md_broker_submit", {"kind": "broker.selftest", "request": {"sleep_seconds": 0.1}}
+            )
             payload = response.structuredContent or json.loads(response.content[0].text)
         return payload
 
@@ -161,8 +169,7 @@ def test_mcp_submit_reaches_the_resident_broker(service, monkeypatch):
     # the property under test is that the client session owns nothing of the job's lifetime.
     assert submitted["state"] in {"queued", "running", "completed"}, submitted
     # The client session is closed here; the job is still owned by the broker store.
-    assert service.store.status(submitted["job_id"])["state"] in {"queued", "running",
-                                                                  "completed"}
+    assert service.store.status(submitted["job_id"])["state"] in {"queued", "running", "completed"}
     settled = wait_for(BrokerClient(service.root), submitted["job_id"], {"completed", "failed"})
     assert settled["state"] == "completed"
     assert settled["result"]["broker_pid"] == service.descriptor["pid"]

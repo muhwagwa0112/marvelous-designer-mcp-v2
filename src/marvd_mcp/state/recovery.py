@@ -1,4 +1,5 @@
 """Read-only recovery/migration inventories. No native, replay, cleanup or migration."""
+
 from __future__ import annotations
 
 import hashlib
@@ -35,10 +36,14 @@ class RecoveryGrant:
     purpose: str = "own_fixture_restore"
 
     def as_dict(self) -> dict[str, Any]:
-        return {"grant_id": self.grant_id, "instance_key": self.instance_key,
-                "checkpoint_path": self.checkpoint_path,
-                "checkpoint_sha256": self.checkpoint_sha256,
-                "staging_root": self.staging_root, "purpose": self.purpose}
+        return {
+            "grant_id": self.grant_id,
+            "instance_key": self.instance_key,
+            "checkpoint_path": self.checkpoint_path,
+            "checkpoint_sha256": self.checkpoint_sha256,
+            "staging_root": self.staging_root,
+            "purpose": self.purpose,
+        }
 
 
 class RecoveryGrantRefused(RuntimeError):
@@ -65,9 +70,14 @@ def _inside(path: Path, roots: tuple[Path, ...]) -> bool:
     return False
 
 
-def issue_recovery_grant(*, instance_key: str, checkpoint_path: str | Path,
-                         checkpoint_sha256: str, staging_root: str | Path,
-                         owned_roots: tuple[str | Path, ...]) -> RecoveryGrant:
+def issue_recovery_grant(
+    *,
+    instance_key: str,
+    checkpoint_path: str | Path,
+    checkpoint_sha256: str,
+    staging_root: str | Path,
+    owned_roots: tuple[str | Path, ...],
+) -> RecoveryGrant:
     """Authorise exactly one own-fixture restore, or refuse with a machine reason code."""
     if not isinstance(instance_key, str) or not instance_key:
         raise RecoveryGrantRefused("INSTANCE_KEY_REQUIRED")
@@ -84,15 +94,23 @@ def issue_recovery_grant(*, instance_key: str, checkpoint_path: str | Path,
         raise RecoveryGrantRefused("CHECKPOINT_MISSING")
     if _sha256_file(snapshot) != checkpoint_sha256:
         raise RecoveryGrantRefused("CHECKPOINT_HASH_MISMATCH")
-    return RecoveryGrant(grant_id=str(uuid.uuid4()), instance_key=instance_key,
-                         checkpoint_path=str(snapshot), checkpoint_sha256=checkpoint_sha256,
-                         staging_root=str(staging))
+    return RecoveryGrant(
+        grant_id=str(uuid.uuid4()),
+        instance_key=instance_key,
+        checkpoint_path=str(snapshot),
+        checkpoint_sha256=checkpoint_sha256,
+        staging_root=str(staging),
+    )
 
 
-def restore_owned_fixture(*, grant: RecoveryGrant, restore_call: Callable[[RecoveryGrant], dict],
-                          owned_roots: tuple[str | Path, ...],
-                          quarantine_root: str | Path | None = None,
-                          clock: Callable[[], float] = time.time) -> dict[str, Any]:
+def restore_owned_fixture(
+    *,
+    grant: RecoveryGrant,
+    restore_call: Callable[[RecoveryGrant], dict],
+    owned_roots: tuple[str | Path, ...],
+    quarantine_root: str | Path | None = None,
+    clock: Callable[[], float] = time.time,
+) -> dict[str, Any]:
     """Single-attempt own-fixture restore with a verified readback; never retried (CD-037/038).
 
     The original checkpoint file is never modified: an invalid or refused restore copies it aside
@@ -117,24 +135,42 @@ def restore_owned_fixture(*, grant: RecoveryGrant, restore_call: Callable[[Recov
             if not target.exists():
                 shutil.copy2(snapshot, target)
             quarantined = str(target)
-        return {"status": "quarantined", "reason_code": invalid, "native_calls": 0,
-                "quarantined_path": quarantined, "original_preserved": snapshot.is_file(),
-                "checked_at": clock()}
+        return {
+            "status": "quarantined",
+            "reason_code": invalid,
+            "native_calls": 0,
+            "quarantined_path": quarantined,
+            "original_preserved": snapshot.is_file(),
+            "checked_at": clock(),
+        }
     try:
         result = restore_call(grant)
     except Exception as error:  # noqa: BLE001 - the reason is reported, never retried
-        return {"status": "failed", "reason_code": "RESTORE_REFUSED",
-                "detail": type(error).__name__, "native_calls": 0, "checked_at": clock()}
+        return {
+            "status": "failed",
+            "reason_code": "RESTORE_REFUSED",
+            "detail": type(error).__name__,
+            "native_calls": 0,
+            "checked_at": clock(),
+        }
     readback = result.get("readback") if isinstance(result, dict) else None
-    verified = bool(isinstance(result, dict) and result.get("api_outcome") == "success"
-                    and result.get("postcondition_state") == "passed"
-                    and isinstance(readback, dict) and readback.get("matches") is True)
-    return {"status": "restored" if verified else "unknown", "native_calls": 1,
-            "readback_verified": verified,
-            "trust_promotion": "eligible" if verified else "none",
-            "reason_code": None if verified else (result or {}).get("reason_code",
-                                                                    "READBACK_UNVERIFIED"),
-            "checked_at": clock()}
+    verified = bool(
+        isinstance(result, dict)
+        and result.get("api_outcome") == "success"
+        and result.get("postcondition_state") == "passed"
+        and isinstance(readback, dict)
+        and readback.get("matches") is True
+    )
+    return {
+        "status": "restored" if verified else "unknown",
+        "native_calls": 1,
+        "readback_verified": verified,
+        "trust_promotion": "eligible" if verified else "none",
+        "reason_code": None
+        if verified
+        else (result or {}).get("reason_code", "READBACK_UNVERIFIED"),
+        "checked_at": clock(),
+    }
 
 
 def _fingerprint(path: Path, max_bytes: int) -> dict[str, Any]:
@@ -150,13 +186,22 @@ def _fingerprint(path: Path, max_bytes: int) -> dict[str, Any]:
                 raise ValueError("Inventory input grew past size limit")
             digest.update(block)
     after = path.stat()
-    return {"path": str(path), "sha256": digest.hexdigest(), "bytes": count,
-            "stable_during_read": (before.st_size, before.st_mtime_ns) == (after.st_size, after.st_mtime_ns)}
+    return {
+        "path": str(path),
+        "sha256": digest.hexdigest(),
+        "bytes": count,
+        "stable_during_read": (before.st_size, before.st_mtime_ns)
+        == (after.st_size, after.st_mtime_ns),
+    }
 
 
-def legacy_inventory(*, json_paths: Iterable[Path] = (), callback_db: Path | None = None,
-                     max_bytes: int = 64 * 1024 * 1024,
-                     max_records: int = 10000) -> dict[str, Any]:
+def legacy_inventory(
+    *,
+    json_paths: Iterable[Path] = (),
+    callback_db: Path | None = None,
+    max_bytes: int = 64 * 1024 * 1024,
+    max_records: int = 10000,
+) -> dict[str, Any]:
     """Hash legacy sources and expose IDs/states only; never copy secret payloads.
 
     These are source hashes, NOT backup receipts. Before a future migration, stop
@@ -172,17 +217,39 @@ def legacy_inventory(*, json_paths: Iterable[Path] = (), callback_db: Path | Non
             raise ValueError("Inventory record limit exceeded")
         # Original strings can be sensitive/untrusted; expose only UUID IDs and known states.
         from ..shared.protocol import strict_uuid
+
         try:
             identifier = strict_uuid(identifier)
         except ValueError:
             identifier = None
-        safe_states = {"prepared", "submitting", "submitted", "unknown", "unknown_outcome",
-                       "running", "queued", "active", "waiting_external", "cancel_requested",
-                       "completed", "failed", "cancelled", "rejected", "committed", "rolled_back"}
+        safe_states = {
+            "prepared",
+            "submitting",
+            "submitted",
+            "unknown",
+            "unknown_outcome",
+            "running",
+            "queued",
+            "active",
+            "waiting_external",
+            "cancel_requested",
+            "completed",
+            "failed",
+            "cancelled",
+            "rejected",
+            "committed",
+            "rolled_back",
+        }
         original = state if isinstance(state, str) and state in safe_states else "unrecognized"
-        records.append({"source": str(source), "legacy_id": identifier, "legacy_state": original,
-                        "recovery_state": "legacy_recovery_required",
-                        "replay_allowed": False})
+        records.append(
+            {
+                "source": str(source),
+                "legacy_id": identifier,
+                "legacy_state": original,
+                "recovery_state": "legacy_recovery_required",
+                "replay_allowed": False,
+            }
+        )
 
     for candidate in json_paths:
         path = Path(candidate).resolve(strict=True)
@@ -195,7 +262,11 @@ def legacy_inventory(*, json_paths: Iterable[Path] = (), callback_db: Path | Non
         elif isinstance(value, dict):
             for identifier, record in value.items():
                 if isinstance(record, dict):
-                    remember(path, record.get("id", identifier), record.get("state", record.get("status")))
+                    remember(
+                        path,
+                        record.get("id", identifier),
+                        record.get("state", record.get("status")),
+                    )
         elif isinstance(value, list):
             for record in value:
                 if isinstance(record, dict):
@@ -208,7 +279,11 @@ def legacy_inventory(*, json_paths: Iterable[Path] = (), callback_db: Path | Non
 
     if callback_db is not None:
         path = Path(callback_db).resolve(strict=True)
-        before = [_fingerprint(item, max_bytes) for item in (path, Path(str(path) + "-wal")) if item.exists()]
+        before = [
+            _fingerprint(item, max_bytes)
+            for item in (path, Path(str(path) + "-wal"))
+            if item.exists()
+        ]
         # mode=ro forbids SQL writes. SQLite may coordinate its existing WAL/SHM locks;
         # it is deliberately not immutable=1, which silently ignores live WAL records.
         db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)
@@ -230,8 +305,15 @@ def legacy_inventory(*, json_paths: Iterable[Path] = (), callback_db: Path | Non
         wal = Path(str(path) + "-wal")
         if wal.exists() and not any(item["path"] == str(wal) for item in before):
             files.append({**_fingerprint(wal, max_bytes), "stable_during_read": False})
-    return {"schema_version": 1, "mode": "inventory_only", "files": files, "records": records,
-            "backup_verified": False, "migration_applied": False, "replay_allowed": False}
+    return {
+        "schema_version": 1,
+        "mode": "inventory_only",
+        "files": files,
+        "records": records,
+        "backup_verified": False,
+        "migration_applied": False,
+        "replay_allowed": False,
+    }
 
 
 def recovery_inventory(coordinator: InstanceCoordinator, paths, *, secret: bytes) -> dict[str, Any]:
@@ -245,11 +327,19 @@ def recovery_inventory(coordinator: InstanceCoordinator, paths, *, secret: bytes
             continue
         row = coordinator.get_request(entry["id"])
         request = row["payload"]
-        observation = {"request_id": entry["id"], "journal_state": entry["state"],
-                       "replay_allowed": False, "evidence": []}
-        for area, suffix in (("inbox", ".json"), ("processing", ".json"),
-                             ("markers", ".claimed.json"), ("markers", ".native_started.json"),
-                             ("responses", ".json")):
+        observation = {
+            "request_id": entry["id"],
+            "journal_state": entry["state"],
+            "replay_allowed": False,
+            "evidence": [],
+        }
+        for area, suffix in (
+            ("inbox", ".json"),
+            ("processing", ".json"),
+            ("markers", ".claimed.json"),
+            ("markers", ".native_started.json"),
+            ("responses", ".json"),
+        ):
             path = paths.file(area, entry["id"], suffix)
             if not path.exists():
                 continue
@@ -265,8 +355,13 @@ def recovery_inventory(coordinator: InstanceCoordinator, paths, *, secret: bytes
                         valid = True
                 except (ValueError, TypeError, OSError):
                     valid = False
-            observation["evidence"].append({"area": area, "file": path.name,
-                                               "authenticated_correlated": valid})
+            observation["evidence"].append(
+                {"area": area, "file": path.name, "authenticated_correlated": valid}
+            )
         observations.append(observation)
-    return {"mode": "observation_only", "writers": inventory["writers"],
-            "requests": observations, "replay_allowed": False}
+    return {
+        "mode": "observation_only",
+        "writers": inventory["writers"],
+        "requests": observations,
+        "replay_allowed": False,
+    }

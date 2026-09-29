@@ -15,10 +15,17 @@ def native_record_locations(root: Path):
     many = root / "NATIVE_RECORD_LOCATIONS.json"
     if many.is_file():
         listing = loads(many.read_bytes())
-        return [{"context_path": row["validation_context_path"],
-                 "deployment_path": row["deployment"], "native_run_path": row["packet_path"],
-                 "export_root": row["export_root"], "run_id": row["run_id"],
-                 "phase": row["phase"]} for row in listing["records"]]
+        return [
+            {
+                "context_path": row["validation_context_path"],
+                "deployment_path": row["deployment"],
+                "native_run_path": row["packet_path"],
+                "export_root": row["export_root"],
+                "run_id": row["run_id"],
+                "phase": row["phase"],
+            }
+            for row in listing["records"]
+        ]
     single = root / "NATIVE_RECORD_LOCATION.json"
     return [loads(single.read_bytes())] if single.is_file() else []
 
@@ -30,7 +37,9 @@ def merge_case_results(existing, incoming):
         old = by_id.get(row["id"])
         combined = dict(row)
         if old and old["status"] in {"PASS", "FAIL"}:
-            combined["status"] = "FAIL" if "FAIL" in {old["status"], row["status"]} else row["status"]
+            combined["status"] = (
+                "FAIL" if "FAIL" in {old["status"], row["status"]} else row["status"]
+            )
             evidence = {item["path"]: item for item in old["evidence"] + row["evidence"]}
             combined["evidence"] = list(evidence.values())
         by_id[row["id"]] = combined
@@ -123,6 +132,12 @@ def project_shared_requirements(native, proof):
     if late:
         case_id = {"rename": "FC-039", "save": "FC-040"}.get(late["actual"].get("mutation_kind"))
         if case_id:
-            rows.append({"id": case_id, "status": "PASS" if late["passed"] else "FAIL",
-                         "evidence": [proof], "reason": "Authenticated mutation projection gap variant"})
+            rows.append(
+                {
+                    "id": case_id,
+                    "status": "PASS" if late["passed"] else "FAIL",
+                    "evidence": [proof],
+                    "reason": "Authenticated mutation projection gap variant",
+                }
+            )
     return rows

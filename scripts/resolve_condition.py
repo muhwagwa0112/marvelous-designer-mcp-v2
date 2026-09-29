@@ -4,6 +4,7 @@ The original record is never edited: the resolution names the fingerprint it sup
 the evidence file's hash, so a later reader can check what changed. The condition values default to
 the recorded ones because resolving means the *prerequisite* changed, not the build.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -33,19 +34,38 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"status": "no_open_condition", "source_id": args.source_id}))
         return 2
     current = open_rows[-1]
-    resolved = registry.resolve(source_id=args.source_id, supersedes=current.fingerprint,
-                                build=args.build or current.build,
-                                contract=args.contract or current.contract,
-                                fixture=args.fixture or current.fixture,
-                                evidence={"evidence_path": str(args.evidence),
-                                          "evidence_sha256": sha256_file(args.evidence),
-                                          "superseded_question": current.question})
-    print(json.dumps({"status": "resolved", "source_id": args.source_id,
-                      "superseded": current.fingerprint, "resolution": resolved.to_dict(),
-                      "still_open": sorted({row.source_id for row in registry.records()
-                                             if row.condition_state == "open"
-                                             and row.supersedes is None})},
-                     indent=2, sort_keys=True, ensure_ascii=False))
+    resolved = registry.resolve(
+        source_id=args.source_id,
+        supersedes=current.fingerprint,
+        build=args.build or current.build,
+        contract=args.contract or current.contract,
+        fixture=args.fixture or current.fixture,
+        evidence={
+            "evidence_path": str(args.evidence),
+            "evidence_sha256": sha256_file(args.evidence),
+            "superseded_question": current.question,
+        },
+    )
+    print(
+        json.dumps(
+            {
+                "status": "resolved",
+                "source_id": args.source_id,
+                "superseded": current.fingerprint,
+                "resolution": resolved.to_dict(),
+                "still_open": sorted(
+                    {
+                        row.source_id
+                        for row in registry.records()
+                        if row.condition_state == "open" and row.supersedes is None
+                    }
+                ),
+            },
+            indent=2,
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+    )
     return 0
 
 

@@ -1,16 +1,19 @@
 """Invoke the registered v3 plugin entry without a bootstrap ticket (R5/R7 code path).
 
 The bootstrap trigger always makes the plugin run in bootstrap-only mode, which is why a queued
-request can sit in the inbox while a receipt already exists. The queue is drained when MD itself runs
-the registered plugin script - the same entry a user clicks. This module builds that exact reviewed
-menu path from the installer-owned ``pluginSettings.json`` and drives it through the bounded UI
-worker. It adds no bootstrap payload, so the invocation cannot be mistaken for a delivery ticket.
+request can sit in the inbox while a receipt already exists. The queue is drained when MD itself
+runs the registered plugin script - the same entry a user clicks. This module builds that exact
+reviewed menu path from the installer-owned ``pluginSettings.json`` and drives it through the
+bounded UI worker. It adds no bootstrap payload, so the invocation cannot be mistaken for a delivery
+ticket.
 """
+
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from .config import PUBLIC_PLUGIN_SETTINGS
 from .ui_worker import validate_reviewed_menu_path
@@ -39,20 +42,25 @@ def registered_entries(settings_path: str | Path = PUBLIC_PLUGIN_SETTINGS) -> li
         source = item.get("m_SourcePath")
         if not isinstance(source, str) or not source.strip():
             source = item.get("m_PlugInFileName")
-        entries.append({"title": title.strip(),
-                        "file": str(item.get("m_PlugInFileName") or ""),
-                        "source_path": str(source or ""),
-                        "base_menu": str(item.get("m_BaseMenuTreeByObjectName") or "")})
+        entries.append(
+            {
+                "title": title.strip(),
+                "file": str(item.get("m_PlugInFileName") or ""),
+                "source_path": str(source or ""),
+                "base_menu": str(item.get("m_BaseMenuTreeByObjectName") or ""),
+            }
+        )
     if not entries:
         raise ValueError("PLUGIN_SETTINGS_EMPTY")
     return entries
 
 
 def v3_entries(settings_path: str | Path = PUBLIC_PLUGIN_SETTINGS) -> list[dict[str, str]]:
-    return [entry for entry in registered_entries(settings_path)
-            if Path(str(entry.get("source_path") or entry["file"])).name.lower()
-            == V3_ENTRY_SUFFIX]
-
+    return [
+        entry
+        for entry in registered_entries(settings_path)
+        if Path(str(entry.get("source_path") or entry["file"])).name.lower() == V3_ENTRY_SUFFIX
+    ]
 
 
 def menu_path_for(entry: dict[str, str]) -> list[list[str]]:
@@ -75,16 +83,20 @@ def select_entry(entries: Iterable[dict[str, str]], entry_title: str | None) -> 
     return candidates[0]
 
 
-def invoke_plugin_entry(client, *, request_id: str,
-                       settings_path: str | Path = PUBLIC_PLUGIN_SETTINGS,
-                       entry_title: str | None = None,
-                       timeout: float | None = None) -> dict[str, Any]:
+def invoke_plugin_entry(
+    client,
+    *,
+    request_id: str,
+    settings_path: str | Path = PUBLIC_PLUGIN_SETTINGS,
+    entry_title: str | None = None,
+    timeout: float | None = None,
+) -> dict[str, Any]:
     """Run the registered entry through the reviewed menu seam (ticket-free)."""
     entry = select_entry(v3_entries(settings_path), entry_title)
     path = menu_path_for(entry)
     invocation = client.invoke_reviewed_menu(request_id, menu_path=path, timeout=timeout)
-    return {"entry": entry, "menu_path": path, "invocation": invocation,
-            "bootstrap_payload": None}
+    return {"entry": entry, "menu_path": path, "invocation": invocation, "bootstrap_payload": None}
+
 
 CANDIDATE_TITLE = "MarvD MCP Candidate CDWO"
 MAX_REGISTRY_ENTRIES = 128
@@ -120,9 +132,13 @@ def _absolute(value: Any) -> str | None:
     return str(candidate)
 
 
-def shadow_entry_identity(registration_path: str | Path = PUBLIC_PLUGIN_SETTINGS, *,
-                          title: str, expected_source: str | Path | None = None,
-                          expected_sha256: str | None = None) -> dict[str, Any]:
+def shadow_entry_identity(
+    registration_path: str | Path = PUBLIC_PLUGIN_SETTINGS,
+    *,
+    title: str,
+    expected_source: str | Path | None = None,
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
     """Exactly one registered shadow entry for one title, or an explicit refusal (06.4, CD-048/049).
 
     The registered source path is the authority: m_SourcePath is preferred, an absolute
@@ -145,16 +161,26 @@ def shadow_entry_identity(registration_path: str | Path = PUBLIC_PLUGIN_SETTINGS
         if from_source and from_file and from_source != from_file:
             raise ValueError("HOST_REGISTRY_SOURCE_CONFLICT")
         # A relative file field is consistent only when it names the same script.
-        if (from_source and isinstance(raw_file, str) and raw_file.strip() and not from_file
-                and Path(raw_file.strip()).name != Path(from_source).name):
+        if (
+            from_source
+            and isinstance(raw_file, str)
+            and raw_file.strip()
+            and not from_file
+            and Path(raw_file.strip()).name != Path(from_source).name
+        ):
             raise ValueError("HOST_REGISTRY_SOURCE_CONFLICT")
         resolved = from_source or from_file
         if resolved is None:
             raise ValueError("HOST_REGISTRY_SOURCE_NOT_ABSOLUTE")
-        matches.append({"title": wanted, "source_path": resolved,
-                        "source_field": "m_SourcePath" if from_source else "m_PlugInFileName",
-                        "source_type": str(item.get("m_SourceType") or ""),
-                        "base_menu": str(item.get("m_BaseMenuTreeByObjectName") or "")})
+        matches.append(
+            {
+                "title": wanted,
+                "source_path": resolved,
+                "source_field": "m_SourcePath" if from_source else "m_PlugInFileName",
+                "source_type": str(item.get("m_SourceType") or ""),
+                "base_menu": str(item.get("m_BaseMenuTreeByObjectName") or ""),
+            }
+        )
     if not matches:
         raise ValueError("PLUGIN_ENTRY_NOT_REGISTERED")
     sources = {entry["source_path"] for entry in matches}
@@ -175,16 +201,25 @@ def shadow_entry_identity(registration_path: str | Path = PUBLIC_PLUGIN_SETTINGS
         digest_verified = actual == expected_sha256
         if not digest_verified:
             raise ValueError("PLUGIN_ENTRY_DIGEST_MISMATCH")
-    return {**entry, "bom": bom, "entries_scanned": len(payload["plugins"]),
-            "duplicates": len(matches), "digest_verified": digest_verified}
+    return {
+        **entry,
+        "bom": bom,
+        "entries_scanned": len(payload["plugins"]),
+        "duplicates": len(matches),
+        "digest_verified": digest_verified,
+    }
 
 
-def wakeup_command_once(client, *, request_id: str,
-                        settings_path: str | Path = PUBLIC_PLUGIN_SETTINGS,
-                        entry_title: str | None = None,
-                        expected_source: str | Path | None = None,
-                        expected_sha256: str | None = None,
-                        timeout: float | None = None) -> dict[str, Any]:
+def wakeup_command_once(
+    client,
+    *,
+    request_id: str,
+    settings_path: str | Path = PUBLIC_PLUGIN_SETTINGS,
+    entry_title: str | None = None,
+    expected_source: str | Path | None = None,
+    expected_sha256: str | None = None,
+    timeout: float | None = None,
+) -> dict[str, Any]:
     """One ticket-free wakeup of the exact registered entry; this helper never retries (CD-046).
 
     A timeout is delivery uncertainty, not a reason to publish or wake again: the caller observes
@@ -192,12 +227,21 @@ def wakeup_command_once(client, *, request_id: str,
     mistaken for a bootstrap ticket.
     """
     if entry_title is not None:
-        entry = shadow_entry_identity(settings_path, title=entry_title,
-                                      expected_source=expected_source,
-                                      expected_sha256=expected_sha256)
+        entry = shadow_entry_identity(
+            settings_path,
+            title=entry_title,
+            expected_source=expected_source,
+            expected_sha256=expected_sha256,
+        )
     else:
         entry = select_entry(v3_entries(settings_path), None)
     path = menu_path_for({"title": entry["title"], "base_menu": entry.get("base_menu", "")})
     invocation = client.invoke_reviewed_menu(request_id, menu_path=path, timeout=timeout)
-    return {"entry": entry, "menu_path": path, "invocation": invocation, "wakeups": 1,
-            "repeat_allowed": False, "bootstrap_payload": None}
+    return {
+        "entry": entry,
+        "menu_path": path,
+        "invocation": invocation,
+        "wakeups": 1,
+        "repeat_allowed": False,
+        "bootstrap_payload": None,
+    }

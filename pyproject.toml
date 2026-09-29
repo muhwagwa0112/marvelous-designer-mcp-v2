@@ -47,6 +47,17 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# The delivered work-order package is hash-pinned by its own MANIFEST.json; it is input, not source.
+# recovery_operator_guard.py is the reviewed guard whose exact bytes fixture_recovery.py pins by sha256.
+extend-exclude = ["docs/full_completion_20260927/work-order", "scripts/recovery_operator_guard.py"]
+
+[tool.ruff.lint.per-file-ignores]
+# Not a module: bundle.py splices this source after the generated wrapper header, which defines
+# _s/_j/_p (sys/json/pathlib) and the builder-compiled BUNDLE_ID/SIDECAR_PATH constants.
+"src/marvd_mcp/_wrapper_diagnostic.py" = ["F821"]
+
+[tool.ruff.format]
+quote-style = "preserve"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]

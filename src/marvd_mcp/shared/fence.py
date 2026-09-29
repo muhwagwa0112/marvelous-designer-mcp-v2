@@ -13,6 +13,7 @@ Two separate jobs live here:
 Nothing here calls MD, and nothing here decides that an effect happened: the guard only serialises
 entry, and an abandoned mutex never means "the previous native call succeeded" (LR18).
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -67,15 +68,21 @@ def _advapi32():
     global _ADVAPI32
     if _ADVAPI32 is None:
         library = ctypes.WinDLL("advapi32", use_last_error=True)
-        library.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD,
-                                             ctypes.POINTER(wintypes.HANDLE)]
+        library.OpenProcessToken.argtypes = [
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.HANDLE),
+        ]
         library.OpenProcessToken.restype = wintypes.BOOL
-        library.GetTokenInformation.argtypes = [wintypes.HANDLE, ctypes.c_int,
-                                                wintypes.LPVOID, wintypes.DWORD,
-                                                ctypes.POINTER(wintypes.DWORD)]
+        library.GetTokenInformation.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+        ]
         library.GetTokenInformation.restype = wintypes.BOOL
-        library.ConvertSidToStringSidW.argtypes = [wintypes.LPVOID,
-                                                   ctypes.POINTER(wintypes.LPWSTR)]
+        library.ConvertSidToStringSidW.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.LPWSTR)]
         library.ConvertSidToStringSidW.restype = wintypes.BOOL
         _ADVAPI32 = library
     return _ADVAPI32
@@ -107,8 +114,7 @@ def current_sid_string() -> str | None:
         size = wintypes.DWORD(0)
         advapi.GetTokenInformation(token, TokenUser, None, 0, ctypes.byref(size))
         buffer = ctypes.create_string_buffer(size.value)
-        if not advapi.GetTokenInformation(token, TokenUser, buffer, size.value,
-                                          ctypes.byref(size)):
+        if not advapi.GetTokenInformation(token, TokenUser, buffer, size.value, ctypes.byref(size)):
             return None
         sid = ctypes.cast(buffer, ctypes.POINTER(ctypes.c_void_p))[0]
         text = wintypes.LPWSTR()
@@ -127,8 +133,9 @@ def current_session_id() -> int | None:
     from ctypes import wintypes
 
     session = wintypes.DWORD(0)
-    if not _kernel32().ProcessIdToSessionId(_kernel32().GetCurrentProcessId(),
-                                            ctypes.byref(session)):
+    if not _kernel32().ProcessIdToSessionId(
+        _kernel32().GetCurrentProcessId(), ctypes.byref(session)
+    ):
         return None
     return int(session.value)
 
@@ -146,8 +153,12 @@ def session_id_for_pid(pid: int) -> int | None:
     return int(session.value)
 
 
-def physical_instance_key(identity: InstanceIdentity | dict[str, Any], *,
-                          sid: str | None = None, session_id: int | None = None) -> str:
+def physical_instance_key(
+    identity: InstanceIdentity | dict[str, Any],
+    *,
+    sid: str | None = None,
+    session_id: int | None = None,
+) -> str:
     """Nonce-free physical identity: SID + Windows session + PID + creation + executable digest.
 
     The plugin session nonce correlates commands only; two nonces of the same MD process must
@@ -179,9 +190,13 @@ def guard_state(instance_key: str) -> dict[str, object]:
     if result.acquired:
         guard.release()
         return {"free": True, "abandoned": bool(result.abandoned), "holder_pid": None}
-    return {"free": False, "abandoned": False, "holder_pid": None,
-            "reason_code": result.reason_code,
-            "note": "named mutex holder pid is not observable through the documented API"}
+    return {
+        "free": False,
+        "abandoned": False,
+        "holder_pid": None,
+        "reason_code": result.reason_code,
+        "note": "named mutex holder pid is not observable through the documented API",
+    }
 
 
 class FenceUnavailable(RuntimeError):
@@ -210,22 +225,27 @@ class InstanceGuard:
     (recursive re-acquisition on that thread is not used by this API and raises).
     """
 
-    def __init__(self, instance_key: str, *, timeout_ms: int = 0,
-                 name: str | None = None) -> None:
+    def __init__(self, instance_key: str, *, timeout_ms: int = 0, name: str | None = None) -> None:
         self.name = name if name else guard_name(instance_key)
         self.timeout_ms = int(timeout_ms)
         self._handle = None
         self.result: GuardResult | None = None
 
     @classmethod
-    def for_instance(cls, identity: InstanceIdentity | dict[str, Any], *,
-                     timeout_ms: int = 0, sid: str | None = None,
-                     session_id: int | None = None) -> InstanceGuard:
+    def for_instance(
+        cls,
+        identity: InstanceIdentity | dict[str, Any],
+        *,
+        timeout_ms: int = 0,
+        sid: str | None = None,
+        session_id: int | None = None,
+    ) -> InstanceGuard:
         """Guard one physical MD process: the session nonce never changes this mutex (CD-021)."""
         resolved_sid = current_sid_string() if sid is None else sid
         key = physical_instance_key(identity, sid=resolved_sid, session_id=session_id)
-        return cls("", timeout_ms=timeout_ms,
-                   name=execution_guard_name(sid=resolved_sid, process_key=key))
+        return cls(
+            "", timeout_ms=timeout_ms, name=execution_guard_name(sid=resolved_sid, process_key=key)
+        )
 
     @property
     def held(self) -> bool:
@@ -293,9 +313,11 @@ class Fence:
         strict_uuid(self.permit_id)
 
     def as_dict(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {"epoch": self.epoch,
-                                   "broker_instance_id": self.broker_instance_id,
-                                   "permit_id": self.permit_id}
+        payload: dict[str, Any] = {
+            "epoch": self.epoch,
+            "broker_instance_id": self.broker_instance_id,
+            "permit_id": self.permit_id,
+        }
         if self.job_id is not None:
             payload["job_id"] = self.job_id
         if self.step_id is not None:
@@ -313,9 +335,13 @@ class Fence:
         if unknown:
             raise ValueError("FENCE_MALFORMED")
         try:
-            return cls(epoch=value["epoch"], broker_instance_id=value["broker_instance_id"],
-                       permit_id=value["permit_id"], job_id=value.get("job_id"),
-                       step_id=value.get("step_id"))
+            return cls(
+                epoch=value["epoch"],
+                broker_instance_id=value["broker_instance_id"],
+                permit_id=value["permit_id"],
+                job_id=value.get("job_id"),
+                step_id=value.get("step_id"),
+            )
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError(f"FENCE_MALFORMED: {error}") from None
 
@@ -331,8 +357,16 @@ def validate_fence(fence: Fence | None, *, epoch: int, broker_instance_id: str) 
     return None
 
 
-FENCE_V4_FIELDS = ("epoch", "broker_instance_id", "permit_id", "job_id", "step_id",
-                   "request_id", "document_generation", "policy_grant_sha256")
+FENCE_V4_FIELDS = (
+    "epoch",
+    "broker_instance_id",
+    "permit_id",
+    "job_id",
+    "step_id",
+    "request_id",
+    "document_generation",
+    "policy_grant_sha256",
+)
 
 
 @dataclass(frozen=True)
@@ -357,29 +391,44 @@ class FenceV4:
         for name, value in (("job_id", self.job_id), ("step_id", self.step_id)):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"FENCE_{name.upper()}_REQUIRED")
-        if isinstance(self.document_generation, bool) \
-                or not isinstance(self.document_generation, int) or self.document_generation < 0:
+        if (
+            isinstance(self.document_generation, bool)
+            or not isinstance(self.document_generation, int)
+            or self.document_generation < 0
+        ):
             raise ValueError("FENCE_DOCUMENT_GENERATION_INVALID")
-        if not isinstance(self.policy_grant_sha256, str) \
-                or not re.fullmatch(r"[0-9a-f]{64}", self.policy_grant_sha256):
+        if not isinstance(self.policy_grant_sha256, str) or not re.fullmatch(
+            r"[0-9a-f]{64}", self.policy_grant_sha256
+        ):
             raise ValueError("FENCE_POLICY_GRANT_INVALID")
 
     def as_dict(self) -> dict[str, Any]:
-        return {"epoch": self.epoch, "broker_instance_id": self.broker_instance_id,
-                "permit_id": self.permit_id, "job_id": self.job_id, "step_id": self.step_id,
-                "request_id": self.request_id, "document_generation": self.document_generation,
-                "policy_grant_sha256": self.policy_grant_sha256}
+        return {
+            "epoch": self.epoch,
+            "broker_instance_id": self.broker_instance_id,
+            "permit_id": self.permit_id,
+            "job_id": self.job_id,
+            "step_id": self.step_id,
+            "request_id": self.request_id,
+            "document_generation": self.document_generation,
+            "policy_grant_sha256": self.policy_grant_sha256,
+        }
 
     @classmethod
     def from_mapping(cls, value: Any) -> FenceV4:
         if not isinstance(value, dict) or set(value) != set(FENCE_V4_FIELDS):
             raise ValueError("FENCE_V4_FIELDS_INVALID")
         try:
-            return cls(epoch=value["epoch"], broker_instance_id=value["broker_instance_id"],
-                       permit_id=value["permit_id"], job_id=value["job_id"],
-                       step_id=value["step_id"], request_id=value["request_id"],
-                       document_generation=value["document_generation"],
-                       policy_grant_sha256=value["policy_grant_sha256"])
+            return cls(
+                epoch=value["epoch"],
+                broker_instance_id=value["broker_instance_id"],
+                permit_id=value["permit_id"],
+                job_id=value["job_id"],
+                step_id=value["step_id"],
+                request_id=value["request_id"],
+                document_generation=value["document_generation"],
+                policy_grant_sha256=value["policy_grant_sha256"],
+            )
         except (KeyError, TypeError, ValueError) as error:
             raise ValueError(f"FENCE_V4_INVALID: {error}") from None
 
@@ -415,18 +464,21 @@ class FenceAuthority:
             raise FenceUnavailable("FENCE_AUTHORITY_UNAVAILABLE")
         try:
             db.execute("BEGIN")
-            row = db.execute("SELECT * FROM ownership WHERE instance_key=?",
-                             (instance_key,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM ownership WHERE instance_key=?", (instance_key,)
+            ).fetchone()
         except Exception as error:  # noqa: BLE001 - an unreadable authority is never guessed
             raise FenceUnavailable("FENCE_AUTHORITY_UNREADABLE") from error
         finally:
             db.close()
         if row is None:
             return None
-        return {"instance_key": row["instance_key"],
-                "leadership_epoch": row["leadership_epoch"],
-                "broker_instance_id": row["broker_instance_id"],
-                "native_state": row["native_state"]}
+        return {
+            "instance_key": row["instance_key"],
+            "leadership_epoch": row["leadership_epoch"],
+            "broker_instance_id": row["broker_instance_id"],
+            "native_state": row["native_state"],
+        }
 
     def check_v4(self, instance_key: str, fence: FenceV4) -> str | None:
         """v4 entry authority: the recorded broker leadership must still match the fence (CD-022).
@@ -444,8 +496,14 @@ class FenceAuthority:
             return "FENCE_BROKER_MISMATCH"
         return None
 
-    def check(self, instance_key: str, fence: Fence, *, job_id: str | None = None,
-              step_id: str | None = None) -> str | None:
+    def check(
+        self,
+        instance_key: str,
+        fence: Fence,
+        *,
+        job_id: str | None = None,
+        step_id: str | None = None,
+    ) -> str | None:
         """Return None when this command may enter native, else a refusal reason code."""
         import sqlite3
 
@@ -459,12 +517,14 @@ class FenceAuthority:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
-            row = db.execute("SELECT * FROM ownership WHERE instance_key=?",
-                             (instance_key,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM ownership WHERE instance_key=?", (instance_key,)
+            ).fetchone()
             if row is None:
                 return "fence_ownership_unrecorded"
-            refusal = validate_fence(fence, epoch=row["leadership_epoch"],
-                                     broker_instance_id=row["broker_instance_id"])
+            refusal = validate_fence(
+                fence, epoch=row["leadership_epoch"], broker_instance_id=row["broker_instance_id"]
+            )
             if refusal is not None:
                 return refusal
             if row["native_state"] != "executing":
@@ -475,8 +535,9 @@ class FenceAuthority:
             expected_step = step_id if step_id is not None else fence.step_id
             if expected_step is not None and row["native_step_id"] not in (None, expected_step):
                 return "fence_step_mismatch"
-            permit = db.execute("SELECT * FROM permits WHERE permit_id=?",
-                                (fence.permit_id,)).fetchone()
+            permit = db.execute(
+                "SELECT * FROM permits WHERE permit_id=?", (fence.permit_id,)
+            ).fetchone()
             if permit is None or permit["instance_key"] != instance_key:
                 return "fence_permit_unknown"
             if permit["refused_at"] is not None:

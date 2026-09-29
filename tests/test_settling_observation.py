@@ -1,11 +1,16 @@
 """Focused tests for the bounded settling observation (raw) and its calibration (physical claim)."""
+
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from marvd_mcp.settling_observation import (
-    calibrate_settling, identify_unit, obj_quantum, observe_settling)
+    calibrate_settling,
+    identify_unit,
+    obj_quantum,
+    observe_settling,
+)
 from marvd_mcp.shared.codec import NativeCodec
 
 SIMULATE = "api.utility_api.Simulate"
@@ -26,25 +31,35 @@ FLAT = metres(GRID_MM)
 
 
 def simulate_receipt(steps, *, postcondition_state="passed"):
-    postcondition = {"adapter": "fixed_steps_completed",
-                     "observation_level": "native_completion_contract",
-                     "completed_steps": steps}
-    return {"transport_state": "responded", "api_outcome": "success",
-            "postcondition_state": postcondition_state, "effect_state": "applied",
-            "native_started": True, "request_id": str(uuid4()),
-            "result": NativeCodec().encode({"native_return": True, "postcondition": postcondition})}
+    postcondition = {
+        "adapter": "fixed_steps_completed",
+        "observation_level": "native_completion_contract",
+        "completed_steps": steps,
+    }
+    return {
+        "transport_state": "responded",
+        "api_outcome": "success",
+        "postcondition_state": postcondition_state,
+        "effect_state": "applied",
+        "native_started": True,
+        "request_id": str(uuid4()),
+        "result": NativeCodec().encode({"native_return": True, "postcondition": postcondition}),
+    }
 
 
 class Session:
     def __init__(self, *, simulate=None, bindings=True):
         self._simulate = simulate or (lambda steps: simulate_receipt(steps))
         self.calls = []
-        entries = {SIMULATE: {"max_call_steps": 16, "postcondition_adapter": "fixed_steps_completed"}}
+        entries = {
+            SIMULATE: {"max_call_steps": 16, "postcondition_adapter": "fixed_steps_completed"}
+        }
         self.bridge = SimpleNamespace(bindings=entries if bindings else {})
 
     def call(self, operation, **kwargs):
-        self.calls.append((operation["function"], list(operation["args"]),
-                           kwargs.get("observed_preconditions")))
+        self.calls.append(
+            (operation["function"], list(operation["args"]), kwargs.get("observed_preconditions"))
+        )
         return self._simulate(operation["args"][0])
 
 
@@ -59,9 +74,16 @@ class Sampler:
         self.bound.append(simulation_request_id)
         index = len(self.bound) - 1
         topology = (self.topology or {}).get(index, "topology-a")
-        return {"positions": self.states.pop(0), "faces": self.faces, "topology_sha256": topology,
-                "vertex_count": len(GRID_MM), "quantum": self.quantum, "evidence_id": "e%d" % index,
-                "request_id": str(uuid4()), "simulation_request_id": simulation_request_id}
+        return {
+            "positions": self.states.pop(0),
+            "faces": self.faces,
+            "topology_sha256": topology,
+            "vertex_count": len(GRID_MM),
+            "quantum": self.quantum,
+            "evidence_id": f"e{index}",
+            "request_id": str(uuid4()),
+            "simulation_request_id": simulation_request_id,
+        }
 
 
 def run(states, steps=16, **kwargs):
@@ -77,18 +99,25 @@ def test_raw_trajectory_names_array_differences_and_binds_each_sample_to_its_sol
     # The two no-op samples follow no solver call; every later sample names its Simulate receipt.
     assert sampler.bound[:2] == [None, None] and all(sampler.bound[2:])
     assert [c["difference"]["linf"] for c in observation["chunks"]] == pytest.approx(
-        [0.008, 0.004, 0.0, 0.0])
+        [0.008, 0.004, 0.0, 0.0]
+    )
     assert observation["net_difference"]["linf"] == pytest.approx(0.012)  # first -> last
     assert observation["fixed_point_observed"] is True and observation["array_changed"] is True
     assert "settled" not in observation and "total_displacement" not in observation
     assert observation["chunk_steps"] == [4, 4, 4, 4] and observation["equal_chunks"] is True
-    assert observation["noop_control"]["noise_linf"] == 0.0 and observation["time_unit"] == "solver_steps"
+    assert (
+        observation["noop_control"]["noise_linf"] == 0.0
+        and observation["time_unit"] == "solver_steps"
+    )
     assert observation["status"] == "completed" and observation["completed_steps"] == 16
 
 
 def test_noop_samples_that_differ_are_preserved_and_no_solver_call_is_made():
     session, _, observation = run([FLAT, draped(1)])
-    assert observation["status"] == "refused_noop_samples_differ" and observation["completed_steps"] == 0
+    assert (
+        observation["status"] == "refused_noop_samples_differ"
+        and observation["completed_steps"] == 0
+    )
     assert session.calls == []
 
 
@@ -140,16 +169,24 @@ def test_positive_motion_then_rest_with_verified_indexing_and_units():
     assert result["settling_verified"] is True and result["limits"] == []
 
 
-@pytest.mark.parametrize("case,limit", [
-    ("static", "SETTLING_NO_MOTION_BEYOND_RESOLUTION"),
-    ("reindexed", "SETTLING_VERTEX_CORRESPONDENCE_UNVERIFIED"),
-    ("wrong_area", "SETTLING_SAMPLE_UNIT_NOT_IDENTIFIED"),
-    ("unequal_last_chunks", "SETTLING_REST_NOT_OBSERVED_IN_LAST_TWO_EQUAL_CHUNKS"),
-    ("still_moving", "SETTLING_REST_NOT_OBSERVED_IN_LAST_TWO_EQUAL_CHUNKS"),
-    ("no_resolution", "SETTLING_SAMPLE_RESOLUTION_UNOBSERVED"),
-])
+@pytest.mark.parametrize(
+    "case,limit",
+    [
+        ("static", "SETTLING_NO_MOTION_BEYOND_RESOLUTION"),
+        ("reindexed", "SETTLING_VERTEX_CORRESPONDENCE_UNVERIFIED"),
+        ("wrong_area", "SETTLING_SAMPLE_UNIT_NOT_IDENTIFIED"),
+        ("unequal_last_chunks", "SETTLING_REST_NOT_OBSERVED_IN_LAST_TWO_EQUAL_CHUNKS"),
+        ("still_moving", "SETTLING_REST_NOT_OBSERVED_IN_LAST_TWO_EQUAL_CHUNKS"),
+        ("no_resolution", "SETTLING_SAMPLE_RESOLUTION_UNOBSERVED"),
+    ],
+)
 def test_negative_controls_never_verify_settling(case, limit):
-    states, steps, kwargs, area = [FLAT, FLAT, draped(4), draped(6), draped(6), draped(6)], 16, {}, expected_area()
+    states, steps, kwargs, area = (
+        [FLAT, FLAT, draped(4), draped(6), draped(6), draped(6)],
+        16,
+        {},
+        expected_area(),
+    )
     if case == "static":
         states = [FLAT] * 6
     elif case == "reindexed":
@@ -191,7 +228,9 @@ def test_a_declared_chunk_recipe_runs_equal_chunks_beyond_one_call_bound():
     assert observation["declared_chunk_steps"] == 16
 
 
-@pytest.mark.parametrize("steps,chunk", [(20, 16), (240, 16), (32, 17), (32, 0), (0, 16), (16, True)])
+@pytest.mark.parametrize(
+    "steps,chunk", [(20, 16), (240, 16), (32, 17), (32, 0), (0, 16), (16, True)]
+)
 def test_a_chunk_recipe_must_be_finite_equal_and_within_the_call_bound(steps, chunk):
     session, sampler = Session(), Sampler([FLAT])
     with pytest.raises(ValueError, match="SETTLING_STEPS_OUT_OF_BOUNDS"):

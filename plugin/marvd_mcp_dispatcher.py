@@ -345,8 +345,11 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
         if name == "checkpoint" and Path(path).exists():
             raise ValueError("Checkpoint path must be new; refusing a stale checkpoint")
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        return {"path": _save_project(path, bool(kwargs.get("thumbnail", False))),
-                "validation": "artifact_presence", "reopen_verified": False}
+        return {
+            "path": _save_project(path, bool(kwargs.get("thumbnail", False))),
+            "validation": "artifact_presence",
+            "reopen_verified": False,
+        }
     if name == "new_project":
         return _safe_call("utility_api", ("NewProject",))
     if name == "open_project":
@@ -377,8 +380,10 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
         rows = []
         bindings = {
             "name": (("pattern_api", "GetPatternPieceName"),),
-            "fabric_index": (("pattern_api", "GetPatternPieceFabricIndex"),
-                             ("fabric_api", "GetFabricIndexForPattern")),
+            "fabric_index": (
+                ("pattern_api", "GetPatternPieceFabricIndex"),
+                ("fabric_api", "GetFabricIndexForPattern"),
+            ),
         }
         for index in range(count):
             row: dict[str, Any] = {"index": index, "field_errors": {}}
@@ -436,8 +441,12 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
             raise ValueError("Fabric catalog count is invalid")
         rows = []
         for index in range(count):
-            row: dict[str, Any] = {"index": index, "name": None,
-                                   "catalog_scope": "global_object_browser", "field_errors": {}}
+            row: dict[str, Any] = {
+                "index": index,
+                "name": None,
+                "catalog_scope": "global_object_browser",
+                "field_errors": {},
+            }
             errors = []
             for candidate in ("GetFabricNameW", "GetFabricName"):
                 function = getattr(fabric_api, candidate, None)

@@ -1,4 +1,5 @@
 """Restore owned fixture after artifact validation fails, without re-exporting."""
+
 import argparse
 import sqlite3
 from pathlib import Path
@@ -8,7 +9,7 @@ from marvd_mcp.bootstrap import create_v3_runtime
 from marvd_mcp.fabric_checkpoint import returned
 from marvd_mcp.scene.restoration import _ROW_DERIVED
 from marvd_mcp.shared.codec import canonical_bytes, loads
-from marvd_mcp.shared.protocol import validate_request, validate_receipt
+from marvd_mcp.shared.protocol import validate_receipt, validate_request
 
 
 def run(args):
@@ -22,7 +23,9 @@ def run(args):
     try:
         if db.execute('SELECT COUNT(*) FROM writers').fetchone()[0]:
             raise ValueError('Unresolved writer')
-        rows = db.execute('SELECT payload,receipt,state FROM requests ORDER BY updated_at DESC').fetchall()
+        rows = db.execute(
+            'SELECT payload,receipt,state FROM requests ORDER BY updated_at DESC'
+        ).fetchall()
     finally:
         db.close()
     receipts, found = [], False
@@ -44,32 +47,58 @@ def run(args):
             raise ValueError('Unexpected later scene mutation')
     if not found:
         raise ValueError('Owned fixture import not authenticated')
-    report = {'status': 'recovering', 'original_failure_preserved': True, 'native_replayed': False,
-              'historical_receipts': receipts}
+    report = {
+        'status': 'recovering',
+        'original_failure_preserved': True,
+        'native_replayed': False,
+        'historical_receipts': receipts,
+    }
     output.write_bytes(canonical_bytes(report))
     session = bridge.session(args.pid)
+
     def avatars():
-        value = session.call({'kind': 'api', 'capability_id': 'api.export_api.GetAvatarCount',
-            'module': 'export_api', 'function': 'GetAvatarCount', 'workflow': None, 'args': [], 'kwargs': {}})
+        value = session.call(
+            {
+                'kind': 'api',
+                'capability_id': 'api.export_api.GetAvatarCount',
+                'module': 'export_api',
+                'function': 'GetAvatarCount',
+                'workflow': None,
+                'args': [],
+                'kwargs': {},
+            }
+        )
         report.setdefault('avatar_receipts', []).append(value)
         return returned(value)
+
     def native_rows(snapshot, kind):
-        return [{k: v for k, v in row.items() if k not in _ROW_DERIVED}
-                for row in snapshot[kind]]
+        return [{k: v for k, v in row.items() if k not in _ROW_DERIVED} for row in snapshot[kind]]
+
     with session.writer():
         current = session.inspect().value
         expected = record['fixture_snapshot']
-        if (current['instance'] != expected['instance'] or current['runtime_fingerprint'] != expected['runtime_fingerprint']
-                or Path(session.original_path).resolve() != Path(expected['document_observation']['active_path']).resolve()
-                or any(native_rows(current, kind) != native_rows(expected, kind) for kind in ('patterns', 'fabrics'))
-                or avatars() != args.expected_avatars
-                or sha256_file(Path(record['original_path'])) != record['original_sha256']):
+        if (
+            current['instance'] != expected['instance']
+            or current['runtime_fingerprint'] != expected['runtime_fingerprint']
+            or Path(session.original_path).resolve()
+            != Path(expected['document_observation']['active_path']).resolve()
+            or any(
+                native_rows(current, kind) != native_rows(expected, kind)
+                for kind in ('patterns', 'fabrics')
+            )
+            or avatars() != args.expected_avatars
+            or sha256_file(Path(record['original_path'])) != record['original_sha256']
+        ):
             raise ValueError('Owned source changed; restore refused')
         report['restore'] = session.restore(record['original_checkpoint'])
         report['final'] = session.inspect().value
         report['final_avatar_count'] = avatars()
-        if (not report['restore']['valid'] or report['final']['patterns'] or report['final_avatar_count'] != 0
-                or sha256_file(Path(record['original_path'])) != record['original_sha256']):
+        if (
+            not report['restore']['valid']
+            or report['final']['patterns']
+            or report['final_avatar_count'] != 0
+            or sha256_file(Path(record['original_path'])) != record['original_sha256']
+        ):
             raise ValueError('Original restoration failed')
         report.update(status='restored', original_file_preserved=True)
         output.write_bytes(canonical_bytes(report))

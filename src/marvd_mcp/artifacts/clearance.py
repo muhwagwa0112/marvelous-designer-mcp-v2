@@ -8,6 +8,7 @@ The caller authorizes the paths, supplies stable files, and attests their common
 Arithmetic is exact for the finite binary floats produced by mesh_observation._read,
 NOT for the original decimal strings or the physical/simulated garment.
 """
+
 from __future__ import annotations
 
 import math
@@ -29,8 +30,10 @@ _LIMITATIONS = [
     "Triangle AABB distance greater than clearance is sufficient, not necessary, separation.",
     "Candidate AABBs do not demonstrate contact or triangle intersection.",
     "Containment means odd-even parity per closed edge-manifold shell, not a solid union.",
-    "No avatar or cloth self-intersection certification, physical identity or watertight export provenance.",
-    "Zero-area triangles remain in surface-distance checks, but contribute no volume to closed-shell parity.",
+    "No avatar or cloth self-intersection certification, physical identity or watertight export "
+    "provenance.",
+    "Zero-area triangles remain in surface-distance checks, but contribute no volume to "
+    "closed-shell parity.",
     "Unreferenced vertices are unsupported; components and shells are geometric locators only.",
     "File stat checks detect ordinary changes, not adversarial replacement or atomic snapshots.",
 ]
@@ -52,17 +55,15 @@ class _Budget:
 
 
 def _sub(a, b):
-    return tuple(x - y for x, y in zip(a, b))
+    return tuple(x - y for x, y in zip(a, b, strict=False))
 
 
 def _cross(a, b):
-    return (a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0])
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
 
 def _dot(a, b):
-    return sum(x * y for x, y in zip(a, b))
+    return sum(x * y for x, y in zip(a, b, strict=False))
 
 
 def _rational(value: float, max_bits: int) -> Fraction:
@@ -162,8 +163,10 @@ def _closed_avatar(faces, budget: _Budget) -> None:
 
 
 def _face_box(vertices, face):
-    return (tuple(min(vertices[v][i] for v in face) for i in range(3)),
-            tuple(max(vertices[v][i] for v in face) for i in range(3)))
+    return (
+        tuple(min(vertices[v][i] for v in face) for i in range(3)),
+        tuple(max(vertices[v][i] for v in face) for i in range(3)),
+    )
 
 
 @dataclass
@@ -177,8 +180,10 @@ class _Node:
 
 def _bvh(boxes, indices, budget: _Budget):
     budget.spend(len(indices))
-    box = (tuple(min(boxes[f][0][i] for f in indices) for i in range(3)),
-           tuple(max(boxes[f][1][i] for f in indices) for i in range(3)))
+    box = (
+        tuple(min(boxes[f][0][i] for f in indices) for i in range(3)),
+        tuple(max(boxes[f][1][i] for f in indices) for i in range(3)),
+    )
     if len(indices) == 1:
         return _Node(box, 1, face=indices[0])
     axis = max(range(3), key=lambda i: box[1][i] - box[0][i])
@@ -187,8 +192,12 @@ def _bvh(boxes, indices, budget: _Budget):
     budget.spend(len(indices) * len(indices).bit_length())
     indices = sorted(indices, key=lambda f: boxes[f][0][axis] + boxes[f][1][axis])
     middle = len(indices) // 2
-    return _Node(box, len(indices), left=_bvh(boxes, indices[:middle], budget),
-                 right=_bvh(boxes, indices[middle:], budget))
+    return _Node(
+        box,
+        len(indices),
+        left=_bvh(boxes, indices[:middle], budget),
+        right=_bvh(boxes, indices[middle:], budget),
+    )
 
 
 def _boxes_separated(a, b, squared_clearance):
@@ -206,16 +215,23 @@ def _surface_separation(cloth, avatar, epsilon, budget: _Budget):
         if _boxes_separated(a.box, b.box, epsilon * epsilon):
             continue
         if a.face is not None and b.face is not None:
-            return {"status": "unverified", "sufficiently_separated": None,
-                    "reason": "triangle_aabb_distance_not_strictly_greater_than_clearance",
-                    "candidate_face_indices": [a.face, b.face], "node_pair_visits": visits}
+            return {
+                "status": "unverified",
+                "sufficiently_separated": None,
+                "reason": "triangle_aabb_distance_not_strictly_greater_than_clearance",
+                "candidate_face_indices": [a.face, b.face],
+                "node_pair_visits": visits,
+            }
         if a.face is None and (b.face is not None or a.count >= b.count):
             pending.extend(((a.left, b), (a.right, b)))
         else:
             pending.extend(((a, b.left), (a, b.right)))
-    return {"status": "observed", "sufficiently_separated": True,
-            "reason": "all_triangle_pair_aabb_distances_strictly_exceed_clearance",
-            "node_pair_visits": visits}
+    return {
+        "status": "observed",
+        "sufficiently_separated": True,
+        "reason": "all_triangle_pair_aabb_distances_strictly_exceed_clearance",
+        "node_pair_visits": visits,
+    }
 
 
 _DIRECTIONS = ((1, 2, 3), (-3, 5, 7), (11, -13, 17))
@@ -250,14 +266,20 @@ def _parity(anchor, direction, vertices, faces, shell, budget: _Budget):
     return bool(len(hits) % 2), None
 
 
-def observe_clearance(cloth_obj: str | Path, avatar_obj: str | Path, *,
-                      clearance: float, same_coordinate_frame: bool,
-                      limits: InspectionLimits | None = None,
-                      max_vertices: int = 50_000, max_faces: int = 100_000,
-                      max_face_corners: int = 300_000,
-                      max_work: int = 5_000_000,
-                      max_component_shell_pairs: int = 10_000,
-                      max_rational_bits: int = 256) -> dict:
+def observe_clearance(
+    cloth_obj: str | Path,
+    avatar_obj: str | Path,
+    *,
+    clearance: float,
+    same_coordinate_frame: bool,
+    limits: InspectionLimits | None = None,
+    max_vertices: int = 50_000,
+    max_faces: int = 100_000,
+    max_face_corners: int = 300_000,
+    max_work: int = 5_000_000,
+    max_component_shell_pairs: int = 10_000,
+    max_rational_bits: int = 256,
+) -> dict:
     """Return JSON primitives; True only for separation AND outside every shell.
 
     clearance is a positive finite number in the caller's uninterpreted export
@@ -276,10 +298,16 @@ def observe_clearance(cloth_obj: str | Path, avatar_obj: str | Path, *,
     yielded containment. Reports use zero-based source face indices; component
     and shell ordinals follow first face occurrence after exact coordinate weld.
     """
-    for cap in (max_vertices, max_faces, max_face_corners, max_work,
-                max_component_shell_pairs, max_rational_bits):
+    for cap in (
+        max_vertices,
+        max_faces,
+        max_face_corners,
+        max_work,
+        max_component_shell_pairs,
+        max_rational_bits,
+    ):
         _positive_limit(cap)
-    if (type(clearance) not in (int, float) or clearance <= 0):
+    if type(clearance) not in (int, float) or clearance <= 0:
         raise ExportError("CLEARANCE_MUST_BE_POSITIVE_FINITE_NUMBER")
     try:
         epsilon_float = float(clearance)
@@ -292,21 +320,30 @@ def observe_clearance(cloth_obj: str | Path, avatar_obj: str | Path, *,
     limits = limits or InspectionLimits()
     budget = _Budget(max_work)
     result = {
-        "collision_clear": None, "status": "unverified", "reason": None,
+        "collision_clear": None,
+        "status": "unverified",
+        "reason": None,
         "clearance": clearance,
         "coordinate_space": "caller_attested_common_uninterpreted_export_frame",
         "same_coordinate_frame_attested": same_coordinate_frame,
         "surface_separation": {"status": "not_evaluated", "sufficiently_separated": None},
         "containment": {"status": "not_evaluated", "pairs": []},
         "resource_limits": {
-            "max_vertices_per_mesh": max_vertices, "max_faces_per_mesh": max_faces,
-            "max_face_corners_per_mesh": max_face_corners, "max_work": max_work,
+            "max_vertices_per_mesh": max_vertices,
+            "max_faces_per_mesh": max_faces,
+            "max_face_corners_per_mesh": max_face_corners,
+            "max_work": max_work,
             "max_component_shell_pairs": max_component_shell_pairs,
             "max_rational_bits": max_rational_bits,
-            "max_file_bytes": limits.max_file_bytes, "max_text_bytes": limits.max_text_bytes,
-            "max_total_bytes": limits.max_total_bytes, "max_files": limits.max_files,
-            "max_records": limits.max_records, "max_line_bytes": limits.max_line_bytes},
-        "work_used": 0, "limitations": list(_LIMITATIONS),
+            "max_file_bytes": limits.max_file_bytes,
+            "max_text_bytes": limits.max_text_bytes,
+            "max_total_bytes": limits.max_total_bytes,
+            "max_files": limits.max_files,
+            "max_records": limits.max_records,
+            "max_line_bytes": limits.max_line_bytes,
+        },
+        "work_used": 0,
+        "limitations": list(_LIMITATIONS),
     }
     if not same_coordinate_frame:
         result["reason"] = "common_coordinate_frame_not_attested"
@@ -320,18 +357,29 @@ def observe_clearance(cloth_obj: str | Path, avatar_obj: str | Path, *,
     meshes = [_read(path, limits, max_vertices, max_faces, max_face_corners) for path in paths]
     if identities != [_identity(path, limits) for path in paths]:
         raise ExportError("ARTIFACT_CHANGED_DURING_INSPECTION")
-    result["inputs"] = [{"role": role, "path": str(path), "bytes": identity[2],
-                         "mtime_ns": identity[3], "vertex_count": len(mesh.vertices),
-                         "face_count": len(mesh.faces)}
-                        for role, path, identity, mesh in
-                        zip(("cloth", "avatar"), paths, identities, meshes)]
+    result["inputs"] = [
+        {
+            "role": role,
+            "path": str(path),
+            "bytes": identity[2],
+            "mtime_ns": identity[3],
+            "vertex_count": len(mesh.vertices),
+            "face_count": len(mesh.faces),
+        }
+        for role, path, identity, mesh in zip(
+            ("cloth", "avatar"), paths, identities, meshes, strict=False
+        )
+    ]
     try:
         epsilon = _rational(clearance, max_rational_bits)
         cv, cf, cd = _prepare(meshes[0], "cloth", max_rational_bits, budget)
         av, af, ad = _prepare(meshes[1], "avatar", max_rational_bits, budget)
-        result['zero_area_primitives'] = {'cloth_source_face_indices': cd, 'avatar_source_face_indices': ad,
+        result['zero_area_primitives'] = {
+            'cloth_source_face_indices': cd,
+            'avatar_source_face_indices': ad,
             'surface_distance_check': 'all source faces retained',
-            'volume_rule': 'exactly zero-area faces contribute no closed-shell volume'}
+            'volume_rule': 'exactly zero-area faces contribute no closed-shell volume',
+        }
         omitted = set(ad)
         volume_faces = [face for index, face in enumerate(af) if index not in omitted]
         components = _components(cv, cf, budget)
@@ -339,7 +387,9 @@ def observe_clearance(cloth_obj: str | Path, avatar_obj: str | Path, *,
         result["cloth_component_count"] = len(components)
         result["avatar_shell_count"] = len(shells)
         _closed_avatar(volume_faces, budget)
-        result["avatar_topology"] = "nonzero_area_faces_exact_weld_two_face_edges_and_single_cycle_vertex_links"
+        result["avatar_topology"] = (
+            "nonzero_area_faces_exact_weld_two_face_edges_and_single_cycle_vertex_links"
+        )
         trees = []
         for vertices, faces in ((cv, cf), (av, af)):
             budget.spend(len(faces))
@@ -357,15 +407,21 @@ def observe_clearance(cloth_obj: str | Path, avatar_obj: str | Path, *,
         for ci, component in enumerate(components):
             anchor = cv[cf[component[0]][0]]
             for si, shell in enumerate(shells):
-                pair = {"cloth_component_index": ci, "avatar_shell_index": si,
-                        "anchor_source_face_index": component[0], "anchor_corner": 0,
-                        "inside": None, "rays": []}
+                pair = {
+                    "cloth_component_index": ci,
+                    "avatar_shell_index": si,
+                    "anchor_source_face_index": component[0],
+                    "anchor_corner": 0,
+                    "inside": None,
+                    "rays": [],
+                }
                 pairs.append(pair)
                 votes = []
                 for direction in _DIRECTIONS:
                     inside, ambiguity = _parity(anchor, direction, av, volume_faces, shell, budget)
-                    pair["rays"].append({"direction": list(direction), "inside": inside,
-                                         "ambiguity": ambiguity})
+                    pair["rays"].append(
+                        {"direction": list(direction), "inside": inside, "ambiguity": ambiguity}
+                    )
                     if ambiguity:
                         raise _Unverified(ambiguity)
                     votes.append(inside)
@@ -376,8 +432,11 @@ def observe_clearance(cloth_obj: str | Path, avatar_obj: str | Path, *,
         result["containment"]["status"] = "observed"
         result["collision_clear"] = not any_inside
         result["status"] = "observed"
-        result["reason"] = ("demonstrated_component_containment" if any_inside else
-                            "sufficient_surface_clearance_and_all_components_outside_each_shell")
+        result["reason"] = (
+            "demonstrated_component_containment"
+            if any_inside
+            else "sufficient_surface_clearance_and_all_components_outside_each_shell"
+        )
     except _Unverified as exc:
         result["reason"] = str(exc)
         if result["surface_separation"]["sufficiently_separated"] is True:

@@ -7,6 +7,7 @@ and requesting the same pair again left the group count at one. Seam endpoints a
 direction are observable through MD's own pattern JSON (``geometry/seam_json.py``), not
 through the seamline getters, which return only count, membership and group name.
 """
+
 from __future__ import annotations
 
 import re
@@ -15,7 +16,6 @@ from dataclasses import dataclass
 from ..geometry import GeometryError, PatternBinding, require_current
 from ..geometry.model import finite
 from .pattern import api_operation
-
 
 DOCUMENTED_SIGNATURES = (
     "AddSeamlinePairGroup(_patternAIndex:int,_lineAIndex:int,_patternBIndex:int,_lineBIndex:int,_directionA:bool,_directionB:bool)->bool",
@@ -44,11 +44,17 @@ def _argument_shape(signature: str) -> tuple[list[str], str]:
     parsed = parse_signature(signature)
     if parsed.status != "parsed":
         raise GeometryError("SEWING_SIGNATURE_UNPARSED")
-    return ([parameter.type.name for parameter in parsed.parameters
-             if parameter.kind != "keyword_only"], parsed.returns.name)
+    return (
+        [
+            parameter.type.name
+            for parameter in parsed.parameters
+            if parameter.kind != "keyword_only"
+        ],
+        parsed.returns.name,
+    )
 
 
-def observed_sewing_contract(bindings: dict) -> "SewingContract | None":
+def observed_sewing_contract(bindings: dict) -> SewingContract | None:
     """Build the sewing contract from installed bindings, never from documentation alone.
 
     Returns None unless every overload capability is present, its declared dispatch
@@ -57,7 +63,7 @@ def observed_sewing_contract(bindings: dict) -> "SewingContract | None":
     deployment without resolved evidence keeps refusing seam recipes.
     """
     runtime = []
-    for capability, documented in zip(SEWING_CAPABILITIES, DOCUMENTED_SIGNATURES):
+    for capability, documented in zip(SEWING_CAPABILITIES, DOCUMENTED_SIGNATURES, strict=False):
         binding = bindings.get(capability)
         if not isinstance(binding, dict):
             return None
@@ -70,9 +76,11 @@ def observed_sewing_contract(bindings: dict) -> "SewingContract | None":
         if _argument_shape(spelling) != _argument_shape(documented):
             return None
         runtime.append(spelling)
-    return SewingContract(signatures=tuple(DOCUMENTED_SIGNATURES) + tuple(runtime),
-                          return_rule=OBSERVED_RETURN_RULE,
-                          resolution_evidence_id=OBSERVED_RETURN_RULE_EVIDENCE)
+    return SewingContract(
+        signatures=tuple(DOCUMENTED_SIGNATURES) + tuple(runtime),
+        return_rule=OBSERVED_RETURN_RULE,
+        resolution_evidence_id=OBSERVED_RETURN_RULE_EVIDENCE,
+    )
 
 
 @dataclass(frozen=True)
@@ -85,7 +93,10 @@ class SewingContract:
         normalized = {re.sub(r"\s+", "", signature) for signature in self.signatures}
         if DOCUMENTED_SIGNATURES[overload] not in normalized:
             raise GeometryError("SEWING_OVERLOAD_UNRESOLVED")
-        if self.return_rule not in {"BooleanSuccess", "NonEmptyString"} or not self.resolution_evidence_id:
+        if (
+            self.return_rule not in {"BooleanSuccess", "NonEmptyString"}
+            or not self.resolution_evidence_id
+        ):
             raise GeometryError("SEAM_RETURN_BOOL_VS_NAME_UNRESOLVED")
 
 
@@ -122,7 +133,9 @@ class NativeSeamEnd:
     def __post_init__(self):
         if any(type(i) is not int or i < 0 for i in (self.pattern_index, self.segment_index)):
             raise GeometryError("INVALID_SEAM_TARGET")
-        if self.child_index is not None and (type(self.child_index) is not int or self.child_index < 0):
+        if self.child_index is not None and (
+            type(self.child_index) is not int or self.child_index < 0
+        ):
             raise GeometryError("INVALID_SEAM_CHILD")
         if type(self.forward) is not bool:
             raise GeometryError("SEAM_DIRECTION_UNOBSERVED")
@@ -152,14 +165,26 @@ class SeamInventory:
     def require(self, source: object, instance_key: str, document_id: str, topology_epoch: int):
         if self.source is not source or self.complete is not True or not self.observation_id:
             raise GeometryError("SEWING_RELATIONS_UNOBSERVED")
-        if (self.instance_key, self.document_id, self.topology_epoch) != (instance_key, document_id, topology_epoch):
+        if (self.instance_key, self.document_id, self.topology_epoch) != (
+            instance_key,
+            document_id,
+            topology_epoch,
+        ):
             raise GeometryError("SEWING_INVENTORY_STALE")
-        if type(self.seams) is not tuple or len({s.id for s in self.seams}) != len(self.seams) or any(not s.id for s in self.seams):
+        if (
+            type(self.seams) is not tuple
+            or len({s.id for s in self.seams}) != len(self.seams)
+            or any(not s.id for s in self.seams)
+        ):
             raise GeometryError("SEWING_INVENTORY_INVALID")
 
 
-def _same_pair(seam: NativeSeamObservation, a: NativeSeamEnd, b: NativeSeamEnd, *, directions: bool) -> bool:
-    left, right = (seam.first, seam.second) if directions else (seam.first.address, seam.second.address)
+def _same_pair(
+    seam: NativeSeamObservation, a: NativeSeamEnd, b: NativeSeamEnd, *, directions: bool
+) -> bool:
+    left, right = (
+        (seam.first, seam.second) if directions else (seam.first.address, seam.second.address)
+    )
     first, second = (a, b) if directions else (a.address, b.address)
     return (left == first and right == second) or (left == second and right == first)
 
@@ -178,23 +203,47 @@ class CompiledSewing:
 
     @property
     def operation(self) -> dict | None:
-        return None if self.reused_seam_id is not None else api_operation("AddSeamlinePairGroup", list(self.args))
+        return (
+            None
+            if self.reused_seam_id is not None
+            else api_operation("AddSeamlinePairGroup", list(self.args))
+        )
 
 
-def compile_sewing(first: SewTarget, second: SewTarget, *, policy: LengthPolicy,
-                   existing: SeamInventory, contract: SewingContract, session: object,
-                   instance_key: str, document_id: str, topology_epoch: int) -> CompiledSewing:
+def compile_sewing(
+    first: SewTarget,
+    second: SewTarget,
+    *,
+    policy: LengthPolicy,
+    existing: SeamInventory,
+    contract: SewingContract,
+    session: object,
+    instance_key: str,
+    document_id: str,
+    topology_epoch: int,
+) -> CompiledSewing:
     existing.require(session, instance_key, document_id, topology_epoch)
     endpoints, lengths = [], []
     for target in (first, second):
-        require_current(target.pattern, instance_key=instance_key, document_id=document_id, topology_epoch=topology_epoch)
+        require_current(
+            target.pattern,
+            instance_key=instance_key,
+            document_id=document_id,
+            topology_epoch=topology_epoch,
+        )
         if type(target.reverse) is not bool:
             raise GeometryError("SEWING_DIRECTION_REQUIRED")
         edge = target.pattern.edge(target.shape_id, target.edge_id)
         if finite(edge.length_mm) <= 0:
             raise GeometryError("ZERO_LENGTH_SEWING_EDGE")
-        endpoints.append(NativeSeamEnd(target.pattern.pattern_index, edge.child_index,
-                                       edge.segment_index, edge.native_forward != target.reverse))
+        endpoints.append(
+            NativeSeamEnd(
+                target.pattern.pattern_index,
+                edge.child_index,
+                edge.segment_index,
+                edge.native_forward != target.reverse,
+            )
+        )
         lengths.append(edge.length_mm)
     a, b = endpoints
     if a.address == b.address:
@@ -206,13 +255,37 @@ def compile_sewing(first: SewTarget, second: SewTarget, *, policy: LengthPolicy,
         a, b = b, a  # Only documented outer->inner overload exists; swap directions too.
     if a.child_index is None and b.child_index is None:
         overload = 0
-        args = (a.pattern_index, a.segment_index, b.pattern_index, b.segment_index, a.forward, b.forward)
+        args = (
+            a.pattern_index,
+            a.segment_index,
+            b.pattern_index,
+            b.segment_index,
+            a.forward,
+            b.forward,
+        )
     elif a.child_index is None:
         overload = 1
-        args = (a.pattern_index, a.segment_index, b.pattern_index, b.child_index, b.segment_index, a.forward, b.forward)
+        args = (
+            a.pattern_index,
+            a.segment_index,
+            b.pattern_index,
+            b.child_index,
+            b.segment_index,
+            a.forward,
+            b.forward,
+        )
     else:
         overload = 2
-        args = (a.pattern_index, a.child_index, a.segment_index, b.pattern_index, b.child_index, b.segment_index, a.forward, b.forward)
+        args = (
+            a.pattern_index,
+            a.child_index,
+            a.segment_index,
+            b.pattern_index,
+            b.child_index,
+            b.segment_index,
+            a.forward,
+            b.forward,
+        )
     contract.require(overload)
     duplicates = [seam for seam in existing.seams if _same_pair(seam, a, b, directions=False)]
     reused = None
@@ -223,10 +296,14 @@ def compile_sewing(first: SewTarget, second: SewTarget, *, policy: LengthPolicy,
             if len(duplicates) != 1 or not _same_pair(duplicates[0], a, b, directions=True):
                 raise GeometryError("DUPLICATE_SEAM_DIRECTION_OR_MULTIPLICITY_CONFLICT")
             reused = duplicates[0].id
-    return CompiledSewing(a, b, args, overload, mismatch, policy.intent, policy.duplicate_policy, reused, existing)
+    return CompiledSewing(
+        a, b, args, overload, mismatch, policy.intent, policy.duplicate_policy, reused, existing
+    )
 
 
-def verify_sewing_targets(compiled: CompiledSewing, observed: SeamInventory, *, session: object) -> NativeSeamObservation:
+def verify_sewing_targets(
+    compiled: CompiledSewing, observed: SeamInventory, *, session: object
+) -> NativeSeamObservation:
     before = compiled.before
     observed.require(session, before.instance_key, before.document_id, before.topology_epoch)
     if observed.observation_id == before.observation_id:
@@ -238,9 +315,15 @@ def verify_sewing_targets(compiled: CompiledSewing, observed: SeamInventory, *, 
     added = [seam for seam in observed.seams if seam.id not in old]
     if compiled.reused_seam_id is not None:
         match = current.get(compiled.reused_seam_id)
-        if added or match is None or not _same_pair(match, compiled.first, compiled.second, directions=True):
+        if (
+            added
+            or match is None
+            or not _same_pair(match, compiled.first, compiled.second, directions=True)
+        ):
             raise GeometryError("REUSED_SEAM_READBACK_MISMATCH")
         return match
-    if len(added) != 1 or not _same_pair(added[0], compiled.first, compiled.second, directions=True):
+    if len(added) != 1 or not _same_pair(
+        added[0], compiled.first, compiled.second, directions=True
+    ):
         raise GeometryError("SEWING_TARGET_OR_DIRECTION_MISMATCH")
     return added[0]

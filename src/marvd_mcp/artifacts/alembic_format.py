@@ -7,6 +7,7 @@ header (b"Ogawa" 0xff 0x00 0x01) and the HDF5 backend writes the HDF5 signature 
 names, hierarchy, frame samples and the recorded cache are read by the pinned readers of the
 observation that needs them and are never inferred from the container here.
 """
+
 from pathlib import Path
 
 from ..presets.export_profiles import ExportError
@@ -33,8 +34,17 @@ class AlembicContainerInspector:
             container = "hdf5"
         else:
             raise ExportError("ALEMBIC_CONTAINER_UNRECOGNIZED")
-        return FormatInspection("passed", (), details={
-            "parser": "alembic_container_header", "container": container,
-            "header_hex": header[:8].hex(), "bytes": size,
-            "scope": ("container header of the exported archive; object names, hierarchy and "
-                      "frame samples are not interpreted here")})
+        return FormatInspection(
+            "passed",
+            (),
+            details={
+                "parser": "alembic_container_header",
+                "container": container,
+                "header_hex": header[:8].hex(),
+                "bytes": size,
+                "scope": (
+                    "container header of the exported archive; object names, hierarchy and "
+                    "frame samples are not interpreted here"
+                ),
+            },
+        )

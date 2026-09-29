@@ -3,6 +3,7 @@
 These functions must never create an MD session, bootstrap trigger or writer claim (LR10): the
 store is the only dependency, so control keeps working while MD is unavailable.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -14,7 +15,9 @@ def _store(root: Path | None) -> JobStore:
     return JobStore(root)
 
 
-def submit(kind: str, request: dict, *, job_id: str | None = None, root: Path | None = None) -> dict:
+def submit(
+    kind: str, request: dict, *, job_id: str | None = None, root: Path | None = None
+) -> dict:
     return _store(root).submit(kind, request, job_id=job_id)
 
 

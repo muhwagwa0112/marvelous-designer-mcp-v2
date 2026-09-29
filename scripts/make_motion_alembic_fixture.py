@@ -7,6 +7,7 @@ imports (ImportAlembic) and exports (ExportAlembicW) that carries animation samp
 fixed rig (root/mid/tip) is also written as .abc. `--static` omits the keys and `--constant`
 keys one pose, exactly like the FBX fixture, so the source-side refusals stay comparable.
 """
+
 import math
 import sys
 from pathlib import Path
@@ -18,7 +19,7 @@ from mathutils import Quaternion, Vector
 def _keyed(rig, bone_name, axis, amplitude, frames):
     pose_bone = rig.pose.bones[bone_name]
     pose_bone.rotation_mode = 'QUATERNION'
-    direction = Vector((1.0 if index == axis else 0.0 for index in range(3)))
+    direction = Vector(1.0 if index == axis else 0.0 for index in range(3))
     for frame in (0, frames // 2, frames):
         angle = amplitude * math.sin(math.pi * frame / frames)
         pose_bone.rotation_quaternion = Quaternion((1.0, *direction)).copy()
@@ -40,7 +41,7 @@ def _mesh_only(output, frames, constant):
     base = [vertex.co.copy() for vertex in mesh.data.vertices]
     mesh.shape_key_add(name='base', from_mix=False)
     bend = mesh.shape_key_add(name='bend', from_mix=False)
-    for index, vertex in enumerate(mesh.data.vertices):
+    for index, _vertex in enumerate(mesh.data.vertices):
         height = max(0.0, base[index].z)
         angle = 0.6 * (height / 0.2) if constant is False else 0.0
         point = base[index].copy()
@@ -54,14 +55,15 @@ def _mesh_only(output, frames, constant):
     bend.value = 0.0
     bend.keyframe_insert('value', frame=frames)
     bpy.context.view_layer.objects.active = mesh
-    bpy.ops.wm.alembic_export(filepath=str(output), start=0, end=frames,
-                              export_hair=False, export_particles=False)
+    bpy.ops.wm.alembic_export(
+        filepath=str(output), start=0, end=frames, export_hair=False, export_particles=False
+    )
     print('WROTE', output, 'mesh-only', 'constant' if constant else 'keyed')
 
 
 def main():
     flags = {'--static', '--constant', '--mesh-only'}
-    arguments = [value for value in sys.argv[sys.argv.index('--') + 1:] if value not in flags]
+    arguments = [value for value in sys.argv[sys.argv.index('--') + 1 :] if value not in flags]
     output = Path(arguments[0])
     frames = int(arguments[1]) if len(arguments) > 1 else 24
     static = '--static' in sys.argv
@@ -105,8 +107,9 @@ def main():
     rig.select_set(True)
     bpy.context.view_layer.objects.active = rig
     bpy.ops.object.parent_set(type='ARMATURE_AUTO')
-    bpy.ops.wm.alembic_export(filepath=str(output), start=0, end=frames,
-                              export_hair=False, export_particles=False)
+    bpy.ops.wm.alembic_export(
+        filepath=str(output), start=0, end=frames, export_hair=False, export_particles=False
+    )
     print('WROTE', output, 'static' if static else ('constant' if constant else 'keyed'))
 
 

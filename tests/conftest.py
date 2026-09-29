@@ -4,6 +4,7 @@ Autostart is off unless a test asks for it: a unit test must never leave a detac
 process behind on the developer machine. Tests that exercise the real start path set
 ``MARVD_BROKER_AUTOSTART=1`` themselves.
 """
+
 import pytest
 
 
@@ -19,6 +20,7 @@ def _isolate_marvd_environment():
     process variables as its CLI does; restore them so one test's broker root never becomes the
     next test's expected service (full-suite broker_expected_root_mismatch)."""
     import os
+
     saved = {key: value for key, value in os.environ.items() if key.startswith("MARVD_")}
     yield
     for key in [key for key in os.environ if key.startswith("MARVD_")]:
@@ -43,13 +45,21 @@ def grant_mutation(tmp_path):
         staging.mkdir(parents=True, exist_ok=True)
         fixture = staging / "fixture.zprj"
         fixture.write_bytes(b"fixture-payload")
-        manifest = {"work_order_id": "MD-MCP-CDWO-20260922-r1", "owner": "cdwo",
-                    "canonical_path": str(fixture.resolve()),
-                    "sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
-                    "staging_root": str(staging.resolve()), "generation": 1}
+        manifest = {
+            "work_order_id": "MD-MCP-CDWO-20260922-r1",
+            "owner": "cdwo",
+            "canonical_path": str(fixture.resolve()),
+            "sha256": hashlib.sha256(fixture.read_bytes()).hexdigest(),
+            "staging_root": str(staging.resolve()),
+            "generation": 1,
+        }
         record_owned_fixture(store.root, ref, manifest)
         policy = load_installation_policy(store.root)
-        return {**request, "execution_policy_id": policy["policy_id"],
-                "owned_fixture_ref": ref, "output_path": str(staging / "edit_result.zprj")}
+        return {
+            **request,
+            "execution_policy_id": policy["policy_id"],
+            "owned_fixture_ref": ref,
+            "output_path": str(staging / "edit_result.zprj"),
+        }
 
     return _grant

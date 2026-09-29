@@ -15,6 +15,7 @@ Everything is append-only or explicitly-versioned: taking leadership never erase
 ``executing``/``unknown`` observation, ``document_trust`` only becomes ``trusted`` with evidence,
 and every change writes an ``ownership_events`` row. Nothing here calls MD, and no row is deleted.
 """
+
 from __future__ import annotations
 
 import json
@@ -32,16 +33,30 @@ from .store import JobStore
 
 NATIVE_STATES = ("idle", "executing", "unknown")
 DOCUMENT_STATES = ("trusted", "recovery_required", "unknown")
-POLICY_GRANT_FIELDS = frozenset({"policy_id", "job_kind", "profile", "mutation", "fixture_ref",
-                                 "fixture_manifest_sha256", "document_session_ref",
-                                 "allowed_output_roots"})
+POLICY_GRANT_FIELDS = frozenset(
+    {
+        "policy_id",
+        "job_kind",
+        "profile",
+        "mutation",
+        "fixture_ref",
+        "fixture_manifest_sha256",
+        "document_session_ref",
+        "allowed_output_roots",
+    }
+)
 # Only the recovery classifications that end with every request settled may promote trust.
 TRUST_PROOF_KINDS = ("empty_orphan", "no_native_permit", "legacy_effect_unknown", "late_receipt")
-TRUST_RESOLUTION_KINDS = frozenset({"orphan_adopted", "no_native_permit",
-                                    "legacy_effect_unknown", "late_receipt"})
+TRUST_RESOLUTION_KINDS = frozenset(
+    {"orphan_adopted", "no_native_permit", "legacy_effect_unknown", "late_receipt"}
+)
 NATIVE_ENTRY_EVIDENCE = ("execution_event_entered", "entered_marker")
-_EVIDENCE_INVALIDATING_KINDS = ("native_begin", "native_unknown", "native_enter_v4",
-                               "document_untrusted")
+_EVIDENCE_INVALIDATING_KINDS = (
+    "native_begin",
+    "native_unknown",
+    "native_enter_v4",
+    "document_untrusted",
+)
 
 
 def _session_identity(ref: Any) -> str:
@@ -56,10 +71,14 @@ def _session_identity(ref: Any) -> str:
     return f"{document_id.casefold()}:{observed_generation}"
 
 
-def _check_grant_admission(grant: Mapping[str, Any], *, installation_policy: Mapping[str, Any],
-                           fixture_manifest: Mapping[str, Any] | None,
-                           fixture_source: Mapping[str, Any] | None,
-                           observed_session_ref: str | None) -> None:
+def _check_grant_admission(
+    grant: Mapping[str, Any],
+    *,
+    installation_policy: Mapping[str, Any],
+    fixture_manifest: Mapping[str, Any] | None,
+    fixture_source: Mapping[str, Any] | None,
+    observed_session_ref: str | None,
+) -> None:
     """Admission check of one grant against the state the broker observes now (M04 / 04.4).
 
     A grant is a claim about an owned fixture and a document session, so every value used here comes
@@ -76,15 +95,19 @@ def _check_grant_admission(grant: Mapping[str, Any], *, installation_policy: Map
     if grant["policy_id"] != policy_id:
         raise ValueError("POLICY_GRANT_POLICY_STALE")
     kinds = installation_policy.get("allowed_job_kinds")
-    if (not isinstance(kinds, (list, tuple)) or not kinds
-            or any(not isinstance(kind, str) or not kind for kind in kinds)):
+    if (
+        not isinstance(kinds, (list, tuple))
+        or not kinds
+        or any(not isinstance(kind, str) or not kind for kind in kinds)
+    ):
         # Only a declared allowlist admits a job; an empty list is deny-all, not "all kinds".
         raise ValueError("POLICY_GRANT_JOB_KIND_NOT_ALLOWED")
     if grant["job_kind"] not in kinds:
         raise ValueError("POLICY_GRANT_JOB_KIND_NOT_ALLOWED")
     installed_roots = installation_policy.get("allowed_output_roots")
-    if (not isinstance(installed_roots, (list, tuple))
-            or any(not isinstance(root, str) or not root for root in installed_roots)):
+    if not isinstance(installed_roots, (list, tuple)) or any(
+        not isinstance(root, str) or not root for root in installed_roots
+    ):
         raise ValueError("POLICY_GRANT_POLICY_INVALID:allowed_output_roots")
     if not grant["mutation"]:
         return
@@ -108,20 +131,26 @@ def _check_grant_admission(grant: Mapping[str, Any], *, installation_policy: Map
             raise ValueError("POLICY_GRANT_SOURCE_ESCAPE")
         if manifest_digest(manifest) != str(grant["fixture_manifest_sha256"]):
             raise ValueError("POLICY_GRANT_MANIFEST_STALE")
-    if fixture_source is not None and (not isinstance(fixture_source, Mapping)
-                                       or fixture_source.get("status") != RESOLVED):
+    if fixture_source is not None and (
+        not isinstance(fixture_source, Mapping) or fixture_source.get("status") != RESOLVED
+    ):
         raise ValueError("POLICY_GRANT_SOURCE_NOT_VERIFIED")
-    if observed_session_ref is not None and (_session_identity(grant["document_session_ref"])
-                                             != _session_identity(observed_session_ref)):
+    if observed_session_ref is not None and (
+        _session_identity(grant["document_session_ref"]) != _session_identity(observed_session_ref)
+    ):
         raise ValueError("POLICY_GRANT_SESSION_MISMATCH")
 
 
-def validate_policy_grant(grant: Mapping[str, Any] | Any, *, mutation: bool | None = None,
-                          installation_policy: Mapping[str, Any] | None = None,
-                          fixture_manifest: Mapping[str, Any] | None = None,
-                          fixture_source: Mapping[str, Any] | None = None,
-                          observed_session_ref: str | None = None,
-                          require_context: bool = False) -> str:
+def validate_policy_grant(
+    grant: Mapping[str, Any] | Any,
+    *,
+    mutation: bool | None = None,
+    installation_policy: Mapping[str, Any] | None = None,
+    fixture_manifest: Mapping[str, Any] | None = None,
+    fixture_source: Mapping[str, Any] | None = None,
+    observed_session_ref: str | None = None,
+    require_context: bool = False,
+) -> str:
     """Validate a broker-owned execution grant and return the hash a v4 fence must pin.
 
     The grant comes from the installation policy resolver (03.5); a request can neither add
@@ -147,8 +176,7 @@ def validate_policy_grant(grant: Mapping[str, Any] | Any, *, mutation: bool | No
     if mutation is not None and grant["mutation"] is not mutation:
         raise ValueError("POLICY_GRANT_SCOPE_MISMATCH")
     roots = grant["allowed_output_roots"]
-    if (not isinstance(roots, list)
-            or any(not isinstance(root, str) or not root for root in roots)):
+    if not isinstance(roots, list) or any(not isinstance(root, str) or not root for root in roots):
         raise ValueError("POLICY_GRANT_ROOTS_INVALID")
     session_ref = grant["document_session_ref"]
     if session_ref is not None and (not isinstance(session_ref, str) or not session_ref):
@@ -166,14 +194,19 @@ def validate_policy_grant(grant: Mapping[str, Any] | Any, *, mutation: bool | No
             raise ValueError("POLICY_GRANT_ROOTS_REQUIRED")
     elif grant["fixture_ref"] is not None or grant["fixture_manifest_sha256"] is not None:
         raise ValueError("POLICY_GRANT_READ_MUST_NOT_BIND_A_FIXTURE")
-    if require_context and (installation_policy is None
-                            or (grant["mutation"] and (fixture_manifest is None
-                                                       or observed_session_ref is None))):
+    if require_context and (
+        installation_policy is None
+        or (grant["mutation"] and (fixture_manifest is None or observed_session_ref is None))
+    ):
         raise ValueError("POLICY_GRANT_ADMISSION_CONTEXT_REQUIRED")
     if installation_policy is not None:
-        _check_grant_admission(grant, installation_policy=installation_policy,
-                               fixture_manifest=fixture_manifest, fixture_source=fixture_source,
-                               observed_session_ref=observed_session_ref)
+        _check_grant_admission(
+            grant,
+            installation_policy=installation_policy,
+            fixture_manifest=fixture_manifest,
+            fixture_source=fixture_source,
+            observed_session_ref=observed_session_ref,
+        )
     return digest({name: grant[name] for name in sorted(POLICY_GRANT_FIELDS)})
 
 
@@ -194,29 +227,41 @@ class VerifiedResolutionProof:
             raise ValueError("TRUST_PROOF_KIND_UNSUPPORTED")
         if type(self.guard_abandoned) is not bool:
             raise ValueError("TRUST_PROOF_GUARD_INVALID")
-        for name, value in (("settled_requests", self.settled_requests),
-                            ("native_started_requests", self.native_started_requests)):
+        for name, value in (
+            ("settled_requests", self.settled_requests),
+            ("native_started_requests", self.native_started_requests),
+        ):
             if not isinstance(value, tuple) or any(
-                    str(uuid.UUID(str(item))) != str(item) for item in value):
+                str(uuid.UUID(str(item))) != str(item) for item in value
+            ):
                 raise ValueError("TRUST_PROOF_REQUEST_INVALID:" + name)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"resolution_id": self.resolution_id, "classification": self.classification,
-                "settled_requests": list(self.settled_requests),
-                "native_started_requests": list(self.native_started_requests),
-                "guard_abandoned": self.guard_abandoned}
+        return {
+            "resolution_id": self.resolution_id,
+            "classification": self.classification,
+            "settled_requests": list(self.settled_requests),
+            "native_started_requests": list(self.native_started_requests),
+            "guard_abandoned": self.guard_abandoned,
+        }
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any]) -> VerifiedResolutionProof:
         if not isinstance(value, Mapping) or set(value) != {
-                "resolution_id", "classification", "settled_requests", "native_started_requests",
-                "guard_abandoned"}:
+            "resolution_id",
+            "classification",
+            "settled_requests",
+            "native_started_requests",
+            "guard_abandoned",
+        }:
             raise ValueError("TRUST_PROOF_FIELDS_INVALID")
-        return cls(resolution_id=str(value["resolution_id"]),
-                   classification=str(value["classification"]),
-                   settled_requests=tuple(value["settled_requests"] or ()),
-                   native_started_requests=tuple(value["native_started_requests"] or ()),
-                   guard_abandoned=bool(value["guard_abandoned"]))
+        return cls(
+            resolution_id=str(value["resolution_id"]),
+            classification=str(value["classification"]),
+            settled_requests=tuple(value["settled_requests"] or ()),
+            native_started_requests=tuple(value["native_started_requests"] or ()),
+            guard_abandoned=bool(value["guard_abandoned"]),
+        )
 
 
 class OwnershipConflict(RuntimeError):
@@ -230,19 +275,30 @@ class OwnershipStore:
 
     # -- helpers ----------------------------------------------------------------
     def _event(self, db, instance_key: str, kind: str, detail: dict | None = None) -> None:
-        db.execute("INSERT INTO ownership_events(instance_key, at, kind, detail_json) "
-                   "VALUES(?,?,?,?)",
-                   (instance_key, self.clock(), kind,
-                    json.dumps(detail, sort_keys=True) if detail is not None else None))
+        db.execute(
+            "INSERT INTO ownership_events(instance_key, at, kind, detail_json) VALUES(?,?,?,?)",
+            (
+                instance_key,
+                self.clock(),
+                kind,
+                json.dumps(detail, sort_keys=True) if detail is not None else None,
+            ),
+        )
 
     @staticmethod
     def _dict(row) -> dict[str, Any]:
-        return {"instance_key": row["instance_key"], "leadership_epoch": row["leadership_epoch"],
-                "broker_instance_id": row["broker_instance_id"], "native_state": row["native_state"],
-                "native_job_id": row["native_job_id"], "native_step_id": row["native_step_id"],
-                "document_trust": row["document_trust"],
-                "document_reason": row["document_reason"],
-                "workflow_job_id": row["workflow_job_id"], "updated_at": row["updated_at"]}
+        return {
+            "instance_key": row["instance_key"],
+            "leadership_epoch": row["leadership_epoch"],
+            "broker_instance_id": row["broker_instance_id"],
+            "native_state": row["native_state"],
+            "native_job_id": row["native_job_id"],
+            "native_step_id": row["native_step_id"],
+            "document_trust": row["document_trust"],
+            "document_reason": row["document_reason"],
+            "workflow_job_id": row["workflow_job_id"],
+            "updated_at": row["updated_at"],
+        }
 
     def _row(self, db, instance_key: str):
         row = db.execute("SELECT * FROM ownership WHERE instance_key=?", (instance_key,)).fetchone()
@@ -256,33 +312,55 @@ class OwnershipStore:
 
     def recorded(self, instance_key: str) -> bool:
         with self.store.connect() as db:
-            return db.execute("SELECT 1 FROM ownership WHERE instance_key=?",
-                              (instance_key,)).fetchone() is not None
+            return (
+                db.execute(
+                    "SELECT 1 FROM ownership WHERE instance_key=?", (instance_key,)
+                ).fetchone()
+                is not None
+            )
 
     # -- leadership -------------------------------------------------------------
-    def claim_leadership(self, instance_key: str, *, broker_instance_id: str, epoch: int,
-                         recovery: dict | None = None) -> dict[str, Any]:
+    def claim_leadership(
+        self,
+        instance_key: str,
+        *,
+        broker_instance_id: str,
+        epoch: int,
+        recovery: dict | None = None,
+    ) -> dict[str, Any]:
         """Take (or refresh) leadership. Refuses while a native call may be inside the kernel."""
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                row = db.execute("SELECT * FROM ownership WHERE instance_key=?",
-                                 (instance_key,)).fetchone()
+                row = db.execute(
+                    "SELECT * FROM ownership WHERE instance_key=?", (instance_key,)
+                ).fetchone()
                 if row is not None and row["native_state"] == "executing" and recovery is None:
                     raise OwnershipConflict("NATIVE_IN_PROGRESS")
                 if row is None:
                     db.execute(
                         "INSERT INTO ownership(instance_key, leadership_epoch, broker_instance_id, "
-                        "native_state, document_trust, updated_at) VALUES(?,?,?,'idle','unknown',?)",
-                        (instance_key, epoch, broker_instance_id, self.clock()))
+                        "native_state, document_trust, updated_at) "
+                        "VALUES(?,?,?,'idle','unknown',?)",
+                        (instance_key, epoch, broker_instance_id, self.clock()),
+                    )
                 else:
                     db.execute(
-                        "UPDATE ownership SET leadership_epoch=?, broker_instance_id=?, updated_at=? "
+                        "UPDATE ownership SET leadership_epoch=?, broker_instance_id=?, "
+                        "updated_at=? "
                         "WHERE instance_key=?",
-                        (epoch, broker_instance_id, self.clock(), instance_key))
-                self._event(db, instance_key, "leadership_claimed",
-                            {"epoch": epoch, "broker_instance_id": broker_instance_id,
-                             "recovery": recovery})
+                        (epoch, broker_instance_id, self.clock(), instance_key),
+                    )
+                self._event(
+                    db,
+                    instance_key,
+                    "leadership_claimed",
+                    {
+                        "epoch": epoch,
+                        "broker_instance_id": broker_instance_id,
+                        "recovery": recovery,
+                    },
+                )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
@@ -298,8 +376,10 @@ class OwnershipStore:
                 holder = row["workflow_job_id"]
                 if holder is not None and holder != job_id:
                     raise OwnershipConflict("WORKFLOW_RESERVED")
-                db.execute("UPDATE ownership SET workflow_job_id=?, updated_at=? WHERE instance_key=?",
-                           (job_id, self.clock(), instance_key))
+                db.execute(
+                    "UPDATE ownership SET workflow_job_id=?, updated_at=? WHERE instance_key=?",
+                    (job_id, self.clock(), instance_key),
+                )
                 self._event(db, instance_key, "workflow_reserved", {"job_id": job_id})
                 db.execute("COMMIT")
             except BaseException:
@@ -314,8 +394,10 @@ class OwnershipStore:
                 row = self._row(db, instance_key)
                 if row["workflow_job_id"] not in (None, job_id):
                     raise OwnershipConflict("WORKFLOW_HELD_BY_OTHER_JOB")
-                db.execute("UPDATE ownership SET workflow_job_id=NULL, updated_at=? WHERE instance_key=?",
-                           (self.clock(), instance_key))
+                db.execute(
+                    "UPDATE ownership SET workflow_job_id=NULL, updated_at=? WHERE instance_key=?",
+                    (self.clock(), instance_key),
+                )
                 self._event(db, instance_key, "workflow_released", {"job_id": job_id})
                 db.execute("COMMIT")
             except BaseException:
@@ -324,8 +406,9 @@ class OwnershipStore:
         return self.state(instance_key)
 
     # -- native execution --------------------------------------------------------
-    def issue_permit(self, instance_key: str, *, job_id: str | None = None,
-                     step_id: str | None = None) -> dict[str, Any]:
+    def issue_permit(
+        self, instance_key: str, *, job_id: str | None = None, step_id: str | None = None
+    ) -> dict[str, Any]:
         """Issue one native permit for the current leadership epoch."""
         permit_id = str(uuid.uuid4())
         with self.store.connect() as db:
@@ -341,10 +424,22 @@ class OwnershipStore:
                 db.execute(
                     "INSERT INTO permits(permit_id, instance_key, leadership_epoch, "
                     "broker_instance_id, job_id, step_id, issued_at) VALUES(?,?,?,?,?,?,?)",
-                    (permit_id, instance_key, row["leadership_epoch"], row["broker_instance_id"],
-                     job_id, step_id, self.clock()))
-                self._event(db, instance_key, "permit_issued",
-                            {"permit_id": permit_id, "job_id": job_id, "step_id": step_id})
+                    (
+                        permit_id,
+                        instance_key,
+                        row["leadership_epoch"],
+                        row["broker_instance_id"],
+                        job_id,
+                        step_id,
+                        self.clock(),
+                    ),
+                )
+                self._event(
+                    db,
+                    instance_key,
+                    "permit_issued",
+                    {"permit_id": permit_id, "job_id": job_id, "step_id": step_id},
+                )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
@@ -358,8 +453,14 @@ class OwnershipStore:
             raise LookupError("PERMIT_NOT_FOUND")
         return dict(row)
 
-    def begin_native(self, instance_key: str, fence: Fence, *, job_id: str | None = None,
-                     step_id: str | None = None) -> dict[str, Any]:
+    def begin_native(
+        self,
+        instance_key: str,
+        fence: Fence,
+        *,
+        job_id: str | None = None,
+        step_id: str | None = None,
+    ) -> dict[str, Any]:
         """Under the caller's OS guard: validate epoch/permit, then mark native as executing."""
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -371,35 +472,56 @@ class OwnershipStore:
                     raise OwnershipConflict("FENCE_BROKER_MISMATCH")
                 if row["native_state"] == "executing":
                     raise OwnershipConflict("NATIVE_IN_PROGRESS")
-                permit = db.execute("SELECT * FROM permits WHERE permit_id=?",
-                                    (fence.permit_id,)).fetchone()
+                permit = db.execute(
+                    "SELECT * FROM permits WHERE permit_id=?", (fence.permit_id,)
+                ).fetchone()
                 if permit is None or permit["instance_key"] != instance_key:
                     raise OwnershipConflict("PERMIT_UNKNOWN")
                 if permit["consumed_at"] is not None:
                     raise OwnershipConflict("PERMIT_ALREADY_CONSUMED")
                 if permit["refused_at"] is not None:
                     raise OwnershipConflict("PERMIT_REFUSED")
-                if permit["leadership_epoch"] != row["leadership_epoch"] or \
-                        permit["broker_instance_id"] != row["broker_instance_id"]:
+                if (
+                    permit["leadership_epoch"] != row["leadership_epoch"]
+                    or permit["broker_instance_id"] != row["broker_instance_id"]
+                ):
                     raise OwnershipConflict("PERMIT_STALE")
-                db.execute("UPDATE permits SET consumed_at=? WHERE permit_id=?",
-                           (self.clock(), fence.permit_id))
-                db.execute("UPDATE ownership SET native_state='executing', native_job_id=?, "
-                           "native_step_id=?, updated_at=? WHERE instance_key=?",
-                           (job_id or fence.job_id, step_id or fence.step_id, self.clock(),
-                            instance_key))
-                self._event(db, instance_key, "native_begin",
-                            {"permit_id": fence.permit_id, "job_id": job_id or fence.job_id,
-                             "step_id": step_id or fence.step_id})
+                db.execute(
+                    "UPDATE permits SET consumed_at=? WHERE permit_id=?",
+                    (self.clock(), fence.permit_id),
+                )
+                db.execute(
+                    "UPDATE ownership SET native_state='executing', native_job_id=?, "
+                    "native_step_id=?, updated_at=? WHERE instance_key=?",
+                    (job_id or fence.job_id, step_id or fence.step_id, self.clock(), instance_key),
+                )
+                self._event(
+                    db,
+                    instance_key,
+                    "native_begin",
+                    {
+                        "permit_id": fence.permit_id,
+                        "job_id": job_id or fence.job_id,
+                        "step_id": step_id or fence.step_id,
+                    },
+                )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
                 raise
         return self.state(instance_key)
 
-    def enter_native_v4(self, instance_key: str, *, permit_id: str, job_id: str, step_id: str,
-                        command_sha256: str, entered_at: float,
-                        evidence: str = "execution_event_entered") -> dict[str, Any]:
+    def enter_native_v4(
+        self,
+        instance_key: str,
+        *,
+        permit_id: str,
+        job_id: str,
+        step_id: str,
+        command_sha256: str,
+        entered_at: float,
+        evidence: str = "execution_event_entered",
+    ) -> dict[str, Any]:
         """Record an observed v4 native entry; entry never implies a return (04.C.4/D).
 
         The broker calls this only after the kernel committed the issued->entered CAS, so the
@@ -420,23 +542,38 @@ class OwnershipStore:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row = self._row(db, instance_key)
-                if (row["native_state"] == "executing"
-                        and row["native_job_id"] not in (None, job_id)):
+                if row["native_state"] == "executing" and row["native_job_id"] not in (
+                    None,
+                    job_id,
+                ):
                     raise OwnershipConflict("NATIVE_IN_PROGRESS")
-                db.execute("UPDATE ownership SET native_state='executing', native_job_id=?, "
-                           "native_step_id=?, updated_at=? WHERE instance_key=?",
-                           (job_id, step_id, self.clock(), instance_key))
-                self._event(db, instance_key, "native_enter_v4",
-                            {"permit_id": permit_id, "job_id": job_id, "step_id": step_id,
-                             "command_sha256": command_sha256, "entered_at": entered_at,
-                             "evidence": evidence})
+                db.execute(
+                    "UPDATE ownership SET native_state='executing', native_job_id=?, "
+                    "native_step_id=?, updated_at=? WHERE instance_key=?",
+                    (job_id, step_id, self.clock(), instance_key),
+                )
+                self._event(
+                    db,
+                    instance_key,
+                    "native_enter_v4",
+                    {
+                        "permit_id": permit_id,
+                        "job_id": job_id,
+                        "step_id": step_id,
+                        "command_sha256": command_sha256,
+                        "entered_at": entered_at,
+                        "evidence": evidence,
+                    },
+                )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
                 raise
         return self.state(instance_key)
 
-    def finish_native(self, instance_key: str, *, outcome: str, evidence: dict | None = None) -> dict:
+    def finish_native(
+        self, instance_key: str, *, outcome: str, evidence: dict | None = None
+    ) -> dict:
         """Close the native slot. ``unknown`` also marks the document untrusted; never deletes."""
         if outcome not in ("completed", "unknown"):
             raise ValueError("NATIVE_OUTCOME_INVALID")
@@ -450,32 +587,50 @@ class OwnershipStore:
                 reason = row["document_reason"]
                 if outcome == "unknown":
                     trust, reason = "recovery_required", "NATIVE_OUTCOME_UNKNOWN"
-                db.execute("UPDATE ownership SET native_state=?, native_job_id=NULL, "
-                           "native_step_id=NULL, document_trust=?, document_reason=?, "
-                           "updated_at=? WHERE instance_key=?",
-                           ("idle" if outcome == "completed" else "unknown", trust, reason,
-                            self.clock(), instance_key))
-                self._event(db, instance_key, "native_end",
-                            {"outcome": outcome, "document_trust": trust,
-                             "evidence": evidence})
+                db.execute(
+                    "UPDATE ownership SET native_state=?, native_job_id=NULL, "
+                    "native_step_id=NULL, document_trust=?, document_reason=?, "
+                    "updated_at=? WHERE instance_key=?",
+                    (
+                        "idle" if outcome == "completed" else "unknown",
+                        trust,
+                        reason,
+                        self.clock(),
+                        instance_key,
+                    ),
+                )
+                self._event(
+                    db,
+                    instance_key,
+                    "native_end",
+                    {"outcome": outcome, "document_trust": trust, "evidence": evidence},
+                )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
                 raise
         return self.state(instance_key)
 
-    def mark_native_unknown(self, instance_key: str, *, reason_code: str,
-                            evidence: dict | None = None) -> dict[str, Any]:
+    def mark_native_unknown(
+        self, instance_key: str, *, reason_code: str, evidence: dict | None = None
+    ) -> dict[str, Any]:
         """Record that a native call may still be in flight or its effect is unproven."""
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 self._row(db, instance_key)
-                db.execute("UPDATE ownership SET native_state='unknown', "
-                           "document_trust='recovery_required', document_reason=?, updated_at=? "
-                           "WHERE instance_key=?", (reason_code, self.clock(), instance_key))
-                self._event(db, instance_key, "native_unknown",
-                            {"reason_code": reason_code, "evidence": evidence})
+                db.execute(
+                    "UPDATE ownership SET native_state='unknown', "
+                    "document_trust='recovery_required', document_reason=?, updated_at=? "
+                    "WHERE instance_key=?",
+                    (reason_code, self.clock(), instance_key),
+                )
+                self._event(
+                    db,
+                    instance_key,
+                    "native_unknown",
+                    {"reason_code": reason_code, "evidence": evidence},
+                )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
@@ -483,9 +638,14 @@ class OwnershipStore:
         return self.state(instance_key)
 
     # -- document trust ----------------------------------------------------------
-    def set_document_trust(self, instance_key: str, trust: str, *, reason: str | None = None,
-                           evidence: VerifiedResolutionProof | Mapping[str, Any] | None = None
-                           ) -> dict[str, Any]:
+    def set_document_trust(
+        self,
+        instance_key: str,
+        trust: str,
+        *,
+        reason: str | None = None,
+        evidence: VerifiedResolutionProof | Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """A trusted promotion requires a typed proof, never a nonempty dict (CD-029, LR18).
 
         The proof is checked against the recorded resolution for this instance: same kind, same
@@ -512,17 +672,27 @@ class OwnershipStore:
                 recorded = None
                 if proof is not None:
                     recorded = self._verified_proof_row(db, instance_key, proof)
-                db.execute("UPDATE ownership SET document_trust=?, document_reason=?, "
-                           "updated_at=? WHERE instance_key=?",
-                           (trust, reason, self.clock(), instance_key))
-                self._event(db, instance_key, "document_trust",
-                            {"trust": trust, "reason": reason,
-                             "evidence": proof.as_dict() if proof else None,
-                             "verified_resolution": recorded})
+                db.execute(
+                    "UPDATE ownership SET document_trust=?, document_reason=?, "
+                    "updated_at=? WHERE instance_key=?",
+                    (trust, reason, self.clock(), instance_key),
+                )
+                self._event(
+                    db,
+                    instance_key,
+                    "document_trust",
+                    {
+                        "trust": trust,
+                        "reason": reason,
+                        "evidence": proof.as_dict() if proof else None,
+                        "verified_resolution": recorded,
+                    },
+                )
                 if trust != "trusted":
                     # A later promotion needs a resolution newer than this refusal.
-                    self._event(db, instance_key, "document_untrusted",
-                                {"trust": trust, "reason": reason})
+                    self._event(
+                        db, instance_key, "document_untrusted", {"trust": trust, "reason": reason}
+                    )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
@@ -530,8 +700,8 @@ class OwnershipStore:
         return self.state(instance_key)
 
     def validate_resolution_proof(
-            self, instance_key: str,
-            proof: VerifiedResolutionProof | Mapping[str, Any] | None) -> dict[str, Any]:
+        self, instance_key: str, proof: VerifiedResolutionProof | Mapping[str, Any] | None
+    ) -> dict[str, Any]:
         """Read-only verification of one trust proof against recorded state (CD-029, N04).
 
         Raises OwnershipConflict with a machine reason code when the proof is missing, malformed,
@@ -552,10 +722,13 @@ class OwnershipStore:
             finally:
                 db.execute("ROLLBACK")
 
-    def _verified_proof_row(self, db, instance_key: str,
-                            proof: VerifiedResolutionProof) -> dict[str, Any]:
-        row = db.execute("SELECT * FROM resolutions WHERE resolution_id=? AND instance_key=?",
-                         (proof.resolution_id, instance_key)).fetchone()
+    def _verified_proof_row(
+        self, db, instance_key: str, proof: VerifiedResolutionProof
+    ) -> dict[str, Any]:
+        row = db.execute(
+            "SELECT * FROM resolutions WHERE resolution_id=? AND instance_key=?",
+            (proof.resolution_id, instance_key),
+        ).fetchone()
         if row is None:
             raise OwnershipConflict("TRUST_PROOF_UNKNOWN_RESOLUTION")
         if str(row["kind"]) not in TRUST_RESOLUTION_KINDS:
@@ -573,12 +746,21 @@ class OwnershipStore:
         latest = self.store.latest_ownership_event_at(instance_key, _EVIDENCE_INVALIDATING_KINDS)
         if latest is not None and float(row["recorded_at"]) < float(latest):
             raise OwnershipConflict("TRUST_PROOF_STALE")
-        return {"resolution_id": row["resolution_id"], "kind": row["kind"],
-                "recorded_at": row["recorded_at"]}
+        return {
+            "resolution_id": row["resolution_id"],
+            "kind": row["kind"],
+            "recorded_at": row["recorded_at"],
+        }
 
     # -- resolutions -------------------------------------------------------------
-    def record_resolution(self, instance_key: str, kind: str, *, request_id: str | None = None,
-                          detail: dict | None = None) -> dict[str, Any]:
+    def record_resolution(
+        self,
+        instance_key: str,
+        kind: str,
+        *,
+        request_id: str | None = None,
+        detail: dict | None = None,
+    ) -> dict[str, Any]:
         """Append-only management decision. Never rewrites a request row or a receipt."""
         if not isinstance(kind, str) or not kind:
             raise ValueError("RESOLUTION_KIND_INVALID")
@@ -586,13 +768,29 @@ class OwnershipStore:
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
-                db.execute("INSERT INTO resolutions(resolution_id, instance_key, request_id, kind, "
-                           "detail_json, recorded_at) VALUES(?,?,?,?,?,?)",
-                           (resolution_id, instance_key, request_id, kind,
-                            json.dumps(detail or {}, sort_keys=True), self.clock()))
-                self._event(db, instance_key, "resolution_recorded",
-                            {"resolution_id": resolution_id, "kind": kind,
-                             "request_id": request_id, "detail": detail or {}})
+                db.execute(
+                    "INSERT INTO resolutions(resolution_id, instance_key, request_id, kind, "
+                    "detail_json, recorded_at) VALUES(?,?,?,?,?,?)",
+                    (
+                        resolution_id,
+                        instance_key,
+                        request_id,
+                        kind,
+                        json.dumps(detail or {}, sort_keys=True),
+                        self.clock(),
+                    ),
+                )
+                self._event(
+                    db,
+                    instance_key,
+                    "resolution_recorded",
+                    {
+                        "resolution_id": resolution_id,
+                        "kind": kind,
+                        "request_id": request_id,
+                        "detail": detail or {},
+                    },
+                )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
@@ -601,8 +799,9 @@ class OwnershipStore:
 
     def resolution(self, resolution_id: str) -> dict[str, Any]:
         with self.store.connect() as db:
-            row = db.execute("SELECT * FROM resolutions WHERE resolution_id=?",
-                             (resolution_id,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM resolutions WHERE resolution_id=?", (resolution_id,)
+            ).fetchone()
         if row is None:
             raise LookupError("RESOLUTION_NOT_FOUND")
         return {**dict(row), "detail": json.loads(row["detail_json"])}
@@ -611,22 +810,35 @@ class OwnershipStore:
         with self.store.connect() as db:
             # Append order is the insertion order: a coarse clock gives two rows the same
             # recorded_at, so the implicit rowid is the only stable tiebreak (N11 flake fix).
-            rows = db.execute("SELECT * FROM resolutions WHERE instance_key=? "
-                              "ORDER BY recorded_at, rowid", (instance_key,)).fetchall()
+            rows = db.execute(
+                "SELECT * FROM resolutions WHERE instance_key=? ORDER BY recorded_at, rowid",
+                (instance_key,),
+            ).fetchall()
         return [{**dict(row), "detail": json.loads(row["detail_json"])} for row in rows]
 
     def events(self, instance_key: str, *, after: int = 0) -> list[dict[str, Any]]:
         with self.store.connect() as db:
-            rows = db.execute("SELECT seq, at, kind, detail_json FROM ownership_events "
-                              "WHERE instance_key=? AND seq>? ORDER BY seq",
-                              (instance_key, int(after))).fetchall()
-        return [{"seq": row["seq"], "at": row["at"], "kind": row["kind"],
-                 "detail": json.loads(row["detail_json"]) if row["detail_json"] else None}
-                for row in rows]
+            rows = db.execute(
+                "SELECT seq, at, kind, detail_json FROM ownership_events "
+                "WHERE instance_key=? AND seq>? ORDER BY seq",
+                (instance_key, int(after)),
+            ).fetchall()
+        return [
+            {
+                "seq": row["seq"],
+                "at": row["at"],
+                "kind": row["kind"],
+                "detail": json.loads(row["detail_json"]) if row["detail_json"] else None,
+            }
+            for row in rows
+        ]
 
     def pending_permits(self, instance_key: str) -> list[dict[str, Any]]:
         """Permits issued but never consumed: evidence that native was not entered (fenced only)."""
         with self.store.connect() as db:
-            rows = db.execute("SELECT * FROM permits WHERE instance_key=? AND consumed_at IS NULL "
-                              "AND refused_at IS NULL ORDER BY issued_at", (instance_key,)).fetchall()
+            rows = db.execute(
+                "SELECT * FROM permits WHERE instance_key=? AND consumed_at IS NULL "
+                "AND refused_at IS NULL ORDER BY issued_at",
+                (instance_key,),
+            ).fetchall()
         return [dict(row) for row in rows]

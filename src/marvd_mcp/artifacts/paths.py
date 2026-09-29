@@ -1,4 +1,5 @@
 """Bounded host filesystem observations with exact-case and scope checks."""
+
 from __future__ import annotations
 
 import hashlib
@@ -34,7 +35,9 @@ def checked_path(path: Path, roots: tuple[Path, ...], *, must_exist: bool = True
     for component in path.parts[1:]:
         if cursor.is_dir():
             names = os.listdir(cursor)
-            if component not in names and any(name.casefold() == component.casefold() for name in names):
+            if component not in names and any(
+                name.casefold() == component.casefold() for name in names
+            ):
                 raise ExportError("ARTIFACT_CASE_MISMATCH", component)
         cursor = cursor / component
         if cursor.exists() or cursor.is_symlink():
@@ -52,12 +55,23 @@ def relative_name(value: str) -> str:
         raise ExportError("ARTIFACT_PATH_INVALID")
     value = value.replace("\\", "/")
     parts = value.split("/")
-    if (value.startswith("/") or PureWindowsPath(value).drive or
-            any(part in {"", ".", ".."} for part in parts) or
-            any(re.search(r'[<>:"|?*\x00-\x1f]', part) or part.endswith((" ", ".")) for part in parts)):
+    if (
+        value.startswith("/")
+        or PureWindowsPath(value).drive
+        or any(part in {"", ".", ".."} for part in parts)
+        or any(
+            re.search(r'[<>:"|?*\x00-\x1f]', part) or part.endswith((" ", ".")) for part in parts
+        )
+    ):
         raise ExportError("ARTIFACT_TRAVERSAL_OR_INVALID_NAME")
-    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
-                *(f"LPT{i}" for i in range(1, 10))}
+    reserved = {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
     if any(part.split(".")[0].upper() in reserved for part in parts):
         raise ExportError("ARTIFACT_RESERVED_NAME")
     return value
@@ -69,8 +83,12 @@ def resolve_reference(origin: Path, reference: str, roots: tuple[Path, ...]) -> 
     text = reference.replace("\\", "/")
     if any(part == ".." for part in text.split("/")):
         raise ExportError("ASSET_REFERENCE_TRAVERSAL")
-    if (re.search(r"[<>\[\]{}*?]", text) or "%" in text or
-            re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", text) and not re.match(r"^[A-Za-z]:/", text)):
+    if (
+        re.search(r"[<>\[\]{}*?]", text)
+        or "%" in text
+        or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", text)
+        and not re.match(r"^[A-Za-z]:/", text)
+    ):
         raise ExportError("ASSET_RESOLVER_OR_PATTERN_UNSUPPORTED")
     if text.startswith("//"):
         raise ExportError("ASSET_NETWORK_REFERENCE_UNSUPPORTED")
@@ -103,11 +121,18 @@ def file_record(path: Path, limits: InspectionLimits) -> dict:
                 raise ExportError("ARTIFACT_SIZE_LIMIT")
             checksum.update(chunk)
     after = path.stat()
-    identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+
+    def identity(s):
+        return (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+
     if identity(before) != identity(after) or total != after.st_size:
         raise ExportError("ARTIFACT_CHANGED_DURING_INSPECTION")
-    return {"path": str(path), "bytes": total, "sha256": checksum.hexdigest(),
-            "mtime_ns": after.st_mtime_ns}
+    return {
+        "path": str(path),
+        "bytes": total,
+        "sha256": checksum.hexdigest(),
+        "mtime_ns": after.st_mtime_ns,
+    }
 
 
 def text_lines(path: Path, limits: InspectionLimits):

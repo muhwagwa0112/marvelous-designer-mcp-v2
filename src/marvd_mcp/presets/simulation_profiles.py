@@ -1,4 +1,5 @@
 """Simulation intent and measured runtime mappings. No native enum defaults."""
+
 from __future__ import annotations
 
 import math
@@ -38,16 +39,28 @@ class SimulationProfile:
             raise SimulationError("SIMULATION_PROFILE_INVALID")
         if self.mode not in {"fixed_steps", "observed_settling"}:
             raise SimulationError("SIMULATION_MODE_INVALID")
-        for value in (self.total_steps, self.chunk_steps, self.max_call_steps, self.consecutive_samples):
+        for value in (
+            self.total_steps,
+            self.chunk_steps,
+            self.max_call_steps,
+            self.consecutive_samples,
+        ):
             positive_integer(value)
         if self.total_steps > 1_000_000 or self.chunk_steps > self.max_call_steps:
             raise SimulationError("SIMULATION_BUDGET_INVALID")
-        if type(self.timeout) not in (float, int) or not math.isfinite(self.timeout) or self.timeout <= 0:
+        if (
+            type(self.timeout) not in (float, int)
+            or not math.isfinite(self.timeout)
+            or self.timeout <= 0
+        ):
             raise SimulationError("SIMULATION_TIMEOUT_INVALID")
         if self.backend not in {"current", "cpu", "gpu"}:
             raise SimulationError("SIMULATION_BACKEND_INVALID")
         if self.mode == "observed_settling":
-            if self.settling_metric not in {"max_vertex_displacement_m", "rms_vertex_displacement_m"}:
+            if self.settling_metric not in {
+                "max_vertex_displacement_m",
+                "rms_vertex_displacement_m",
+            }:
                 raise SimulationError("SETTLING_METRIC_REQUIRED")
             threshold = self.settling_threshold_m
             if type(threshold) not in (int, float) or not math.isfinite(threshold) or threshold < 0:
@@ -68,6 +81,7 @@ class RuntimeSimulationMapping:
     NativeBindingMap supplies documented parameter names and reviewed signatures.
     An empty mapping retains the observed current solver configuration.
     """
+
     runtime_fingerprint: str
     backend: str
     evidence_id: str
@@ -75,13 +89,21 @@ class RuntimeSimulationMapping:
     hardware_observed: bool = False
 
     def __post_init__(self):
-        if not self.runtime_fingerprint or not self.evidence_id or self.backend not in {"current", "cpu", "gpu"}:
+        if (
+            not self.runtime_fingerprint
+            or not self.evidence_id
+            or self.backend not in {"current", "cpu", "gpu"}
+        ):
             raise SimulationError("RUNTIME_MAPPING_REQUIRED")
         if type(self.hardware_observed) is not bool:
             raise SimulationError("HARDWARE_OBSERVATION_INVALID")
         settings = loads(canonical_bytes(list(self.settings)))
-        if any(set(item) != {"role", "values"} or type(item["role"]) is not str
-               or type(item["values"]) is not dict for item in settings):
+        if any(
+            set(item) != {"role", "values"}
+            or type(item["role"]) is not str
+            or type(item["values"]) is not dict
+            for item in settings
+        ):
             raise SimulationError("SETTING_MAPPING_INVALID")
         if len({item["role"] for item in settings}) != len(settings):
             raise SimulationError("DUPLICATE_SETTING_ROLE")
@@ -99,9 +121,15 @@ class ContinuityEvidence:
     verified: bool
 
     def permits(self, profile: SimulationProfile, runtime: str, avatar: str, pose: str) -> bool:
-        return (self.verified is True and self.solver_state_preserved is True and bool(self.fixture_id)
-                and self.runtime_fingerprint == runtime and self.profile_sha256 == profile.sha256
-                and self.avatar_sha256 == avatar and self.pose_sha256 == pose)
+        return (
+            self.verified is True
+            and self.solver_state_preserved is True
+            and bool(self.fixture_id)
+            and self.runtime_fingerprint == runtime
+            and self.profile_sha256 == profile.sha256
+            and self.avatar_sha256 == avatar
+            and self.pose_sha256 == pose
+        )
 
 
 def plan_chunks(profile: SimulationProfile, *, continuity_verified: bool) -> tuple[int, ...]:

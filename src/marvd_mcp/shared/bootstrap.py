@@ -1,4 +1,5 @@
 """Out-of-band, authenticated host bootstrap; no queue, install or key side effects."""
+
 from __future__ import annotations
 
 import hashlib
@@ -65,8 +66,12 @@ def bootstrap_trigger_path(sidecar_path: str | Path, pid: int) -> Path:
     return receipt.with_name(str(pid) + ".bootstrap-request.json")
 
 
-def verify_registered_wrapper(registration_path: str | Path, wrapper_path: str | Path,
-                              expected_sha256: str, plugin_title: str | None = None) -> None:
+def verify_registered_wrapper(
+    registration_path: str | Path,
+    wrapper_path: str | Path,
+    expected_sha256: str,
+    plugin_title: str | None = None,
+) -> None:
     """Read the host registry; never refresh or rewrite MD settings.
 
     The entry title is the one the wrapper's own bundle declares - the verified profile record of
@@ -81,8 +86,11 @@ def verify_registered_wrapper(registration_path: str | Path, wrapper_path: str |
     registry = loads(raw.decode("utf-8-sig"))
     entries = registry.get("plugins", []) if isinstance(registry, dict) else []
     title = plugin_title or bundle_title(Path(absolute_path(str(wrapper_path))).parent)
-    matches = [entry for entry in entries if isinstance(entry, dict)
-               and entry.get("m_PlugInTitle") == title]
+    matches = [
+        entry
+        for entry in entries
+        if isinstance(entry, dict) and entry.get("m_PlugInTitle") == title
+    ]
     wrapper = absolute_path(str(wrapper_path))
     if len(matches) != 1 or absolute_path(matches[0].get("m_SourcePath")) != wrapper:
         raise BootstrapMismatch("REGISTERED_WRAPPER_MISMATCH")
@@ -108,10 +116,16 @@ def bundle_title(bundle_root: str | Path) -> str:
         return LEGACY_PLUGIN_TITLE
 
 
-def prepare_bootstrap_trigger(sidecar_path: str | Path, *, process: dict[str, Any],
-                              wrapper_path: str | Path, bundle_id: str,
-                              expected_wrapper_sha256: str, registration_path: str | Path,
-                              lifetime_seconds: float = 30) -> dict[str, Any]:
+def prepare_bootstrap_trigger(
+    sidecar_path: str | Path,
+    *,
+    process: dict[str, Any],
+    wrapper_path: str | Path,
+    bundle_id: str,
+    expected_wrapper_sha256: str,
+    registration_path: str | Path,
+    lifetime_seconds: float = 30,
+) -> dict[str, Any]:
     """Explicit bootstrap input preparation, distinct from the read-only probe.
 
     No plugin nonce is invented. The plugin echoes this signed challenge in its
@@ -119,7 +133,12 @@ def prepare_bootstrap_trigger(sidecar_path: str | Path, *, process: dict[str, An
     overwritten; a timed-out trigger is an uncertain delivery, not a retry grant.
     """
     import math
-    if isinstance(lifetime_seconds, bool) or not math.isfinite(lifetime_seconds) or not 0 < lifetime_seconds <= 60:
+
+    if (
+        isinstance(lifetime_seconds, bool)
+        or not math.isfinite(lifetime_seconds)
+        or not 0 < lifetime_seconds <= 60
+    ):
         raise ValueError("Invalid bootstrap trigger lifetime")
     pid = process["pid"]
     config = load_bridge_config(sidecar_path)
@@ -131,14 +150,22 @@ def prepare_bootstrap_trigger(sidecar_path: str | Path, *, process: dict[str, An
     identity = {key: process[key] for key in ("pid", "process_created_at", "executable_identity")}
     # Validate kernel identity without inventing a plugin session nonce.
     from .protocol import sha256, timestamp
+
     if type(pid) is not int or pid <= 0:
         raise ValueError("Invalid process PID")
     timestamp(identity["process_created_at"])
     sha256(identity["executable_identity"])
-    ticket = {"schema_version": 1, "kind": "bootstrap_only", "challenge": str(uuid.uuid4()),
-              "process": identity, "wrapper_path": str(wrapper), "wrapper_sha256": expected_wrapper_sha256,
-              "bundle_id": bundle_id, "config_sha256": compute_config_digest(config),
-              "expires_at": (datetime.now(UTC) + timedelta(seconds=lifetime_seconds)).isoformat()}
+    ticket = {
+        "schema_version": 1,
+        "kind": "bootstrap_only",
+        "challenge": str(uuid.uuid4()),
+        "process": identity,
+        "wrapper_path": str(wrapper),
+        "wrapper_sha256": expected_wrapper_sha256,
+        "bundle_id": bundle_id,
+        "config_sha256": compute_config_digest(config),
+        "expires_at": (datetime.now(UTC) + timedelta(seconds=lifetime_seconds)).isoformat(),
+    }
     ticket["signature"] = sign(ticket, read_secret(config))
     path = bootstrap_trigger_path(sidecar_path, pid)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,8 +186,9 @@ def prepare_bootstrap_trigger(sidecar_path: str | Path, *, process: dict[str, An
     return ticket
 
 
-def retire_expired_bootstrap_intent(sidecar_path: str | Path, *, pid: int, secret: bytes,
-                                    now: float | None = None) -> dict[str, Any] | None:
+def retire_expired_bootstrap_intent(
+    sidecar_path: str | Path, *, pid: int, secret: bytes, now: float | None = None
+) -> dict[str, Any] | None:
     """Archive an expired signed intent beside itself; never consume a live grant.
 
     A pending intent inside its lifetime is a live single-use challenge and is never
@@ -184,20 +212,35 @@ def retire_expired_bootstrap_intent(sidecar_path: str | Path, *, pid: int, secre
     moment = datetime.now(UTC).timestamp() if now is None else now
     if expires_at > moment:
         raise BootstrapMismatch("BOOTSTRAP_INTENT_STILL_PENDING")
-    archived = path.with_name(path.name[: -len(".json")] + ".expired-" + str(uuid.uuid4()) + ".json")
+    archived = path.with_name(
+        path.name[: -len(".json")] + ".expired-" + str(uuid.uuid4()) + ".json"
+    )
     if archived.exists():
         raise BootstrapMismatch("BOOTSTRAP_ARCHIVE_COLLISION")
     os.replace(path, archived)
-    return {"path": str(path), "archived_path": str(archived),
-            "sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw),
-            "challenge": ticket.get("challenge"), "expires_at": ticket.get("expires_at"),
-            "archived_at": moment, "expired": True, "consumed": False,
-            "replay_allowed": False}
+    return {
+        "path": str(path),
+        "archived_path": str(archived),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "bytes": len(raw),
+        "challenge": ticket.get("challenge"),
+        "expires_at": ticket.get("expires_at"),
+        "archived_at": moment,
+        "expired": True,
+        "consumed": False,
+        "replay_allowed": False,
+    }
 
 
-def read_bootstrap_trigger(sidecar_path: str | Path, *, config: dict[str, Any],
-                           process: dict[str, Any], wrapper_path: str | Path,
-                           bundle_id: str, secret: bytes) -> dict[str, Any] | None:
+def read_bootstrap_trigger(
+    sidecar_path: str | Path,
+    *,
+    config: dict[str, Any],
+    process: dict[str, Any],
+    wrapper_path: str | Path,
+    bundle_id: str,
+    secret: bytes,
+) -> dict[str, Any] | None:
     """Read the pending intent; an expired intent is refused, never retried."""
     path = bootstrap_trigger_path(sidecar_path, process["pid"])
     if not path.exists():
@@ -209,16 +252,23 @@ def read_bootstrap_trigger(sidecar_path: str | Path, *, config: dict[str, Any],
     ticket = loads(raw)
     if not isinstance(ticket, dict) or not verify(ticket, secret):
         raise BootstrapMismatch("BOOTSTRAP_INTENT_SIGNATURE_INVALID")
-    expected = {"schema_version": 1, "kind": "bootstrap_only", "bundle_id": bundle_id,
-                "config_sha256": compute_config_digest(config),
-                "process": {key: process[key] for key in ("pid", "process_created_at", "executable_identity")},
-                "wrapper_path": str(absolute_path(str(wrapper_path))),
-                "wrapper_sha256": file_digest(absolute_path(str(wrapper_path)))}
+    expected = {
+        "schema_version": 1,
+        "kind": "bootstrap_only",
+        "bundle_id": bundle_id,
+        "config_sha256": compute_config_digest(config),
+        "process": {
+            key: process[key] for key in ("pid", "process_created_at", "executable_identity")
+        },
+        "wrapper_path": str(absolute_path(str(wrapper_path))),
+        "wrapper_sha256": file_digest(absolute_path(str(wrapper_path))),
+    }
     if set(ticket) != set(expected) | {"challenge", "expires_at", "signature"}:
         raise BootstrapMismatch("BOOTSTRAP_INTENT_FIELDS_INVALID")
     if any(ticket.get(key) != value for key, value in expected.items()):
         raise BootstrapMismatch("BOOTSTRAP_INTENT_MISMATCH")
     from .protocol import strict_uuid, timestamp
+
     strict_uuid(ticket["challenge"])
     if timestamp(ticket["expires_at"]) <= datetime.now(UTC).timestamp():
         raise BootstrapMismatch("BOOTSTRAP_INTENT_EXPIRED")
@@ -241,7 +291,10 @@ def observe_process_identity(pid: int) -> dict[str, Any]:
     kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
     kernel.GetProcessTimes.restype = wintypes.BOOL
     kernel.QueryFullProcessImageNameW.argtypes = [
-        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD),
+        wintypes.HANDLE,
+        wintypes.DWORD,
+        wintypes.LPWSTR,
+        ctypes.POINTER(wintypes.DWORD),
     ]
     kernel.QueryFullProcessImageNameW.restype = wintypes.BOOL
     handle = kernel.OpenProcess(0x1000, False, pid)
@@ -249,8 +302,13 @@ def observe_process_identity(pid: int) -> dict[str, Any]:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         creation, exit_time, kernel_time, user_time = [wintypes.FILETIME() for _ in range(4)]
-        if not kernel.GetProcessTimes(handle, ctypes.byref(creation), ctypes.byref(exit_time),
-                                      ctypes.byref(kernel_time), ctypes.byref(user_time)):
+        if not kernel.GetProcessTimes(
+            handle,
+            ctypes.byref(creation),
+            ctypes.byref(exit_time),
+            ctypes.byref(kernel_time),
+            ctypes.byref(user_time),
+        ):
             raise ctypes.WinError(ctypes.get_last_error())
         size = wintypes.DWORD(32768)
         buffer = ctypes.create_unicode_buffer(size.value)
@@ -258,10 +316,13 @@ def observe_process_identity(pid: int) -> dict[str, Any]:
             raise ctypes.WinError(ctypes.get_last_error())
         ticks = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
         created = datetime(1601, 1, 1, tzinfo=UTC) + timedelta(microseconds=ticks // 10)
-        return {"pid": pid, "process_created_at": created.isoformat(),
-                "executable_identity": file_digest(Path(buffer.value)),
-                "executable_version": executable_version_resource(Path(buffer.value)),
-                "executable_path": str(Path(buffer.value).resolve())}
+        return {
+            "pid": pid,
+            "process_created_at": created.isoformat(),
+            "executable_identity": file_digest(Path(buffer.value)),
+            "executable_version": executable_version_resource(Path(buffer.value)),
+            "executable_path": str(Path(buffer.value).resolve()),
+        }
     finally:
         kernel.CloseHandle(handle)
 
@@ -272,13 +333,23 @@ def executable_version_resource(path: Path) -> str | None:
         return None
     import ctypes
     from ctypes import wintypes
+
     version = ctypes.WinDLL("version", use_last_error=True)
     version.GetFileVersionInfoSizeW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(wintypes.DWORD)]
     version.GetFileVersionInfoSizeW.restype = wintypes.DWORD
-    version.GetFileVersionInfoW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p]
+    version.GetFileVersionInfoW.argtypes = [
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+    ]
     version.GetFileVersionInfoW.restype = wintypes.BOOL
-    version.VerQueryValueW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR,
-                                      ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.UINT)]
+    version.VerQueryValueW.argtypes = [
+        ctypes.c_void_p,
+        wintypes.LPCWSTR,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.UINT),
+    ]
     version.VerQueryValueW.restype = wintypes.BOOL
     handle = wintypes.DWORD()
     size = version.GetFileVersionInfoSizeW(str(path), ctypes.byref(handle))
@@ -288,13 +359,18 @@ def executable_version_resource(path: Path) -> str | None:
     if not version.GetFileVersionInfoW(str(path), 0, size, data):
         return None
     pointer, length = ctypes.c_void_p(), wintypes.UINT()
-    if not version.VerQueryValueW(data, "\\", ctypes.byref(pointer), ctypes.byref(length)) or length.value < 52:
+    if (
+        not version.VerQueryValueW(data, "\\", ctypes.byref(pointer), ctypes.byref(length))
+        or length.value < 52
+    ):
         return None
     fields = ctypes.cast(pointer, ctypes.POINTER(wintypes.DWORD * 13)).contents
     if fields[0] != 0xFEEF04BD:
         return None
-    return ".".join(str(value) for value in (fields[2] >> 16, fields[2] & 65535,
-                                              fields[3] >> 16, fields[3] & 65535))
+    return ".".join(
+        str(value)
+        for value in (fields[2] >> 16, fields[2] & 65535, fields[3] >> 16, fields[3] & 65535)
+    )
 
 
 def validate_instance(instance: Any) -> dict[str, Any]:
@@ -324,26 +400,40 @@ def bundled_profile(manifest: Any) -> dict[str, Any]:
         raise BootstrapMismatch("BUNDLE_MANIFEST_INVALID")
     profile = manifest.get("profile")
     if profile is None:
-        return {"version": LEGACY_PROFILE_VERSION,
-                "accepted_versions": (LEGACY_PROFILE_VERSION,), "authority_root": None,
-                "title": None}
+        return {
+            "version": LEGACY_PROFILE_VERSION,
+            "accepted_versions": (LEGACY_PROFILE_VERSION,),
+            "authority_root": None,
+            "title": None,
+        }
     if not isinstance(profile, dict) or set(profile) != PROFILE_FIELDS:
         raise BootstrapMismatch("BUNDLE_PROFILE_INVALID")
     versions = profile["accepted_command_versions"]
     if not isinstance(versions, list) or not versions:
         raise BootstrapMismatch("BUNDLE_PROFILE_INVALID")
     if profile["version"] == CANDIDATE_PROFILE_VERSION:
-        if (tuple(versions) != CANDIDATE_ACCEPTED_VERSIONS
-                or profile["title"] not in {CANDIDATE_PROFILE_TITLE, FINAL_CANDIDATE_PROFILE_TITLE}
-                or not isinstance(profile["authority_root"], str)
-                or not profile["authority_root"].strip()):
+        if (
+            tuple(versions) != CANDIDATE_ACCEPTED_VERSIONS
+            or profile["title"] not in {CANDIDATE_PROFILE_TITLE, FINAL_CANDIDATE_PROFILE_TITLE}
+            or not isinstance(profile["authority_root"], str)
+            or not profile["authority_root"].strip()
+        ):
             raise BootstrapMismatch("BUNDLE_PROFILE_INVALID")
-        return {"version": CANDIDATE_PROFILE_VERSION, "accepted_versions": tuple(versions),
-                "authority_root": profile["authority_root"], "title": profile["title"]}
-    if profile["version"] == LEGACY_PROFILE_VERSION \
-            and tuple(versions) == (LEGACY_PROFILE_VERSION,):
-        return {"version": LEGACY_PROFILE_VERSION, "accepted_versions": tuple(versions),
-                "authority_root": None, "title": profile["title"]}
+        return {
+            "version": CANDIDATE_PROFILE_VERSION,
+            "accepted_versions": tuple(versions),
+            "authority_root": profile["authority_root"],
+            "title": profile["title"],
+        }
+    if profile["version"] == LEGACY_PROFILE_VERSION and tuple(versions) == (
+        LEGACY_PROFILE_VERSION,
+    ):
+        return {
+            "version": LEGACY_PROFILE_VERSION,
+            "accepted_versions": tuple(versions),
+            "authority_root": None,
+            "title": profile["title"],
+        }
     raise BootstrapMismatch("BUNDLE_PROFILE_VERSION_UNSUPPORTED")
 
 
@@ -359,11 +449,23 @@ def verify_bundle(bundle_root: str | Path, bundle_id: str) -> dict[str, Any]:
     if manifest.get("schema_version") != 1 or manifest.get("protocol_version") != 3:
         raise BootstrapMismatch("BUNDLE_PROTOCOL_MISMATCH")
     files = manifest.get("files")
-    required = {"marvd_mcp_v3.py", "marvd_mcp_dispatcher.py", "shared/codec.py",
-                "shared/config_codec.py", "shared/bootstrap.py", "shared/protocol.py",
-                "ipc_v3.py", "state/db.py", "state/coordinator.py", "state/prepared.py",
-                "results.py", "contracts/model.py", "contracts/return_rules.py",
-                "docs_api/types.py", "native_bindings.json"}
+    required = {
+        "marvd_mcp_v3.py",
+        "marvd_mcp_dispatcher.py",
+        "shared/codec.py",
+        "shared/config_codec.py",
+        "shared/bootstrap.py",
+        "shared/protocol.py",
+        "ipc_v3.py",
+        "state/db.py",
+        "state/coordinator.py",
+        "state/prepared.py",
+        "results.py",
+        "contracts/model.py",
+        "contracts/return_rules.py",
+        "docs_api/types.py",
+        "native_bindings.json",
+    }
     if not isinstance(files, dict) or not required.issubset(files):
         raise BootstrapMismatch("BUNDLE_FILES_MISSING")
     for relative, expected in files.items():
@@ -375,25 +477,38 @@ def verify_bundle(bundle_root: str | Path, bundle_id: str) -> dict[str, Any]:
     return manifest
 
 
-def write_bootstrap_receipt(sidecar_path: str | Path, *, config: dict[str, Any],
-                            instance: dict[str, Any], wrapper_path: str | Path,
-                            bundle_id: str, md_build: Any, secret: bytes,
-                            challenge: str | None = None) -> dict[str, Any]:
+def write_bootstrap_receipt(
+    sidecar_path: str | Path,
+    *,
+    config: dict[str, Any],
+    instance: dict[str, Any],
+    wrapper_path: str | Path,
+    bundle_id: str,
+    md_build: Any,
+    secret: bytes,
+    challenge: str | None = None,
+) -> dict[str, Any]:
     """Called by the actual plugin session, after identity and bundle verification."""
     validate_instance(instance)
     wrapper = absolute_path(str(wrapper_path))
     receipt = {
-        "schema_version": 1, "protocol_version": 3,
+        "schema_version": 1,
+        "protocol_version": 3,
         "sidecar_path": str(absolute_path(str(sidecar_path))),
-        "state_root": config["state_root"], "queue_root": str(Path(config["state_root"]) / "queue"),
-        "config_sha256": compute_config_digest(config), "bundle_id": bundle_id,
+        "state_root": config["state_root"],
+        "queue_root": str(Path(config["state_root"]) / "queue"),
+        "config_sha256": compute_config_digest(config),
+        "bundle_id": bundle_id,
         "state_database": str(Path(config["state_root"]) / "state-v3.sqlite3"),
         "plugin_bundle_sha256": config["plugin_bundle_sha256"],
         "server_bundle_sha256": config["server_bundle_sha256"],
         "shared_codec_sha256": config["shared_codec_sha256"],
-        "wrapper_path": str(wrapper), "wrapper_sha256": file_digest(wrapper),
-        "python_version": platform.python_version(), "md_build": md_build,
-        "instance": instance, "observed_at": datetime.now(UTC).isoformat(),
+        "wrapper_path": str(wrapper),
+        "wrapper_sha256": file_digest(wrapper),
+        "python_version": platform.python_version(),
+        "md_build": md_build,
+        "instance": instance,
+        "observed_at": datetime.now(UTC).isoformat(),
         "registration_verified": False,
         "bootstrap_challenge": challenge,
     }
@@ -402,21 +517,35 @@ def write_bootstrap_receipt(sidecar_path: str | Path, *, config: dict[str, Any],
     return receipt
 
 
-def bootstrap_probe(sidecar_path: str | Path, *, pid: int, wrapper_path: str | Path,
-                    bundle_id: str, expected_instance: dict[str, Any] | None = None,
-                    max_age_seconds: float = 120, allow_development_overrides: bool = False,
-                    observed_process: dict[str, Any] | None = None,
-                    expected_challenge: str | None = None,
-                    expected_wrapper_sha256: str | None = None) -> dict[str, Any]:
+def bootstrap_probe(
+    sidecar_path: str | Path,
+    *,
+    pid: int,
+    wrapper_path: str | Path,
+    bundle_id: str,
+    expected_instance: dict[str, Any] | None = None,
+    max_age_seconds: float = 120,
+    allow_development_overrides: bool = False,
+    observed_process: dict[str, Any] | None = None,
+    expected_challenge: str | None = None,
+    expected_wrapper_sha256: str | None = None,
+) -> dict[str, Any]:
     """Read a signed receipt independently of the queue. Does not trigger MD.
 
     Caller must additionally verify plugin registration and perform a signed runtime
     probe. ``observed_process`` is a host-adapter seam, never caller wire input.
     """
     import math
-    if isinstance(max_age_seconds, bool) or not math.isfinite(max_age_seconds) or max_age_seconds <= 0:
+
+    if (
+        isinstance(max_age_seconds, bool)
+        or not math.isfinite(max_age_seconds)
+        or max_age_seconds <= 0
+    ):
         raise ValueError("Invalid receipt freshness bound")
-    config = load_bridge_config(sidecar_path, allow_development_overrides=allow_development_overrides)
+    config = load_bridge_config(
+        sidecar_path, allow_development_overrides=allow_development_overrides
+    )
     secret = read_secret(config)
     with bootstrap_receipt_path(sidecar_path, pid).open("rb") as stream:
         raw = stream.read(MAX_BOOTSTRAP_BYTES + 1)
@@ -426,10 +555,13 @@ def bootstrap_probe(sidecar_path: str | Path, *, pid: int, wrapper_path: str | P
     if not isinstance(receipt, dict) or not verify(receipt, secret):
         raise BootstrapMismatch("BOOTSTRAP_SIGNATURE_INVALID")
     expected = {
-        "schema_version": 1, "protocol_version": 3,
+        "schema_version": 1,
+        "protocol_version": 3,
         "sidecar_path": str(absolute_path(str(sidecar_path))),
-        "state_root": config["state_root"], "queue_root": str(Path(config["state_root"]) / "queue"),
-        "config_sha256": compute_config_digest(config), "bundle_id": bundle_id,
+        "state_root": config["state_root"],
+        "queue_root": str(Path(config["state_root"]) / "queue"),
+        "config_sha256": compute_config_digest(config),
+        "bundle_id": bundle_id,
         "state_database": str(Path(config["state_root"]) / "state-v3.sqlite3"),
         "plugin_bundle_sha256": config["plugin_bundle_sha256"],
         "server_bundle_sha256": config["server_bundle_sha256"],
@@ -449,8 +581,10 @@ def bootstrap_probe(sidecar_path: str | Path, *, pid: int, wrapper_path: str | P
     ):
         raise BootstrapMismatch("BOOTSTRAP_INSTANCE_MISMATCH", receipt)
     observed = observed_process if observed_process is not None else observe_process_identity(pid)
-    if any(receipt["instance"][key] != observed.get(key)
-           for key in ("pid", "process_created_at", "executable_identity")):
+    if any(
+        receipt["instance"][key] != observed.get(key)
+        for key in ("pid", "process_created_at", "executable_identity")
+    ):
         raise BootstrapMismatch("BOOTSTRAP_PROCESS_MISMATCH", receipt)
     timestamp = datetime.fromisoformat(receipt["observed_at"].replace("Z", "+00:00"))
     if timestamp.tzinfo is None:

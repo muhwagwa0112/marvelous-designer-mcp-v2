@@ -3,23 +3,28 @@
 Uses installed export profiles and the existing v4 signed queue. Never accepts
 caller-authored files/receipts, guesses units, or treats OBJ indices as identities.
 """
+
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
+from .adapters.export import compile_export_options
 from .artifacts.mesh_observation import read_obj_geometry
 from .artifacts.paths import InspectionLimits, checked_path, file_record
 from .ipc_v4 import CommandPaths
 from .presets.export_profiles import ExportError, ReviewedExportBinding, profile_from_mapping
-from .adapters.export import compile_export_options
 from .scene.snapshots import snapshot_hash
 from .shared.codec import digest
 from .shared.command_v4 import parse_command, read_command, validate_receipt_v4
 
+_DEFAULT_LIMITS = InspectionLimits()
 
-REMAINING = ("EXPORT_PHYSICAL_UNITS_AXES_UNQUALIFIED",
-             "EXPORT_PHYSICAL_VERTEX_CORRESPONDENCE_UNQUALIFIED",
-             "COLLISION_OBSERVER_UNAVAILABLE", "CONTINUITY_NOT_ESTABLISHED_BY_EXPORT")
+REMAINING = (
+    "EXPORT_PHYSICAL_UNITS_AXES_UNQUALIFIED",
+    "EXPORT_PHYSICAL_VERTEX_CORRESPONDENCE_UNQUALIFIED",
+    "COLLISION_OBSERVER_UNAVAILABLE",
+    "CONTINUITY_NOT_ESTABLISHED_BY_EXPORT",
+)
 
 
 def require(condition, reason):
@@ -46,68 +51,112 @@ class NativeObjGeometryObserver:
     produce GeometryObservation until units AND correspondence have a validated
     production contract. No caller-provided verified flag is supported.
     """
-    def __init__(self, session, export, *, profile_config, limits=InspectionLimits(),
-                 target_kind="garment", calibration_reference=None):
+
+    def __init__(
+        self,
+        session,
+        export,
+        *,
+        profile_config,
+        limits=_DEFAULT_LIMITS,
+        target_kind="garment",
+        calibration_reference=None,
+    ):
         self.session, self.export, self.limits = session, export, limits
         require(target_kind in {"garment", "avatar"}, "SIMULATION_GEOMETRY_TARGET_KIND_INVALID")
         self.target_kind, self.calibration_reference = target_kind, calibration_reference
         self.calibration = None
         self.config = deepcopy(profile_config)
         self.profile = profile_from_mapping(self.config["profile"])
-        require(self.profile.format == "obj" and self.profile.required_level != "presence",
-                "SIMULATION_GEOMETRY_STRUCTURED_OBJ_REQUIRED")
-        require(self.profile.options.get("bExportGarment") is (target_kind == "garment")
-                and self.profile.options.get("bExportAvatar") is (target_kind == "avatar"),
-                "SIMULATION_GEOMETRY_GARMENT_SCOPE_REQUIRED")
+        require(
+            self.profile.format == "obj" and self.profile.required_level != "presence",
+            "SIMULATION_GEOMETRY_STRUCTURED_OBJ_REQUIRED",
+        )
+        require(
+            self.profile.options.get("bExportGarment") is (target_kind == "garment")
+            and self.profile.options.get("bExportAvatar") is (target_kind == "avatar"),
+            "SIMULATION_GEOMETRY_GARMENT_SCOPE_REQUIRED",
+        )
         values = dict(self.config["binding"])
         for key in ("inactive_fields", "unavailable_fields"):
             values[key] = frozenset(values.get(key, []))
-        self.options = compile_export_options(self.profile, ReviewedExportBinding(**values),
-            runtime_fingerprint=values["runtime_fingerprint"])
+        self.options = compile_export_options(
+            self.profile,
+            ReviewedExportBinding(**values),
+            runtime_fingerprint=values["runtime_fingerprint"],
+        )
         self.records = []
 
     def _scope(self):
         s = self.session
         observed = s.inspect()
         require(observed.source is s, "SIMULATION_GEOMETRY_SNAPSHOT_SOURCE_MISMATCH")
-        return {"session_id": s.bridge.session_id, "document_id": s.document_id,
-                "document_generation": s.document_generation,
-                "instance": s.instance.to_dict(), "snapshot_sha256": snapshot_hash(observed.value),
-                "runtime_fingerprint": observed.value["runtime_fingerprint"]}
+        return {
+            "session_id": s.bridge.session_id,
+            "document_id": s.document_id,
+            "document_generation": s.document_generation,
+            "instance": s.instance.to_dict(),
+            "snapshot_sha256": snapshot_hash(observed.value),
+            "runtime_fingerprint": observed.value["runtime_fingerprint"],
+        }
 
     def _authenticated(self, request_id, capability, scope):
         s = self.session
         paths = CommandPaths(s.bridge.root / "queue", s.instance)
         command_path = checked_path(paths.file("commands", request_id), (s.bridge.root,))
         receipt_path = checked_path(paths.file("receipts", request_id), (s.bridge.root,))
-        command = parse_command(read_command(command_path), s.bridge.secret,
-            instance=s.instance, authority_root=str(s.bridge.verify_authority_root()),
-            authorize_entry=False, accepted_versions=(4,))
-        receipt = validate_receipt_v4(read_command(receipt_path), command, secret=s.bridge.secret,
-            physical_instance_key=s.instance.key, plugin_nonce=s.instance.plugin_session_nonce)
+        command = parse_command(
+            read_command(command_path),
+            s.bridge.secret,
+            instance=s.instance,
+            authority_root=str(s.bridge.verify_authority_root()),
+            authorize_entry=False,
+            accepted_versions=(4,),
+        )
+        receipt = validate_receipt_v4(
+            read_command(receipt_path),
+            command,
+            secret=s.bridge.secret,
+            physical_instance_key=s.instance.key,
+            plugin_nonce=s.instance.plugin_session_nonce,
+        )
         view = command.request_view
         binding = s.bridge.bindings[capability]
         job = s.bridge.job_context or {}
-        require(view["operation"]["capability_id"] == capability
-                and view["session_id"] == scope["session_id"]
-                and view["document_id"] == scope["document_id"]
-                and receipt["document_generation"] == scope["document_generation"]
-                and receipt["job_id"] == job.get("job_id")
-                and receipt["broker_id"] == job.get("broker_instance_id")
-                and receipt["epoch"] == job.get("broker_epoch")
-                and view["config_sha256"] == s.bridge.config_sha256
-                and view["contract_sha256"] == binding["contract_sha256"]
-                and binding["runtime_fingerprint"] == scope["runtime_fingerprint"],
-                "SIMULATION_GEOMETRY_RECEIPT_SCOPE_MISMATCH")
-        require(receipt["native_entry_state"] == "returned" and receipt["return_kind"] == "synchronous"
-                and receipt["api_outcome"] == "success" and receipt["postcondition_state"] == "passed"
-                and receipt["effect_state"] == ("none" if capability == "api.utility_api.GetClothPositions" else "applied")
-                and receipt["operation_result"].get("native_started") is True,
-                "SIMULATION_GEOMETRY_NATIVE_OUTCOME_UNCONFIRMED")
-        return command, receipt, {"request_id": request_id,
-            "command": file_record(command_path, self.limits),
-            "receipt": file_record(receipt_path, self.limits), "receipt_hash": digest(receipt),
-            "command_sha256": command.command_sha256}
+        require(
+            view["operation"]["capability_id"] == capability
+            and view["session_id"] == scope["session_id"]
+            and view["document_id"] == scope["document_id"]
+            and receipt["document_generation"] == scope["document_generation"]
+            and receipt["job_id"] == job.get("job_id")
+            and receipt["broker_id"] == job.get("broker_instance_id")
+            and receipt["epoch"] == job.get("broker_epoch")
+            and view["config_sha256"] == s.bridge.config_sha256
+            and view["contract_sha256"] == binding["contract_sha256"]
+            and binding["runtime_fingerprint"] == scope["runtime_fingerprint"],
+            "SIMULATION_GEOMETRY_RECEIPT_SCOPE_MISMATCH",
+        )
+        require(
+            receipt["native_entry_state"] == "returned"
+            and receipt["return_kind"] == "synchronous"
+            and receipt["api_outcome"] == "success"
+            and receipt["postcondition_state"] == "passed"
+            and receipt["effect_state"]
+            == ("none" if capability == "api.utility_api.GetClothPositions" else "applied")
+            and receipt["operation_result"].get("native_started") is True,
+            "SIMULATION_GEOMETRY_NATIVE_OUTCOME_UNCONFIRMED",
+        )
+        return (
+            command,
+            receipt,
+            {
+                "request_id": request_id,
+                "command": file_record(command_path, self.limits),
+                "receipt": file_record(receipt_path, self.limits),
+                "receipt_hash": digest(receipt),
+                "command_sha256": command.command_sha256,
+            },
+        )
 
     def calibrate(self, reference):
         """Acquire two exports under one writer; no caller-supplied calibration data.
@@ -116,38 +165,67 @@ class NativeObjGeometryObserver:
         and garment/avatar scope. It is not a reference meter or physical ID source.
         """
         from .export_geometry_calibration import compare_export_frames
-        require(isinstance(reference, NativeObjGeometryObserver) and reference is not self
-                and reference.session is self.session and reference.target_kind == self.target_kind,
-                "EXPORT_CALIBRATION_SESSION_OR_TARGET_MISMATCH")
+
+        require(
+            isinstance(reference, NativeObjGeometryObserver)
+            and reference is not self
+            and reference.session is self.session
+            and reference.target_kind == self.target_kind,
+            "EXPORT_CALIBRATION_SESSION_OR_TARGET_MISMATCH",
+        )
         with self.session.writer():
             try:
                 before = reference._sample(None)
             finally:
                 self.records.extend(deepcopy(reference.records[-1:]))
             after = self._sample(None)
-            require(before.evidence["scope"] == after.evidence["scope"], "EXPORT_CALIBRATION_SCENE_CHANGED")
+            require(
+                before.evidence["scope"] == after.evidence["scope"],
+                "EXPORT_CALIBRATION_SCENE_CHANGED",
+            )
             # Reauthenticate the first signed acquisition after the second export,
             # so edits to its bytes during acquisition cannot become calibration.
-            for owner, sample in ((reference,before),(self,after)):
+            for owner, sample in ((reference, before), (self, after)):
                 evidence = sample.evidence
-                _,receipt,_ = owner._authenticated(evidence["export_request"]["request_id"],
-                    "api.export_api.ExportOBJW", evidence["scope"])
+                _, receipt, _ = owner._authenticated(
+                    evidence["export_request"]["request_id"],
+                    "api.export_api.ExportOBJW",
+                    evidence["scope"],
+                )
                 mesh = evidence["mesh"]
                 path = Path(mesh["artifact"]["path"])
-                require(read_obj_geometry(path, limits=owner.limits, require_uv=owner.profile.require_uv) == mesh
-                        and digest(receipt) == evidence["export_request"]["receipt_hash"],
-                        "EXPORT_CALIBRATION_ACQUISITION_CHANGED")
-            measured = compare_export_frames(before.evidence["mesh"], after.evidence["mesh"],
-                reference.options[0]["fields"], self.options[0]["fields"])
-            self.calibration = {**measured, "scope":after.evidence["scope"], "target_kind":self.target_kind,
-                "reference":before.evidence["export_request"], "target":after.evidence["export_request"],
-                "reference_artifact":before.evidence["mesh"]["artifact"],
-                "target_artifact":after.evidence["mesh"]["artifact"],
-                "reference_profile_sha256":digest(reference.config), "target_profile_sha256":digest(self.config),
-                "evidence_origin":after.evidence["evidence_origin"],
-                "loaded_avatar_pose_verified":False,
-                "remaining":[*REMAINING, "AVATAR_LOADED_POSE_IDENTITY_UNOBSERVED"],
-                "native_xyz_reference_scope":"relative export calibration does not consume native XYZ; acquire_cloth_obj_pair separately authenticates full reads"}
+                require(
+                    read_obj_geometry(
+                        path, limits=owner.limits, require_uv=owner.profile.require_uv
+                    )
+                    == mesh
+                    and digest(receipt) == evidence["export_request"]["receipt_hash"],
+                    "EXPORT_CALIBRATION_ACQUISITION_CHANGED",
+                )
+            measured = compare_export_frames(
+                before.evidence["mesh"],
+                after.evidence["mesh"],
+                reference.options[0]["fields"],
+                self.options[0]["fields"],
+            )
+            self.calibration = {
+                **measured,
+                "scope": after.evidence["scope"],
+                "target_kind": self.target_kind,
+                "reference": before.evidence["export_request"],
+                "target": after.evidence["export_request"],
+                "reference_artifact": before.evidence["mesh"]["artifact"],
+                "target_artifact": after.evidence["mesh"]["artifact"],
+                "reference_profile_sha256": digest(reference.config),
+                "target_profile_sha256": digest(self.config),
+                "evidence_origin": after.evidence["evidence_origin"],
+                "loaded_avatar_pose_verified": False,
+                "remaining": [*REMAINING, "AVATAR_LOADED_POSE_IDENTITY_UNOBSERVED"],
+                "native_xyz_reference_scope": (
+                    "relative export calibration does not consume native XYZ; "
+                    "acquire_cloth_obj_pair separately authenticates full reads"
+                ),
+            }
             self.calibration["evidence_id"] = digest(self.calibration)
             return after
 
@@ -162,40 +240,72 @@ class NativeObjGeometryObserver:
         with s.writer():
             require(len(self.records) < 16, "SIMULATION_GEOMETRY_SAMPLE_LIMIT")
             scope = self._scope()
-            require(self.config["binding"]["runtime_fingerprint"] == scope["runtime_fingerprint"],
-                    "SIMULATION_GEOMETRY_PROFILE_SCOPE_MISMATCH")
+            require(
+                self.config["binding"]["runtime_fingerprint"] == scope["runtime_fingerprint"],
+                "SIMULATION_GEOMETRY_PROFILE_SCOPE_MISMATCH",
+            )
             simulation_ref = None
             if request_id is not None:
-                _, _, simulation_ref = self._authenticated(request_id, "api.utility_api.Simulate", scope)
+                _, _, simulation_ref = self._authenticated(
+                    request_id, "api.utility_api.Simulate", scope
+                )
             exported = self.export({})
             # Retain failures, including unknown native outcomes; never re-export.
             self.records.append({"request_id": request_id, "export": exported})
-            require(exported.get("complete") is True, exported.get("reason_code") or "SIMULATION_GEOMETRY_EXPORT_FAILED")
+            require(
+                exported.get("complete") is True,
+                exported.get("reason_code") or "SIMULATION_GEOMETRY_EXPORT_FAILED",
+            )
             result = exported["native_result"]
-            command, receipt, export_ref = self._authenticated(result["request_id"], "api.export_api.ExportOBJW", scope)
-            require((result.get("receipt_ref") or {}).get("receipt_hash") == digest(receipt),
-                    "SIMULATION_GEOMETRY_RECEIPT_HASH_MISMATCH")
-            root = checked_path(Path(exported["staging_path"]), tuple(Path(r).resolve() for r in s.bridge.output_roots))
+            command, receipt, export_ref = self._authenticated(
+                result["request_id"], "api.export_api.ExportOBJW", scope
+            )
+            require(
+                (result.get("receipt_ref") or {}).get("receipt_hash") == digest(receipt),
+                "SIMULATION_GEOMETRY_RECEIPT_HASH_MISMATCH",
+            )
+            root = checked_path(
+                Path(exported["staging_path"]),
+                tuple(Path(r).resolve() for r in s.bridge.output_roots),
+            )
             path = checked_path(root / self.profile.expected_files[0], (root,))
-            require(path.suffix.lower() == ".obj" and Path(command.request_view["operation"]["args"][0]) == path,
-                    "SIMULATION_GEOMETRY_EXPORT_PATH_MISMATCH")
-            require(list(command.request_view["operation"]["args"])[1:] == self.options,
-                    "SIMULATION_GEOMETRY_EXPORT_OPTIONS_MISMATCH")
+            require(
+                path.suffix.lower() == ".obj"
+                and Path(command.request_view["operation"]["args"][0]) == path,
+                "SIMULATION_GEOMETRY_EXPORT_PATH_MISMATCH",
+            )
+            require(
+                list(command.request_view["operation"]["args"])[1:] == self.options,
+                "SIMULATION_GEOMETRY_EXPORT_OPTIONS_MISMATCH",
+            )
             signed = [a for a in receipt["artifacts"] if Path(a["path"]) == path]
             verified = [a for a in exported["verification"]["files"] if Path(a["path"]) == path]
-            require(len(signed) == len(verified) == 1 and signed[0].get("sha256"),
-                    "SIMULATION_GEOMETRY_SIGNED_ARTIFACT_REQUIRED")
+            require(
+                len(signed) == len(verified) == 1 and signed[0].get("sha256"),
+                "SIMULATION_GEOMETRY_SIGNED_ARTIFACT_REQUIRED",
+            )
             mesh = read_obj_geometry(path, limits=self.limits, require_uv=self.profile.require_uv)
-            require(mesh["artifact"]["sha256"] == signed[0]["sha256"] == verified[0]["sha256"]
-                    and mesh["artifact"]["bytes"] == verified[0]["bytes"],
-                    "SIMULATION_GEOMETRY_ARTIFACT_HASH_MISMATCH")
+            require(
+                mesh["artifact"]["sha256"] == signed[0]["sha256"] == verified[0]["sha256"]
+                and mesh["artifact"]["bytes"] == verified[0]["bytes"],
+                "SIMULATION_GEOMETRY_ARTIFACT_HASH_MISMATCH",
+            )
             require(self._scope() == scope, "SIMULATION_GEOMETRY_DOCUMENT_CHANGED")
-            evidence = {"scope": scope, "simulation_request": simulation_ref, "export_request": export_ref,
+            evidence = {
+                "scope": scope,
+                "simulation_request": simulation_ref,
+                "export_request": export_ref,
                 "evidence_origin": receipt["operation_result"].get("evidence_origin"),
-                "mesh": mesh, "target_kind":self.target_kind, "declared_coordinates": self.config["profile"]["coordinates"],
-                "export_profile_sha256": digest(self.config), "remaining": list(REMAINING),
-                "physical_units_verified": False, "physical_vertex_identity_verified": False,
-                "collisions_clear": None, "settled": None}
+                "mesh": mesh,
+                "target_kind": self.target_kind,
+                "declared_coordinates": self.config["profile"]["coordinates"],
+                "export_profile_sha256": digest(self.config),
+                "remaining": list(REMAINING),
+                "physical_units_verified": False,
+                "physical_vertex_identity_verified": False,
+                "collisions_clear": None,
+                "settled": None,
+            }
             evidence["evidence_id"] = digest(evidence)
             self.records[-1]["geometry"] = evidence
             return ExportGeometrySample(s, request_id, evidence)

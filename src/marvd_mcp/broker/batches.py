@@ -5,11 +5,13 @@ returned even when it stops early (partial effect retention). Cancellation is ho
 steps only: a native call under way is never reported as cancelled, and a failed step stops the
 batch instead of continuing into work whose preconditions just changed.
 """
+
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
 
 DEFAULT_MAX_STEPS = 8
 DEFAULT_COMPUTE_BUDGET_SECONDS = 120.0
@@ -33,15 +35,22 @@ class BatchPlan:
             raise ValueError("BATCH_STEP_LIMIT_EXCEEDED")
 
     def as_dict(self) -> dict[str, Any]:
-        return {"name": self.name, "steps": [dict(step) for step in self.steps],
-                "max_steps": self.max_steps,
-                "compute_budget_seconds": self.compute_budget_seconds}
+        return {
+            "name": self.name,
+            "steps": [dict(step) for step in self.steps],
+            "max_steps": self.max_steps,
+            "compute_budget_seconds": self.compute_budget_seconds,
+        }
 
 
 class BatchRunner:
-    def __init__(self, execute: Callable[[Mapping[str, Any], Mapping[str, Any]], Mapping[str, Any]],
-                 *, clock: Callable[[], float] = time.monotonic,
-                 cancel: Callable[[], bool] = lambda: False) -> None:
+    def __init__(
+        self,
+        execute: Callable[[Mapping[str, Any], Mapping[str, Any]], Mapping[str, Any]],
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        cancel: Callable[[], bool] = lambda: False,
+    ) -> None:
         self.execute = execute
         self.clock = clock
         self.cancel = cancel
@@ -62,21 +71,37 @@ class BatchRunner:
             try:
                 outcome = dict(self.execute(step, context) or {})
             except Exception as error:  # noqa: BLE001 - the batch records and stops, never swallows
-                results.append({"index": index, "id": step.get("id"), "status": "failed",
-                                "reason_code": type(error).__name__,
-                                "duration_ms": int((self.clock() - step_started) * 1000)})
+                results.append(
+                    {
+                        "index": index,
+                        "id": step.get("id"),
+                        "status": "failed",
+                        "reason_code": type(error).__name__,
+                        "duration_ms": int((self.clock() - step_started) * 1000),
+                    }
+                )
                 status = "failed"
                 break
-            results.append({"index": index, "id": step.get("id"),
-                            "status": outcome.get("status", "ok"),
-                            "reason_code": outcome.get("reason_code"),
-                            "effect_state": outcome.get("effect_state"),
-                            "detail": outcome.get("detail"),
-                            "duration_ms": int((self.clock() - step_started) * 1000)})
+            results.append(
+                {
+                    "index": index,
+                    "id": step.get("id"),
+                    "status": outcome.get("status", "ok"),
+                    "reason_code": outcome.get("reason_code"),
+                    "effect_state": outcome.get("effect_state"),
+                    "detail": outcome.get("detail"),
+                    "duration_ms": int((self.clock() - step_started) * 1000),
+                }
+            )
             if outcome.get("status") in {"failed", "blocked", "precondition_failed", "unknown"}:
                 status = str(outcome.get("status"))
                 break
-        return {"status": status, "plan": plan.name, "steps": results,
-                "completed_steps": sum(1 for row in results if row["status"] == "ok"),
-                "cancelled_at_boundary": cancelled, "budget_exceeded": budget,
-                "duration_ms": int((self.clock() - started) * 1000)}
+        return {
+            "status": status,
+            "plan": plan.name,
+            "steps": results,
+            "completed_steps": sum(1 for row in results if row["status"] == "ok"),
+            "cancelled_at_boundary": cancelled,
+            "budget_exceeded": budget,
+            "duration_ms": int((self.clock() - started) * 1000),
+        }

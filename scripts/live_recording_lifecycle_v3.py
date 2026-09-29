@@ -5,6 +5,7 @@ reviewed record toggle. The owned fixture is checkpointed first and both the doc
 animation timeline are restored afterwards. The native SetAnimationRecording route is not used
 (it has no same-call readback on this build).
 """
+
 import argparse
 import asyncio
 import json
@@ -25,8 +26,12 @@ from marvd_mcp.shared.codec import canonical_bytes
 from marvd_mcp.ui import UIAutomation
 
 LAYERS = (0, 1, 2, 3)
-FRAME_GETTERS = ("GetStartAnimationFrame", "GetEndAnimationFrame",
-                 "GetTotalEndAnimationFrame", "GetCurrentAnimationFrame")
+FRAME_GETTERS = (
+    "GetStartAnimationFrame",
+    "GetEndAnimationFrame",
+    "GetTotalEndAnimationFrame",
+    "GetCurrentAnimationFrame",
+)
 
 
 def jsonable(value):
@@ -40,20 +45,33 @@ def jsonable(value):
 
 
 def call(session, function, args=(), preconditions=(), *, module="utility_api", timeout=120):
-    operation = {"kind": "api", "capability_id": "api." + module + "." + function,
-                 "module": module, "function": function, "workflow": None,
-                 "args": list(args), "kwargs": {}}
+    operation = {
+        "kind": "api",
+        "capability_id": "api." + module + "." + function,
+        "module": module,
+        "function": function,
+        "workflow": None,
+        "args": list(args),
+        "kwargs": {},
+    }
     from marvd_mcp.animation_observation import call_with_frame_observation
-    return call_with_frame_observation(session, operation, timeout=timeout,
-                                       observed_preconditions=preconditions)
+
+    return call_with_frame_observation(
+        session, operation, timeout=timeout, observed_preconditions=preconditions
+    )
 
 
 def frames(session):
     observed = {}
     for function in FRAME_GETTERS:
         receipt = call(session, function)
-        entry = {"axes": {key: receipt.get(key) for key in ("api_outcome", "postcondition_state",
-                                                            "effect_state")}, "value": None}
+        entry = {
+            "axes": {
+                key: receipt.get(key)
+                for key in ("api_outcome", "postcondition_state", "effect_state")
+            },
+            "value": None,
+        }
         try:
             entry["value"] = jsonable(returned(receipt))
         except ValueError:
@@ -75,15 +93,20 @@ def layers(session):
 
 def restore_timeline(session, original, call):
     restored = {}
-    for function, key in (("SetStartAnimationFrame", "GetStartAnimationFrame"),
-                          ("SetEndAnimationFrame", "GetEndAnimationFrame"),
-                          ("SetCurrentAnimationFrame", "GetCurrentAnimationFrame")):
+    for function, key in (
+        ("SetStartAnimationFrame", "GetStartAnimationFrame"),
+        ("SetEndAnimationFrame", "GetEndAnimationFrame"),
+        ("SetCurrentAnimationFrame", "GetCurrentAnimationFrame"),
+    ):
         value = (original.get(key) or {}).get("value")
         if type(value) not in (int, float):
             continue
         receipt = call(session, function, [float(value)], ("owned_fixture_checkpoint",))
-        restored[function] = {"value": value, "api_outcome": receipt.get("api_outcome"),
-                              "postcondition_state": receipt.get("postcondition_state")}
+        restored[function] = {
+            "value": value,
+            "api_outcome": receipt.get("api_outcome"),
+            "postcondition_state": receipt.get("postcondition_state"),
+        }
     return restored
 
 
@@ -92,9 +115,15 @@ def close_panel(pid):
     if not state["present"]:
         return {"action": "none", "panel_present_before": False}
     controls = UIAutomation(pid).catalog(include_menus=False)
-    target = next((row for row in controls
-                   if (row.get("automation_id") or "").endswith("CloseBtn")
-                   and "Animation Editor" in (row.get("automation_id") or "")), None)
+    target = next(
+        (
+            row
+            for row in controls
+            if (row.get("automation_id") or "").endswith("CloseBtn")
+            and "Animation Editor" in (row.get("automation_id") or "")
+        ),
+        None,
+    )
     if target is None:
         return {"action": "close_button_missing", "panel_present_before": True}
     UIAutomation(pid)._find(auto_id=target["automation_id"], control_type="Button").click_input()
@@ -102,8 +131,9 @@ def close_panel(pid):
 
 
 async def domain_run(client, profile, pid):
-    response = await client.call_tool("md_domain_run", {
-        "domain": "advanced", "profile_id": profile, "payload": {}, "pid": pid})
+    response = await client.call_tool(
+        "md_domain_run", {"domain": "advanced", "profile_id": profile, "payload": {}, "pid": pid}
+    )
     text = response.content[0].text if response.content else ""
     try:
         return json.loads(text)
@@ -118,7 +148,11 @@ async def run(args):
         raise ValueError("Owned unchanged fixture required")
     root = args.output_root.resolve() / ("recording-lifecycle-" + str(uuid4()))
     root.mkdir(parents=True, exist_ok=False)
-    record = {"status": "running", "fixture": str(args.fixture.resolve()), "simulate_steps": args.simulate_steps}
+    record = {
+        "status": "running",
+        "fixture": str(args.fixture.resolve()),
+        "simulate_steps": args.simulate_steps,
+    }
 
     def persist(phase):
         record["phase"] = phase
@@ -137,8 +171,9 @@ async def run(args):
             if before["patterns"]:
                 raise ValueError("Expected empty original scene")
             original = Path(session.original_path)
-            record.update(before=before, original_path=str(original),
-                          original_sha256=sha256_file(original))
+            record.update(
+                before=before, original_path=str(original), original_sha256=sha256_file(original)
+            )
             record["timeline_before"] = frames(session)
             record["layers_before"] = layers(session)
             checkpoint = session.checkpoint({"purpose": "recording_lifecycle_original"})
@@ -146,36 +181,50 @@ async def run(args):
             persist("checkpoint")
             if checkpoint["valid"] is not True:
                 raise ValueError("Original checkpoint invalid")
-            imported = session.call(compile_open_project(str(args.fixture.resolve())),
-                                    internal_restore=True,
-                                    observed_preconditions=("project_load_semantics_explicit",
-                                                            "checkpoint_valid",
-                                                            "import_zprj_codec_registered"))
+            imported = session.call(
+                compile_open_project(str(args.fixture.resolve())),
+                internal_restore=True,
+                observed_preconditions=(
+                    "project_load_semantics_explicit",
+                    "checkpoint_valid",
+                    "import_zprj_codec_registered",
+                ),
+            )
             returned(imported)
             session._accept_native_project_path(imported)
             snapshot = session.inspect().value
             record["fixture_snapshot"] = {"patterns_count": snapshot["patterns_count"]}
             persist("imported")
             timeline_set = {}
-            for function, value in (("SetStartAnimationFrame", float(args.start_frame)),
-                                    ("SetEndAnimationFrame", float(args.end_frame)),
-                                    ("SetCurrentAnimationFrame", float(args.start_frame))):
+            for function, value in (
+                ("SetStartAnimationFrame", float(args.start_frame)),
+                ("SetEndAnimationFrame", float(args.end_frame)),
+                ("SetCurrentAnimationFrame", float(args.start_frame)),
+            ):
                 receipt = call(session, function, [value], ("owned_fixture_checkpoint",))
-                timeline_set[function] = {"value": value, "api_outcome": receipt.get("api_outcome"),
-                                          "postcondition_state": receipt.get("postcondition_state")}
+                timeline_set[function] = {
+                    "value": value,
+                    "api_outcome": receipt.get("api_outcome"),
+                    "postcondition_state": receipt.get("postcondition_state"),
+                }
             record["timeline_set"] = timeline_set
             record["layers_after_set"] = layers(session)
             persist("timeline_set")
         async with create_connected_server_and_client_session(
-                server, read_timeout_seconds=timedelta(minutes=5)) as client:
+            server, read_timeout_seconds=timedelta(minutes=5)
+        ) as client:
             record["open_profile"] = await domain_run(client, "animation_editor_open", args.pid)
             record["record_state_after_open"] = record_toggle_state(args.pid)
             record["arm_profile"] = await domain_run(client, "animation_record_on", args.pid)
             record["record_state_armed"] = record_toggle_state(args.pid)
             persist("armed")
             with session.writer():
-                simulation = call(session, "Simulate", [args.simulate_steps],
-                                  ("simulation_preconditions_observed",))
+                simulation = call(
+                    session,
+                    "Simulate",
+                    [args.simulate_steps],
+                    ("simulation_preconditions_observed",),
+                )
             record["simulation"] = simulation
             record["timeline_after_simulation"] = None
             persist("simulated")
@@ -192,24 +241,33 @@ async def run(args):
             record["timeline_restore"] = restore_timeline(session, record["timeline_before"], call)
             final = session.inspect().value
             record["final"] = {"patterns_count": final["patterns_count"]}
-            record["original_file_preserved"] = (sha256_file(Path(session.original_path))
-                                                 == record["original_sha256"])
-            if (record["restore"].get("valid") is not True or final["patterns_count"] != 0
-                    or record["original_file_preserved"] is not True):
+            record["original_file_preserved"] = (
+                sha256_file(Path(session.original_path)) == record["original_sha256"]
+            )
+            if (
+                record["restore"].get("valid") is not True
+                or final["patterns_count"] != 0
+                or record["original_file_preserved"] is not True
+            ):
                 raise ValueError("Original restoration failed")
             record["final_timeline"] = frames(session)
             record["status"] = "observed_and_restored"
         persist("observed_and_restored")
     except BaseException as error:
-        record.update(status="incomplete", error=str(error), error_type=type(error).__name__,
-                      traceback=traceback.format_exc()[-3000:])
+        record.update(
+            status="incomplete",
+            error=str(error),
+            error_type=type(error).__name__,
+            traceback=traceback.format_exc()[-3000:],
+        )
         persist("stopped")
         if checkpoint is not None:
             try:
                 with session.writer():
                     record["failure_restore"] = session.restore(checkpoint)
                     record["failure_timeline_restore"] = restore_timeline(
-                        session, record.get("timeline_before") or {}, call)
+                        session, record.get("timeline_before") or {}, call
+                    )
                     record["failure_final"] = session.inspect().value["patterns_count"]
             except Exception as restore_error:
                 record["failure_restore_error"] = type(restore_error).__name__
@@ -223,12 +281,20 @@ async def run(args):
         (root / "journey.json").write_bytes(canonical_bytes(jsonable(record)))
         server.close()
         context.close()
-    print(json.dumps({"status": record["status"], "root": str(root),
-                      "armed": (record.get("record_state_armed") or {}).get("toggle_state"),
-                      "disarmed": (record.get("record_state_disarmed") or {}).get("toggle_state"),
-                      "layers_after_recording": record.get("layers_after_recording"),
-                      "total_end": (record.get("timeline_after_recording") or {}).get(
-                          "GetTotalEndAnimationFrame")}))
+    print(
+        json.dumps(
+            {
+                "status": record["status"],
+                "root": str(root),
+                "armed": (record.get("record_state_armed") or {}).get("toggle_state"),
+                "disarmed": (record.get("record_state_disarmed") or {}).get("toggle_state"),
+                "layers_after_recording": record.get("layers_after_recording"),
+                "total_end": (record.get("timeline_after_recording") or {}).get(
+                    "GetTotalEndAnimationFrame"
+                ),
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

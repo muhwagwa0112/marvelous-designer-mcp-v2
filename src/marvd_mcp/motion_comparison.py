@@ -15,6 +15,7 @@ A uniformly scaled rig therefore reads as the same rig, while a rig of different
 different rest pose or a different sampled pose does not. The fitted factor and both measured RMS
 lengths are reported so a reader can judge the unit mapping instead of assuming it.
 """
+
 import math
 
 from .shared.codec import digest
@@ -35,7 +36,11 @@ def _skeleton(measurement):
 
 def _samples(measurement):
     samples = measurement.get('samples') if isinstance(measurement, dict) else None
-    if not isinstance(samples, list) or len(samples) < 2 or not all(isinstance(row, dict) for row in samples):
+    if (
+        not isinstance(samples, list)
+        or len(samples) < 2
+        or not all(isinstance(row, dict) for row in samples)
+    ):
         raise ValueError('MOTION_COMPARISON_SAMPLES_UNOBSERVED')
     return samples
 
@@ -49,9 +54,17 @@ def _matrix_row(row, key):
 
 def _rotation(matrix):
     """The 3x3 rotation block of one row-major 4x4 (translation sits at indices 3, 7, 11)."""
-    return (matrix[0], matrix[1], matrix[2],
-            matrix[4], matrix[5], matrix[6],
-            matrix[8], matrix[9], matrix[10])
+    return (
+        matrix[0],
+        matrix[1],
+        matrix[2],
+        matrix[4],
+        matrix[5],
+        matrix[6],
+        matrix[8],
+        matrix[9],
+        matrix[10],
+    )
 
 
 def _translation(matrix):
@@ -83,7 +96,7 @@ def _unit_factor(source_rest, exported_rest, source_bones):
     for name in source_bones:
         left = _translation(_matrix_row(source_rest[name], 'matrix_local'))
         right = _translation(_matrix_row(exported_rest[name], 'matrix_local'))
-        numerator += sum(a * b for a, b in zip(left, right))
+        numerator += sum(a * b for a, b in zip(left, right, strict=False))
         denominator += sum(b * b for b in right)
     if not denominator > 0.0:
         raise ValueError('MOTION_COMPARISON_REST_SCALE_UNOBSERVED')
@@ -100,16 +113,23 @@ def _deltas(left, right, *, factor, length, key):
     in the source's own rest-pose bone length for the same reason, and the exported side is first
     read in the source's unit through the fitted global factor.
     """
-    rotation = max(abs(a - b) for a, b in
-                   zip(_rotation(_matrix_row(left, key)), _rotation(_matrix_row(right, key))))
+    rotation = max(
+        abs(a - b)
+        for a, b in zip(
+            _rotation(_matrix_row(left, key)), _rotation(_matrix_row(right, key)), strict=False
+        )
+    )
     source_translation = _translation(_matrix_row(left, key))
     exported_translation = _translation(_matrix_row(right, key))
-    translation = max(abs(a - factor * b) for a, b in zip(source_translation, exported_translation))
+    translation = max(
+        abs(a - factor * b) for a, b in zip(source_translation, exported_translation, strict=False)
+    )
     return rotation, translation / length
 
 
-def compare_motion(source, exported, *, rest_tolerance=REST_POSE_TOLERANCE,
-                   sample_tolerance=SAMPLE_POSE_TOLERANCE):
+def compare_motion(
+    source, exported, *, rest_tolerance=REST_POSE_TOLERANCE, sample_tolerance=SAMPLE_POSE_TOLERANCE
+):
     """Measured comparison of the source clip with the motion the host reports it loaded.
 
     Sample rows are compared in their own order; both readers sample start, middle and end of
@@ -120,15 +140,25 @@ def compare_motion(source, exported, *, rest_tolerance=REST_POSE_TOLERANCE,
     exported_skeleton = _skeleton(exported)
     source_bones = list(source_skeleton['bones'])
     exported_bones = list(exported_skeleton['bones'])
-    result = {'identity_kind': IDENTITY_KIND,
-              'skeleton': {'source_bones': source_bones, 'exported_bones': exported_bones},
-              'timebase': {'source': source.get('timebase'), 'exported': exported.get('timebase')},
-              'tolerance': {'rest_pose': rest_tolerance, 'sample_pose': sample_tolerance,
-                            'basis': 'measured re-export noise 6.37e-3 for the same unchanged rig'},
-              'scale_normalized': True, 'unit_factor': None, 'rest_rms_length': {},
-              'rest_rotation_max_delta': None, 'rest_translation_max_delta': None,
-              'sample_rotation_max_delta': None, 'sample_translation_max_delta': None,
-              'matches': False, 'reason_code': None}
+    result = {
+        'identity_kind': IDENTITY_KIND,
+        'skeleton': {'source_bones': source_bones, 'exported_bones': exported_bones},
+        'timebase': {'source': source.get('timebase'), 'exported': exported.get('timebase')},
+        'tolerance': {
+            'rest_pose': rest_tolerance,
+            'sample_pose': sample_tolerance,
+            'basis': 'measured re-export noise 6.37e-3 for the same unchanged rig',
+        },
+        'scale_normalized': True,
+        'unit_factor': None,
+        'rest_rms_length': {},
+        'rest_rotation_max_delta': None,
+        'rest_translation_max_delta': None,
+        'sample_rotation_max_delta': None,
+        'sample_translation_max_delta': None,
+        'matches': False,
+        'reason_code': None,
+    }
     if source_bones != exported_bones:
         result['reason_code'] = 'MOTION_SKELETON_NAMES_DIFFER'
         return result
@@ -144,8 +174,9 @@ def compare_motion(source, exported, *, rest_tolerance=REST_POSE_TOLERANCE,
     result['rest_rms_length'] = {'source': length, 'exported': exported_length}
     rest_rotation = rest_translation = 0.0
     for name in source_bones:
-        rotation, translation = _deltas(source_rest[name], exported_rest[name], factor=factor,
-                                        length=length, key='matrix_local')
+        rotation, translation = _deltas(
+            source_rest[name], exported_rest[name], factor=factor, length=length, key='matrix_local'
+        )
         rest_rotation = max(rest_rotation, rotation)
         rest_translation = max(rest_translation, translation)
     result['rest_rotation_max_delta'] = rest_rotation
@@ -159,7 +190,7 @@ def compare_motion(source, exported, *, rest_tolerance=REST_POSE_TOLERANCE,
         result['reason_code'] = 'MOTION_COMPARISON_SAMPLE_COUNT_DIFFERS'
         return result
     rotations, translations = [], []
-    for left_sample, right_sample in zip(source_samples, exported_samples):
+    for left_sample, right_sample in zip(source_samples, exported_samples, strict=False):
         left_poses = {row['bone']: row for row in left_sample['poses']}
         worst_rotation = worst_translation = 0.0
         for row in right_sample['poses']:
@@ -176,14 +207,18 @@ def compare_motion(source, exported, *, rest_tolerance=REST_POSE_TOLERANCE,
     result['sample_translation_deltas'] = translations
     result['sample_rotation_max_delta'] = max(rotations)
     result['sample_translation_max_delta'] = max(translations)
-    result['sample_pose_deltas'] = [max(rotation, translation)
-                                    for rotation, translation in zip(rotations, translations)]
+    result['sample_pose_deltas'] = [
+        max(rotation, translation)
+        for rotation, translation in zip(rotations, translations, strict=False)
+    ]
     result['sample_pose_max_delta'] = max(result['sample_pose_deltas'])
     if result['sample_pose_max_delta'] > sample_tolerance:
         result['reason_code'] = 'MOTION_SAMPLE_POSE_DIFFERS'
         return result
-    exported_distinct = (bool(exported.get('samples'))
-                         and len({digest(row['poses']) for row in exported_samples}) > 1)
+    exported_distinct = (
+        bool(exported.get('samples'))
+        and len({digest(row['poses']) for row in exported_samples}) > 1
+    )
     result['exported_poses_distinct'] = exported_distinct
     if not exported_distinct:
         result['reason_code'] = 'MOTION_OBSERVED_CLIP_IS_STATIC'
@@ -199,14 +234,27 @@ def semantic_identity(source, exported, comparison=None):
         raise ValueError('MOTION_IDENTITY_REQUIRES_A_MATCHING_COMPARISON')
     exported_skeleton = _skeleton(exported)
     samples = _samples(exported)
-    skeleton_identity = digest({'bones': list(exported_skeleton['bones']),
-                                'rest': [row['matrix_local'] for row in exported_skeleton['rest']]})
-    clip_identity = digest({'skeleton_identity': skeleton_identity,
-                            'sample_matrices': [[row['matrix'] for row in sample['poses']] for sample in samples],
-                            'sample_seconds': [row.get('seconds') for row in samples],
-                            'timebase': exported.get('timebase')})
-    return {'identity_kind': IDENTITY_KIND, 'skeleton_identity': skeleton_identity,
-            'clip_identity': clip_identity,
-            'basis': ('derived from the reader measurement of the exported motion, its skeleton '
-                      'and its sampled poses; the host exposes no native clip identifier'),
-            'comparison': comparison}
+    skeleton_identity = digest(
+        {
+            'bones': list(exported_skeleton['bones']),
+            'rest': [row['matrix_local'] for row in exported_skeleton['rest']],
+        }
+    )
+    clip_identity = digest(
+        {
+            'skeleton_identity': skeleton_identity,
+            'sample_matrices': [[row['matrix'] for row in sample['poses']] for sample in samples],
+            'sample_seconds': [row.get('seconds') for row in samples],
+            'timebase': exported.get('timebase'),
+        }
+    )
+    return {
+        'identity_kind': IDENTITY_KIND,
+        'skeleton_identity': skeleton_identity,
+        'clip_identity': clip_identity,
+        'basis': (
+            'derived from the reader measurement of the exported motion, its skeleton '
+            'and its sampled poses; the host exposes no native clip identifier'
+        ),
+        'comparison': comparison,
+    }

@@ -1,4 +1,5 @@
 """WP12 acceptance fixtures. Files/backends here are synthetic, not native evidence."""
+
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
@@ -6,14 +7,26 @@ from uuid import uuid4
 import pytest
 
 from marvd_mcp.adapters.export import compile_export_options
-from marvd_mcp.artifacts import (FormatInspection, InspectionLimits, create_staging_dir,
-    publish_completion_manifest, resolve_reference, usd_asset_references, verify_bundle)
+from marvd_mcp.artifacts import (
+    FormatInspection,
+    InspectionLimits,
+    create_staging_dir,
+    publish_completion_manifest,
+    resolve_reference,
+    usd_asset_references,
+    verify_bundle,
+)
 from marvd_mcp.artifacts.consumer import compare_consumer_measurements
-from marvd_mcp.presets.export_profiles import (EXPORT_FIELD_TYPES, CoordinateMapping,
-    ExportError, ExportProfile, ReviewedExportBinding, profile_from_mapping)
+from marvd_mcp.presets.export_profiles import (
+    EXPORT_FIELD_TYPES,
+    CoordinateMapping,
+    ExportError,
+    ExportProfile,
+    ReviewedExportBinding,
+    profile_from_mapping,
+)
 from marvd_mcp.shared.codec import NativeCodec, loads
 from marvd_mcp.workflows.export import ExportRunner
-
 
 OBJ = "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n"
 
@@ -23,8 +36,14 @@ def _staging(root):
 
 
 def _verify(area, *, required="dependency_closure", name="옷.obj", **kwargs):
-    return verify_bundle(area, [str(area.path / name)], format="obj",
-        expected_files=(name,), required_level=required, **kwargs)
+    return verify_bundle(
+        area,
+        [str(area.path / name)],
+        format="obj",
+        expected_files=(name,),
+        required_level=required,
+        **kwargs,
+    )
 
 
 def test_ac075_new_staging_refuses_reuse_and_stale_external_return(tmp_path):
@@ -33,8 +52,9 @@ def test_ac075_new_staging_refuses_reuse_and_stale_external_return(tmp_path):
     stale.write_text(OBJ, encoding="utf-8")
     with pytest.raises(FileExistsError):
         create_staging_dir(tmp_path, area.export_id, profile_digest="a" * 64)
-    report = verify_bundle(area, [str(stale)], format="obj", expected_files=("옷.obj",),
-                           required_level="presence")
+    report = verify_bundle(
+        area, [str(stale)], format="obj", expected_files=("옷.obj",), required_level="presence"
+    )
     assert not report["complete"]
     assert report["issues"][0]["reason_code"] == "ARTIFACT_OUTSIDE_APPROVED_SCOPE"
     assert not (area.path / "completion.json").exists()
@@ -43,7 +63,9 @@ def test_ac075_new_staging_refuses_reuse_and_stale_external_return(tmp_path):
 def test_ac076_missing_texture_prevents_completion(tmp_path):
     area = _staging(tmp_path)
     (area.path / "옷.obj").write_text("mtllib 옷.mtl\nusemtl silk\n" + OBJ, encoding="utf-8")
-    (area.path / "옷.mtl").write_text("newmtl silk\nKd 1 1 1\nmap_Kd texture.png\n", encoding="utf-8")
+    (area.path / "옷.mtl").write_text(
+        "newmtl silk\nKd 1 1 1\nmap_Kd texture.png\n", encoding="utf-8"
+    )
     report = _verify(area, require_materials=True, require_uv=True)
     assert report["levels"]["presence"] == "passed"
     assert report["levels"]["dependency_closure"] == "failed"
@@ -77,7 +99,9 @@ def test_changed_artifact_between_inspection_and_publication_blocks_manifest(tmp
     assert not (area.path / "completion.json").exists()
 
 
-@pytest.mark.parametrize("reference", ["../outside.png", "sub/../../outside.png", r"..\outside.png"])
+@pytest.mark.parametrize(
+    "reference", ["../outside.png", "sub/../../outside.png", r"..\outside.png"]
+)
 def test_relative_dependency_traversal_rejected(tmp_path, reference):
     with pytest.raises(ExportError, match="ASSET_REFERENCE_TRAVERSAL"):
         resolve_reference(tmp_path / "cloth.mtl", reference, (tmp_path,))
@@ -92,7 +116,9 @@ def test_reference_case_mismatch_is_rejected_on_all_hosts(tmp_path):
 def test_obj_mtl_texture_closure_and_unknown_material_are_not_silently_accepted(tmp_path):
     area = _staging(tmp_path)
     (area.path / "옷.obj").write_text("mtllib 옷.mtl\nusemtl silk\n" + OBJ, encoding="utf-8")
-    (area.path / "옷.mtl").write_text('newmtl silk\nmap_Kd -s 1 1 1 "무늬 텍스처.png"\n', encoding="utf-8")
+    (area.path / "옷.mtl").write_text(
+        'newmtl silk\nmap_Kd -s 1 1 1 "무늬 텍스처.png"\n', encoding="utf-8"
+    )
     (area.path / "무늬 텍스처.png").write_bytes(b"presence-only texture fixture")
     report = _verify(area, require_materials=True)
     assert report["complete"]
@@ -106,8 +132,13 @@ def test_obj_mtl_texture_closure_and_unknown_material_are_not_silently_accepted(
 def test_ac078_presence_does_not_become_fbx_structure_or_consumer(tmp_path):
     area = _staging(tmp_path)
     (area.path / "cloth.fbx").write_bytes(b"arbitrary synthetic bytes")
-    report = verify_bundle(area, [str(area.path / "cloth.fbx")], format="fbx",
-        expected_files=("cloth.fbx",), required_level="structure")
+    report = verify_bundle(
+        area,
+        [str(area.path / "cloth.fbx")],
+        format="fbx",
+        expected_files=("cloth.fbx",),
+        required_level="structure",
+    )
     assert report["levels"]["presence"] == "passed"
     assert report["levels"]["structure"] == "unavailable"
     assert report["levels"]["consumer"] == "not_tested"
@@ -115,8 +146,10 @@ def test_ac078_presence_does_not_become_fbx_structure_or_consumer(tmp_path):
 
 
 def test_usd_asset_scanner_ignores_comments_and_strings():
-    text = '#usda 1.0\n# @fake.usd@\ncustom string note = "@not_asset@"\n' \
-           'subLayers = [@layers/옷.usda@]\nasset tex = @textures/silk.png@\n'
+    text = (
+        '#usda 1.0\n# @fake.usd@\ncustom string note = "@not_asset@"\n'
+        'subLayers = [@layers/옷.usda@]\nasset tex = @textures/silk.png@\n'
+    )
     assert usd_asset_references(text, InspectionLimits()) == ("layers/옷.usda", "textures/silk.png")
 
 
@@ -127,19 +160,36 @@ def test_usd_reference_closure_recurses_and_rejects_missing_layer(tmp_path):
 
     # Synthetic parser seam exercises host closure, not OpenUSD correctness.
     def fixture_parser(path, limits):
-        return FormatInspection("passed", usd_asset_references(path.read_text(encoding="utf-8"), limits))
+        return FormatInspection(
+            "passed", usd_asset_references(path.read_text(encoding="utf-8"), limits)
+        )
 
-    report = verify_bundle(area, [str(main)], format="usd", expected_files=("cloth.usda",),
-        required_level="dependency_closure", inspectors={"usd": fixture_parser, "usda": fixture_parser})
+    report = verify_bundle(
+        area,
+        [str(main)],
+        format="usd",
+        expected_files=("cloth.usda",),
+        required_level="dependency_closure",
+        inspectors={"usd": fixture_parser, "usda": fixture_parser},
+    )
     assert not report["complete"]
     assert report["issues"][0]["reason_code"] == "ARTIFACT_DEPENDENCY_MISSING"
 
 
 def test_ac079_measured_units_and_axes_use_explicit_tolerances():
-    expectation = {"reference_length_m": 1.0, "length_tolerance_m": 0.001,
-        "basis_vectors": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "axis_tolerance_degrees": 0.1}
-    observation = {"measurements": {"length_m": 100.0,
-        "basis_vectors": [[1, 0, 0], [0, 0, 1], [0, 1, 0]], "materials_match": True}}
+    expectation = {
+        "reference_length_m": 1.0,
+        "length_tolerance_m": 0.001,
+        "basis_vectors": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+        "axis_tolerance_degrees": 0.1,
+    }
+    observation = {
+        "measurements": {
+            "length_m": 100.0,
+            "basis_vectors": [[1, 0, 0], [0, 0, 1], [0, 1, 0]],
+            "materials_match": True,
+        }
+    }
     comparison = compare_consumer_measurements(observation, expectation, require_materials=True)
     assert comparison["passed"] is False
     assert comparison["length_error_m"] == 99.0
@@ -147,24 +197,56 @@ def test_ac079_measured_units_and_axes_use_explicit_tolerances():
 
 
 def test_missing_explicit_options_do_not_fall_back_to_native_defaults():
-    coordinates = CoordinateMapping("synthetic-unit", 1.0, 1.0, ("X", "Y", "Z"),
-                                     (0, 1, 2), (False, False, False), "synthetic-evidence")
-    profile = ExportProfile("synthetic", "obj", coordinates, {}, "dependency_closure", True,
-                            False, "current_colorway", ("cloth.obj",))
-    binding = ReviewedExportBinding("synthetic-review", "a" * 64, "synthetic-evidence",
-                                    {"ImportExportOption": EXPORT_FIELD_TYPES})
+    coordinates = CoordinateMapping(
+        "synthetic-unit",
+        1.0,
+        1.0,
+        ("X", "Y", "Z"),
+        (0, 1, 2),
+        (False, False, False),
+        "synthetic-evidence",
+    )
+    profile = ExportProfile(
+        "synthetic",
+        "obj",
+        coordinates,
+        {},
+        "dependency_closure",
+        True,
+        False,
+        "current_colorway",
+        ("cloth.obj",),
+    )
+    binding = ReviewedExportBinding(
+        "synthetic-review",
+        "a" * 64,
+        "synthetic-evidence",
+        {"ImportExportOption": EXPORT_FIELD_TYPES},
+    )
     with pytest.raises(ExportError, match="EXPLICIT_EXPORT_OPTIONS_REQUIRED"):
         compile_export_options(profile, binding, runtime_fingerprint="a" * 64)
 
 
 def test_installer_profile_parser_does_not_create_authority_or_defaults():
-    config = {"id": "synthetic", "format": "obj", "coordinates": {
-        "unit": "synthetic-unit", "meters_per_unit": 1.0, "scale": 1.0,
-        "axes": ["X", "Y", "Z"], "native_axes": [0, 1, 2],
-        "invert": [False, False, False], "evidence_id": "synthetic-evidence"},
-        "options": {"bExportGarment": True}, "required_level": "dependency_closure",
-        "require_uv": True, "require_materials": False,
-        "material_scope": "current_colorway", "expected_files": ["cloth.obj"]}
+    config = {
+        "id": "synthetic",
+        "format": "obj",
+        "coordinates": {
+            "unit": "synthetic-unit",
+            "meters_per_unit": 1.0,
+            "scale": 1.0,
+            "axes": ["X", "Y", "Z"],
+            "native_axes": [0, 1, 2],
+            "invert": [False, False, False],
+            "evidence_id": "synthetic-evidence",
+        },
+        "options": {"bExportGarment": True},
+        "required_level": "dependency_closure",
+        "require_uv": True,
+        "require_materials": False,
+        "material_scope": "current_colorway",
+        "expected_files": ["cloth.obj"],
+    }
     profile = profile_from_mapping(config)
     assert profile.coordinates.native_axes == (0, 1, 2)
     assert profile.options == {"bExportGarment": True}
@@ -173,8 +255,9 @@ def test_installer_profile_parser_does_not_create_authority_or_defaults():
     with pytest.raises(ExportError, match="EXPORT_PROFILE_FIELDS_MISMATCH"):
         profile_from_mapping({**config, "approval_id": "not-profile-authority"})
     with pytest.raises(ExportError, match="COORDINATE_MAPPING_INVALID"):
-        profile_from_mapping({**config, "coordinates": {**config["coordinates"],
-                                                       "native_axes": [True, 1, 2]}})
+        profile_from_mapping(
+            {**config, "coordinates": {**config["coordinates"], "native_axes": [True, 1, 2]}}
+        )
 
 
 class SyntheticSession:
@@ -206,26 +289,52 @@ class SyntheticSession:
         path.write_text(OBJ, encoding="utf-8")
         returned = [str(path)]
         if self.observed_wrapper:
-            returned = NativeCodec().encode({"native_return": returned,
-                "postcondition": {"adapter": "export_artifact_presence",
-                                  "verification_level": "presence"}})
-        return {"request_id": str(uuid4()), "transport_state": "uncertain" if self.uncertain else "responded",
-            "api_outcome": "unknown" if self.uncertain else "success", "postcondition_state": "passed",
-            "effect_state": "unknown" if self.uncertain else "applied", "result": returned}
+            returned = NativeCodec().encode(
+                {
+                    "native_return": returned,
+                    "postcondition": {
+                        "adapter": "export_artifact_presence",
+                        "verification_level": "presence",
+                    },
+                }
+            )
+        return {
+            "request_id": str(uuid4()),
+            "transport_state": "uncertain" if self.uncertain else "responded",
+            "api_outcome": "unknown" if self.uncertain else "success",
+            "postcondition_state": "passed",
+            "effect_state": "unknown" if self.uncertain else "applied",
+            "result": returned,
+        }
 
 
 @pytest.mark.parametrize("uncertain", [False, True])
 @pytest.mark.parametrize("observed_wrapper", [False, True])
-def test_runner_one_call_unknown_never_promoted_by_discovered_file(tmp_path, uncertain, observed_wrapper):
+def test_runner_one_call_unknown_never_promoted_by_discovered_file(
+    tmp_path, uncertain, observed_wrapper
+):
     session = SyntheticSession(uncertain, observed_wrapper)
     runner = ExportRunner(session, output_root=tmp_path)
 
     def operation(path):
-        return {"kind": "api", "capability_id": "api.export_api.ExportOBJW", "module": "export_api",
-                "function": "ExportOBJW", "workflow": None, "args": [str(path)], "kwargs": {}}
+        return {
+            "kind": "api",
+            "capability_id": "api.export_api.ExportOBJW",
+            "module": "export_api",
+            "function": "ExportOBJW",
+            "workflow": None,
+            "args": [str(path)],
+            "kwargs": {},
+        }
 
-    result = runner.run_bundle(filename="cloth.obj", format="obj", expected_files=("cloth.obj",),
-        required_level="dependency_closure", operation_factory=operation, metadata={"fixture": "synthetic"})
+    result = runner.run_bundle(
+        filename="cloth.obj",
+        format="obj",
+        expected_files=("cloth.obj",),
+        required_level="dependency_closure",
+        operation_factory=operation,
+        metadata={"fixture": "synthetic"},
+    )
     assert len(session.calls) == 1
     assert result["complete"] is (not uncertain)
     assert (Path(result["staging_path"]) / "completion.json").exists() is (not uncertain)

@@ -5,6 +5,7 @@ path always returns before draining the queue. It performs exactly one reviewed 
 the operator decides when it happens; it never loops, never confirms a dialog and never retries by
 itself.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -32,13 +33,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     request_id = args.request_id or str(uuid4())
     client = UIWorkerClient(args.pid, timeout=args.timeout)
-    result = invoke_plugin_entry(client, request_id=request_id, settings_path=args.settings,
-                                 entry_title=args.title, timeout=args.timeout)
+    result = invoke_plugin_entry(
+        client,
+        request_id=request_id,
+        settings_path=args.settings,
+        entry_title=args.title,
+        timeout=args.timeout,
+    )
     report = {"pid": args.pid, "request_id": request_id, **result}
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False),
-                            encoding="utf-8")
+        args.out.write_text(
+            json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False), encoding="utf-8"
+        )
     print(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False))
     return 0 if (result["invocation"] or {}).get("status") in (None, "delivered") else 1
 

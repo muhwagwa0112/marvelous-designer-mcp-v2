@@ -6,6 +6,7 @@ their real keys (id/status/detail/artifacts) and a malformed row is a schema err
 row of "None". The packaging step records the tested source tree, the commit the tests ran on and
 the delivery commit separately so re-packaging never rewrites a verification SHA.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -27,8 +28,9 @@ from marvd_mcp.qualification.execution_evidence import SCOPED_STATUSES  # noqa: 
 
 PACKAGE_ID = "MD-MCP-REMAINING-20260923-r1"
 BASELINE_SHA = "14c5c53e6cbe55e3c996a4678812e6d604b505b0"
-PACKAGE_DIR = (REPO / "artifacts" / "md-mcp-remaining-20260923"
-               / "MD_MCP_Remaining_Work_Order_20260923")
+PACKAGE_DIR = (
+    REPO / "artifacts" / "md-mcp-remaining-20260923" / "MD_MCP_Remaining_Work_Order_20260923"
+)
 SPEC_DIR = REPO / "docs" / "remaining_work_20260923"
 TASKS_PATH = SPEC_DIR / "TASKS.json"
 CASES_PATH = SPEC_DIR / "ACCEPTANCE_CASES.json"
@@ -42,8 +44,9 @@ LAYER_NAMES = ("implementation", "wiring", "offline", "windows", "md", "consumer
 
 
 def _git(*args: str) -> str:
-    return subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True,
-                          check=True).stdout
+    return subprocess.run(
+        ["git", *args], cwd=REPO, capture_output=True, text=True, check=True
+    ).stdout
 
 
 def _sha256(path: Path) -> str:
@@ -86,10 +89,16 @@ def render_residuals(payload: Mapping[str, Any]) -> list[str]:
         artifacts = row["artifacts"]
         if not isinstance(artifacts, list):
             raise ValueError("RESIDUAL_SCHEMA_INVALID:artifacts must be a list")
-        rendered = "artifacts=[" + ",".join(str(item) for item in artifacts) + "]" \
-            if artifacts else "artifacts=[]"
-        lines.append("- [{}] {} (task={}, status={}) {}".format(
-            row["id"], row["detail"], row["task"], row["status"], rendered))
+        rendered = (
+            "artifacts=[" + ",".join(str(item) for item in artifacts) + "]"
+            if artifacts
+            else "artifacts=[]"
+        )
+        lines.append(
+            "- [{}] {} (task={}, status={}) {}".format(
+                row["id"], row["detail"], row["task"], row["status"], rendered
+            )
+        )
     return lines
 
 
@@ -98,8 +107,12 @@ def source_tree_state(*, base: str = BASELINE_SHA) -> dict[str, Any]:
     head = _git("rev-parse", "HEAD").strip()
     dirty = bool(_git("status", "--porcelain").strip())
     changed = changed_files(base=base)
-    return {"commit": head, "dirty": dirty, "changed_count": len(changed),
-            "changed_files": [row["path"] for row in changed]}
+    return {
+        "commit": head,
+        "dirty": dirty,
+        "changed_count": len(changed),
+        "changed_files": [row["path"] for row in changed],
+    }
 
 
 def packaging_only_difference(*, tested: str | None, delivered: str) -> dict[str, Any]:
@@ -109,8 +122,11 @@ def packaging_only_difference(*, tested: str | None, delivered: str) -> dict[str
     # Resolve even equal inputs: an invented or missing revision establishes no identity.
     tested = _git("rev-parse", "--verify", tested + "^{commit}").strip()
     delivered = _git("rev-parse", "--verify", delivered + "^{commit}").strip()
-    paths = [line.strip() for line in
-             _git("diff", "--name-only", f"{tested}..{delivered}").splitlines() if line.strip()]
+    paths = [
+        line.strip()
+        for line in _git("diff", "--name-only", f"{tested}..{delivered}").splitlines()
+        if line.strip()
+    ]
     allowed = {
         "docs/REMAINING_20260923_IMPLEMENTATION_RECEIPT.md",
         "docs/REMAINING_20260923_DELIVERY_REPORT.md",
@@ -123,8 +139,11 @@ def packaging_only_difference(*, tested: str | None, delivered: str) -> dict[str
 def changed_files(*, base: str = BASELINE_SHA) -> list[dict[str, str]]:
     """Every path the delivery covers: committed range, working tree and untracked additions."""
     rows: dict[str, dict[str, str]] = {}
-    for args in (("diff", "--name-status", f"{base}..HEAD"), ("diff", "--name-status", "HEAD"),
-                 ("diff", "--name-status", "--cached")):
+    for args in (
+        ("diff", "--name-status", f"{base}..HEAD"),
+        ("diff", "--name-status", "HEAD"),
+        ("diff", "--name-status", "--cached"),
+    ):
         for line in _git(*args).splitlines():
             parts = line.split("	")
             if len(parts) >= 2:
@@ -145,8 +164,9 @@ def _task_reports() -> dict[str, dict[str, Any]]:
     return {str(row["id"]): dict(row) for row in rows}
 
 
-def build_delivery_receipt(*, base: str = BASELINE_SHA, path: str | Path | None = None
-                           ) -> dict[str, Any]:
+def build_delivery_receipt(
+    *, base: str = BASELINE_SHA, path: str | Path | None = None
+) -> dict[str, Any]:
     """Write the implementation receipt from the ledger, the task reports and the residuals."""
     target = Path(path) if path is not None else RECEIPT_PATH
     tasks = _task_ids()
@@ -155,11 +175,16 @@ def build_delivery_receipt(*, base: str = BASELINE_SHA, path: str | Path | None 
     missing = [task for task in tasks if task not in reports]
     if missing:
         raise ValueError("TASK_REPORT_MISSING:" + ",".join(missing))
-    projection = json.loads(PROJECTION_PATH.read_text(encoding="utf-8")) \
-        if PROJECTION_PATH.is_file() else {"gates": {}, "cases": {}, "summary": {},
-                                           "run_id": None, "tested_source_tree": {}}
-    residuals = json.loads(RESIDUALS_PATH.read_text(encoding="utf-8")) \
-        if RESIDUALS_PATH.is_file() else {"residuals": []}
+    projection = (
+        json.loads(PROJECTION_PATH.read_text(encoding="utf-8"))
+        if PROJECTION_PATH.is_file()
+        else {"gates": {}, "cases": {}, "summary": {}, "run_id": None, "tested_source_tree": {}}
+    )
+    residuals = (
+        json.loads(RESIDUALS_PATH.read_text(encoding="utf-8"))
+        if RESIDUALS_PATH.is_file()
+        else {"residuals": []}
+    )
     tree = source_tree_state(base=base)
     tested = (projection.get("tested_source_tree") or {}).get("commit")
     comparison = packaging_only_difference(tested=tested, delivered=tree["commit"])
@@ -176,8 +201,8 @@ def build_delivery_receipt(*, base: str = BASELINE_SHA, path: str | Path | None 
         f"- packaging_only_difference: {comparison['packaging_only']} "
         f"(paths={len(comparison['paths'])})",
         f"- 변경 파일: {tree['changed_count']}개",
-        "- 검증 gate: " + ", ".join(
-            f"{name}={row.get('status')}" for name, row in sorted(gate_rows.items())),
+        "- 검증 gate: "
+        + ", ".join(f"{name}={row.get('status')}" for name, row in sorted(gate_rows.items())),
         f"- required cases: {len(cases)}, passed={summary.get('passed_count')}, "
         f"failed={summary.get('failed_count')}, scoped={summary.get('scoped_count')}, "
         f"not_run={summary.get('not_run_count')}",
@@ -191,61 +216,103 @@ def build_delivery_receipt(*, base: str = BASELINE_SHA, path: str | Path | None 
     for task_id in tasks:
         record = reports[task_id]
         layers = record.get("layers") or {}
-        lines.append("| {} | {} | {} | {} | {} | {} |".format(
-            task_id, record.get("implementation", "not_recorded"),
-            record.get("wiring", "not_recorded"),
-            record.get("verification", "not_recorded"),
-            record.get("delivery", "not_recorded"),
-            record.get("production", "not_touched")))
+        lines.append(
+            "| {} | {} | {} | {} | {} | {} |".format(
+                task_id,
+                record.get("implementation", "not_recorded"),
+                record.get("wiring", "not_recorded"),
+                record.get("verification", "not_recorded"),
+                record.get("delivery", "not_recorded"),
+                record.get("production", "not_touched"),
+            )
+        )
         for layer in LAYER_NAMES:
             if layer in layers:
                 lines.append(f"| {task_id}.{layer} | {layers[layer]} | | | | |")
     lines.extend(["", "## 검증 (실제 실행)", ""])
     for name, row in sorted(gate_rows.items()):
-        lines.append("- {}: status={} executed={} returncode={} assertions={} reason={} "
-                     "evidence={}".format(name, row.get("status"), row.get("executed"),
-                                          row.get("returncode"), row.get("assertion_count"),
-                                          row.get("reason_code"),
-                                          row.get("evidence_path")))
-    lines.extend(["", "## case ledger", "",
-                  "| case | task | level | verdict | gate | assertion | reason |",
-                  "|---|---|---|---|---|---|---|"])
+        lines.append(
+            "- {}: status={} executed={} returncode={} assertions={} reason={} evidence={}".format(
+                name,
+                row.get("status"),
+                row.get("executed"),
+                row.get("returncode"),
+                row.get("assertion_count"),
+                row.get("reason_code"),
+                row.get("evidence_path"),
+            )
+        )
+    lines.extend(
+        [
+            "",
+            "## case ledger",
+            "",
+            "| case | task | level | verdict | gate | assertion | reason |",
+            "|---|---|---|---|---|---|---|",
+        ]
+    )
     case_rows = projection.get("cases") or {}
     catalog = {str(row["id"]): row for row in _case_catalog()}
     for case_id in sorted(catalog):
         row = case_rows.get(case_id) or {}
-        lines.append("| {} | {} | {} | {} | {} | {} | {} |".format(
-            case_id, catalog[case_id].get("task"), catalog[case_id].get("level"),
-            row.get("verdict", "not_recorded"), row.get("gate") or "-",
-            row.get("assertion") or "-", row.get("reason_code") or "-"))
+        lines.append(
+            "| {} | {} | {} | {} | {} | {} | {} |".format(
+                case_id,
+                catalog[case_id].get("task"),
+                catalog[case_id].get("level"),
+                row.get("verdict", "not_recorded"),
+                row.get("gate") or "-",
+                row.get("assertion") or "-",
+                row.get("reason_code") or "-",
+            )
+        )
     lines.extend(["", "## 미실행·residual", ""])
     lines.extend(render_residuals(residuals))
-    lines.extend(["", "## 범위", "",
-                  "- production=not_touched: 운영 cutover·기본 MCP 전환·기존 plugin 교체·자격증명·"
-                  "원격 push 없음",
-                  "- 사용자 MD 프로세스는 관측만 했고 kill/reopen/mutation 없음",
-                  "- native gate는 실제 runner가 수행한 것만 passed이며 나머지는 정확한 "
-                  "NOT_RUN_* 로 남김", ""])
+    lines.extend(
+        [
+            "",
+            "## 범위",
+            "",
+            "- production=not_touched: 운영 cutover·기본 MCP 전환·기존 plugin 교체·자격증명·"
+            "원격 push 없음",
+            "- 사용자 MD 프로세스는 관측만 했고 kill/reopen/mutation 없음",
+            "- native gate는 실제 runner가 수행한 것만 passed이며 나머지는 정확한 "
+            "NOT_RUN_* 로 남김",
+            "",
+        ]
+    )
     target.write_text("\n".join(lines), encoding="utf-8", newline="\n")
-    return {"path": str(target), "tasks": tasks, "cases": len(cases),
-            "gates": {name: row.get("status") for name, row in gate_rows.items()},
-            "tested_source_tree": tested, "delivery_commit": tree["commit"],
-            "packaging_only": comparison["packaging_only"]}
+    return {
+        "path": str(target),
+        "tasks": tasks,
+        "cases": len(cases),
+        "gates": {name: row.get("status") for name, row in gate_rows.items()},
+        "tested_source_tree": tested,
+        "delivery_commit": tree["commit"],
+        "packaging_only": comparison["packaging_only"],
+    }
 
 
 def export_feature_patch(*, base: str = BASELINE_SHA, out: str | Path) -> dict[str, Any]:
     """Write the binary patch for the whole feature range (no remote interaction)."""
     target = Path(out)
     target.parent.mkdir(parents=True, exist_ok=True)
-    patch = subprocess.run(["git", "diff", "--binary", f"{base}..HEAD"], cwd=REPO,
-                           capture_output=True).stdout
+    patch = subprocess.run(
+        ["git", "diff", "--binary", f"{base}..HEAD"], cwd=REPO, capture_output=True
+    ).stdout
     target.write_bytes(patch)
-    return {"path": str(target), "bytes": len(patch), "sha256": _sha256(target),
-            "head": _git("rev-parse", "HEAD").strip(), "base": base}
+    return {
+        "path": str(target),
+        "bytes": len(patch),
+        "sha256": _sha256(target),
+        "head": _git("rev-parse", "HEAD").strip(),
+        "base": base,
+    }
 
 
-def package_delivery(*, out_dir: str | Path, base: str = BASELINE_SHA,
-                     extra_files: Iterable[str | Path] = ()) -> dict[str, Any]:
+def package_delivery(
+    *, out_dir: str | Path, base: str = BASELINE_SHA, extra_files: Iterable[str | Path] = ()
+) -> dict[str, Any]:
     """Zip the patch, the receipt and every changed file, and write its manifest."""
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -258,8 +325,9 @@ def package_delivery(*, out_dir: str | Path, base: str = BASELINE_SHA,
         info = zipfile.ZipInfo(name, date_time=FIXED_MTIME)
         info.compress_type = zipfile.ZIP_DEFLATED
         archive.writestr(info, data)
-        members.append({"name": name, "bytes": len(data),
-                        "sha256": hashlib.sha256(data).hexdigest()})
+        members.append(
+            {"name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+        )
 
     zip_path = directory / f"{PACKAGE_ID}.zip"
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -273,19 +341,37 @@ def package_delivery(*, out_dir: str | Path, base: str = BASELINE_SHA,
             if source.is_file():
                 add(archive, source, source.name)
     tree_clean = not bool(_git("status", "--porcelain").strip())
-    manifest = {"schema_version": 1, "package_id": PACKAGE_ID, "base": base,
-                "head": patch["head"], "tree_clean_at_packaging": tree_clean,
-                "patch": {"name": Path(patch["path"]).name, "bytes": patch["bytes"],
-                          "sha256": patch["sha256"]},
-                "zip": {"name": zip_path.name, "bytes": zip_path.stat().st_size,
-                        "sha256": _sha256(zip_path)},
-                "members": members, "changed_files": [row["path"] for row in files],
-                "remote_push_performed": False, "main_branch_changed": False,
-                "default_mcp_changed": False}
+    manifest = {
+        "schema_version": 1,
+        "package_id": PACKAGE_ID,
+        "base": base,
+        "head": patch["head"],
+        "tree_clean_at_packaging": tree_clean,
+        "patch": {
+            "name": Path(patch["path"]).name,
+            "bytes": patch["bytes"],
+            "sha256": patch["sha256"],
+        },
+        "zip": {
+            "name": zip_path.name,
+            "bytes": zip_path.stat().st_size,
+            "sha256": _sha256(zip_path),
+        },
+        "members": members,
+        "changed_files": [row["path"] for row in files],
+        "remote_push_performed": False,
+        "main_branch_changed": False,
+        "default_mcp_changed": False,
+    }
     manifest_path = directory / f"{PACKAGE_ID}.manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-    return {"manifest": str(manifest_path), "zip": str(zip_path), "patch": patch["path"],
-            "members": len(members), "bytes": zip_path.stat().st_size}
+    return {
+        "manifest": str(manifest_path),
+        "zip": str(zip_path),
+        "patch": patch["path"],
+        "members": len(members),
+        "bytes": zip_path.stat().st_size,
+    }
 
 
 def verify_delivery_manifest(*, manifest_path: str | Path) -> dict[str, Any]:
@@ -328,8 +414,11 @@ def verify_delivery_manifest(*, manifest_path: str | Path) -> dict[str, Any]:
             for candidate in (item.strip() for item in match.split(",")):
                 if candidate and not (REPO / candidate).exists():
                     problems.append("broken_link:" + candidate)
-    projection = json.loads(PROJECTION_PATH.read_text(encoding="utf-8")) \
-        if PROJECTION_PATH.is_file() else {"gates": {}, "cases": {}, "summary": {}}
+    projection = (
+        json.loads(PROJECTION_PATH.read_text(encoding="utf-8"))
+        if PROJECTION_PATH.is_file()
+        else {"gates": {}, "cases": {}, "summary": {}}
+    )
     gate_rows = projection.get("gates") or {}
     case_rows = projection.get("cases") or {}
     for case_id in sorted(cases):
@@ -339,8 +428,11 @@ def verify_delivery_manifest(*, manifest_path: str | Path) -> dict[str, Any]:
         row = case_rows[case_id]
         if row.get("verdict") == "passed":
             gate = gate_rows.get(str(row.get("gate"))) or {}
-            measured = [item for item in gate.get("assertions") or ()
-                        if item.get("case_id") == case_id and item.get("passed") is True]
+            measured = [
+                item
+                for item in gate.get("assertions") or ()
+                if item.get("case_id") == case_id and item.get("passed") is True
+            ]
             if not measured or gate.get("executed") is not True:
                 problems.append("pass_without_measured_assertion:" + case_id)
         elif row.get("verdict") in ("scoped", "not_run") and not row.get("reason_code"):
@@ -355,30 +447,45 @@ def verify_delivery_manifest(*, manifest_path: str | Path) -> dict[str, Any]:
             problems.append("scoped_layer_without_reason:" + name)
     if summary.get("qualification_complete") and summary.get("not_run_count"):
         problems.append("completion_claimed_with_unrun_cases")
-    residuals = json.loads(RESIDUALS_PATH.read_text(encoding="utf-8")) \
-        if RESIDUALS_PATH.is_file() else {}
+    residuals = (
+        json.loads(RESIDUALS_PATH.read_text(encoding="utf-8")) if RESIDUALS_PATH.is_file() else {}
+    )
     try:
         render_residuals(residuals)
     except ValueError as error:
         problems.append(str(error).split(":")[0])
-    for forbidden in ("waiting for user", "awaiting approval", "please confirm",
-                      "준비되면", "승인 대기"):
+    for forbidden in (
+        "waiting for user",
+        "awaiting approval",
+        "please confirm",
+        "준비되면",
+        "승인 대기",
+    ):
         if forbidden in receipt:
             problems.append("question_language:" + forbidden)
-    return {"manifest": str(path), "ok": not problems, "problems": problems,
-            "tasks": len(tasks), "cases": len(cases), "members": len(manifest["members"]),
-            "qualification_complete": bool(summary.get("qualification_complete")),
-            "gate_statuses": {name: row.get("status") for name, row in sorted(gate_rows.items())},
-            "scope": {"remote_push_performed": bool(manifest.get("remote_push_performed")),
-                      "main_branch_changed": bool(manifest.get("main_branch_changed")),
-                      "default_mcp_changed": bool(manifest.get("default_mcp_changed"))}}
+    return {
+        "manifest": str(path),
+        "ok": not problems,
+        "problems": problems,
+        "tasks": len(tasks),
+        "cases": len(cases),
+        "members": len(manifest["members"]),
+        "qualification_complete": bool(summary.get("qualification_complete")),
+        "gate_statuses": {name: row.get("status") for name, row in sorted(gate_rows.items())},
+        "scope": {
+            "remote_push_performed": bool(manifest.get("remote_push_performed")),
+            "main_branch_changed": bool(manifest.get("main_branch_changed")),
+            "default_mcp_changed": bool(manifest.get("default_mcp_changed")),
+        },
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default=BASELINE_SHA)
-    parser.add_argument("--out", type=Path,
-                        default=REPO / "artifacts" / "md-mcp-remaining-20260923" / "delivery")
+    parser.add_argument(
+        "--out", type=Path, default=REPO / "artifacts" / "md-mcp-remaining-20260923" / "delivery"
+    )
     parser.add_argument("--verify-only", type=Path, default=None)
     args = parser.parse_args(argv)
     if args.verify_only is not None:
@@ -386,12 +493,20 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(result, indent=2, sort_keys=True, ensure_ascii=False))
         return 0 if result["ok"] else 1
     receipt = build_delivery_receipt(base=args.base)
-    package = package_delivery(out_dir=args.out, base=args.base,
-                               extra_files=(RECEIPT_PATH, PROJECTION_PATH, RESIDUALS_PATH,
-                                            TASK_REPORTS_PATH))
+    package = package_delivery(
+        out_dir=args.out,
+        base=args.base,
+        extra_files=(RECEIPT_PATH, PROJECTION_PATH, RESIDUALS_PATH, TASK_REPORTS_PATH),
+    )
     verification = verify_delivery_manifest(manifest_path=package["manifest"])
-    print(json.dumps({"receipt": receipt, "package": package, "verification": verification},
-                     indent=2, sort_keys=True, ensure_ascii=False))
+    print(
+        json.dumps(
+            {"receipt": receipt, "package": package, "verification": verification},
+            indent=2,
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+    )
     return 0 if verification["ok"] else 1
 
 

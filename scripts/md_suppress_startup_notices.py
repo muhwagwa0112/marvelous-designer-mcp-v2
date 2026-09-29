@@ -12,13 +12,13 @@ The user asked for the notice never to appear again, so this script:
 It touches only those notice values: no license, account, login, path or preference keys are read
 into the backup beyond the notice subtrees, and nothing is deleted.
 """
+
 from __future__ import annotations
 
 import argparse
 import json
 import subprocess
 import sys
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -38,9 +38,17 @@ def md_version() -> str | None:
     if not MD_EXE.is_file():
         return None
     try:
-        info = subprocess.run(["powershell", "-NoProfile", "-Command",
-                               f"(Get-Item '{MD_EXE}').VersionInfo.FileVersion"],
-                              capture_output=True, text=True, timeout=30)
+        info = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                f"(Get-Item '{MD_EXE}').VersionInfo.FileVersion",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         parts = [part.strip() for part in info.stdout.strip().split(",")]
         if len(parts) >= 2 and parts[0].isdigit():
             return f"{parts[0]}.{parts[1]}"
@@ -97,11 +105,24 @@ def main(argv: list[str] | None = None) -> int:
     args.backup_dir.mkdir(parents=True, exist_ok=True)
     backup_json = args.backup_dir / f"md-startup-notices-backup-{stamp}.json"
     backup_reg = args.backup_dir / f"md-startup-notices-backup-{stamp}.reg"
-    backup_json.write_text(json.dumps(
-        {"generated_at": stamp, "registry_root": REGISTRY_ROOT, "md_version": version,
-         "values_before": before}, indent=2, sort_keys=True), encoding="utf-8")
-    export = subprocess.run(["reg", "export", f"HKCU\\{REGISTRY_ROOT}", str(backup_reg), "/y"],
-                            capture_output=True, text=True)
+    backup_json.write_text(
+        json.dumps(
+            {
+                "generated_at": stamp,
+                "registry_root": REGISTRY_ROOT,
+                "md_version": version,
+                "values_before": before,
+            },
+            indent=2,
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
+    export = subprocess.run(
+        ["reg", "export", f"HKCU\\{REGISTRY_ROOT}", str(backup_reg), "/y"],
+        capture_output=True,
+        text=True,
+    )
 
     changed: list[str] = []
     for key in target_keys:
@@ -115,12 +136,22 @@ def main(argv: list[str] | None = None) -> int:
 
     after = {key: read_values(winreg, hive, key) for key in target_keys}
     suppressed = all(values.get(DONT_SHOW) == "true" for values in after.values())
-    receipt = {"generated_at": stamp, "applied": bool(args.apply), "md_version": version,
-               "registry_root": REGISTRY_ROOT, "notice_keys": target_keys,
-               "values_before": before, "values_after": after, "changed": changed,
-               "all_notices_suppressed": suppressed,
-               "backup": {"json": str(backup_json), "reg": str(backup_reg),
-                          "reg_export_exit": export.returncode}}
+    receipt = {
+        "generated_at": stamp,
+        "applied": bool(args.apply),
+        "md_version": version,
+        "registry_root": REGISTRY_ROOT,
+        "notice_keys": target_keys,
+        "values_before": before,
+        "values_after": after,
+        "changed": changed,
+        "all_notices_suppressed": suppressed,
+        "backup": {
+            "json": str(backup_json),
+            "reg": str(backup_reg),
+            "reg_export_exit": export.returncode,
+        },
+    }
     receipt_path = args.receipt or args.backup_dir / f"md-startup-notices-receipt-{stamp}.json"
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True), encoding="utf-8")
     print(json.dumps({**receipt, "receipt": str(receipt_path)}, indent=2, sort_keys=True))

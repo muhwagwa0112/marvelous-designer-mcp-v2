@@ -5,10 +5,27 @@ from marvd_mcp.shared.codec import digest
 
 
 def runtime():
-    return {"md_build": "synthetic", "python_abi": "cpython-311", "plugin_hash": "a" * 64,
-            "modules": {}, "option_types": [{"name": "ImportExportOption", "error": None,
-                "fields": [{"name": "bSaveColorWaysSingleFile", "documented_type": "bool",
-                            "runtime_type": "bool", "default_observed": True, "value": True}]}]}
+    return {
+        "md_build": "synthetic",
+        "python_abi": "cpython-311",
+        "plugin_hash": "a" * 64,
+        "modules": {},
+        "option_types": [
+            {
+                "name": "ImportExportOption",
+                "error": None,
+                "fields": [
+                    {
+                        "name": "bSaveColorWaysSingleFile",
+                        "documented_type": "bool",
+                        "runtime_type": "bool",
+                        "default_observed": True,
+                        "value": True,
+                    }
+                ],
+            }
+        ],
+    }
 
 
 def test_instance_default_is_preserved_but_not_mistaken_for_schema_drift():

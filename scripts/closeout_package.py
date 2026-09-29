@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import shutil
 import copy
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -31,7 +31,7 @@ from scripts.closeout_common import (
     read,
     write,
 )
-from scripts.closeout_sealed_inputs import sealed_input_sources, require_public_fixture_sources
+from scripts.closeout_sealed_inputs import require_public_fixture_sources, sealed_input_sources
 
 
 def checkpoint_gate(report):
@@ -44,8 +44,12 @@ def checkpoint_gate(report):
     diagnostic = evaluate_closeout(report)
     report["legacy_closeout_diagnostic"] = diagnostic
     ready = bool(diagnostic["product_ready"])
-    report.update(artifact_kind="checkpoint", goal_status="ACTIVE", product_ready=ready,
-                  completion_authority="local_evidence_aggregation")
+    report.update(
+        artifact_kind="checkpoint",
+        goal_status="ACTIVE",
+        product_ready=ready,
+        completion_authority="local_evidence_aggregation",
+    )
     report["axes"]["product_ready"] = ready
     report["gate"] = {
         "product_ready": ready,
@@ -56,10 +60,12 @@ def checkpoint_gate(report):
 
 def checkpoint_markdown(report):
     state = "READY" if report.get("product_ready") else "NOT_READY"
-    return ("# 체크포인트 — 제품 릴리스 아님\n\n"
-            f"artifact_kind=checkpoint; 준비 상태: {state}. "
-            "준비 판정은 이 run의 로컬 원시 증거 집계 결과이며, legacy helper 결과는 진단 전용입니다.\n\n"
-            + render_report(report))
+    return (
+        "# 체크포인트 — 제품 릴리스 아님\n\n"
+        f"artifact_kind=checkpoint; 준비 상태: {state}. "
+        "준비 판정은 이 run의 로컬 원시 증거 집계 결과이며, "
+        "legacy helper 결과는 진단 전용입니다.\n\n" + render_report(report)
+    )
 
 
 def suite_report_fields(root, history, fc, rw):
@@ -68,8 +74,12 @@ def suite_report_fields(root, history, fc, rw):
         suite = history["report_fields"]["suite"]
         proof = suite["evidence"][0]
         name = proof["path"]
-        if ("\\" in name or ":" in name or name.startswith("/")
-                or any(part in {"", ".", ".."} for part in name.split("/"))):
+        if (
+            "\\" in name
+            or ":" in name
+            or name.startswith("/")
+            or any(part in {"", ".", ".."} for part in name.split("/"))
+        ):
             raise ValueError("SUITE_EVIDENCE_PATH_INVALID")
         source = history["sources"][name]
         actual = file_reference(source, source.parent)
@@ -88,12 +98,17 @@ def suite_report_fields(root, history, fc, rw):
     else:
         suite = read(root / "suite.json") if (root / "suite.json").exists() else {}
         proof = file_reference(root / "suite.json", root) if suite else None
-    rows = {"suite": suite, "cases": cases_from_suite(fc, suite, proof),
-            "existing_rw_cases": cases_from_suite(rw, suite, proof)}
+    rows = {
+        "suite": suite,
+        "cases": cases_from_suite(fc, suite, proof),
+        "existing_rw_cases": cases_from_suite(rw, suite, proof),
+    }
     if history:
         for row in rows["cases"] + rows["existing_rw_cases"]:
-            row.update(source_commit=suite["source_commit"],
-                       final_source_verification=suite["final_source_verification"])
+            row.update(
+                source_commit=suite["source_commit"],
+                final_source_verification=suite["final_source_verification"],
+            )
     return rows, proof
 
 
@@ -103,14 +118,28 @@ def package(args):
     history = None
     if getattr(args, "history_handoff", None):
         from scripts.closeout_history import prepare_history
-        history = prepare_history(root, args.history_handoff,
-            candidate_root=args.candidate_root, extra_public_history=args.extra_public_history)
+
+        history = prepare_history(
+            root,
+            args.history_handoff,
+            candidate_root=args.candidate_root,
+            extra_public_history=args.extra_public_history,
+        )
         args.task_results = root / "task_results.json"
         if not args.work_order_root:
             raise ValueError("WORK_ORDER_ROOT_REQUIRED_FOR_HISTORY_DELIVERY")
         helper = args.work_order_root.resolve(strict=True)
-        checked = command(root, "work-order-integrity", [sys.executable, "-B",
-            str(helper / "scripts/verify_package.py"), "--root", str(helper)])
+        checked = command(
+            root,
+            "work-order-integrity",
+            [
+                sys.executable,
+                "-B",
+                str(helper / "scripts/verify_package.py"),
+                "--root",
+                str(helper),
+            ],
+        )
         if checked["returncode"] != 0:
             raise ValueError("WORK_ORDER_HELPER_PACKAGE_INVALID")
         for path in helper.rglob("*"):
@@ -289,23 +318,39 @@ def package(args):
         from marvd_mcp.qualification.runtime_tuple import validate_runtime_tuple
 
         actual_install_root = (
-            args.candidate_root.resolve() if getattr(args, "candidate_root", None)
-            else args.history_handoff.resolve().parent if history else root
+            args.candidate_root.resolve()
+            if getattr(args, "candidate_root", None)
+            else args.history_handoff.resolve().parent
+            if history
+            else root
         )
-        observed_tuple = validate_runtime_tuple(actual_install_root, expected_source=source_manifest(REPO))
+        observed_tuple = validate_runtime_tuple(
+            actual_install_root, expected_source=source_manifest(REPO)
+        )
         # Retained venv/sidecar bytes are inspected on the original host, not
         # copied into the public package. Their hashes are observations, not
         # a declaration that private files are portable evidence dependencies.
         tuple_readback = {k: v for k, v in observed_tuple.items() if k != "evidence"}
-        tuple_readback.update(observed_run_root=str(actual_install_root),
+        tuple_readback.update(
+            observed_run_root=str(actual_install_root),
             observed_input_hashes=observed_tuple["evidence"],
-            portable_scope="Public record integrity only; original installed-tree inspection is not rerun by portable validation")
+            portable_scope=(
+                "Public record integrity only; original installed-tree inspection is not rerun by "
+                "portable validation"
+            ),
+        )
         write(root / "RUNTIME_TUPLE_READBACK.json", tuple_readback)
         overrides["FC-029"] = {
             "id": "FC-029",
-            "status": {"PASS": "PASS", "FAIL": "FAIL", "UNQUALIFIED": "NOT_RUN"}[observed_tuple["status"]],
+            "status": {"PASS": "PASS", "FAIL": "FAIL", "UNQUALIFIED": "NOT_RUN"}[
+                observed_tuple["status"]
+            ],
             "evidence": [file_reference(root / "RUNTIME_TUPLE_READBACK.json", root)],
-            "reason": observed_tuple.get("reason") or "Current sealed components and actual retained installed-import receipts cross-checked; no live MD claim",
+            "reason": observed_tuple.get("reason")
+            or (
+                "Current sealed components and actual retained installed-import receipts "
+                "cross-checked; no live MD claim"
+            ),
         }
         installed = read(install_result)
         if (
@@ -358,15 +403,26 @@ def package(args):
     native_errors = []
     native_sources, native_dependencies, native_runs = {}, {}, []
     from marvd_mcp.qualification.closeout_native import (
-        admit_native_result, merge_case_results, native_record_locations, project_shared_requirements)
+        admit_native_result,
+        merge_case_results,
+        native_record_locations,
+        project_shared_requirements,
+    )
+
     for location in native_record_locations(root):
         try:
-            native, measured = admit_native_result(root, location,
-                read(root / "SOURCE_MANIFEST.json"), read(runtime_path))
+            native, measured = admit_native_result(
+                root, location, read(root / "SOURCE_MANIFEST.json"), read(runtime_path)
+            )
         except (ValueError, OSError, KeyError, TypeError) as error:
-            failure = {"id": "NATIVE-ADMISSION-" + str(len(native_errors) + 1),
-                "severity": "P0", "status": "open", "reason": str(error),
-                "phase": location.get("phase"), "packet": location["native_run_path"]}
+            failure = {
+                "id": "NATIVE-ADMISSION-" + str(len(native_errors) + 1),
+                "severity": "P0",
+                "status": "open",
+                "reason": str(error),
+                "phase": location.get("phase"),
+                "packet": location["native_run_path"],
+            }
             native_errors.append(failure)
             report["open_defects"].append(failure)
             continue
@@ -423,19 +479,28 @@ def package(args):
     surface_sources, surface_dependencies = {}, {}
     if report["surface_matrix"]:
         from scripts.closeout_surface_report import collect_surface_report
+
         try:
-            surface_cases, projected, surface_sources, surface_dependencies, gap = collect_surface_report(
-                root, read(root / "SURFACE_MATRIX.json"))
+            surface_cases, projected, surface_sources, surface_dependencies, gap = (
+                collect_surface_report(root, read(root / "SURFACE_MATRIX.json"))
+            )
             report["cases"] = merge_case_results(report["cases"], surface_cases)
             write(root / "SURFACE_MATRIX.verified.json", projected)
             report["surface_matrix"] = file_reference(root / "SURFACE_MATRIX.verified.json", root)
             report["required_surface"] = projected["rows"]
             if gap:
-                report["open_defects"].append({"id": "SURFACE-PROOF", "severity": "P1",
-                                               "status": "open", "reason": gap})
+                report["open_defects"].append(
+                    {"id": "SURFACE-PROOF", "severity": "P1", "status": "open", "reason": gap}
+                )
         except (ValueError, OSError, KeyError, TypeError) as error:
-            report["open_defects"].append({"id": "SURFACE-ADMISSION", "severity": "P1",
-                                           "status": "open", "reason": str(error)})
+            report["open_defects"].append(
+                {
+                    "id": "SURFACE-ADMISSION",
+                    "severity": "P1",
+                    "status": "open",
+                    "reason": str(error),
+                }
+            )
     evidence_sources = {
         p.relative_to(root).as_posix(): p
         for p in root.glob("*.json")
@@ -498,6 +563,7 @@ def package(args):
     )
     if history:
         from scripts.closeout_history import bind_history_index
+
         bind_history_index(root, index, history)
     write(root / "PAYLOAD_EVIDENCE_INDEX.json", index)
     report["evidence_index"] = file_reference(root / "PAYLOAD_EVIDENCE_INDEX.json", root)
@@ -559,8 +625,10 @@ def package(args):
     (root / "PRE_PACKAGE_REPORT.md").write_text(checkpoint_markdown(report), encoding="utf-8")
     patch = subprocess.check_output(["git", "diff", "--binary", BASELINE, "HEAD"], cwd=REPO)
     from scripts.closeout_export_policy import export_source_manifest, inspect_archive, private_name
+
     changed_paths = subprocess.check_output(
-        ["git", "diff", "--name-only", BASELINE, "HEAD"], cwd=REPO, text=True).splitlines()
+        ["git", "diff", "--name-only", BASELINE, "HEAD"], cwd=REPO, text=True
+    ).splitlines()
     if any(private_name(name) for name in changed_paths):
         raise ValueError("PRIVATE_FILE_IN_SOURCE_PATCH")
     (root / "changes.patch").write_bytes(patch)
@@ -615,7 +683,9 @@ def package(args):
         if history:
             for path in sorted((root / "portable-install").rglob("*")):
                 if path.is_file():
-                    archive.write(path, "install/" + path.relative_to(root / "portable-install").as_posix())
+                    archive.write(
+                        path, "install/" + path.relative_to(root / "portable-install").as_posix()
+                    )
             archive.write(root / "UPDATED_README.md", "UPDATED_README.md")
             archive.write(root / "INSTALL.md", "INSTALL.md")
             archive.write(install_archive, "install/" + install_archive.name)
@@ -665,46 +735,90 @@ def package(args):
     if history:
         with (root / "FINAL_REPORT.md").open("a", encoding="utf-8") as stream:
             stream.write(history["markdown"])
-        report["bounded_local_delivery"] = {"implementation": "IMPLEMENTED",
-            "assurance": "VERIFIED", "evidence": [delivery_proof],
-            "scope": "ZIP payload extraction, distributable source bytes, evidence closure, baseline patch application",
-            "full_product_delivery_axis": False}
+        report["bounded_local_delivery"] = {
+            "implementation": "IMPLEMENTED",
+            "assurance": "VERIFIED",
+            "evidence": [delivery_proof],
+            "scope": (
+                "ZIP payload extraction, distributable source bytes, evidence closure, baseline "
+                "patch application"
+            ),
+            "full_product_delivery_axis": False,
+        }
         # The report is generated here and has not yet been sealed into the final ZIP.
         import json
-        (root / "FINAL_REPORT.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        (root / "FINAL_REPORT.json").write_text(
+            json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
     documentation_exports = []
     if history:
         from scripts.closeout_documentation import prepare_documentation
+
         documentation_exports = prepare_documentation(REPO, root, report)
         doc_proof = file_reference(root / "DOCUMENTATION_READBACK.json", root)
         doc_paths = [*documentation_exports, root / "INSTALL.md"]
-        doc_paths += [p for p in (root / "commands/documentation-installer-help").rglob("*") if p.is_file()]
+        doc_paths += [
+            p for p in (root / "commands/documentation-installer-help").rglob("*") if p.is_file()
+        ]
         existing = {entry["path"] for entry in final_index["files"]}
         for path in doc_paths:
             ref = file_reference(path, root)
             if ref["path"] not in existing:
-                final_index["files"].append({**ref, "dependencies": [], "run_id": root.name,
-                    "candidate_id": index["candidate_id"], "source_commit": report["source_commit"],
-                    "role": "documentation_readback", "native_executed_now": False})
+                final_index["files"].append(
+                    {
+                        **ref,
+                        "dependencies": [],
+                        "run_id": root.name,
+                        "candidate_id": index["candidate_id"],
+                        "source_commit": report["source_commit"],
+                        "role": "documentation_readback",
+                        "native_executed_now": False,
+                    }
+                )
                 existing.add(ref["path"])
-        next(entry for entry in final_index["files"] if entry["path"] == doc_proof["path"])["dependencies"] = [
-            "LATEST_DELIVERY.md", "INSTALL.md", "SOURCE_MANIFEST.json", "RUNTIME_MANIFEST.json",
-            *[file_reference(p, root)["path"] for p in doc_paths if "/documentation-installer-help/" in p.as_posix()],
+        next(entry for entry in final_index["files"] if entry["path"] == doc_proof["path"])[
+            "dependencies"
+        ] = [
+            "LATEST_DELIVERY.md",
+            "INSTALL.md",
+            "SOURCE_MANIFEST.json",
+            "RUNTIME_MANIFEST.json",
+            *[
+                file_reference(p, root)["path"]
+                for p in doc_paths
+                if "/documentation-installer-help/" in p.as_posix()
+            ],
         ]
         for row in report["cases"]:
             if row["id"] == "FC-061":
-                row.update(status="PASS", evidence=[doc_proof],
-                    reason="Pinned current document references and execution facts read back; actual installer --help returned")
+                row.update(
+                    status="PASS",
+                    evidence=[doc_proof],
+                    reason=(
+                        "Pinned current document references and execution facts read back; actual "
+                        "installer --help returned"
+                    ),
+                )
         # Generated outputs are still unsealed: add documentation evidence before
         # constructing the final archive, then recompute the existing gate.
         import json
-        (root / "EVIDENCE_INDEX.json").write_text(json.dumps(final_index, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        (root / "EVIDENCE_INDEX.json").write_text(
+            json.dumps(final_index, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
         report["evidence_index"] = file_reference(root / "EVIDENCE_INDEX.json", root)
         fc_by_id = {r["id"]: r for r in report["cases"]}
-        report["axes"]["offline_verified"] = suite_complete and all_pass(offline_fc, fc_by_id) and all_pass(offline_rw, rw_by_id)
+        report["axes"]["offline_verified"] = (
+            suite_complete and all_pass(offline_fc, fc_by_id) and all_pass(offline_rw, rw_by_id)
+        )
         checkpoint_gate(report)
-        (root / "FINAL_REPORT.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-        (root / "FINAL_REPORT.md").write_text(checkpoint_markdown(report) + history["markdown"], encoding="utf-8")
+        (root / "FINAL_REPORT.json").write_text(
+            json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        (root / "FINAL_REPORT.md").write_text(
+            checkpoint_markdown(report) + history["markdown"], encoding="utf-8"
+        )
         documentation_exports = doc_paths
     validation_exports = []
     if history:
@@ -714,14 +828,27 @@ def package(args):
         legacy["gate"] = legacy["legacy_closeout_diagnostic"]
         legacy["axes"]["product_ready"] = legacy["gate"]["product_ready"]
         write(root / "LEGACY_DIAGNOSTIC_REPORT.json", legacy)
-        validation = command(root, "work-order-final-report", [sys.executable, "-B",
-            str(helper / "scripts/validate_final_report.py"), str(root / "LEGACY_DIAGNOSTIC_REPORT.json"),
-            "--evidence-root", str(root), "--require-ready"])
+        validation = command(
+            root,
+            "work-order-final-report",
+            [
+                sys.executable,
+                "-B",
+                str(helper / "scripts/validate_final_report.py"),
+                str(root / "LEGACY_DIAGNOSTIC_REPORT.json"),
+                "--evidence-root",
+                str(root),
+                "--require-ready",
+            ],
+        )
         expected_exit = 0 if legacy["axes"]["product_ready"] else 2
         if validation["returncode"] != expected_exit:
-            raise ValueError("FINAL_REPORT_VALIDATOR_VERDICT_MISMATCH:" + str(validation["returncode"]))
-        validation_exports = [root / "LEGACY_DIAGNOSTIC_REPORT.json"] + [p for p in (root / "commands/work-order-final-report").rglob("*")
-                              if p.is_file()]
+            raise ValueError(
+                "FINAL_REPORT_VALIDATOR_VERDICT_MISMATCH:" + str(validation["returncode"])
+            )
+        validation_exports = [root / "LEGACY_DIAGNOSTIC_REPORT.json"] + [
+            p for p in (root / "commands/work-order-final-report").rglob("*") if p.is_file()
+        ]
     final_archive = delivery / "Marvelous_Designer_MCP.checkpoint.zip"
     with (
         zipfile.ZipFile(archive_path) as previous,
@@ -774,19 +901,22 @@ def package(args):
     if install_archive:
         checksum_files.append(install_archive)
     (delivery / "SHA256SUMS").write_text(
-        "\n".join(
-            file_reference(p, delivery)["sha256"] + "  " + p.name
-            for p in checksum_files
-        )
+        "\n".join(file_reference(p, delivery)["sha256"] + "  " + p.name for p in checksum_files)
         + "\n",
         encoding="utf-8",
     )
     if history:
         from scripts.closeout_documentation import publish_documentation
+
         published = publish_documentation(REPO, root, report)
-        write(root / "DOCUMENTATION_PUBLICATION.json", {
-            "published": published, "source_commit": report["source_commit"],
-            "native_executed_now": False, "after_archive_readback": True,
-        })
+        write(
+            root / "DOCUMENTATION_PUBLICATION.json",
+            {
+                "published": published,
+                "source_commit": report["source_commit"],
+                "native_executed_now": False,
+                "after_archive_readback": True,
+            },
+        )
     # The exit code reports the computed local readiness of this checkpoint.
     return 0 if report.get("product_ready") else 2

@@ -3,23 +3,41 @@
 No direct native imports, mock backend, raw Python payloads, or invented MD JSON.
 Host observers convert an observed version-specific format into typed contracts.
 """
+
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 
 from ..adapters.pattern import (
-    CompiledPattern, InternalShape, PatternSpec, api_operation, compile_pattern, valid_index,
+    CompiledPattern,
+    InternalShape,
+    PatternSpec,
+    api_operation,
+    compile_pattern,
+    valid_index,
 )
 from ..adapters.sewing import (
-    LengthPolicy, SeamInventory, SewTarget, SewingContract, compile_sewing, verify_sewing_targets,
+    LengthPolicy,
+    SeamInventory,
+    SewingContract,
+    SewTarget,
+    compile_sewing,
+    verify_sewing_targets,
 )
 from ..geometry import (
-    GeometryError, GeometryTolerance, NativePatternObservation, bind_native_edges,
-    contour_from_points, next_topology_epoch,
+    GeometryError,
+    GeometryTolerance,
+    NativePatternObservation,
+    bind_native_edges,
+    contour_from_points,
+    next_topology_epoch,
 )
 from ..shared.codec import NativeCodec, digest
 from ..shared.protocol import positive_seconds
+
+_DEFAULT_TOLERANCE = GeometryTolerance()
 
 
 @dataclass(frozen=True)
@@ -45,7 +63,12 @@ class Recipe:
     seams: tuple[RecipeSeam, ...] = ()
 
     def __post_init__(self):
-        if not self.id or not self.patterns or type(self.patterns) is not tuple or type(self.seams) is not tuple:
+        if (
+            not self.id
+            or not self.patterns
+            or type(self.patterns) is not tuple
+            or type(self.seams) is not tuple
+        ):
             raise GeometryError("INVALID_RECIPE")
         if len({p.id for p in self.patterns}) != len(self.patterns):
             raise GeometryError("DUPLICATE_RECIPE_PATTERN")
@@ -57,8 +80,13 @@ class Recipe:
                 if target.pattern_id not in patterns or type(target.reverse) is not bool:
                     raise GeometryError("RECIPE_TARGET_UNKNOWN")
                 pattern = patterns[target.pattern_id]
-                shapes = {"outline": pattern.outline, **{s.id: s.contour for s in pattern.internal_shapes}}
-                if target.shape_id not in shapes or target.edge_id not in {e.id for e in shapes[target.shape_id].segments}:
+                shapes = {
+                    "outline": pattern.outline,
+                    **{s.id: s.contour for s in pattern.internal_shapes},
+                }
+                if target.shape_id not in shapes or target.edge_id not in {
+                    e.id for e in shapes[target.shape_id].segments
+                }:
                     raise GeometryError("RECIPE_EDGE_UNKNOWN")
 
 
@@ -68,13 +96,16 @@ def recipe_from_scaled_draft(value: dict, *, recipe_id: str, length_policy: Leng
     Untyped point_type 2/3 sequences have no documented control-point grouping;
     callers must construct Bezier Segments through the explicit geometry model.
     """
+
     def path(points, closed, prefix):
         if not isinstance(points, list) or any(
             not isinstance(p, (list, tuple)) or len(p) != 3 or type(p[2]) is not int or p[2] != 0
             for p in points
         ):
             raise GeometryError("DRAFT_CURVE_CONTROL_SEMANTICS_UNRESOLVED")
-        return contour_from_points([(p[0], p[1]) for p in points], unit="mm", closed=closed, prefix=prefix)
+        return contour_from_points(
+            [(p[0], p[1]) for p in points], unit="mm", closed=closed, prefix=prefix
+        )
 
     if not isinstance(value, dict) or not isinstance(value.get("panels"), list):
         raise GeometryError("SCALED_DRAFT_REQUIRED")
@@ -83,9 +114,13 @@ def recipe_from_scaled_draft(value: dict, *, recipe_id: str, length_policy: Leng
         # These dimensions distinguish scale_draft output from the image-coordinate source.
         if "width_mm" not in panel or "height_mm" not in panel:
             raise GeometryError("SCALED_DRAFT_REQUIRED")
-        internal = tuple(InternalShape(f"internal:{i}", path(line["points"], line["closed"], "edge"))
-                         for i, line in enumerate(panel.get("internal_lines", [])))
-        patterns.append(PatternSpec(panel["id"], panel["name"], path(panel["points"], True, "edge"), internal))
+        internal = tuple(
+            InternalShape(f"internal:{i}", path(line["points"], line["closed"], "edge"))
+            for i, line in enumerate(panel.get("internal_lines", []))
+        )
+        patterns.append(
+            PatternSpec(panel["id"], panel["name"], path(panel["points"], True, "edge"), internal)
+        )
     seams = []
     for i, seam in enumerate(value.get("seams", [])):
         targets = []
@@ -93,14 +128,21 @@ def recipe_from_scaled_draft(value: dict, *, recipe_id: str, length_policy: Leng
             index = endpoint["segment_index"]
             if type(index) is not int or index < 0:
                 raise GeometryError("INVALID_DRAFT_EDGE")
-            targets.append(EdgeTarget(endpoint["panel_id"], f"edge:{index}", reverse=endpoint.get("reversed", False)))
+            targets.append(
+                EdgeTarget(
+                    endpoint["panel_id"], f"edge:{index}", reverse=endpoint.get("reversed", False)
+                )
+            )
         seams.append(RecipeSeam(f"seam:{i}", targets[0], targets[1], length_policy))
     return Recipe(recipe_id, tuple(patterns), tuple(seams))
 
 
-def recipe_from_payload(value: dict, *, tolerance: GeometryTolerance = GeometryTolerance()) -> Recipe:
+def recipe_from_payload(
+    value: dict, *, tolerance: GeometryTolerance = _DEFAULT_TOLERANCE
+) -> Recipe:
     """Public production tool converter; wire data cannot choose host adapters or authority."""
     from ..geometry.payload import recipe_from_payload as convert
+
     return convert(value, tolerance=tolerance)
 
 
@@ -114,29 +156,49 @@ class RecipeRunner:
     Observers are trusted host code, not values accepted from the recipe/tool caller.
     Every actual native invocation still goes through session.call's policy and journal.
     """
-    def __init__(self, session: Any, *, native_unit: str,
-                 observe_pattern: Callable[[Any, Any, int], NativePatternObservation] | None = None,
-                 observe_seams: Callable[[Any, Any], SeamInventory] | None = None,
-                 sewing_contract: SewingContract | None = None,
-                 checkpoint: Callable[[Any, dict], dict] | None = None,
-                 invalidate_topology: Callable[[Any], None] | None = None,
-                 tolerance: GeometryTolerance = GeometryTolerance(),
-                 mapping_tolerance_mm: float = 0.1, approximation_tolerance_mm: float | None = None,
-                 curve_codec: Callable | None = None):
+
+    def __init__(
+        self,
+        session: Any,
+        *,
+        native_unit: str,
+        observe_pattern: Callable[[Any, Any, int], NativePatternObservation] | None = None,
+        observe_seams: Callable[[Any, Any], SeamInventory] | None = None,
+        sewing_contract: SewingContract | None = None,
+        checkpoint: Callable[[Any, dict], dict] | None = None,
+        invalidate_topology: Callable[[Any], None] | None = None,
+        tolerance: GeometryTolerance = _DEFAULT_TOLERANCE,
+        mapping_tolerance_mm: float = 0.1,
+        approximation_tolerance_mm: float | None = None,
+        curve_codec: Callable | None = None,
+    ):
         self.session, self.native_unit = session, native_unit
-        self.observe_pattern, self.observe_seams, self.sewing_contract = observe_pattern, observe_seams, sewing_contract
+        self.observe_pattern, self.observe_seams, self.sewing_contract = (
+            observe_pattern,
+            observe_seams,
+            sewing_contract,
+        )
         self.checkpoint, self.invalidate_topology = checkpoint, invalidate_topology
         self.tolerance, self.mapping_tolerance_mm = tolerance, mapping_tolerance_mm
         self.approximation_tolerance_mm, self.curve_codec = approximation_tolerance_mm, curve_codec
 
     def compile(self, recipe: Recipe) -> tuple[CompiledPattern, ...]:
-        return tuple(compile_pattern(pattern, native_unit=self.native_unit, tolerance=self.tolerance,
-                                     approximation_tolerance_mm=self.approximation_tolerance_mm,
-                                     curve_codec=self.curve_codec) for pattern in recipe.patterns)
+        return tuple(
+            compile_pattern(
+                pattern,
+                native_unit=self.native_unit,
+                tolerance=self.tolerance,
+                approximation_tolerance_mm=self.approximation_tolerance_mm,
+                curve_codec=self.curve_codec,
+            )
+            for pattern in recipe.patterns
+        )
 
     def run_payload(self, payload: dict, *, timeout_per_call: float = 120.0) -> dict[str, Any]:
-        return self.run(recipe_from_payload(payload, tolerance=self.tolerance),
-                        timeout_per_call=timeout_per_call)
+        return self.run(
+            recipe_from_payload(payload, tolerance=self.tolerance),
+            timeout_per_call=timeout_per_call,
+        )
 
     def blockers(self, recipe: Recipe) -> list[str]:
         # Compilation and missing prerequisites can be inspected without any session IO.
@@ -161,7 +223,9 @@ class RecipeRunner:
 
     def _snapshot(self, identity=None):
         observed = self.session.inspect()
-        if getattr(observed, "source", None) is not self.session or not isinstance(getattr(observed, "value", None), dict):
+        if getattr(observed, "source", None) is not self.session or not isinstance(
+            getattr(observed, "value", None), dict
+        ):
             raise GeometryError("LIVE_SNAPSHOT_REQUIRED")
         value = observed.value
         current = (digest(value["instance"]), value["document_id"])
@@ -194,8 +258,13 @@ class RecipeRunner:
             raise
         record["operations"].append({"capability_id": operation["capability_id"], "result": result})
         effect = result.get("effect_state", "unknown")
-        record["effect_state"] = (effect if effect == "unknown" else "partial"
-                                  if record["mutations"] or prior_effect in {"partial", "applied"} else effect)
+        record["effect_state"] = (
+            effect
+            if effect == "unknown"
+            else "partial"
+            if record["mutations"] or prior_effect in {"partial", "applied"}
+            else effect
+        )
         if result.get("transport_state") != "responded" or result.get("api_outcome") != "success":
             if topology and effect != "none":
                 self._bump_topology()
@@ -219,14 +288,30 @@ class RecipeRunner:
         positive_seconds(timeout_per_call)
         compiled = self.compile(recipe)  # Invalid geometry never touches native/session.
         reasons = self.blockers(recipe)
-        record = {"id": self.session.new_id(), "recipe_id": recipe.id, "status": "ready",
-                  "effect_state": "none", "phase": "preflight", "mutations": 0,
-                  "operations": [], "created": [], "seams": [], "blockers": reasons,
-                  "evidence_origin": getattr(self.session, "evidence_origin", "unknown"),
-                  "approximations": [{"pattern_id": p.id, "shape_id": s.id,
-                                      "tolerance_mm": s.approximation_tolerance_mm,
-                                      "output_segments": len(s.execution.segments)}
-                                     for p in compiled for s in p.paths if s.approximation_tolerance_mm is not None]}
+        record = {
+            "id": self.session.new_id(),
+            "recipe_id": recipe.id,
+            "status": "ready",
+            "effect_state": "none",
+            "phase": "preflight",
+            "mutations": 0,
+            "operations": [],
+            "created": [],
+            "seams": [],
+            "blockers": reasons,
+            "evidence_origin": getattr(self.session, "evidence_origin", "unknown"),
+            "approximations": [
+                {
+                    "pattern_id": p.id,
+                    "shape_id": s.id,
+                    "tolerance_mm": s.approximation_tolerance_mm,
+                    "output_segments": len(s.execution.segments),
+                }
+                for p in compiled
+                for s in p.paths
+                if s.approximation_tolerance_mm is not None
+            ],
+        }
         if reasons:
             return {**record, "status": "precondition_failed"}
         references, indices = {}, {}
@@ -234,8 +319,11 @@ class RecipeRunner:
             with self.session.writer():
                 snapshot, identity, _ = self._snapshot()
                 record.update(phase="checkpoint_pending", effect_state="unknown")
-                checkpoint = (self.checkpoint(self.session, record) if self.checkpoint is not None
-                              else self.session.checkpoint(record))
+                checkpoint = (
+                    self.checkpoint(self.session, record)
+                    if self.checkpoint is not None
+                    else self.session.checkpoint(record)
+                )
                 record["checkpoint"] = checkpoint
                 # Saving a checkpoint itself can change paths/write files.
                 record["effect_state"] = checkpoint.get("effect_state", "unknown")
@@ -246,23 +334,42 @@ class RecipeRunner:
                 for pattern in compiled:
                     # Revalidate document/session at every topology boundary.
                     self._snapshot(identity)
-                    index = valid_index(self._call(pattern.creation_operation(), record,
-                                                   topology=True, timeout=timeout_per_call))
+                    index = valid_index(
+                        self._call(
+                            pattern.creation_operation(),
+                            record,
+                            topology=True,
+                            timeout=timeout_per_call,
+                        )
+                    )
                     if index in occupied:
                         raise GeometryError("CREATION_RETURNED_EXISTING_PATTERN")
                     occupied.add(index)
                     indices[pattern.id] = index
                     references[pattern.id] = self.session.new_id()
-                    record["created"].append({"pattern_id": pattern.id, "native_index": index,
-                                              "resolution": "unresolved"})
+                    record["created"].append(
+                        {
+                            "pattern_id": pattern.id,
+                            "native_index": index,
+                            "resolution": "unresolved",
+                        }
+                    )
                     self._snapshot(identity)
-                    self._call(api_operation("SetPatternPieceName", [index, pattern.name]), record, timeout=timeout_per_call)
+                    self._call(
+                        api_operation("SetPatternPieceName", [index, pattern.name]),
+                        record,
+                        timeout=timeout_per_call,
+                    )
                     for shape in pattern.paths[1:]:
                         self._snapshot(identity)
                         # Internal creation's integer is retained in the receipt; it is NOT
                         # assumed to be a child index. The docs' description is ambiguous.
-                        self._call(pattern.internal_operation(shape.id, index), record,
-                                   topology=True, timeout=timeout_per_call)
+                        self._call(
+                            pattern.internal_operation(shape.id, index),
+                            record,
+                            topology=True,
+                            timeout=timeout_per_call,
+                        )
 
                 def map_all(snapshot, epoch):
                     result = {}
@@ -273,8 +380,13 @@ class RecipeRunner:
                         if observed.pattern_index != indices[pattern.id]:
                             raise GeometryError("PATTERN_OBSERVATION_WRONG_TARGET")
                         result[pattern.id] = bind_native_edges(
-                            pattern, observed, session=self.session, reference_id=references[pattern.id],
-                            instance_key=identity[0], document_id=identity[1], topology_epoch=epoch,
+                            pattern,
+                            observed,
+                            session=self.session,
+                            reference_id=references[pattern.id],
+                            instance_key=identity[0],
+                            document_id=identity[1],
+                            topology_epoch=epoch,
                             tolerance_mm=self.mapping_tolerance_mm,
                         )
                     return result
@@ -287,10 +399,21 @@ class RecipeRunner:
                     snapshot, _, epoch = self._snapshot(identity)
                     bindings = map_all(snapshot, epoch)
                     before = self.observe_seams(self.session, snapshot)
-                    target = lambda t: SewTarget(bindings[t.pattern_id], t.shape_id, t.edge_id, t.reverse)
-                    action = compile_sewing(target(seam.first), target(seam.second), policy=seam.policy,
-                                             existing=before, contract=self.sewing_contract, session=self.session,
-                                             instance_key=identity[0], document_id=identity[1], topology_epoch=epoch)
+
+                    def target(t, *, bindings=bindings):
+                        return SewTarget(bindings[t.pattern_id], t.shape_id, t.edge_id, t.reverse)
+
+                    action = compile_sewing(
+                        target(seam.first),
+                        target(seam.second),
+                        policy=seam.policy,
+                        existing=before,
+                        contract=self.sewing_contract,
+                        session=self.session,
+                        instance_key=identity[0],
+                        document_id=identity[1],
+                        topology_epoch=epoch,
+                    )
                     if action.operation is not None:
                         raw = self._call(action.operation, record, timeout=timeout_per_call)
                         # Do not collapse False, strings, or unknown contract conflicts.
@@ -304,27 +427,45 @@ class RecipeRunner:
                         raise GeometryError("TOPOLOGY_CHANGED_DURING_SEWING")
                     observed = self.observe_seams(self.session, after_snapshot)
                     actual = verify_sewing_targets(action, observed, session=self.session)
-                    record["seams"].append({"recipe_seam_id": seam.id, "observed_seam_id": actual.id,
-                                            "mismatch_ratio": action.mismatch_ratio, "intent": action.intent,
-                                            "reused": action.reused_seam_id is not None,
-                                            "postcondition": "passed"})
+                    record["seams"].append(
+                        {
+                            "recipe_seam_id": seam.id,
+                            "observed_seam_id": actual.id,
+                            "mismatch_ratio": action.mismatch_ratio,
+                            "intent": action.intent,
+                            "reused": action.reused_seam_id is not None,
+                            "postcondition": "passed",
+                        }
+                    )
                 # All patterns, including recipes without seams, require geometry/name evidence.
                 snapshot, _, epoch = self._snapshot(identity)
                 bindings = map_all(snapshot, epoch)
-                record["created"] = [{"pattern_id": pattern.id, "ref": bindings[pattern.id].ref,
-                                      "native_index": indices[pattern.id], "topology_epoch": epoch,
-                                      "observation_id": bindings[pattern.id].observation_id,
-                                      "resolution": "resolved"} for pattern in compiled]
+                record["created"] = [
+                    {
+                        "pattern_id": pattern.id,
+                        "ref": bindings[pattern.id].ref,
+                        "native_index": indices[pattern.id],
+                        "topology_epoch": epoch,
+                        "observation_id": bindings[pattern.id].observation_id,
+                        "resolution": "resolved",
+                    }
+                    for pattern in compiled
+                ]
                 record.update(status="completed", phase="verified_targets", effect_state="applied")
         except Exception as error:
-            record["status"] = "unknown_outcome" if record["effect_state"] == "unknown" else "failed"
-            record["reason_code"] = error.reason_code if isinstance(error, GeometryError) else "RECIPE_ADAPTER_FAILED"
+            record["status"] = (
+                "unknown_outcome" if record["effect_state"] == "unknown" else "failed"
+            )
+            record["reason_code"] = (
+                error.reason_code if isinstance(error, GeometryError) else "RECIPE_ADAPTER_FAILED"
+            )
             record["error_type"] = type(error).__name__
             # Bounded diagnostic text so an adapter-level failure is identifiable
             # without re-running the recipe or widening the record schema.
             record["error_detail"] = str(error)[:200]
             # A native read that never answered carries its bounded wake diagnostic (r49).
             from ..read_failure_diagnostics import failure_fields
+
             record.update(failure_fields(error))
             # Never retry, restore, delete created geometry, or overwrite uncertainty.
         return record

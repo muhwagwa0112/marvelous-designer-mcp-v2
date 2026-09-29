@@ -5,6 +5,7 @@ fixture instead of a new skeleton per attempt, so the same script and the same b
 used for every source-side check. `--static` writes the rig without keys, `--constant` keys
 it at one pose so a static clip can be refused by its own samples.
 """
+
 import math
 import sys
 from pathlib import Path
@@ -16,7 +17,7 @@ from mathutils import Quaternion, Vector
 def _keyed(rig, bone_name, axis, amplitude, frames):
     pose_bone = rig.pose.bones[bone_name]
     pose_bone.rotation_mode = 'QUATERNION'
-    direction = Vector((1.0 if index == axis else 0.0 for index in range(3)))
+    direction = Vector(1.0 if index == axis else 0.0 for index in range(3))
     for frame in (0, frames // 2, frames):
         angle = amplitude * math.sin(math.pi * frame / frames)
         pose_bone.rotation_quaternion = Quaternion((1.0, *direction)).copy()
@@ -27,7 +28,7 @@ def _keyed(rig, bone_name, axis, amplitude, frames):
 
 def main():
     flags = {'--static', '--constant'}
-    arguments = [value for value in sys.argv[sys.argv.index('--') + 1:] if value not in flags]
+    arguments = [value for value in sys.argv[sys.argv.index('--') + 1 :] if value not in flags]
     output = Path(arguments[0])
     frames = int(arguments[1]) if len(arguments) > 1 else 24
     static = '--static' in sys.argv
@@ -65,8 +66,13 @@ def main():
     rig.select_set(True)
     bpy.context.view_layer.objects.active = rig
     bpy.ops.object.parent_set(type='ARMATURE_AUTO')
-    bpy.ops.export_scene.fbx(filepath=str(output), use_selection=False, add_leaf_bones=False,
-                             bake_anim=not static, bake_anim_use_all_bones=True)
+    bpy.ops.export_scene.fbx(
+        filepath=str(output),
+        use_selection=False,
+        add_leaf_bones=False,
+        bake_anim=not static,
+        bake_anim_use_all_bones=True,
+    )
     print('WROTE', output, 'static' if static else 'keyed')
 
 

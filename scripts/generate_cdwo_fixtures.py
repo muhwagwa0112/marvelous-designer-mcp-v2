@@ -8,6 +8,7 @@ source hash, the seed, units and FPS, the parser receipts (OpenUSD reopen for th
 layout-driven reader for the BVH) and the consumer probe receipts discovered on this host. Native
 parts (patterns, fabrics, zprj) stay unclaimed: the command writes files and says so.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -41,8 +42,9 @@ def _write_bytes(path: Path, data: bytes) -> None:
     os.replace(staging, path)
 
 
-def publish_fixture_set(root: str | Path, *, seed: int = SEED, overwrite: bool = False,
-                        probe_consumers: bool = True) -> dict[str, Any]:
+def publish_fixture_set(
+    root: str | Path, *, seed: int = SEED, overwrite: bool = False, probe_consumers: bool = True
+) -> dict[str, Any]:
     """Write the fixture set into root/<content id> and return the publication receipt.
 
     A file whose bytes already hash to the expected value is reused untouched. A file under the
@@ -66,37 +68,62 @@ def publish_fixture_set(root: str | Path, *, seed: int = SEED, overwrite: bool =
                 reused.append(name)
                 continue
             if not overwrite:
-                return {"status": "tampered", "reason_code": "FIXTURE_CONTENT_HASH_MISMATCH",
-                        "content_id": content_id, "directory": str(target),
-                        "file": str(path), "expected_sha256": digests[name],
-                        "observed_sha256": observed, "native_calls": 0}
+                return {
+                    "status": "tampered",
+                    "reason_code": "FIXTURE_CONTENT_HASH_MISMATCH",
+                    "content_id": content_id,
+                    "directory": str(target),
+                    "file": str(path),
+                    "expected_sha256": digests[name],
+                    "observed_sha256": observed,
+                    "native_calls": 0,
+                }
             replaced.append(name)
         _write_bytes(path, payloads[name])
         written.append(name)
-    manifest = fixture_manifest(seed=seed, files=digests, written=written, preserved=reused,
-                                receipts=fixture_parser_receipts(target), content_id=content_id)
+    manifest = fixture_manifest(
+        seed=seed,
+        files=digests,
+        written=written,
+        preserved=reused,
+        receipts=fixture_parser_receipts(target),
+        content_id=content_id,
+    )
     if probe_consumers:
         manifest["consumer_receipts"] = consumer_receipts()
     manifest_path = target / MANIFEST_NAME
     _write_bytes(manifest_path, json.dumps(manifest, indent=2, sort_keys=True).encode("utf-8"))
-    return {"status": "written" if written else "reused", "content_id": content_id,
-            "directory": str(target), "manifest_path": str(manifest_path),
-            "required_files": list(GENERATED_FILES), "files": digests,
-            "written": written, "reused": reused, "replaced": replaced,
-            "manifest": manifest, "native_calls": 0}
+    return {
+        "status": "written" if written else "reused",
+        "content_id": content_id,
+        "directory": str(target),
+        "manifest_path": str(manifest_path),
+        "required_files": list(GENERATED_FILES),
+        "files": digests,
+        "written": written,
+        "reused": reused,
+        "replaced": replaced,
+        "manifest": manifest,
+        "native_calls": 0,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True, help="owned fixture root")
     parser.add_argument("--seed", type=int, default=SEED)
-    parser.add_argument("--overwrite", action="store_true",
-                        help="rewrite a file whose bytes do not match the generated content")
-    parser.add_argument("--no-consumers", action="store_true",
-                        help="skip the Blender/OpenUSD probe receipts")
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="rewrite a file whose bytes do not match the generated content",
+    )
+    parser.add_argument(
+        "--no-consumers", action="store_true", help="skip the Blender/OpenUSD probe receipts"
+    )
     args = parser.parse_args(argv)
-    receipt = publish_fixture_set(args.root, seed=args.seed, overwrite=args.overwrite,
-                                  probe_consumers=not args.no_consumers)
+    receipt = publish_fixture_set(
+        args.root, seed=args.seed, overwrite=args.overwrite, probe_consumers=not args.no_consumers
+    )
     print(json.dumps(receipt, indent=2, sort_keys=True))
     return 0 if receipt["status"] in {"written", "reused"} else 2
 

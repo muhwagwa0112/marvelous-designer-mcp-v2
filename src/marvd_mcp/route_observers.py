@@ -10,6 +10,7 @@ Routes whose effect lives only inside the document (Joint Animation import, nati
 retopology) have no host-side observer here: their profiles stay blocked until one exists,
 rather than reporting a completed edit from a closed dialog.
 """
+
 from __future__ import annotations
 
 import uuid
@@ -20,12 +21,15 @@ from .adapters.advanced import SemanticObservation
 CACHE_EXPORT_OBSERVER = "routed_cache_export_v1"
 CACHE_EXPORT_PRECONDITIONS = "routed_cache_export_v1_preconditions"
 CACHE_EXPORT_PRECONDITION = "cache_export_target_absent"
-# Keyed by lower-case suffix; each reader takes a path and returns {'state', 'reason_code', 'measurements'}.
+# Keyed by lower-case suffix; each reader takes a path and returns
+# {'state', 'reason_code', 'measurements'}.
 TIME_SAMPLE_READERS = "time_sample_readers"
 
 
 def _output_argument(contract) -> str:
-    outputs = [spec["name"] for spec in contract.binding.get("paths", ()) if spec["direction"] == "output"]
+    outputs = [
+        spec["name"] for spec in contract.binding.get("paths", ()) if spec["direction"] == "output"
+    ]
     if len(outputs) != 1:
         raise ValueError("ROUTED_CACHE_EXPORT_OUTPUT_REQUIRED")
     return outputs[0]
@@ -40,23 +44,35 @@ def cache_export_preconditions(session, contract, values) -> tuple:
 def _usd_reader(path: Path, mesh_paths: tuple) -> dict:
     """USD needs the installer-bound mesh prims (binding 'cache_mesh_paths'); none are guessed."""
     from .artifacts.usd_cache import read_usd_cache
+
     try:
         value = read_usd_cache(path, mesh_paths=mesh_paths)
     except Exception as error:  # noqa: BLE001 - every reader refusal is a failed measurement
-        return {"state": "failed", "reason_code": str(getattr(error, "reason_code", error)) or type(error).__name__}
+        return {
+            "state": "failed",
+            "reason_code": str(getattr(error, "reason_code", error)) or type(error).__name__,
+        }
     return {"state": "passed", "reason_code": None, "measurements": value}
 
 
 def _alembic_reader(session):
     """The pinned Blender consumer the OBJ export profile already qualified, or nothing."""
     from .artifacts.alembic_time_samples import AlembicTimeSampleReader
+
     profiles = getattr(session.bridge, "domain_profiles", None) or {}
     consumer = ((profiles.get("export") or {}).get("obj_export") or {}).get("consumer") or {}
     executable, digest = consumer.get("executable"), consumer.get("executable_sha256")
-    if not isinstance(executable, str) or not isinstance(digest, str) or not Path(executable).is_file():
+    if (
+        not isinstance(executable, str)
+        or not isinstance(digest, str)
+        or not Path(executable).is_file()
+    ):
         return None
-    return AlembicTimeSampleReader(executable=executable, executable_sha256=digest,
-                                   evidence_root=Path(session.bridge.output_roots[0]) / "route-cache-samples")
+    return AlembicTimeSampleReader(
+        executable=executable,
+        executable_sha256=digest,
+        evidence_root=Path(session.bridge.output_roots[0]) / "route-cache-samples",
+    )
 
 
 def _reader(session, contract, suffix: str):
@@ -77,7 +93,8 @@ def cache_export_observed(session, contract, values, request_id, delivery) -> Se
     delivered = isinstance(delivery, dict) and delivery.get("route_completed") is True
     present = target.is_file() and target.stat().st_size > 0
     measurements = {
-        "cache_target": str(target), "cache_present": present,
+        "cache_target": str(target),
+        "cache_present": present,
         "cache_bytes": target.stat().st_size if present else 0,
         "route_completed": delivered,
         "route_failed_step": delivery.get("failed_step") if isinstance(delivery, dict) else None,
@@ -87,6 +104,7 @@ def cache_export_observed(session, contract, values, request_id, delivery) -> Se
     passed = False
     if present:
         from .atomic import sha256_file
+
         measurements["cache_sha256"] = sha256_file(target)
         reader = _reader(session, contract, target.suffix.lower())
         if reader is None:
@@ -97,6 +115,12 @@ def cache_export_observed(session, contract, values, request_id, delivery) -> Se
             measurements["time_sample_reason_code"] = measured.get("reason_code")
             measurements["time_samples"] = measured.get("measurements")
             passed = measured.get("state") == "passed"
-    return SemanticObservation(source=session, request_id=request_id, postcondition=contract.postcondition,
-                               passed=passed, effect_state="applied" if present else "unknown",
-                               measurements=measurements, evidence_id=str(uuid.uuid4()))
+    return SemanticObservation(
+        source=session,
+        request_id=request_id,
+        postcondition=contract.postcondition,
+        passed=passed,
+        effect_state="applied" if present else "unknown",
+        measurements=measurements,
+        evidence_id=str(uuid.uuid4()),
+    )

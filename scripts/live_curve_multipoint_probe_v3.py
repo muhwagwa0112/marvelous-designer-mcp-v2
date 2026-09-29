@@ -6,6 +6,7 @@ this probe creates rectangles whose adjacent vertices carry the same type and re
 exported outline point types and positions for each candidate. The checkpoint is restored and
 verified afterwards; no codec is inferred beyond the recorded data.
 """
+
 import argparse
 import json
 from pathlib import Path
@@ -17,8 +18,11 @@ from marvd_mcp.fabric_checkpoint import returned
 from marvd_mcp.shared.codec import NativeCodec, canonical_bytes
 
 RECT = [[0.0, 0.0], [100.0, 0.0], [100.0, 150.0], [0.0, 150.0]]
-CANDIDATES = (("bezier_pair", (1, 2), 3), ("polyline_pair", (1, 2), 2),
-              ("bezier_triple", (1, 2, 3), 3))
+CANDIDATES = (
+    ("bezier_pair", (1, 2), 3),
+    ("polyline_pair", (1, 2), 2),
+    ("bezier_triple", (1, 2, 3), 3),
+)
 
 
 def jsonable(value):
@@ -32,9 +36,15 @@ def jsonable(value):
 
 
 def call(session, function, args, preconditions=()):
-    operation = {"kind": "api", "capability_id": "api.pattern_api." + function,
-                 "module": "pattern_api", "function": function, "workflow": None,
-                 "args": list(args), "kwargs": {}}
+    operation = {
+        "kind": "api",
+        "capability_id": "api.pattern_api." + function,
+        "module": "pattern_api",
+        "function": function,
+        "workflow": None,
+        "args": list(args),
+        "kwargs": {},
+    }
     return session.call(operation, timeout=120, observed_preconditions=preconditions)
 
 
@@ -45,10 +55,16 @@ def outline(payload):
         shape = pattern.get("ShapeInfo") or {}
         lines = []
         for line in shape.get("LineList") or []:
-            points = [{"type": item.get("PointType"),
-                       "position": [(item.get("Position") or {}).get("x"),
-                                    (item.get("Position") or {}).get("y")]}
-                      for item in (line.get("PointList") or [])]
+            points = [
+                {
+                    "type": item.get("PointType"),
+                    "position": [
+                        (item.get("Position") or {}).get("x"),
+                        (item.get("Position") or {}).get("y"),
+                    ],
+                }
+                for item in (line.get("PointList") or [])
+            ]
             lines.append({"id": line.get("ID"), "points": points})
         shapes.append({"id": pattern.get("ID"), "name": pattern.get("Name"), "lines": lines})
     return shapes
@@ -61,9 +77,14 @@ def run(args):
     root.mkdir(parents=True, exist_ok=False)
     context = create_v3_runtime(args.deployment, allow_local_edits=True, allow_local_restore=True)
     session = context.bridge.session(args.pid)
-    record = {"status": "running", "base_rectangle": RECT,
-              "candidates": [{"name": name, "typed_indices": list(indices), "vertex_type": kind}
-                             for name, indices, kind in CANDIDATES]}
+    record = {
+        "status": "running",
+        "base_rectangle": RECT,
+        "candidates": [
+            {"name": name, "typed_indices": list(indices), "vertex_type": kind}
+            for name, indices, kind in CANDIDATES
+        ],
+    }
 
     def persist(phase):
         record["phase"] = phase
@@ -77,8 +98,9 @@ def run(args):
             if before["patterns"]:
                 raise ValueError("Expected empty original scene")
             original = Path(session.original_path)
-            record.update(before=before, original_path=str(original),
-                          original_sha256=sha256_file(original))
+            record.update(
+                before=before, original_path=str(original), original_sha256=sha256_file(original)
+            )
             checkpoint = session.checkpoint({"purpose": "curve_multipoint_original"})
             record["checkpoint"] = checkpoint
             persist("checkpoint")
@@ -86,32 +108,48 @@ def run(args):
                 raise ValueError("Original checkpoint invalid")
             creations = []
             for name, indices, kind in CANDIDATES:
-                points = [(x, y, kind if index in indices else 0)
-                          for index, (x, y) in enumerate(RECT)]
-                receipt = call(session, "CreatePatternWithPoints",
-                               [NativeCodec().encode(points)], ("owned_fixture_checkpoint",))
+                points = [
+                    (x, y, kind if index in indices else 0) for index, (x, y) in enumerate(RECT)
+                ]
+                receipt = call(
+                    session,
+                    "CreatePatternWithPoints",
+                    [NativeCodec().encode(points)],
+                    ("owned_fixture_checkpoint",),
+                )
                 index = returned(receipt)
                 path = root / (name + ".json")
                 export = call(session, "ExportPatternJSON", [str(path)], ())
                 payload = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
                 information = call(session, "GetPatternInformation", [index], ())
-                creations.append({"name": name, "typed_indices": list(indices),
-                                  "vertex_type": kind, "native_index": index,
-                                  "points_sent": jsonable(points), "creation": receipt,
-                                  "export": export, "pattern_json_sha256":
-                                      sha256_file(path) if path.is_file() else None,
-                                  "outline": outline(payload),
-                                  "information_raw": information.get("result")})
+                creations.append(
+                    {
+                        "name": name,
+                        "typed_indices": list(indices),
+                        "vertex_type": kind,
+                        "native_index": index,
+                        "points_sent": jsonable(points),
+                        "creation": receipt,
+                        "export": export,
+                        "pattern_json_sha256": sha256_file(path) if path.is_file() else None,
+                        "outline": outline(payload),
+                        "information_raw": information.get("result"),
+                    }
+                )
                 persist("created:" + name)
             record["creations"] = creations
         with session.writer():
             record["restore"] = session.restore(checkpoint)
             final = session.inspect().value
             record["final"] = {"patterns_count": final["patterns_count"]}
-            record["original_file_preserved"] = (sha256_file(Path(session.original_path))
-                                                 == record["original_sha256"])
-            if (record["restore"].get("valid") is not True or final["patterns_count"] != 0
-                    or record["original_file_preserved"] is not True):
+            record["original_file_preserved"] = (
+                sha256_file(Path(session.original_path)) == record["original_sha256"]
+            )
+            if (
+                record["restore"].get("valid") is not True
+                or final["patterns_count"] != 0
+                or record["original_file_preserved"] is not True
+            ):
                 raise ValueError("Original restoration failed")
             record["status"] = "observed_and_restored"
         persist("observed_and_restored")
@@ -131,10 +169,21 @@ def run(args):
         (root / "journey.json").write_bytes(canonical_bytes(jsonable(record)))
         context.close()
     for created in record["creations"]:
-        counts = [(line["id"], [point["type"] for point in line["points"]])
-                  for shape in created["outline"] for line in shape["lines"]]
-        print(json.dumps({"candidate": created["name"], "pattern_index": created["native_index"],
-                          "lines": counts}, ensure_ascii=True)[:600])
+        counts = [
+            (line["id"], [point["type"] for point in line["points"]])
+            for shape in created["outline"]
+            for line in shape["lines"]
+        ]
+        print(
+            json.dumps(
+                {
+                    "candidate": created["name"],
+                    "pattern_index": created["native_index"],
+                    "lines": counts,
+                },
+                ensure_ascii=True,
+            )[:600]
+        )
     print(json.dumps({"status": record["status"], "root": str(root)}))
 
 

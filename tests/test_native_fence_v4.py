@@ -1,9 +1,9 @@
-
 """N03: physical execution guard, v4 entry authority and typed trust proofs (CD-021..CD-029).
 
 The v4 cases run against real files and the real state DB with a scripted native call; the guard
 cases use the real Windows named mutex of this session. No MD process is contacted.
 """
+
 from __future__ import annotations
 
 import subprocess
@@ -44,15 +44,15 @@ SESSION = 1
 
 
 def _identity(*, pid: int = 5123, nonce: str | None = None) -> InstanceIdentity:
-    return InstanceIdentity(pid, "2026-09-22T00:00:00+00:00", "c" * 64,
-                            nonce or str(uuid.uuid4()))
+    return InstanceIdentity(pid, "2026-09-22T00:00:00+00:00", "c" * 64, nonce or str(uuid.uuid4()))
 
 
 class Harness:
     """One candidate-shaped deployment: authority store, state DB, v4 queue and scripted native."""
 
-    def __init__(self, tmp_path, *, identity: InstanceIdentity | None = None,
-                 nonce: str | None = None):
+    def __init__(
+        self, tmp_path, *, identity: InstanceIdentity | None = None, nonce: str | None = None
+    ):
         self.tmp_path = tmp_path
         self.identity = identity or _identity(nonce=nonce)
         self.authority_root = tmp_path / "authority"
@@ -61,8 +61,9 @@ class Harness:
         self.epoch = 1
         self.store = JobStore(self.authority_root)
         self.ownership = OwnershipStore(self.store)
-        self.ownership.claim_leadership(self.identity.key, broker_instance_id=self.broker_id,
-                                        epoch=self.epoch)
+        self.ownership.claim_leadership(
+            self.identity.key, broker_instance_id=self.broker_id, epoch=self.epoch
+        )
         self.database = StateDatabase(self.state_root / "state-v3.sqlite3", clock=time.time)
         self.execution = ExecutionStore(self.database, clock=time.time)
         self.paths = CommandPaths(self.state_root / "queue", self.identity)
@@ -73,73 +74,139 @@ class Harness:
     # -- broker side ---------------------------------------------------------
     def client(self, *, epoch: int | None = None) -> DispatcherClientV4:
         return DispatcherClientV4(
-            self.paths, self.execution, secret=self.secret, broker_id=self.broker_id,
-            authority_root=str(self.authority_root), epoch=self.epoch if epoch is None else epoch,
-            trigger=lambda request_id, budget: None, clock=time.time, monotonic=time.monotonic,
-            sleep=time.sleep)
+            self.paths,
+            self.execution,
+            secret=self.secret,
+            broker_id=self.broker_id,
+            authority_root=str(self.authority_root),
+            epoch=self.epoch if epoch is None else epoch,
+            trigger=lambda request_id, budget: None,
+            clock=time.time,
+            monotonic=time.monotonic,
+            sleep=time.sleep,
+        )
 
     def binding(self) -> dict:
-        binding = {"profile_id": "core", "kind": "api", "module": "pattern_api",
-                   "function": "SyntheticRead", "workflow": None, "effects": ["scene_read"],
-                   "return_rule": "GetterValue", "signature": "SyntheticRead () -> bool"}
+        binding = {
+            "profile_id": "core",
+            "kind": "api",
+            "module": "pattern_api",
+            "function": "SyntheticRead",
+            "workflow": None,
+            "effects": ["scene_read"],
+            "return_rule": "GetterValue",
+            "signature": "SyntheticRead () -> bool",
+        }
         binding["contract_sha256"] = digest(binding)
         return binding
 
     def policy_grant(self, *, mutation: bool = False) -> dict:
-        return {"policy_id": "cdwo-candidate-default", "job_kind": "domain.read",
-                "profile": "candidate", "mutation": mutation, "fixture_ref": None,
-                "fixture_manifest_sha256": None, "document_session_ref": None,
-                "allowed_output_roots": []}
+        return {
+            "policy_id": "cdwo-candidate-default",
+            "job_kind": "domain.read",
+            "profile": "candidate",
+            "mutation": mutation,
+            "fixture_ref": None,
+            "fixture_manifest_sha256": None,
+            "document_session_ref": None,
+            "allowed_output_roots": [],
+        }
 
     def request(self, *, binding: dict, request_id: str | None = None) -> dict:
-        return signed({"protocol_version": 3, "request_id": request_id or str(uuid.uuid4()),
-                       "session_id": str(uuid.uuid4()), "instance": self.identity.to_dict(),
-                       "document_id": "fixture-document", "transaction_id": str(uuid.uuid4()),
-                       "prepared_action_id": str(uuid.uuid4()), "plan_sha256": "b" * 64,
-                       "config_sha256": CONFIG_SHA,
-                       "contract_sha256": binding["contract_sha256"],
-                       "deadline_at": iso_time(time.time() + 600),
-                       "operation": {"kind": "api", "capability_id": CAPABILITY,
-                                     "module": "pattern_api", "function": "SyntheticRead",
-                                     "workflow": None, "args": [], "kwargs": {}}}, self.secret)
+        return signed(
+            {
+                "protocol_version": 3,
+                "request_id": request_id or str(uuid.uuid4()),
+                "session_id": str(uuid.uuid4()),
+                "instance": self.identity.to_dict(),
+                "document_id": "fixture-document",
+                "transaction_id": str(uuid.uuid4()),
+                "prepared_action_id": str(uuid.uuid4()),
+                "plan_sha256": "b" * 64,
+                "config_sha256": CONFIG_SHA,
+                "contract_sha256": binding["contract_sha256"],
+                "deadline_at": iso_time(time.time() + 600),
+                "operation": {
+                    "kind": "api",
+                    "capability_id": CAPABILITY,
+                    "module": "pattern_api",
+                    "function": "SyntheticRead",
+                    "workflow": None,
+                    "args": [],
+                    "kwargs": {},
+                },
+            },
+            self.secret,
+        )
 
-    def publish(self, *, binding: dict | None = None, grant: dict | None = None,
-                epoch: int | None = None, timeout: float = 0.2) -> dict:
+    def publish(
+        self,
+        *,
+        binding: dict | None = None,
+        grant: dict | None = None,
+        epoch: int | None = None,
+        timeout: float = 0.2,
+    ) -> dict:
         binding = binding or self.binding()
         grant = grant or self.policy_grant()
         request = self.request(binding=binding)
-        fields = {"job_id": str(uuid.uuid4()), "step_id": CAPABILITY,
-                  "permit_id": str(uuid.uuid4()), "document_generation": 1}
+        fields = {
+            "job_id": str(uuid.uuid4()),
+            "step_id": CAPABILITY,
+            "permit_id": str(uuid.uuid4()),
+            "document_generation": 1,
+        }
         outcome = self.client(epoch=epoch).publish(
-            request, fence_fields=fields, policy_hash=validate_policy_grant(grant),
-            document_id="fixture-document", document_generation=fields["document_generation"],
+            request,
+            fence_fields=fields,
+            policy_hash=validate_policy_grant(grant),
+            document_id="fixture-document",
+            document_generation=fields["document_generation"],
             instance_process_key=self.identity.key,
-            plugin_nonce=self.identity.plugin_session_nonce, job_id=fields["job_id"],
-            step_id=fields["step_id"], permit_id=fields["permit_id"], timeout=timeout)
+            plugin_nonce=self.identity.plugin_session_nonce,
+            job_id=fields["job_id"],
+            step_id=fields["step_id"],
+            permit_id=fields["permit_id"],
+            timeout=timeout,
+        )
         self.request_ = request
         self.fields = fields
         return outcome
 
-    def port(self, *, authority_root: Path | str | None = None,
-             authority: FenceAuthority | None = None) -> DispatcherPortV4:
+    def port(
+        self, *, authority_root: Path | str | None = None, authority: FenceAuthority | None = None
+    ) -> DispatcherPortV4:
         binding = self.binding()
         return DispatcherPortV4(
-            self.paths, self.execution, secret=self.secret,
+            self.paths,
+            self.execution,
+            secret=self.secret,
             authority_root=str(authority_root or self.authority_root),
             config_sha256=CONFIG_SHA,
             contract_sha256=binding["contract_sha256"],
-            instance_process_key=self.identity.key, clock=time.time, guard_timeout_ms=0,
-            authority=authority)
+            instance_process_key=self.identity.key,
+            clock=time.time,
+            guard_timeout_ms=0,
+            authority=authority,
+        )
 
     def scripted_entry(self, port: DispatcherPortV4, *, write_receipt: bool = True):
         """Kernel side of one command: guard, entry CAS, one scripted native call, receipt."""
         with port.claim(self.request_["request_id"]) as claimed:
             self.native_calls.append(self.request_["request_id"])
-            result = {"protocol_version": 3, "request_id": self.request_["request_id"],
-                      "transport_state": "responded", "api_outcome": "success",
-                      "postcondition_state": "passed", "effect_state": "none",
-                      "native_started": True, "reason_code": None, "result": True,
-                      "evidence_origin": "scripted", "artifacts": []}
+            result = {
+                "protocol_version": 3,
+                "request_id": self.request_["request_id"],
+                "transport_state": "responded",
+                "api_outcome": "success",
+                "postcondition_state": "passed",
+                "effect_state": "none",
+                "native_started": True,
+                "reason_code": None,
+                "result": True,
+                "evidence_origin": "scripted",
+                "artifacts": [],
+            }
             if write_receipt:
                 return port.write_receipt(claimed, result)
         return None
@@ -153,39 +220,43 @@ def harness(tmp_path):
 def test_cd021_the_same_md_process_shares_one_execution_mutex():
     first, second = _identity(nonce=str(uuid.uuid4())), _identity(nonce=str(uuid.uuid4()))
     assert first.pid == second.pid and first.plugin_session_nonce != second.plugin_session_nonce
-    assert physical_instance_key(first, sid=SID, session_id=SESSION) == \
-        physical_instance_key(second, sid=SID, session_id=SESSION)
+    assert physical_instance_key(first, sid=SID, session_id=SESSION) == physical_instance_key(
+        second, sid=SID, session_id=SESSION
+    )
     held = InstanceGuard.for_instance(first, timeout_ms=0, sid=SID, session_id=SESSION)
     other = InstanceGuard.for_instance(second, timeout_ms=0, sid=SID, session_id=SESSION)
     assert held.name == other.name
     assert held.acquire().acquired
     contender: list[object] = []
     worker = threading.Thread(
-        target=lambda: contender.append(InstanceGuard("", timeout_ms=0, name=held.name).acquire()))
+        target=lambda: contender.append(InstanceGuard("", timeout_ms=0, name=held.name).acquire())
+    )
     worker.start()
     worker.join(timeout=30)
     try:
-        assert contender and contender[0].acquired is False   # one mutex per physical process
+        assert contender and contender[0].acquired is False  # one mutex per physical process
         assert contender[0].reason_code == "guard_timeout"
     finally:
         held.release()
     moved = _identity(pid=first.pid + 1, nonce=first.plugin_session_nonce)
-    assert physical_instance_key(moved, sid=SID, session_id=SESSION) != \
-        physical_instance_key(first, sid=SID, session_id=SESSION)
+    assert physical_instance_key(moved, sid=SID, session_id=SESSION) != physical_instance_key(
+        first, sid=SID, session_id=SESSION
+    )
 
 
 def test_cd021_guard_name_does_not_depend_on_the_plugin_nonce():
     first = _identity(nonce=str(uuid.uuid4()))
     second = _identity(nonce=str(uuid.uuid4()))
     key = physical_instance_key(first, sid=SID, session_id=SESSION)
-    assert execution_guard_name(sid=SID, process_key=key) == \
-        execution_guard_name(sid=SID, process_key=physical_instance_key(second, sid=SID,
-                                                                       session_id=SESSION))
+    assert execution_guard_name(sid=SID, process_key=key) == execution_guard_name(
+        sid=SID, process_key=physical_instance_key(second, sid=SID, session_id=SESSION)
+    )
 
 
 def test_cd026_shared_modules_import_and_guard_without_pywin32(tmp_path):
     blocker = tmp_path / "no_pywin32.py"
-    blocker.write_text(textwrap.dedent("""
+    blocker.write_text(
+        textwrap.dedent("""
         import sys
 
         class Blocker:
@@ -197,9 +268,12 @@ def test_cd026_shared_modules_import_and_guard_without_pywin32(tmp_path):
                 return None
 
         sys.meta_path.insert(0, Blocker())
-        """), encoding="utf-8")
+        """),
+        encoding="utf-8",
+    )
     script = tmp_path / "run.py"
-    script.write_text(textwrap.dedent("""
+    script.write_text(
+        textwrap.dedent("""
         import sys
         sys.path.insert(0, r"%s")
         sys.path.insert(0, r"%s")
@@ -212,9 +286,13 @@ def test_cd026_shared_modules_import_and_guard_without_pywin32(tmp_path):
         guard.release()
         assert current_sid_string() is None or current_sid_string().startswith("S-")
         print("PYWIN32_FREE_OK")
-        """) % (REPO / "src", blocker.parent), encoding="utf-8")
-    completed = subprocess.run([sys.executable, str(script)], capture_output=True, text=True,
-                               timeout=120)
+        """)
+        % (REPO / "src", blocker.parent),
+        encoding="utf-8",
+    )
+    completed = subprocess.run(
+        [sys.executable, str(script)], capture_output=True, text=True, timeout=120
+    )
     assert completed.returncode == 0, completed.stderr
     assert "PYWIN32_FREE_OK" in completed.stdout
 
@@ -222,8 +300,9 @@ def test_cd026_shared_modules_import_and_guard_without_pywin32(tmp_path):
 def test_cd022_a_stale_epoch_never_reaches_native(harness):
     harness.publish()
     # The broker is re-elected: the published command carries the previous epoch.
-    harness.ownership.claim_leadership(harness.identity.key,
-                                       broker_instance_id=str(uuid.uuid4()), epoch=2)
+    harness.ownership.claim_leadership(
+        harness.identity.key, broker_instance_id=str(uuid.uuid4()), epoch=2
+    )
     port = harness.port(authority=FenceAuthority(harness.authority_root))
     with pytest.raises(ExecutionRefused) as refusal, port.claim(harness.request_["request_id"]):
         harness.native_calls.append(harness.request_["request_id"])
@@ -260,12 +339,18 @@ def test_cd048_an_entered_command_refuses_the_next_click_before_native(harness):
     request_id = harness.request_["request_id"]
     command = harness.execution.command(request_id)
     entered = harness.execution.enter_native(
-        request_id=request_id, command_sha256=command["command_sha256"],
-        permit_id=harness.fields["permit_id"], instance_process_key=harness.identity.key,
-        plugin_nonce=harness.identity.plugin_session_nonce, broker_id=command["broker_id"],
-        epoch=harness.epoch, job_id=harness.fields["job_id"], step_id=harness.fields["step_id"],
+        request_id=request_id,
+        command_sha256=command["command_sha256"],
+        permit_id=harness.fields["permit_id"],
+        instance_process_key=harness.identity.key,
+        plugin_nonce=harness.identity.plugin_session_nonce,
+        broker_id=command["broker_id"],
+        epoch=harness.epoch,
+        job_id=harness.fields["job_id"],
+        step_id=harness.fields["step_id"],
         document_generation=harness.fields["document_generation"],
-        grant_hash=validate_policy_grant(harness.policy_grant()))
+        grant_hash=validate_policy_grant(harness.policy_grant()),
+    )
     assert entered["entered"] is True
     with pytest.raises(ExecutionRefused) as refusal:
         harness.scripted_entry(harness.port())
@@ -276,16 +361,21 @@ def test_cd048_an_entered_command_refuses_the_next_click_before_native(harness):
 def test_cd023_another_requests_permit_cannot_enter(harness):
     harness.publish()
     first_request, first_fields = harness.request_, dict(harness.fields)
-    harness.publish()                                        # second command, second permit
+    harness.publish()  # second command, second permit
     other_permit = first_fields["permit_id"]
     entered = harness.execution.enter_native(
         request_id=harness.request_["request_id"],
         command_sha256=harness.execution.command(harness.request_["request_id"])["command_sha256"],
-        permit_id=other_permit, instance_process_key=harness.identity.key,
+        permit_id=other_permit,
+        instance_process_key=harness.identity.key,
         plugin_nonce=harness.identity.plugin_session_nonce,
         broker_id=harness.execution.command(harness.request_["request_id"])["broker_id"],
-        epoch=1, job_id=first_fields["job_id"], step_id=first_fields["step_id"],
-        document_generation=1, grant_hash="e" * 64)
+        epoch=1,
+        job_id=first_fields["job_id"],
+        step_id=first_fields["step_id"],
+        document_generation=1,
+        grant_hash="e" * 64,
+    )
     assert entered["entered"] is False and entered["reason_code"] == "PERMIT_NOT_FOUND"
     assert harness.execution.command(harness.request_["request_id"])["state"] == "issued"
     assert harness.native_calls == []
@@ -311,7 +401,7 @@ def test_cd025_entry_committed_without_receipt_keeps_unknown(harness):
     harness.publish()
     request_id = harness.request_["request_id"]
     port = harness.port(authority=FenceAuthority(harness.authority_root))
-    harness.scripted_entry(port, write_receipt=False)         # crash between CAS and receipt
+    harness.scripted_entry(port, write_receipt=False)  # crash between CAS and receipt
     assert harness.native_calls == [request_id]
     assert harness.execution.command(request_id)["state"] == "entering"
     assert harness.execution.permit(request_id)["state"] == "entered"
@@ -341,7 +431,11 @@ def abandon_mutex(name: str):
     kernel32 = _kernel32_ctypes()
     probe = kernel32.CreateMutexW(None, False, name)
     assert probe
-    holder = subprocess.Popen([sys.executable, "-c", textwrap.dedent("""
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent("""
         import ctypes, os
         from ctypes import wintypes
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -351,7 +445,12 @@ def abandon_mutex(name: str):
         assert handle and kernel32.WaitForSingleObject(handle, 0) == 0
         print("HELD", flush=True)
         os._exit(0)                      # dies while owning the mutex: it becomes abandoned
-        """) % name], stdout=subprocess.PIPE, text=True)
+        """)
+            % name,
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
     assert holder.stdout.readline().strip() == "HELD"
     assert holder.wait(timeout=60) == 0
     return kernel32, probe
@@ -379,8 +478,7 @@ def test_cd027_the_port_refuses_an_abandoned_execution_guard(tmp_path, harness):
     try:
         harness.publish()
         port = harness.port(authority=FenceAuthority(harness.authority_root))
-        with pytest.raises(ExecutionRefused) as refusal, \
-                port.claim(harness.request_["request_id"]):
+        with pytest.raises(ExecutionRefused) as refusal, port.claim(harness.request_["request_id"]):
             harness.native_calls.append(harness.request_["request_id"])
         assert refusal.value.reason_code == "CONSISTENCY_UNPROVEN"
         assert harness.native_calls == []
@@ -404,11 +502,20 @@ def test_cd028_control_reads_answer_while_native_is_inside(harness):
         harness.native_calls.append(request_id)
         native()
         assert inside[0]["state"] == "entering"
-        assert inside[1]["native_state"] == "idle"    # entry is the broker's later observation
-        result = {"protocol_version": 3, "request_id": request_id, "transport_state": "responded",
-                  "api_outcome": "success", "postcondition_state": "passed",
-                  "effect_state": "none", "native_started": True, "reason_code": None,
-                  "result": True, "evidence_origin": "scripted", "artifacts": []}
+        assert inside[1]["native_state"] == "idle"  # entry is the broker's later observation
+        result = {
+            "protocol_version": 3,
+            "request_id": request_id,
+            "transport_state": "responded",
+            "api_outcome": "success",
+            "postcondition_state": "passed",
+            "effect_state": "none",
+            "native_started": True,
+            "reason_code": None,
+            "result": True,
+            "evidence_origin": "scripted",
+            "artifacts": [],
+        }
         port.write_receipt(claimed, result)
     assert harness.execution.command(request_id)["state"] == "receipted"
 
@@ -418,32 +525,45 @@ def test_cd029_a_nonempty_dict_is_not_a_trust_proof(tmp_path):
     ownership = OwnershipStore(store)
     ownership.claim_leadership("instance-a", broker_instance_id=str(uuid.uuid4()), epoch=1)
     with pytest.raises(OwnershipConflict) as fake:
-        ownership.set_document_trust("instance-a", "trusted", reason="because",
-                                     evidence={"basis": "fixture"})
+        ownership.set_document_trust(
+            "instance-a", "trusted", reason="because", evidence={"basis": "fixture"}
+        )
     assert str(fake.value).startswith("TRUST_PROOF_INVALID")
-    unknown = VerifiedResolutionProof(resolution_id=str(uuid.uuid4()),
-                                      classification="no_native_permit")
+    unknown = VerifiedResolutionProof(
+        resolution_id=str(uuid.uuid4()), classification="no_native_permit"
+    )
     with pytest.raises(OwnershipConflict) as missing:
         ownership.set_document_trust("instance-a", "trusted", reason="because", evidence=unknown)
     assert str(missing.value) == "TRUST_PROOF_UNKNOWN_RESOLUTION"
-    abandoned = VerifiedResolutionProof(resolution_id=str(uuid.uuid4()),
-                                        classification="no_native_permit", guard_abandoned=True)
+    abandoned = VerifiedResolutionProof(
+        resolution_id=str(uuid.uuid4()), classification="no_native_permit", guard_abandoned=True
+    )
     with pytest.raises(OwnershipConflict):
         ownership.set_document_trust("instance-a", "trusted", reason="because", evidence=abandoned)
     resolution = ownership.record_resolution(
-        "instance-a", "orphan_adopted",
-        detail={"classification": "no_native_permit", "guard_abandoned": False,
-                "unsettled_before": []})
-    proof = VerifiedResolutionProof(resolution_id=resolution["resolution_id"],
-                                    classification="no_native_permit")
-    state = ownership.set_document_trust("instance-a", "trusted", reason="orphan_adopted",
-                                         evidence=proof)
+        "instance-a",
+        "orphan_adopted",
+        detail={
+            "classification": "no_native_permit",
+            "guard_abandoned": False,
+            "unsettled_before": [],
+        },
+    )
+    proof = VerifiedResolutionProof(
+        resolution_id=resolution["resolution_id"], classification="no_native_permit"
+    )
+    state = ownership.set_document_trust(
+        "instance-a", "trusted", reason="orphan_adopted", evidence=proof
+    )
     assert state["document_trust"] == "trusted"
     typed = ownership.events("instance-a")[-1]["detail"]["evidence"]
     assert typed["resolution_id"] == resolution["resolution_id"]
-    assert ownership.set_document_trust("instance-a", "recovery_required",
-                                        reason="later native unknown")["document_trust"] == \
-        "recovery_required"
+    assert (
+        ownership.set_document_trust(
+            "instance-a", "recovery_required", reason="later native unknown"
+        )["document_trust"]
+        == "recovery_required"
+    )
     with pytest.raises(OwnershipConflict):
         ownership.set_document_trust("instance-a", "trusted", reason="stale proof", evidence=proof)
 
@@ -453,23 +573,39 @@ def test_n03_enter_native_v4_records_entry_without_consuming_the_return_slot(tmp
     ownership = OwnershipStore(store)
     ownership.claim_leadership("instance-a", broker_instance_id=str(uuid.uuid4()), epoch=1)
     job_id, permit_id = str(uuid.uuid4()), str(uuid.uuid4())
-    state = ownership.enter_native_v4("instance-a", permit_id=permit_id, job_id=job_id,
-                                      step_id=CAPABILITY, command_sha256="d" * 64,
-                                      entered_at=time.time(), evidence="execution_event_entered")
+    state = ownership.enter_native_v4(
+        "instance-a",
+        permit_id=permit_id,
+        job_id=job_id,
+        step_id=CAPABILITY,
+        command_sha256="d" * 64,
+        entered_at=time.time(),
+        evidence="execution_event_entered",
+    )
     assert state["native_state"] == "executing" and state["native_job_id"] == job_id
     kinds = [row["kind"] for row in ownership.events("instance-a")]
     assert kinds[-1] == "native_enter_v4"
     with pytest.raises(OwnershipConflict) as conflict:
-        ownership.enter_native_v4("instance-a", permit_id=permit_id, job_id=str(uuid.uuid4()),
-                                  step_id=CAPABILITY, command_sha256="d" * 64,
-                                  entered_at=time.time())
+        ownership.enter_native_v4(
+            "instance-a",
+            permit_id=permit_id,
+            job_id=str(uuid.uuid4()),
+            step_id=CAPABILITY,
+            command_sha256="d" * 64,
+            entered_at=time.time(),
+        )
     assert str(conflict.value) == "NATIVE_IN_PROGRESS"
     finished = ownership.finish_native("instance-a", outcome="completed")
     assert finished["native_state"] == "idle"
     with pytest.raises(ValueError):
-        ownership.enter_native_v4("instance-a", permit_id="not-a-uuid", job_id=job_id,
-                                  step_id=CAPABILITY, command_sha256="d" * 64,
-                                  entered_at=time.time())
+        ownership.enter_native_v4(
+            "instance-a",
+            permit_id="not-a-uuid",
+            job_id=job_id,
+            step_id=CAPABILITY,
+            command_sha256="d" * 64,
+            entered_at=time.time(),
+        )
 
 
 def test_the_broker_binds_the_job_context_for_the_candidate_wire():
@@ -483,19 +619,37 @@ def test_the_broker_binds_the_job_context_for_the_candidate_wire():
     assert bridge.job_context is None
     with bridge.job({"job_id": "job-1", "policy_grant": {"policy_id": "p"}}):
         assert bridge.job_context["job_id"] == "job-1"
-        with pytest.raises(ValueError, match="JOB_CONTEXT_ALREADY_BOUND"), \
-                bridge.job({"job_id": "job-2"}):
+        with (
+            pytest.raises(ValueError, match="JOB_CONTEXT_ALREADY_BOUND"),
+            bridge.job({"job_id": "job-2"}),
+        ):
             pass
     assert bridge.job_context is None
     session = object.__new__(NativeSession)
     session.bridge = types.SimpleNamespace(profile_version=4, job_context=None)
     with pytest.raises(ValueError, match="JOB_CONTEXT_REQUIRED"):
-        NativeSession._call_v4(session, {"capability_id": CAPABILITY}, binding={}, outputs=[],
-                              effects=frozenset(), timeout=5, target_preconditions=None,
-                              job_context={})
-    for broken in ({"job_id": "not-a-uuid", "policy_grant": {"policy_id": "p"}},
-                   {"job_id": str(uuid.uuid4())}):
+        NativeSession._call_v4(
+            session,
+            {"capability_id": CAPABILITY},
+            binding={},
+            outputs=[],
+            effects=frozenset(),
+            timeout=5,
+            target_preconditions=None,
+            job_context={},
+        )
+    for broken in (
+        {"job_id": "not-a-uuid", "policy_grant": {"policy_id": "p"}},
+        {"job_id": str(uuid.uuid4())},
+    ):
         with pytest.raises(ValueError, match="JOB_CONTEXT_REQUIRED"):
-            NativeSession._call_v4(session, {"capability_id": CAPABILITY}, binding={}, outputs=[],
-                                  effects=frozenset(), timeout=5, target_preconditions=None,
-                                  job_context=broken)
+            NativeSession._call_v4(
+                session,
+                {"capability_id": CAPABILITY},
+                binding={},
+                outputs=[],
+                effects=frozenset(),
+                timeout=5,
+                target_preconditions=None,
+                job_context=broken,
+            )

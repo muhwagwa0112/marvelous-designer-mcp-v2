@@ -6,29 +6,58 @@ import pytest
 
 from marvd_mcp.installation_rollback import inverse_mcp_addition, inverse_plugin_addition
 from marvd_mcp.qualification.closeout_report import evaluate_closeout
-from scripts.final_closeout import cases_from_suite
 from scripts.closeout_package import checkpoint_gate, checkpoint_markdown
+from scripts.final_closeout import cases_from_suite
 
 
 def passing_report():
     """A fully populated synthetic report; only the aggregation policy is under test."""
-    manifests = {name: {'path': name + '.json', 'sha256': '0' * 64} for name in (
-        'source_manifest', 'runtime_manifest', 'execution_inputs_manifest', 'evidence_index')}
+    manifests = {
+        name: {'path': name + '.json', 'sha256': '0' * 64}
+        for name in (
+            'source_manifest',
+            'runtime_manifest',
+            'execution_inputs_manifest',
+            'evidence_index',
+        )
+    }
     return {
         'source_commit': 'a' * 40,
         'artifact_kind': 'checkpoint',
-        'axes': {key: True for key in (
-            'implementation_complete', 'offline_verified', 'native_verified',
-            'evidence_verified', 'surface_verified', 'delivery_verified', 'product_ready')},
-        'cases': [{'id': f'FC-{i:03}', 'status': 'PASS', 'evidence': [{'path': 'e'}]}
-                  for i in range(1, 65)],
-        'existing_rw_cases': [{'id': f'RW-{i:03}', 'status': 'PASS', 'evidence': [{'path': 'e'}]}
-                              for i in range(1, 61)],
+        'axes': {
+            key: True
+            for key in (
+                'implementation_complete',
+                'offline_verified',
+                'native_verified',
+                'evidence_verified',
+                'surface_verified',
+                'delivery_verified',
+                'product_ready',
+            )
+        },
+        'cases': [
+            {'id': f'FC-{i:03}', 'status': 'PASS', 'evidence': [{'path': 'e'}]}
+            for i in range(1, 65)
+        ],
+        'existing_rw_cases': [
+            {'id': f'RW-{i:03}', 'status': 'PASS', 'evidence': [{'path': 'e'}]}
+            for i in range(1, 61)
+        ],
         'task_results': [{'id': f'F{i:02}', 'implementation': 'IMPLEMENTED'} for i in range(10)],
-        'suite': {'selected_nodeids': ['tests/test_one.py::test_one'],
-                  'outcomes': {'tests/test_one.py::test_one': 'passed'}, 'returncode': 0},
-        'required_surface': [{'id': 'md_scene', 'required': True, 'verification': 'PASS',
-                              'evidence': [{'path': 'e'}]}],
+        'suite': {
+            'selected_nodeids': ['tests/test_one.py::test_one'],
+            'outcomes': {'tests/test_one.py::test_one': 'passed'},
+            'returncode': 0,
+        },
+        'required_surface': [
+            {
+                'id': 'md_scene',
+                'required': True,
+                'verification': 'PASS',
+                'evidence': [{'path': 'e'}],
+            }
+        ],
         'open_defects': [],
         'production': 'not_touched',
         'remote_push_performed': False,

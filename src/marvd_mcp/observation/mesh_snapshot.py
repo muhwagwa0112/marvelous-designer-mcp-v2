@@ -11,6 +11,7 @@ channel layout (6 + 3 * (4 - 1) = 15 for a three-child root) is derived from the
 frame row is checked against it. The root OFFSET is applied to the root translation exactly once,
 and joint mapping into an application stays unclaimed.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -35,11 +36,18 @@ def _parse_usd_ascii(text: str) -> dict[str, Any]:
         times = re.findall(r"([^,\s{}]+)\s*:", block.group(1))
     else:
         samples = re.search(r"timeSamples\s*=\s*\[([^\]]*)\]", text)
-        times = ([item.strip() for item in samples.group(1).split(",") if item.strip()]
-                 if samples else [])
+        times = (
+            [item.strip() for item in samples.group(1).split(",") if item.strip()]
+            if samples
+            else []
+        )
     points = re.findall(r"point3f\[\]\s+points", text)
-    return {"time_samples": len(times), "point_arrays": len(points),
-            "first_time": times[0] if times else None, "last_time": times[-1] if times else None}
+    return {
+        "time_samples": len(times),
+        "point_arrays": len(points),
+        "first_time": times[0] if times else None,
+        "last_time": times[-1] if times else None,
+    }
 
 
 @dataclass(frozen=True)
@@ -53,8 +61,13 @@ class BvhJoint:
     channels: tuple[str, ...]
 
     def to_dict(self) -> dict[str, Any]:
-        return {"joint": self.name, "parent": self.parent, "depth": self.depth,
-                "offset": list(self.offset), "channels": list(self.channels)}
+        return {
+            "joint": self.name,
+            "parent": self.parent,
+            "depth": self.depth,
+            "offset": list(self.offset),
+            "channels": list(self.channels),
+        }
 
 
 @dataclass(frozen=True)
@@ -207,8 +220,15 @@ def parse_bvh(text: str) -> BvhMotion:
             if not name:
                 raise ValueError("BVH_JOINT_NAME_MISSING")
             parent = open_owners[-1] if open_owners else None
-            joints.append(BvhJoint(name=name, parent=parent, depth=len(open_owners) + 1,
-                                   offset=(0.0, 0.0, 0.0), channels=()))
+            joints.append(
+                BvhJoint(
+                    name=name,
+                    parent=parent,
+                    depth=len(open_owners) + 1,
+                    offset=(0.0, 0.0, 0.0),
+                    channels=(),
+                )
+            )
             pending_joint = True
             continue
         if keyword == "CHANNELS":
@@ -247,8 +267,10 @@ def parse_bvh(text: str) -> BvhMotion:
             raise ValueError(f"BVH_MOTION_ROW_INVALID: frame {frame}") from error
         index += 1
         if len(values) != declared_channels:
-            raise ValueError(f"BVH_CHANNEL_ROW_MISMATCH: frame {frame} carries {len(values)} "
-                             f"values, the hierarchy declares {declared_channels}")
+            raise ValueError(
+                f"BVH_CHANNEL_ROW_MISMATCH: frame {frame} carries {len(values)} "
+                f"values, the hierarchy declares {declared_channels}"
+            )
         rows.append(values)
     if index != len(lines):
         raise ValueError("BVH_FRAME_COUNT_MISMATCH: more motion rows than declared")
@@ -281,8 +303,9 @@ def _motion_header(lines: list[str], motion_index: int) -> tuple[int, float, int
     return frames, frame_time, index
 
 
-def observe_motion_bvh(path: str | Path, *, consumer_available: bool = False,
-                       native_mapping_observed: bool = False) -> MeshSnapshot:
+def observe_motion_bvh(
+    path: str | Path, *, consumer_available: bool = False, native_mapping_observed: bool = False
+) -> MeshSnapshot:
     """Read a BVH export and report its real structure; application mapping is not claimed."""
     source = Path(path)
     if not source.is_file():
@@ -291,18 +314,29 @@ def observe_motion_bvh(path: str | Path, *, consumer_available: bool = False,
     if size > MAX_BYTES:
         raise ValueError("MOTION_FILE_TOO_LARGE")
     motion = parse_bvh(source.read_text(encoding="utf-8"))
-    return MeshSnapshot({"kind": "motion_bvh", "source": str(source), "format": "bvh",
-                         "bytes": size, "sha256": _digest(source),
-                         "observation": motion.to_dict(),
-                         "structure_only": not consumer_available,
-                         "consumer_verified": bool(consumer_available),
-                         "quality_claim": "none",
-                         "native_mapping": ("observed_by_caller" if native_mapping_observed
-                                             else "not_claimed"),
-                         "limitation": ("BVH structure only: joint mapping into an application, "
-                                        "cloth behaviour and solver quality are not observed")})
-def observe_export_proxy(path: str | Path, *, consumer_available: bool = False,
-                         native_fit_observed: bool = False) -> dict[str, Any]:
+    return MeshSnapshot(
+        {
+            "kind": "motion_bvh",
+            "source": str(source),
+            "format": "bvh",
+            "bytes": size,
+            "sha256": _digest(source),
+            "observation": motion.to_dict(),
+            "structure_only": not consumer_available,
+            "consumer_verified": bool(consumer_available),
+            "quality_claim": "none",
+            "native_mapping": ("observed_by_caller" if native_mapping_observed else "not_claimed"),
+            "limitation": (
+                "BVH structure only: joint mapping into an application, "
+                "cloth behaviour and solver quality are not observed"
+            ),
+        }
+    )
+
+
+def observe_export_proxy(
+    path: str | Path, *, consumer_available: bool = False, native_fit_observed: bool = False
+) -> dict[str, Any]:
     """Observe an exported proxy (OBJ/USD ascii) without claiming solver quality (CD-066..068).
 
     The numbers come from the file that the host produced. A missing consumer means the structure
@@ -321,14 +355,22 @@ def observe_export_proxy(path: str | Path, *, consumer_available: bool = False,
         observation = _parse_usd_ascii(text)
     else:
         observation = _parse_mesh_json(text)
-    return {"kind": "export_proxy", "source": str(source), "format": suffix.lstrip("."),
-            "sha256": _digest(source), "observation": observation,
-            "structure_only": not consumer_available, "consumer_verified": bool(consumer_available),
-            "quality_claim": "none",
-            "native_fit": "observed_by_caller" if native_fit_observed else "not_claimed",
-            "collision_accuracy": "not_claimed",
-            "scope": ("proxy export structure only; solver convergence, collision accuracy and fit "
-                      "quality are neither measured nor assumed here")}
+    return {
+        "kind": "export_proxy",
+        "source": str(source),
+        "format": suffix.lstrip("."),
+        "sha256": _digest(source),
+        "observation": observation,
+        "structure_only": not consumer_available,
+        "consumer_verified": bool(consumer_available),
+        "quality_claim": "none",
+        "native_fit": "observed_by_caller" if native_fit_observed else "not_claimed",
+        "collision_accuracy": "not_claimed",
+        "scope": (
+            "proxy export structure only; solver convergence, collision accuracy and fit "
+            "quality are neither measured nor assumed here"
+        ),
+    }
 
 
 @dataclass(frozen=True)
@@ -364,11 +406,16 @@ def _parse_obj(text: str) -> dict[str, Any]:
     if not vertices:
         raise ValueError("MESH_OBJ_EMPTY")
     axes = list(zip(*vertices, strict=False))
-    extents = {name: {"min": min(axis), "max": max(axis),
-                      "size": max(axis) - min(axis)}
-               for name, axis in zip("xyz", axes, strict=False)}
-    return {"vertices": len(vertices), "faces": faces, "extents": extents,
-            "center": [round(sum(axis) / len(axis), 6) for axis in axes]}
+    extents = {
+        name: {"min": min(axis), "max": max(axis), "size": max(axis) - min(axis)}
+        for name, axis in zip("xyz", axes, strict=False)
+    }
+    return {
+        "vertices": len(vertices),
+        "faces": faces,
+        "extents": extents,
+        "center": [round(sum(axis) / len(axis), 6) for axis in axes],
+    }
 
 
 def _parse_mesh_json(text: str) -> dict[str, Any]:
@@ -390,11 +437,16 @@ def _parse_mesh_json(text: str) -> dict[str, Any]:
         else:
             raise ValueError("MESH_JSON_POINT_INVALID")
     axes = list(zip(*coordinates, strict=False))
-    extents = {name: {"min": min(axis), "max": max(axis),
-                      "size": max(axis) - min(axis)}
-               for name, axis in zip("xyz", axes, strict=False)}
-    return {"vertices": len(coordinates), "faces": payload.get("faces"), "extents": extents,
-            "center": [round(sum(axis) / len(axis), 6) for axis in axes]}
+    extents = {
+        name: {"min": min(axis), "max": max(axis), "size": max(axis) - min(axis)}
+        for name, axis in zip("xyz", axes, strict=False)
+    }
+    return {
+        "vertices": len(coordinates),
+        "faces": payload.get("faces"),
+        "extents": extents,
+        "center": [round(sum(axis) / len(axis), 6) for axis in axes],
+    }
 
 
 def observe_mesh(path: str | Path, *, max_bytes: int = MAX_BYTES) -> MeshSnapshot:
@@ -406,10 +458,18 @@ def observe_mesh(path: str | Path, *, max_bytes: int = MAX_BYTES) -> MeshSnapsho
     if size > max_bytes:
         raise ValueError("MESH_FILE_TOO_LARGE")
     kind = SUPPORTED.get(source.suffix.lower())
-    base = {"schema_version": 1, "source": str(source), "format": kind or "unsupported",
-            "bytes": size, "sha256": _digest(source), "quality_claim": "none",
-            "limitation": ("export-based snapshot: extents and counts only; collision, "
-                           "convergence and fit quality are not observed here")}
+    base = {
+        "schema_version": 1,
+        "source": str(source),
+        "format": kind or "unsupported",
+        "bytes": size,
+        "sha256": _digest(source),
+        "quality_claim": "none",
+        "limitation": (
+            "export-based snapshot: extents and counts only; collision, "
+            "convergence and fit quality are not observed here"
+        ),
+    }
     if kind is None:
         base["field_errors"] = {"format": "UNSUPPORTED_FORMAT"}
         base["prerequisite"] = "export OBJ or reviewed mesh JSON"

@@ -1,24 +1,30 @@
 """Pinned export selection and independent artifact-only layouts; no installation or MD."""
+
 import json
-from pathlib import Path
 import zipfile
+from pathlib import Path
 
 import pytest
 
-from scripts.closeout_sealed_inputs import (
-    sealed_input_sources, declared_fixture_authority, require_public_fixture_sources,
+from marvd_mcp.qualification.evidence_export import context_input_closure, export_evidence
+from marvd_mcp.qualification.fixture_layout import (
+    artifact_only_install_layout,
+    final_fixture_layout,
+    provision_fixture_authority,
 )
 from marvd_mcp.qualification.source_identity import content_digest, file_reference
-from marvd_mcp.qualification.evidence_export import export_evidence, context_input_closure
-from marvd_mcp.qualification.fixture_layout import (
-    final_fixture_layout, artifact_only_install_layout, provision_fixture_authority,
+from scripts.closeout_sealed_inputs import (
+    declared_fixture_authority,
+    require_public_fixture_sources,
+    sealed_input_sources,
 )
 
 
 def seal(root, names):
     refs = [file_reference(root / name, root) for name in names]
-    (root / "EXECUTION_INPUT_MANIFEST.json").write_text(json.dumps(
-        {"files": refs, "content_sha256": content_digest(refs)}))
+    (root / "EXECUTION_INPUT_MANIFEST.json").write_text(
+        json.dumps({"files": refs, "content_sha256": content_digest(refs)})
+    )
 
 
 @pytest.fixture
@@ -27,7 +33,9 @@ def sealed(tmp_path):
     layout = final_fixture_layout(root / "execution-inputs")
     rows = {
         "execution-inputs/bindings.json": b'{"binding":"unchanged"}',
-        "execution-inputs/fixture-declaration.json": json.dumps({"fixture_layout": layout}).encode(),
+        "execution-inputs/fixture-declaration.json": json.dumps(
+            {"fixture_layout": layout}
+        ).encode(),
         "execution-inputs/fixture-authority/outputs/fixtures/patterns.obj": b"pinned OBJ bytes",
         "execution-inputs/fixture-authority/outputs/fixtures/assets/a.zfab": b"pinned asset bytes",
         "surface-inventory/SURFACE_MATRIX.json": b'{"rows":[]}',
@@ -41,16 +49,23 @@ def sealed(tmp_path):
 
 
 def test_both_export_consumers_use_exact_seal_selection():
-    from scripts import closeout_package, closeout_history
+    from scripts import closeout_history, closeout_package
+
     assert closeout_package.sealed_input_sources is sealed_input_sources
     assert closeout_history.sealed_input_sources is sealed_input_sources
 
 
 def test_live_controls_never_enter_selected_inputs_or_public_zip(sealed, tmp_path):
     root, rows, authority = sealed
-    controls = ["jobs.sqlite3", "secret.bin", "broker.json", "auth/nonce.json",
-                "installation_policy.json", "fixtures/cdwo-source/manifest.json",
-                "outputs/fixtures/cdwo-source/staging/fixture-manifest.json"]
+    controls = [
+        "jobs.sqlite3",
+        "secret.bin",
+        "broker.json",
+        "auth/nonce.json",
+        "installation_policy.json",
+        "fixtures/cdwo-source/manifest.json",
+        "outputs/fixtures/cdwo-source/staging/fixture-manifest.json",
+    ]
     for name in controls:
         path = authority / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -60,8 +75,13 @@ def test_live_controls_never_enter_selected_inputs_or_public_zip(sealed, tmp_pat
     assert declared_fixture_authority(root) == authority
     require_public_fixture_sources(selected)
     destination = tmp_path / "public"
-    export_evidence(sources=selected, dependencies={}, destination=destination,
-                    run_id="offline", candidate_id="offline")
+    export_evidence(
+        sources=selected,
+        dependencies={},
+        destination=destination,
+        run_id="offline",
+        candidate_id="offline",
+    )
     for name, original in rows.items():
         assert (destination / name).read_bytes() == original
         assert (root / name).read_bytes() == original
@@ -71,7 +91,10 @@ def test_live_controls_never_enter_selected_inputs_or_public_zip(sealed, tmp_pat
             if path.is_file():
                 archive.write(path, path.relative_to(destination).as_posix())
     with zipfile.ZipFile(archive_path) as archive:
-        assert all(b"DO_NOT_EXPORT_RUNTIME_CONTROL" not in archive.read(name) for name in archive.namelist())
+        assert all(
+            b"DO_NOT_EXPORT_RUNTIME_CONTROL" not in archive.read(name)
+            for name in archive.namelist()
+        )
 
 
 @pytest.mark.parametrize("mutation", ["bytes", "missing", "manifest-digest"])
@@ -84,18 +107,27 @@ def test_pinned_input_failure_is_explicit_not_ignored(sealed, mutation):
         path.unlink()
     else:
         path = root / "EXECUTION_INPUT_MANIFEST.json"
-        record = json.loads(path.read_text()); record["content_sha256"] = "0" * 64
+        record = json.loads(path.read_text())
+        record["content_sha256"] = "0" * 64
         path.write_text(json.dumps(record))
     with pytest.raises((ValueError, FileNotFoundError)):
         sealed_input_sources(root)
 
 
-@pytest.mark.parametrize("name", ["jobs.sqlite3", "auth/nonce.json", "fixtures/ref/manifest.json",
-                                   "outputs/fixtures/cdwo-source/staging/fixture-manifest.json"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "jobs.sqlite3",
+        "auth/nonce.json",
+        "fixtures/ref/manifest.json",
+        "outputs/fixtures/cdwo-source/staging/fixture-manifest.json",
+    ],
+)
 def test_even_explicit_control_file_refs_cannot_be_sealed(sealed, name):
     root, rows, authority = sealed
     path = authority / name
-    path.parent.mkdir(parents=True, exist_ok=True); path.write_bytes(b"control")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"control")
     seal(root, [*rows, path.relative_to(root).as_posix()])
     with pytest.raises(ValueError, match="MUTABLE_FIXTURE_AUTHORITY_CANNOT_BE_SEALED"):
         sealed_input_sources(root)
@@ -104,15 +136,30 @@ def test_even_explicit_control_file_refs_cannot_be_sealed(sealed, name):
 def test_explicit_public_native_artifact_closure_survives_but_control_ref_refuses(sealed):
     root, _, authority = sealed
     artifact = authority / "outputs/fixtures/cdwo-source/staging/result.obj"
-    artifact.parent.mkdir(parents=True); artifact.write_bytes(b"declared artifact")
+    artifact.parent.mkdir(parents=True)
+    artifact.write_bytes(b"declared artifact")
+
     def closure(path):
-        ref = file_reference(path, root); ref["path"] = str(path)
-        return context_input_closure({"context_envelope": {"context": {"case_expectations": {
-            "offline-test-only": {"producer_inputs": {"artifact": ref}}}}}}, allowed_root=root)[0]
+        ref = file_reference(path, root)
+        ref["path"] = str(path)
+        return context_input_closure(
+            {
+                "context_envelope": {
+                    "context": {
+                        "case_expectations": {
+                            "offline-test-only": {"producer_inputs": {"artifact": ref}}
+                        }
+                    }
+                }
+            },
+            allowed_root=root,
+        )[0]
+
     sources = closure(artifact)
     assert artifact in sources.values()
     require_public_fixture_sources(sources)
-    control = authority / "broker.json"; control.write_bytes(b'{}')
+    control = authority / "broker.json"
+    control.write_bytes(b'{}')
     with pytest.raises(ValueError, match="PRIVATE_FIXTURE_AUTHORITY_EXPORT_REFUSED"):
         require_public_fixture_sources(closure(control))
 
@@ -120,15 +167,19 @@ def test_explicit_public_native_artifact_closure_survives_but_control_ref_refuse
 def test_declared_authority_cannot_point_at_foreign_directory(sealed, tmp_path):
     root, rows, _ = sealed
     path = root / "execution-inputs/fixture-declaration.json"
-    value = json.loads(path.read_text()); value["fixture_layout"]["authority_root"] = str(tmp_path)
-    path.write_text(json.dumps(value)); seal(root, rows)
+    value = json.loads(path.read_text())
+    value["fixture_layout"]["authority_root"] = str(tmp_path)
+    path.write_text(json.dumps(value))
+    seal(root, rows)
     with pytest.raises(ValueError, match="DECLARED_FIXTURE_AUTHORITY_MISMATCH"):
         declared_fixture_authority(root)
 
 
 def test_clean_relocated_and_delivered_layouts_never_share_mutable_roots(tmp_path):
-    layouts = [artifact_only_install_layout(tmp_path / name)
-               for name in ("clean", "relocated path", "delivered")]
+    layouts = [
+        artifact_only_install_layout(tmp_path / name)
+        for name in ("clean", "relocated path", "delivered")
+    ]
     assert len({row["authority_root"] for row in layouts}) == 3
     assert len({row["artifact_root"] for row in layouts}) == 3
     for layout in layouts:
@@ -140,6 +191,7 @@ def test_clean_relocated_and_delivered_layouts_never_share_mutable_roots(tmp_pat
 
 def test_explicit_authority_acl_requires_readback_and_rejects_active_root(tmp_path, monkeypatch):
     import marvd_mcp.install_v3 as installer
+
     layout = artifact_only_install_layout(tmp_path / "fresh")
     calls = []
     monkeypatch.setattr(installer, "_protect_state", lambda path: calls.append(path) or False)

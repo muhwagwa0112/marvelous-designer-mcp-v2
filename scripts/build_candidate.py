@@ -2,6 +2,7 @@
 
 No MD/UI activity, registration, tests, publication or existing-file replacement.
 """
+
 import argparse
 import hashlib
 import json
@@ -10,14 +11,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 # This builder also runs under python -I before installing the candidate wheel.
 # Use the checkout's authoritative manifest implementation, not an older wheel.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
-from marvd_mcp.qualification.source_identity import (
-    content_digest, file_reference, require_same_content, source_manifest,
-)
 from marvd_mcp.artifacts.paths import checked_path
+from marvd_mcp.qualification.source_identity import (
+    content_digest,
+    file_reference,
+    require_same_content,
+    source_manifest,
+)
 
 
 def write_source_snapshot(root: Path, snapshot: Path, manifest: dict):
@@ -48,7 +51,10 @@ def write_source_snapshot(root: Path, snapshot: Path, manifest: dict):
     require_same_content(manifest, {'files': copied, 'content_sha256': content_digest(copied)})
     require_same_content(manifest, source_manifest(root))
     inventory = {row['path']: row['sha256'] for row in manifest['files']}
-    for name, value in (('input-inventory.json', inventory), ('original-source-manifest.json', manifest)):
+    for name, value in (
+        ('input-inventory.json', inventory),
+        ('original-source-manifest.json', manifest),
+    ):
         with (snapshot / name).open('x', encoding='utf-8') as output:
             json.dump(value, output, indent=2)
     return inventory
@@ -63,35 +69,85 @@ def build(label: str, environment_root: Path, extras=()):
         raise ValueError('Unsupported candidate extra')
     manifest = source_manifest(root)
     inventory = {row['path']: row['sha256'] for row in manifest['files']}
-    key = hashlib.sha256(json.dumps({'files': inventory, 'extras': extras}, sort_keys=True).encode()).hexdigest()[:10]
+    key = hashlib.sha256(
+        json.dumps({'files': inventory, 'extras': extras}, sort_keys=True).encode()
+    ).hexdigest()[:10]
     snapshot = root / 'artifacts' / (label + '-build-' + key)
     environment = environment_root.resolve() / ('MarvD-v3-' + label + '-' + key)
     if snapshot.exists() or environment.exists() or environment.is_relative_to(root):
         raise ValueError('Candidate must be fresh and environment outside the checkout')
     write_source_snapshot(root, snapshot, manifest)
     extra_options = [argument for extra in extras for argument in ('--extra', extra)]
-    commands = [(['uv', 'build'], 'build.log'),
-                (['uv', 'export', '--frozen', '--no-dev', '--no-emit-project', '--no-hashes',
-                  '--output-file', 'constraints.txt', *extra_options], 'constraints.log'),
-                (['uv', 'venv', '--python', sys.executable, str(environment)], 'environment.log')]
+    commands = [
+        (['uv', 'build'], 'build.log'),
+        (
+            [
+                'uv',
+                'export',
+                '--frozen',
+                '--no-dev',
+                '--no-emit-project',
+                '--no-hashes',
+                '--output-file',
+                'constraints.txt',
+                *extra_options,
+            ],
+            'constraints.log',
+        ),
+        (['uv', 'venv', '--python', sys.executable, str(environment)], 'environment.log'),
+    ]
     for command, log in commands:
         with (snapshot / log).open('wb') as output:
-            subprocess.run(command, cwd=snapshot, stdout=output, stderr=subprocess.STDOUT, check=True)
+            subprocess.run(
+                command, cwd=snapshot, stdout=output, stderr=subprocess.STDOUT, check=True
+            )
     wheels = list((snapshot / 'dist').glob('*.whl'))
     if len(wheels) != 1:
         raise ValueError('Expected one built wheel')
     python = environment / 'Scripts' / 'python.exe'
-    package = (f"marvd-mcp[{','.join(extras)}] @ {wheels[0].resolve().as_uri()}" if extras else str(wheels[0]))
+    package = (
+        f"marvd-mcp[{','.join(extras)}] @ {wheels[0].resolve().as_uri()}"
+        if extras
+        else str(wheels[0])
+    )
     with (snapshot / 'install.log').open('wb') as output:
-        subprocess.run(['uv', 'pip', 'install', '--python', str(python), '--constraint',
-                        str(snapshot / 'constraints.txt'), package],
-                       cwd=snapshot, stdout=output, stderr=subprocess.STDOUT, check=True)
-    result = {'snapshot': str(snapshot), 'python': str(python), 'wheel': str(wheels[0]),
-              'wheel_sha256': hashlib.sha256(wheels[0].read_bytes()).hexdigest(),
-              'extras': extras, 'registration_performed': False}
-    observation = subprocess.run([str(python), '-I', '-c',
-        'import json,sys,marvd_mcp; print(json.dumps({"module_path":marvd_mcp.__file__,"environment":sys.prefix}))'],
-        cwd=environment, capture_output=True, text=True, check=True)
+        subprocess.run(
+            [
+                'uv',
+                'pip',
+                'install',
+                '--python',
+                str(python),
+                '--constraint',
+                str(snapshot / 'constraints.txt'),
+                package,
+            ],
+            cwd=snapshot,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            check=True,
+        )
+    result = {
+        'snapshot': str(snapshot),
+        'python': str(python),
+        'wheel': str(wheels[0]),
+        'wheel_sha256': hashlib.sha256(wheels[0].read_bytes()).hexdigest(),
+        'extras': extras,
+        'registration_performed': False,
+    }
+    observation = subprocess.run(
+        [
+            str(python),
+            '-I',
+            '-c',
+            'import json,sys,marvd_mcp; '
+            'print(json.dumps({"module_path":marvd_mcp.__file__,"environment":sys.prefix}))',
+        ],
+        cwd=environment,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     imported = json.loads(observation.stdout)
     if not Path(imported['module_path']).resolve().is_relative_to(environment):
         raise ValueError('SOURCE_CHECKOUT_IMPORT_REFUSED')

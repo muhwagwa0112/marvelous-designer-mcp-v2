@@ -26,6 +26,7 @@ Classifications (``RecoveryPlan.classification``):
     unsettled work from the unfenced protocol: marker absence is not evidence, so this needs an
     operator decision recorded as a Resolution.
 """
+
 from __future__ import annotations
 
 from collections.abc import Callable
@@ -65,18 +66,27 @@ class RecoveryPlan:
     no_effect: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
-        return {"instance_key": self.instance_key, "classification": self.classification,
-                "reason_codes": list(self.reason_codes), "epoch_before": self.epoch_before,
-                "epoch_next": self.epoch_next, "writer_present": self.writer_present,
-                "writer_recovery_required": self.writer_recovery_required,
-                "unsettled": list(self.unsettled), "settled": list(self.settled),
-                "native_started": list(self.native_started),
-                "late_receipts": list(self.late_receipts),
-                "unconsumed_permits": list(self.unconsumed_permits),
-                "guard_free": self.guard_free, "guard_abandoned": self.guard_abandoned,
-                "adoptable": self.adoptable, "actions": list(self.actions),
-                "stale_executing": self.stale_executing, "no_effect": list(self.no_effect),
-                "evidence": [dict(row) for row in self.evidence]}
+        return {
+            "instance_key": self.instance_key,
+            "classification": self.classification,
+            "reason_codes": list(self.reason_codes),
+            "epoch_before": self.epoch_before,
+            "epoch_next": self.epoch_next,
+            "writer_present": self.writer_present,
+            "writer_recovery_required": self.writer_recovery_required,
+            "unsettled": list(self.unsettled),
+            "settled": list(self.settled),
+            "native_started": list(self.native_started),
+            "late_receipts": list(self.late_receipts),
+            "unconsumed_permits": list(self.unconsumed_permits),
+            "guard_free": self.guard_free,
+            "guard_abandoned": self.guard_abandoned,
+            "adoptable": self.adoptable,
+            "actions": list(self.actions),
+            "stale_executing": self.stale_executing,
+            "no_effect": list(self.no_effect),
+            "evidence": [dict(row) for row in self.evidence],
+        }
 
 
 def instance_identity(coordinator, instance_key: str) -> dict[str, Any] | None:
@@ -116,29 +126,43 @@ class RequestEvidence:
     request_id: str
     state: str
     native_started: bool
-    receipt: str                    # present | conflicting | absent
+    receipt: str  # present | conflicting | absent
     marker: bool
-    v4_command: str | None          # issued | entering | receipted | unknown | revoked
-    v4_permit: str | None           # issued | entered | revoked
-    classification: str             # settled | no_effect | unknown_effect | reconciled
-                                    # | legacy_unknown
+    v4_command: str | None  # issued | entering | receipted | unknown | revoked
+    v4_permit: str | None  # issued | entered | revoked
+    classification: str  # settled | no_effect | unknown_effect | reconciled
+    # | legacy_unknown
     reason_code: str
     v4_settled: bool = False
 
     def as_dict(self) -> dict[str, Any]:
-        return {"request_id": self.request_id, "state": self.state,
-                "native_started": self.native_started, "receipt": self.receipt,
-                "marker": self.marker, "v4_command": self.v4_command,
-                "v4_permit": self.v4_permit, "v4_settled": self.v4_settled,
-                "classification": self.classification, "reason_code": self.reason_code}
+        return {
+            "request_id": self.request_id,
+            "state": self.state,
+            "native_started": self.native_started,
+            "receipt": self.receipt,
+            "marker": self.marker,
+            "v4_command": self.v4_command,
+            "v4_permit": self.v4_permit,
+            "v4_settled": self.v4_settled,
+            "classification": self.classification,
+            "reason_code": self.reason_code,
+        }
 
 
-def classify_request_evidence(*, request_id: str, state: str, native_started: bool = False,
-                              receipt: bool = False, conflicting_receipt: bool = False,
-                              marker: bool = False, v4_command: str | None = None,
-                              v4_permit: str | None = None, v4_settled: bool = False,
-                              settled_states: frozenset[str] | set[str] | None = None
-                              ) -> RequestEvidence:
+def classify_request_evidence(
+    *,
+    request_id: str,
+    state: str,
+    native_started: bool = False,
+    receipt: bool = False,
+    conflicting_receipt: bool = False,
+    marker: bool = False,
+    v4_command: str | None = None,
+    v4_permit: str | None = None,
+    v4_settled: bool = False,
+    settled_states: frozenset[str] | set[str] | None = None,
+) -> RequestEvidence:
     """Classify exactly one request from evidence that belongs to that request alone.
 
     settled          the journal already holds a terminal state (history, never re-opened).
@@ -155,10 +179,21 @@ def classify_request_evidence(*, request_id: str, state: str, native_started: bo
     """
     settled = frozenset(settled_states if settled_states is not None else SETTLED_STATES)
 
-    def row(classification: str, reason_code: str,
-            receipt_state: str = "absent") -> RequestEvidence:
-        return RequestEvidence(request_id, state, native_started, receipt_state, marker,
-                               v4_command, v4_permit, classification, reason_code, v4_settled)
+    def row(
+        classification: str, reason_code: str, receipt_state: str = "absent"
+    ) -> RequestEvidence:
+        return RequestEvidence(
+            request_id,
+            state,
+            native_started,
+            receipt_state,
+            marker,
+            v4_command,
+            v4_permit,
+            classification,
+            reason_code,
+            v4_settled,
+        )
 
     if conflicting_receipt:
         return row("unknown_effect", "CONFLICTING_TERMINAL", "conflicting")
@@ -167,8 +202,11 @@ def classify_request_evidence(*, request_id: str, state: str, native_started: bo
     if state in settled:
         return row("settled", "ALREADY_SETTLED")
     if native_started or marker or v4_permit == "entered" or v4_command in {"entering", "unknown"}:
-        reason = ("NATIVE_STARTED_WITHOUT_RECEIPT" if native_started or marker
-                  else "V4_ENTRY_COMMITTED_WITHOUT_RECEIPT")
+        reason = (
+            "NATIVE_STARTED_WITHOUT_RECEIPT"
+            if native_started or marker
+            else "V4_ENTRY_COMMITTED_WITHOUT_RECEIPT"
+        )
         return row("unknown_effect", reason)
     if v4_permit == "issued" and v4_command in {"issued", "unknown"}:
         return row("no_effect", "FENCED_PERMIT_UNCONSUMED")
@@ -190,8 +228,13 @@ def _v4_rows(database, request_id: str) -> dict[str, Any]:
 
     from ..state.execution import ExecutionStore
 
-    empty = {"command": None, "permit": None, "receipt": False, "conflicting": False,
-             "settled": False}
+    empty = {
+        "command": None,
+        "permit": None,
+        "receipt": False,
+        "conflicting": False,
+        "settled": False,
+    }
     execution = ExecutionStore(database)
     try:
         command = execution.command(request_id) or {}
@@ -200,10 +243,19 @@ def _v4_rows(database, request_id: str) -> dict[str, Any]:
     except sqlite3.Error:
         return empty
     conflicting = bool(receipt and receipt.get("conflicting"))
-    settled = bool(command.get("state") == "receipted" and receipt is not None and not conflicting
-                   and receipt.get("command_sha256") == command.get("command_sha256"))
-    return {"command": command.get("state"), "permit": permit.get("state"),
-            "receipt": receipt is not None, "conflicting": conflicting, "settled": settled}
+    settled = bool(
+        command.get("state") == "receipted"
+        and receipt is not None
+        and not conflicting
+        and receipt.get("command_sha256") == command.get("command_sha256")
+    )
+    return {
+        "command": command.get("state"),
+        "permit": permit.get("state"),
+        "receipt": receipt is not None,
+        "conflicting": conflicting,
+        "settled": settled,
+    }
 
 
 def v4_request_ids(database, instance_key: str) -> list[str]:
@@ -212,8 +264,11 @@ def v4_request_ids(database, instance_key: str) -> list[str]:
 
     try:
         with database.connection() as db:
-            rows = db.execute("SELECT request_id FROM commands_v4 WHERE instance_process_key=? "
-                              "ORDER BY created_at, rowid", (instance_key,)).fetchall()
+            rows = db.execute(
+                "SELECT request_id FROM commands_v4 WHERE instance_process_key=? "
+                "ORDER BY created_at, rowid",
+                (instance_key,),
+            ).fetchall()
     except sqlite3.Error:
         return []
     return [str(row["request_id"]) for row in rows]
@@ -258,8 +313,9 @@ def _receipt_file_present(paths, request_id: str) -> bool:
     return False
 
 
-def collect_request_evidence(*, coordinator, ownership: OwnershipStore, instance_key: str,
-                             paths=None) -> tuple[RequestEvidence, ...]:
+def collect_request_evidence(
+    *, coordinator, ownership: OwnershipStore, instance_key: str, paths=None
+) -> tuple[RequestEvidence, ...]:
     """Join the surviving evidence per request for one instance (observation only).
 
     The v3 request journal and the v4 command tables are two records of one history, so the
@@ -271,8 +327,11 @@ def collect_request_evidence(*, coordinator, ownership: OwnershipStore, instance
     v3 journal is history, so it can neither settle nor unsettle work only the v4 tables know.
     """
     rows: list[RequestEvidence] = []
-    journal = {str(row["id"]): row for row in coordinator.inventory()["requests"]
-               if row["instance_key"] == instance_key}
+    journal = {
+        str(row["id"]): row
+        for row in coordinator.inventory()["requests"]
+        if row["instance_key"] == instance_key
+    }
     v4_ids = v4_request_ids(coordinator.database, instance_key)
     for request_id in [*journal, *(item for item in v4_ids if item not in journal)]:
         request = journal.get(request_id)
@@ -292,30 +351,61 @@ def collect_request_evidence(*, coordinator, ownership: OwnershipStore, instance
         marker = _marker_present(paths, request_id)
         receipt_file = _receipt_file_present(paths, request_id)
         stored = detail.get("receipt") if isinstance(detail, dict) else None
-        if dual_wire and state in SETTLED_STATES and command_state in {"issued", "entering",
-                                                                      "unknown"}:
+        if (
+            dual_wire
+            and state in SETTLED_STATES
+            and command_state in {"issued", "entering", "unknown"}
+        ):
             # One wire says the request is finished while the other still holds an unsettled entry
             # right for it. Report the conflict; never pick the convenient side silently.
-            rows.append(RequestEvidence(request_id, state, native_started, "conflicting", marker,
-                                        command_state, permit_state, "unknown_effect",
-                                        "DUAL_WIRE_RECORD_CONFLICT", v4["settled"]))
+            rows.append(
+                RequestEvidence(
+                    request_id,
+                    state,
+                    native_started,
+                    "conflicting",
+                    marker,
+                    command_state,
+                    permit_state,
+                    "unknown_effect",
+                    "DUAL_WIRE_RECORD_CONFLICT",
+                    v4["settled"],
+                )
+            )
             continue
-        rows.append(classify_request_evidence(
-            request_id=request_id, state=state, native_started=native_started,
-            receipt=bool(v4["receipt"] or receipt_file or stored),
-            conflicting_receipt=v4["conflicting"], marker=marker, v4_command=command_state,
-            v4_permit=permit_state, v4_settled=v4["settled"]))
+        rows.append(
+            classify_request_evidence(
+                request_id=request_id,
+                state=state,
+                native_started=native_started,
+                receipt=bool(v4["receipt"] or receipt_file or stored),
+                conflicting_receipt=v4["conflicting"],
+                marker=marker,
+                v4_command=command_state,
+                v4_permit=permit_state,
+                v4_settled=v4["settled"],
+            )
+        )
     return tuple(rows)
 
 
-def plan_recovery(instance_key: str, *, coordinator, store: JobStore, ownership: OwnershipStore,
-                  paths=None, guard_timeout_ms: int = 0, guard_held: bool = False,
-                  guard_abandoned: bool = False) -> RecoveryPlan:
+def plan_recovery(
+    instance_key: str,
+    *,
+    coordinator,
+    store: JobStore,
+    ownership: OwnershipStore,
+    paths=None,
+    guard_timeout_ms: int = 0,
+    guard_held: bool = False,
+    guard_abandoned: bool = False,
+) -> RecoveryPlan:
     """Classify the surviving evidence for one instance. Observation only; no native call."""
     inventory = coordinator.inventory()
     writers = [row for row in inventory["writers"] if row["instance_key"] == instance_key]
-    evidence = collect_request_evidence(coordinator=coordinator, ownership=ownership,
-                                        instance_key=instance_key, paths=paths)
+    evidence = collect_request_evidence(
+        coordinator=coordinator, ownership=ownership, instance_key=instance_key, paths=paths
+    )
     # settled is the journal view, and only that: a terminal row is history and is never
     # re-adopted. Work the v4 tables alone call settled is finished work whose projection is still
     # pending, so it is reported through late_receipts rather than claimed as journal history.
@@ -326,24 +416,38 @@ def plan_recovery(instance_key: str, *, coordinator, store: JobStore, ownership:
     # that no projection has adopted yet is *not* unsettled work - it is the reconciliation job.
     # Asking the v3 journal about a v4-only command was what made 629 receipted commands of one
     # instance look unsettled (measured 2026-09-24, RW-052).
-    settled_evidence = {row.request_id for row in evidence
-                        if row.state in SETTLED_STATES or row.v4_settled}
-    unsettled = tuple(row.request_id for row in evidence
-                      if row.request_id not in settled_evidence)
+    settled_evidence = {
+        row.request_id for row in evidence if row.state in SETTLED_STATES or row.v4_settled
+    }
+    unsettled = tuple(row.request_id for row in evidence if row.request_id not in settled_evidence)
     # started belongs to the unsettled intersection: history never re-opens a later request.
-    started = tuple(row.request_id for row in evidence
-                    if row.request_id in unsettled and row.classification == "unknown_effect")
+    started = tuple(
+        row.request_id
+        for row in evidence
+        if row.request_id in unsettled and row.classification == "unknown_effect"
+    )
     # A receipt that no projection adopted yet is the reconciliation job, and it is named even
     # when the v4 tables already call its command settled: the adoption is what is missing there.
-    reconciled = tuple(row.request_id for row in evidence
-                       if row.state not in SETTLED_STATES
-                       and row.classification == "reconciled")
-    legacy = tuple(row.request_id for row in evidence
-                   if row.request_id in unsettled and row.classification == "legacy_unknown")
-    no_effect = tuple(row.request_id for row in evidence
-                      if row.request_id in unsettled and row.classification == "no_effect")
-    permits = tuple(row["permit_id"] for row in ownership.pending_permits(instance_key)) \
-        if ownership.recorded(instance_key) else ()
+    reconciled = tuple(
+        row.request_id
+        for row in evidence
+        if row.state not in SETTLED_STATES and row.classification == "reconciled"
+    )
+    legacy = tuple(
+        row.request_id
+        for row in evidence
+        if row.request_id in unsettled and row.classification == "legacy_unknown"
+    )
+    no_effect = tuple(
+        row.request_id
+        for row in evidence
+        if row.request_id in unsettled and row.classification == "no_effect"
+    )
+    permits = (
+        tuple(row["permit_id"] for row in ownership.pending_permits(instance_key))
+        if ownership.recorded(instance_key)
+        else ()
+    )
     recorded = ownership.state(instance_key) if ownership.recorded(instance_key) else None
     epoch_before = store.leader_epoch()
     if guard_held:
@@ -416,17 +520,27 @@ def plan_recovery(instance_key: str, *, coordinator, store: JobStore, ownership:
         actions.append("adopt:under_guard")
     if abandoned:
         reasons.append("GUARD_ABANDONED")
-    return RecoveryPlan(instance_key=instance_key, classification=classification,
-                        reason_codes=tuple(reasons), epoch_before=epoch_before,
-                        epoch_next=epoch_before + 1, writer_present=bool(writers),
-                        writer_recovery_required=bool(writers and
-                                                      writers[0]["recovery_required"]),
-                        unsettled=unsettled, settled=settled, native_started=started,
-                        late_receipts=late_receipts, unconsumed_permits=permits,
-                        guard_free=guard_free, guard_abandoned=abandoned,
-                        adoptable=classification in ADOPTABLE, actions=tuple(actions),
-                        evidence=tuple(row.as_dict() for row in evidence),
-                        stale_executing=stale_executing, no_effect=no_effect)
+    return RecoveryPlan(
+        instance_key=instance_key,
+        classification=classification,
+        reason_codes=tuple(reasons),
+        epoch_before=epoch_before,
+        epoch_next=epoch_before + 1,
+        writer_present=bool(writers),
+        writer_recovery_required=bool(writers and writers[0]["recovery_required"]),
+        unsettled=unsettled,
+        settled=settled,
+        native_started=started,
+        late_receipts=late_receipts,
+        unconsumed_permits=permits,
+        guard_free=guard_free,
+        guard_abandoned=abandoned,
+        adoptable=classification in ADOPTABLE,
+        actions=tuple(actions),
+        evidence=tuple(row.as_dict() for row in evidence),
+        stale_executing=stale_executing,
+        no_effect=no_effect,
+    )
 
 
 def _stale_executing_receipt(coordinator, job_id: Any) -> str | None:
@@ -441,7 +555,8 @@ def _stale_executing_receipt(coordinator, job_id: Any) -> str | None:
             row = db.execute(
                 "SELECT c.request_id AS request_id FROM commands_v4 c "
                 "JOIN receipts_v4 r ON r.request_id = c.request_id WHERE c.job_id=?",
-                (job_id,)).fetchone()
+                (job_id,),
+            ).fetchone()
     except sqlite3.Error:
         return None
     return None if row is None else str(row["request_id"])
@@ -465,8 +580,6 @@ def _instance_process_alive(writers: list[dict[str, Any]]) -> bool:
     return False
 
 
-
-
 class RecoveryBlocked(RuntimeError):
     """Recovery cannot proceed from the surviving evidence alone."""
 
@@ -476,27 +589,35 @@ class RecoveryBlocked(RuntimeError):
         self.detail = detail or {}
 
 
-def release_settled_driver_orphan(*, coordinator, ownership, identity, launch,
-                                  publisher, paths, process_alive):
+def release_settled_driver_orphan(
+    *, coordinator, ownership, identity, launch, publisher, paths, process_alive
+):
     """Release only the exact reaped driver publisher's settled scoped union.
 
     The process handle cleanup receipt and durable job/epoch ownership are required inputs;
     a caller-created UUID alone is never an acknowledgement of safe recovery.
     """
-    if (identity.pid != launch.get("pid")
-            or identity.process_created_at != launch.get("creation_time")
-            or identity.executable_identity != launch.get("md_exe_sha256")):
+    if (
+        identity.pid != launch.get("pid")
+        or identity.process_created_at != launch.get("creation_time")
+        or identity.executable_identity != launch.get("md_exe_sha256")
+    ):
         raise RecoveryBlocked("INSTANCE_IDENTITY_MISMATCH")
-    if (publisher.get("reaped") is not True or publisher.get("returncode") is None
-            or not publisher.get("pid") or process_alive(publisher["pid"])):
+    if (
+        publisher.get("reaped") is not True
+        or publisher.get("returncode") is None
+        or not publisher.get("pid")
+        or process_alive(publisher["pid"])
+    ):
         raise RecoveryBlocked("OWNER_NOT_PROVEN_DEAD")
     guard = InstanceGuard.for_instance(identity.to_dict(), timeout_ms=0)
     acquired = guard.acquire()
     if not acquired.acquired:
         raise RecoveryBlocked("NATIVE_IN_PROGRESS")
     try:
-        writers = [w for w in coordinator.inventory()["writers"]
-                   if w["instance_key"] == identity.key]
+        writers = [
+            w for w in coordinator.inventory()["writers"] if w["instance_key"] == identity.key
+        ]
         if len(writers) != 1 or writers[0]["identity"] != identity.to_dict():
             raise RecoveryBlocked("WRITER_SCOPE_MISMATCH")
         state = ownership.state(identity.key)
@@ -505,43 +626,68 @@ def release_settled_driver_orphan(*, coordinator, ownership, identity, launch,
         if state["broker_instance_id"] != publisher.get("publisher_instance_id"):
             raise RecoveryBlocked("BROKER_SCOPE_MISMATCH")
         with coordinator.database.connection() as db:
-            commands = db.execute("SELECT broker_id, epoch, instance_process_key, plugin_nonce "
-                                  "FROM commands_v4 WHERE job_id=?",
-                                  (publisher.get("job_id"),)).fetchall()
-        if not commands or any(row["broker_id"] != state["broker_instance_id"]
-                               or row["epoch"] != state["leadership_epoch"]
-                               or row["instance_process_key"] != identity.key
-                               or row["plugin_nonce"] != identity.plugin_session_nonce
-                               for row in commands):
+            commands = db.execute(
+                "SELECT broker_id, epoch, instance_process_key, plugin_nonce "
+                "FROM commands_v4 WHERE job_id=?",
+                (publisher.get("job_id"),),
+            ).fetchall()
+        if not commands or any(
+            row["broker_id"] != state["broker_instance_id"]
+            or row["epoch"] != state["leadership_epoch"]
+            or row["instance_process_key"] != identity.key
+            or row["plugin_nonce"] != identity.plugin_session_nonce
+            for row in commands
+        ):
             raise RecoveryBlocked("JOB_EPOCH_SCOPE_MISMATCH")
-        evidence = collect_request_evidence(coordinator=coordinator, ownership=ownership,
-                                            instance_key=identity.key, paths=paths)
-        if any(row.receipt == "conflicting" or not
-               (row.v4_settled or row.classification == "settled") for row in evidence):
-            raise RecoveryBlocked("SCOPED_UNION_UNSETTLED",
-                                  {"evidence": [row.as_dict() for row in evidence]})
-        resolution = ownership.record_resolution(identity.key, "driver_settled_orphan",
-            detail={"publisher_job_id": publisher["job_id"],
-                    "broker_instance_id": state["broker_instance_id"],
-                    "epoch": state["leadership_epoch"], "publisher_pid": publisher["pid"],
-                    "evidence": [row.as_dict() for row in evidence]})
+        evidence = collect_request_evidence(
+            coordinator=coordinator, ownership=ownership, instance_key=identity.key, paths=paths
+        )
+        if any(
+            row.receipt == "conflicting" or not (row.v4_settled or row.classification == "settled")
+            for row in evidence
+        ):
+            raise RecoveryBlocked(
+                "SCOPED_UNION_UNSETTLED", {"evidence": [row.as_dict() for row in evidence]}
+            )
+        resolution = ownership.record_resolution(
+            identity.key,
+            "driver_settled_orphan",
+            detail={
+                "publisher_job_id": publisher["job_id"],
+                "broker_instance_id": state["broker_instance_id"],
+                "epoch": state["leadership_epoch"],
+                "publisher_pid": publisher["pid"],
+                "evidence": [row.as_dict() for row in evidence],
+            },
+        )
         # Reuse the coordinator's token-matching release instead of retiring the MD identity.
         with coordinator.database.connection() as db:
-            row = db.execute("SELECT owner_token, session_id FROM writers WHERE instance_key=?",
-                             (identity.key,)).fetchone()
+            row = db.execute(
+                "SELECT owner_token, session_id FROM writers WHERE instance_key=?", (identity.key,)
+            ).fetchone()
         if row is None or row["session_id"] != writers[0]["session_id"]:
             raise RecoveryBlocked("WRITER_CHANGED_UNDER_GUARD")
-        coordinator.release_instance(identity, row["owner_token"],
-                                     recovery_acknowledgement=resolution["resolution_id"])
-        return {"status": "released", "resolution_id": resolution["resolution_id"],
-                "instance_key": identity.key, "native_calls": 0}
+        coordinator.release_instance(
+            identity, row["owner_token"], recovery_acknowledgement=resolution["resolution_id"]
+        )
+        return {
+            "status": "released",
+            "resolution_id": resolution["resolution_id"],
+            "instance_key": identity.key,
+            "native_calls": 0,
+        }
     finally:
         guard.release()
 
 
-def receipt_projection(*, request_id: str, outcome: dict | None, reason_code: str,
-                       observed_by: str | None = None, issued_by: str | None = None
-                       ) -> dict[str, Any]:
+def receipt_projection(
+    *,
+    request_id: str,
+    outcome: dict | None,
+    reason_code: str,
+    observed_by: str | None = None,
+    issued_by: str | None = None,
+) -> dict[str, Any]:
     """The outcome axes of one authenticated receipt, as its publisher would have projected them.
 
     The reconciler answer is the same projection the publisher would have written for the request
@@ -552,31 +698,39 @@ def receipt_projection(*, request_id: str, outcome: dict | None, reason_code: st
     """
     answer = outcome if isinstance(outcome, dict) else {}
     reference = answer.get("receipt_ref") if isinstance(answer.get("receipt_ref"), dict) else {}
-    return {"request_id": request_id,
-            "receipt_hash": reference.get("receipt_hash"),
-            "receipt_stored": reference.get("stored"),
-            "transport_state": answer.get("transport_state"),
-            "native_entry_state": answer.get("native_entry_state"),
-            "native_started": answer.get("native_started"),
-            "api_outcome": answer.get("api_outcome"),
-            "postcondition_state": answer.get("postcondition_state"),
-            "effect_state": answer.get("effect_state"),
-            "command_state": answer.get("command_state"),
-            "reason_code": answer.get("reason_code") or reason_code,
-            "classification": "late_receipt",
-            "observed_by": observed_by, "issued_by": issued_by}
+    return {
+        "request_id": request_id,
+        "receipt_hash": reference.get("receipt_hash"),
+        "receipt_stored": reference.get("stored"),
+        "transport_state": answer.get("transport_state"),
+        "native_entry_state": answer.get("native_entry_state"),
+        "native_started": answer.get("native_started"),
+        "api_outcome": answer.get("api_outcome"),
+        "postcondition_state": answer.get("postcondition_state"),
+        "effect_state": answer.get("effect_state"),
+        "command_state": answer.get("command_state"),
+        "reason_code": answer.get("reason_code") or reason_code,
+        "classification": "late_receipt",
+        "observed_by": observed_by,
+        "issued_by": issued_by,
+    }
 
 
-def settle_driver_publisher(*, coordinator, ownership, identity, publisher,
-                            request_id, reconcile, process_alive):
+def settle_driver_publisher(
+    *, coordinator, ownership, identity, publisher, request_id, reconcile, process_alive
+):
     """Close an exact stale executing slot using a reaped publisher and authenticated receipt.
 
     MD remaining alive is expected here: it is the publisher that was interrupted. Never use
     the MD process's liveness as proof that a dead publisher still owns the projection.
     """
     from ..state.execution import ExecutionStore
-    if (publisher.get("reaped") is not True or publisher.get("returncode") is None
-            or process_alive(publisher["pid"])):
+
+    if (
+        publisher.get("reaped") is not True
+        or publisher.get("returncode") is None
+        or process_alive(publisher["pid"])
+    ):
         raise RecoveryBlocked("OWNER_NOT_PROVEN_DEAD")
     guard = InstanceGuard.for_instance(identity.to_dict(), timeout_ms=0)
     if not guard.acquire().acquired:
@@ -584,28 +738,41 @@ def settle_driver_publisher(*, coordinator, ownership, identity, publisher,
     try:
         command = ExecutionStore(coordinator.database).command(request_id) or {}
         state = ownership.state(identity.key)
-        if (command.get("job_id") != publisher.get("job_id")
-                or command.get("broker_id") != publisher.get("publisher_instance_id")
-                or command.get("instance_process_key") != identity.key
-                or command.get("plugin_nonce") != identity.plugin_session_nonce
-                or state["broker_instance_id"] != command.get("broker_id")
-                or state["leadership_epoch"] != command.get("epoch")
-                or state["native_job_id"] != command.get("job_id")):
+        if (
+            command.get("job_id") != publisher.get("job_id")
+            or command.get("broker_id") != publisher.get("publisher_instance_id")
+            or command.get("instance_process_key") != identity.key
+            or command.get("plugin_nonce") != identity.plugin_session_nonce
+            or state["broker_instance_id"] != command.get("broker_id")
+            or state["leadership_epoch"] != command.get("epoch")
+            or state["native_job_id"] != command.get("job_id")
+        ):
             raise RecoveryBlocked("PUBLISHER_SCOPE_MISMATCH")
         answer = reconcile(request_id)
-        if (not answer.get("receipt_ref") or answer.get("native_entry_state") != "returned"
-                or answer.get("transport_state") != "responded"):
+        if (
+            not answer.get("receipt_ref")
+            or answer.get("native_entry_state") != "returned"
+            or answer.get("transport_state") != "responded"
+        ):
             raise RecoveryBlocked("FINAL_AUTHENTICATED_RECEIPT_REQUIRED")
-        ownership.finish_native(identity.key, outcome="completed",
-                                evidence={"request_id": request_id,
-                                          "receipt_ref": answer["receipt_ref"]})
+        ownership.finish_native(
+            identity.key,
+            outcome="completed",
+            evidence={"request_id": request_id, "receipt_ref": answer["receipt_ref"]},
+        )
         return answer
     finally:
         guard.release()
 
 
-def project_adopted_receipts(*, coordinator, store: JobStore, observed, broker_instance_id: str,
-                             reason_code: str = "LATE_RECEIPT_SETTLED") -> list[dict[str, Any]]:
+def project_adopted_receipts(
+    *,
+    coordinator,
+    store: JobStore,
+    observed,
+    broker_instance_id: str,
+    reason_code: str = "LATE_RECEIPT_SETTLED",
+) -> list[dict[str, Any]]:
     """Record the adopted outcome of each reconciled request in its own job record (CD-033).
 
     The publisher that would have projected these results is gone, so the restart projects them -
@@ -621,55 +788,95 @@ def project_adopted_receipts(*, coordinator, store: JobStore, observed, broker_i
     for request_id, outcome in observed:
         command = execution.command(request_id) or {}
         issued_by = command.get("broker_id")
-        projection = receipt_projection(request_id=request_id, outcome=outcome,
-                                        reason_code=reason_code, observed_by=broker_instance_id,
-                                        issued_by=issued_by)
+        projection = receipt_projection(
+            request_id=request_id,
+            outcome=outcome,
+            reason_code=reason_code,
+            observed_by=broker_instance_id,
+            issued_by=issued_by,
+        )
         job_id = command.get("job_id")
         if not isinstance(job_id, str) or not job_id:
-            projections.append({**projection, "job_id": None, "recorded": False,
-                                "record_reason": "JOB_ID_UNRECORDED_FOR_REQUEST"})
+            projections.append(
+                {
+                    **projection,
+                    "job_id": None,
+                    "recorded": False,
+                    "record_reason": "JOB_ID_UNRECORDED_FOR_REQUEST",
+                }
+            )
             continue
-        origin = ("own_job_row" if str(issued_by or "") == str(broker_instance_id)
-                  else "observation_of_another_broker_instance")
+        origin = (
+            "own_job_row"
+            if str(issued_by or "") == str(broker_instance_id)
+            else "observation_of_another_broker_instance"
+        )
         try:
-            recorded = store.record_receipt_outcome(job_id, request_id=request_id,
-                                                    projection=projection, origin=origin,
-                                                    observed_by=broker_instance_id)
+            recorded = store.record_receipt_outcome(
+                job_id,
+                request_id=request_id,
+                projection=projection,
+                origin=origin,
+                observed_by=broker_instance_id,
+            )
         except LookupError:
-            projections.append({**projection, "job_id": job_id, "recorded": False,
-                                "record_reason": "JOB_NOT_RECORDED"})
+            projections.append(
+                {
+                    **projection,
+                    "job_id": job_id,
+                    "recorded": False,
+                    "record_reason": "JOB_NOT_RECORDED",
+                }
+            )
             continue
-        projections.append({**projection, "job_id": job_id, "recorded": True,
-                            "record_origin": origin,
-                            "duplicate": bool(recorded.get("duplicate")),
-                            "job_state": recorded.get("state")})
+        projections.append(
+            {
+                **projection,
+                "job_id": job_id,
+                "recorded": True,
+                "record_origin": origin,
+                "duplicate": bool(recorded.get("duplicate")),
+                "job_state": recorded.get("state"),
+            }
+        )
     return projections
 
 
-def apply_recovery(plan: RecoveryPlan, *, coordinator, store: JobStore, ownership: OwnershipStore,
-                   broker_instance_id: str, paths=None,
-                   reconcile: Callable[[str], dict] | None = None,
-                   operator_decision: dict | None = None,
-                   guard_timeout_ms: int = 5000) -> dict[str, Any]:
+def apply_recovery(
+    plan: RecoveryPlan,
+    *,
+    coordinator,
+    store: JobStore,
+    ownership: OwnershipStore,
+    broker_instance_id: str,
+    paths=None,
+    reconcile: Callable[[str], dict] | None = None,
+    operator_decision: dict | None = None,
+    guard_timeout_ms: int = 5000,
+) -> dict[str, Any]:
     """Adopt an orphan or reconcile late results. Raises RecoveryBlocked when evidence is thin."""
     plan_dict = plan.as_dict()
     if plan.classification == "no_action":
         return {"status": "no_action", "plan": plan_dict}
     if plan.classification in BLOCKED_FOR_MD and operator_decision is None:
-        raise RecoveryBlocked("EFFECT_UNRESOLVED", {"plan": plan_dict,
-                                                    "required": "md_side_observation"})
+        raise RecoveryBlocked(
+            "EFFECT_UNRESOLVED", {"plan": plan_dict, "required": "md_side_observation"}
+        )
     if plan.classification == "legacy_effect_unknown" and operator_decision is None:
-        raise RecoveryBlocked("LEGACY_EFFECT_UNKNOWN", {"plan": plan_dict,
-                                                       "required": "operator_decision"})
+        raise RecoveryBlocked(
+            "LEGACY_EFFECT_UNKNOWN", {"plan": plan_dict, "required": "operator_decision"}
+        )
     identity = instance_identity(coordinator, plan.instance_key)
     if identity is None:
         raise RecoveryBlocked("INSTANCE_IDENTITY_REQUIRED", {"plan": plan_dict})
     guard = InstanceGuard.for_instance(
-        identity, timeout_ms=0 if plan.guard_abandoned else guard_timeout_ms)
+        identity, timeout_ms=0 if plan.guard_abandoned else guard_timeout_ms
+    )
     result = guard.acquire()
     if not result.acquired:
-        raise RecoveryBlocked("NATIVE_IN_PROGRESS", {"plan": plan_dict,
-                                                     "reason_code": result.reason_code})
+        raise RecoveryBlocked(
+            "NATIVE_IN_PROGRESS", {"plan": plan_dict, "reason_code": result.reason_code}
+        )
     try:
         # What this adoption projected into the job records; empty unless a late receipt was
         # authenticated and admitted here.
@@ -678,59 +885,98 @@ def apply_recovery(plan: RecoveryPlan, *, coordinator, store: JobStore, ownershi
             if reconcile is None:
                 raise RecoveryBlocked("RECONCILER_MISSING", {"plan": plan_dict})
             reconciled = [reconcile(identifier) for identifier in plan.late_receipts]
-            fresh = plan_recovery(plan.instance_key, coordinator=coordinator, store=store,
-                                  ownership=ownership, paths=paths, guard_held=True,
-                                  guard_abandoned=result.abandoned)
+            fresh = plan_recovery(
+                plan.instance_key,
+                coordinator=coordinator,
+                store=store,
+                ownership=ownership,
+                paths=paths,
+                guard_held=True,
+                guard_abandoned=result.abandoned,
+            )
             if fresh.unsettled:
-                raise RecoveryBlocked("UNSETTLED_AFTER_RECONCILE",
-                                      {"plan": fresh.as_dict(), "reconciled": reconciled})
+                raise RecoveryBlocked(
+                    "UNSETTLED_AFTER_RECONCILE", {"plan": fresh.as_dict(), "reconciled": reconciled}
+                )
             # Authenticated and admitted: the settled outcome now belongs in the job record the
             # receipt was published for. The projection never re-calls native and never reopens a
             # terminal row - it records what the reconciliation actually observed.
             projections = project_adopted_receipts(
-                coordinator=coordinator, store=store,
+                coordinator=coordinator,
+                store=store,
                 observed=tuple(zip(plan.late_receipts, reconciled, strict=True)),
-                broker_instance_id=broker_instance_id)
+                broker_instance_id=broker_instance_id,
+            )
             plan = fresh
         else:
             # The plan is observation only: under the guard the surviving evidence is re-read so a
             # request that started (or settled) since the plan cannot be settled from stale data.
-            fresh = plan_recovery(plan.instance_key, coordinator=coordinator, store=store,
-                                  ownership=ownership, paths=paths, guard_held=True,
-                                  guard_abandoned=result.abandoned)
-            if (fresh.classification != plan.classification
-                    or fresh.unsettled != plan.unsettled):
-                raise RecoveryBlocked("EVIDENCE_CHANGED_UNDER_GUARD",
-                                      {"plan": plan_dict, "fresh": fresh.as_dict()})
+            fresh = plan_recovery(
+                plan.instance_key,
+                coordinator=coordinator,
+                store=store,
+                ownership=ownership,
+                paths=paths,
+                guard_held=True,
+                guard_abandoned=result.abandoned,
+            )
+            if fresh.classification != plan.classification or fresh.unsettled != plan.unsettled:
+                raise RecoveryBlocked(
+                    "EVIDENCE_CHANGED_UNDER_GUARD", {"plan": plan_dict, "fresh": fresh.as_dict()}
+                )
             plan = fresh
         if plan.classification == "effect_unresolved":
             # The originals stay exactly as they are: one Resolution says what is unknown, and the
             # document keeps recovery_required so ordinary mutations stay blocked.
-            ownership.claim_leadership(plan.instance_key, broker_instance_id=broker_instance_id,
-                                       epoch=store.claim_epoch(),
-                                       recovery={"classification": "effect_unresolved"})
+            ownership.claim_leadership(
+                plan.instance_key,
+                broker_instance_id=broker_instance_id,
+                epoch=store.claim_epoch(),
+                recovery={"classification": "effect_unresolved"},
+            )
             resolution = ownership.record_resolution(
-                plan.instance_key, "effect_unresolved_kept",
-                detail={"native_started": list(plan.native_started),
-                        "unsettled": list(plan.unsettled),
-                        "required": "md_side_observation", "operator_decision": operator_decision})
+                plan.instance_key,
+                "effect_unresolved_kept",
+                detail={
+                    "native_started": list(plan.native_started),
+                    "unsettled": list(plan.unsettled),
+                    "required": "md_side_observation",
+                    "operator_decision": operator_decision,
+                },
+            )
             if ownership.recorded(plan.instance_key):
                 ownership.mark_native_unknown(
-                    plan.instance_key, reason_code="EFFECT_UNRESOLVED",
-                    evidence={"resolution_id": resolution["resolution_id"]})
-            return {"status": "blocked", "reason_code": "EFFECT_UNRESOLVED",
-                    "resolution_id": resolution["resolution_id"], "writer_retired": False,
-                    "native_calls": 0, "plan": plan.as_dict()}
+                    plan.instance_key,
+                    reason_code="EFFECT_UNRESOLVED",
+                    evidence={"resolution_id": resolution["resolution_id"]},
+                )
+            return {
+                "status": "blocked",
+                "reason_code": "EFFECT_UNRESOLVED",
+                "resolution_id": resolution["resolution_id"],
+                "writer_retired": False,
+                "native_calls": 0,
+                "plan": plan.as_dict(),
+            }
         epoch = store.claim_epoch()
-        ownership.claim_leadership(plan.instance_key, broker_instance_id=broker_instance_id,
-                                   epoch=epoch,
-                                   recovery={"classification": plan.classification})
+        ownership.claim_leadership(
+            plan.instance_key,
+            broker_instance_id=broker_instance_id,
+            epoch=epoch,
+            recovery={"classification": plan.classification},
+        )
         resolution = ownership.record_resolution(
-            plan.instance_key, "orphan_adopted",
-            detail={"classification": plan.classification, "epoch": epoch,
-                    "reason_codes": list(plan.reason_codes), "guard_abandoned": result.abandoned,
-                    "operator_decision": operator_decision,
-                    "unsettled_before": list(plan.unsettled)})
+            plan.instance_key,
+            "orphan_adopted",
+            detail={
+                "classification": plan.classification,
+                "epoch": epoch,
+                "reason_codes": list(plan.reason_codes),
+                "guard_abandoned": result.abandoned,
+                "operator_decision": operator_decision,
+                "unsettled_before": list(plan.unsettled),
+            },
+        )
         settled_here: list[str] = []
         if plan.classification == "no_native_permit":
             # Only the requests whose own unconsumed v4 permit is revoked here are settled; a
@@ -739,14 +985,18 @@ def apply_recovery(plan: RecoveryPlan, *, coordinator, store: JobStore, ownershi
 
             execution = ExecutionStore(coordinator.database)
             for request_id in plan.no_effect:
-                revoked = execution.revoke_issued(request_id,
-                                                  reason_code="RECOVERY_NO_NATIVE_PERMIT")
+                revoked = execution.revoke_issued(
+                    request_id, reason_code="RECOVERY_NO_NATIVE_PERMIT"
+                )
                 if not revoked.get("revoked"):
-                    raise RecoveryBlocked("PERMIT_REVOKE_NOT_CONFIRMED",
-                                          {"request_id": request_id, "result": revoked})
-                if coordinator.settle_without_effect(request_id,
-                                                     resolution_id=resolution["resolution_id"],
-                                                     reason_code="NATIVE_NOT_ENTERED_UNDER_FENCE"):
+                    raise RecoveryBlocked(
+                        "PERMIT_REVOKE_NOT_CONFIRMED", {"request_id": request_id, "result": revoked}
+                    )
+                if coordinator.settle_without_effect(
+                    request_id,
+                    resolution_id=resolution["resolution_id"],
+                    reason_code="NATIVE_NOT_ENTERED_UNDER_FENCE",
+                ):
                     settled_here.append(request_id)
         elif plan.classification == "legacy_effect_unknown":
             # Legacy sealing (CD-035): unfenced unknowns are preserved exactly as they are. An
@@ -758,40 +1008,64 @@ def apply_recovery(plan: RecoveryPlan, *, coordinator, store: JobStore, ownershi
             # qualification evidence), the writer identity is NOT released while the effect is
             # unknown, and the document keeps recovery_required (CD-035).
             sealed = ownership.set_document_trust(
-                plan.instance_key, "recovery_required",
-                reason="legacy_effect_unknown_sealed", evidence=None)
-            return {"status": "sealed", "classification": plan.classification,
-                    "resolution_id": resolution["resolution_id"], "epoch": epoch,
-                    "settled_without_effect": [], "retirement": None,
-                    "document_trust": sealed["document_trust"],
-                    "promotion": "none", "native_calls": 0, "plan": plan.as_dict()}
+                plan.instance_key,
+                "recovery_required",
+                reason="legacy_effect_unknown_sealed",
+                evidence=None,
+            )
+            return {
+                "status": "sealed",
+                "classification": plan.classification,
+                "resolution_id": resolution["resolution_id"],
+                "epoch": epoch,
+                "settled_without_effect": [],
+                "retirement": None,
+                "document_trust": sealed["document_trust"],
+                "promotion": "none",
+                "native_calls": 0,
+                "plan": plan.as_dict(),
+            }
         if plan.stale_executing:
             # Evidence-based closure of a stale executing row: the receipt for its own request is
             # the evidence; the row is closed before adoption, never left claiming execution.
             with suppress(Exception):
                 # Already closed is not a new failure.
-                ownership.finish_native(plan.instance_key, outcome="completed",
-                                        evidence={"classification": plan.classification,
-                                                  "stale_executing": True})
-        retirement = coordinator.retire_orphan(plan.instance_key,
-                                               resolution_id=resolution["resolution_id"],
-                                               reason_code=plan.classification)
+                ownership.finish_native(
+                    plan.instance_key,
+                    outcome="completed",
+                    evidence={"classification": plan.classification, "stale_executing": True},
+                )
+        retirement = coordinator.retire_orphan(
+            plan.instance_key,
+            resolution_id=resolution["resolution_id"],
+            reason_code=plan.classification,
+        )
         trust = "trusted"
         proof = VerifiedResolutionProof(
             resolution_id=resolution["resolution_id"],
             classification=plan.classification,
             settled_requests=tuple(settled_here),
             native_started_requests=tuple(plan.native_started),
-            guard_abandoned=bool(result.abandoned))
+            guard_abandoned=bool(result.abandoned),
+        )
         state = ownership.set_document_trust(
-            plan.instance_key, trust, reason=plan.classification, evidence=proof)
+            plan.instance_key, trust, reason=plan.classification, evidence=proof
+        )
         leadership = ownership.state(plan.instance_key)
-        return {"status": "adopted", "classification": plan.classification,
-                "resolution_id": resolution["resolution_id"], "epoch": epoch,
-                "settled_without_effect": settled_here, "retirement": retirement,
-                "document_trust": state["document_trust"], "leadership": leadership,
-                "projections": projections,
-                "guard_abandoned": result.abandoned, "native_calls": 0, "plan": plan.as_dict()}
+        return {
+            "status": "adopted",
+            "classification": plan.classification,
+            "resolution_id": resolution["resolution_id"],
+            "epoch": epoch,
+            "settled_without_effect": settled_here,
+            "retirement": retirement,
+            "document_trust": state["document_trust"],
+            "leadership": leadership,
+            "projections": projections,
+            "guard_abandoned": result.abandoned,
+            "native_calls": 0,
+            "plan": plan.as_dict(),
+        }
     finally:
         guard.release()
 
@@ -806,17 +1080,27 @@ def classify_outcome(result: dict, *, zero_effect_reviewed: bool) -> dict[str, A
     if not isinstance(result, dict):
         raise ValueError("RESULT_INVALID")
     if not result.get("native_started"):
-        return {"classification": "no_effect", "document_trust": None,
-                "native_slot": "idle"}
+        return {"classification": "no_effect", "document_trust": None, "native_slot": "idle"}
     if result.get("postcondition_state") == "failed":
-        return {"classification": "mutation_postcondition_failed",
-                "document_trust": "recovery_required", "native_slot": "idle",
-                "reason_code": result.get("reason_code")}
+        return {
+            "classification": "mutation_postcondition_failed",
+            "document_trust": "recovery_required",
+            "native_slot": "idle",
+            "reason_code": result.get("reason_code"),
+        }
     if result.get("effect_state") == "unknown" or result.get("api_outcome") == "unknown":
-        return {"classification": "effect_unknown", "document_trust": "recovery_required",
-                "native_slot": "unknown", "reason_code": result.get("reason_code")}
+        return {
+            "classification": "effect_unknown",
+            "document_trust": "recovery_required",
+            "native_slot": "unknown",
+            "reason_code": result.get("reason_code"),
+        }
     decoded = result.get("result")
     if zero_effect_reviewed and decoded is None and result.get("api_outcome") == "success":
-        return {"classification": "value_failure", "document_trust": None,
-                "native_slot": "idle", "reason_code": "VALUE_DECODE_FAILED"}
+        return {
+            "classification": "value_failure",
+            "document_trust": None,
+            "native_slot": "idle",
+            "reason_code": "VALUE_DECODE_FAILED",
+        }
     return {"classification": "applied", "document_trust": None, "native_slot": "idle"}

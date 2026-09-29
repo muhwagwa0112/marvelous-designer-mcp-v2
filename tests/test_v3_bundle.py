@@ -1,4 +1,5 @@
 """Synthetic/offline host bridge cases. These never install, register or drive MD."""
+
 from __future__ import annotations
 
 import importlib.util
@@ -9,7 +10,7 @@ import threading
 import time
 import types
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -17,8 +18,13 @@ import pytest
 from marvd_mcp.bundle import compute_server_bundle_digest, install_plugin_bundle
 from marvd_mcp.ipc_v3 import QueuePaths
 from marvd_mcp.shared.bootstrap import (
-    BootstrapMismatch, bootstrap_probe, bootstrap_receipt_path, bootstrap_trigger_path,
-    prepare_bootstrap_trigger, verify_bundle, write_bootstrap_receipt,
+    BootstrapMismatch,
+    bootstrap_probe,
+    bootstrap_receipt_path,
+    bootstrap_trigger_path,
+    prepare_bootstrap_trigger,
+    verify_bundle,
+    write_bootstrap_receipt,
 )
 from marvd_mcp.shared.codec import NativeCodec, canonical_bytes, loads
 from marvd_mcp.shared.config_codec import compute_config_digest, load_bridge_config, read_secret
@@ -31,8 +37,12 @@ SECRET = b"synthetic-bundle-test-secret-32-bytes"
 
 
 def _identity() -> dict:
-    return {"pid": 4123, "process_created_at": "2026-09-21T00:00:00+00:00",
-            "executable_identity": "a" * 64, "plugin_session_nonce": str(uuid.uuid4())}
+    return {
+        "pid": 4123,
+        "process_created_at": "2026-09-21T00:00:00+00:00",
+        "executable_identity": "a" * 64,
+        "plugin_session_nonce": str(uuid.uuid4()),
+    }
 
 
 @pytest.fixture
@@ -41,9 +51,12 @@ def deployment(tmp_path, monkeypatch):
     monkeypatch.delenv("MARVD_MCP_V3_STATE", raising=False)
     state = tmp_path / "state" / "v3"
     result = install_plugin_bundle(
-        tmp_path / "bundles", sidecar_path=tmp_path / "config" / "bridge-v3.json",
-        state_root=state, artifact_roots=[tmp_path / "artifacts"],
-        secret_ref="file:" + str(state / "secret-v3.bin"), source_root=REPO,
+        tmp_path / "bundles",
+        sidecar_path=tmp_path / "config" / "bridge-v3.json",
+        state_root=state,
+        artifact_roots=[tmp_path / "artifacts"],
+        secret_ref="file:" + str(state / "secret-v3.bin"),
+        source_root=REPO,
     )
     return result
 
@@ -54,16 +67,24 @@ def _write_receipt(deployment, identity):
     key.parent.mkdir(parents=True, exist_ok=True)
     key.write_bytes(SECRET)
     return write_bootstrap_receipt(
-        deployment["sidecar_path"], config=config, instance=identity,
-        wrapper_path=deployment["wrapper_path"], bundle_id=deployment["bundle_id"],
-        md_build={"value": "synthetic", "source": "fixture", "observed": False}, secret=SECRET,
+        deployment["sidecar_path"],
+        config=config,
+        instance=identity,
+        wrapper_path=deployment["wrapper_path"],
+        bundle_id=deployment["bundle_id"],
+        md_build={"value": "synthetic", "source": "fixture", "observed": False},
+        secret=SECRET,
     )
 
 
 def _probe(deployment, identity):
     return bootstrap_probe(
-        deployment["sidecar_path"], pid=identity["pid"], wrapper_path=deployment["wrapper_path"],
-        bundle_id=deployment["bundle_id"], expected_instance=identity, observed_process=identity,
+        deployment["sidecar_path"],
+        pid=identity["pid"],
+        wrapper_path=deployment["wrapper_path"],
+        bundle_id=deployment["bundle_id"],
+        expected_instance=identity,
+        observed_process=identity,
     )
 
 
@@ -73,8 +94,14 @@ def test_bundle_is_self_contained_and_does_not_provision_state(deployment):
     with pytest.raises(FileNotFoundError):
         read_secret(config)
     manifest = verify_bundle(deployment["bundle_root"], deployment["bundle_id"])
-    assert {"marvd_mcp_dispatcher.py", "marvd_mcp_v3.py", "shared/protocol.py",
-            "ipc_v3.py", "state/db.py", "state/coordinator.py"} <= set(manifest["files"])
+    assert {
+        "marvd_mcp_dispatcher.py",
+        "marvd_mcp_v3.py",
+        "shared/protocol.py",
+        "ipc_v3.py",
+        "state/db.py",
+        "state/coordinator.py",
+    } <= set(manifest["files"])
     assert manifest["server_bundle_sha256"] == compute_server_bundle_digest(REPO)
     assert deployment["registration_performed"] is False
 
@@ -83,9 +110,12 @@ def test_existing_version_and_changed_sidecar_are_not_overwritten(deployment, tm
     original = Path(deployment["wrapper_path"]).read_bytes()
     with pytest.raises(FileExistsError):
         install_plugin_bundle(
-            tmp_path / "bundles", sidecar_path=deployment["sidecar_path"],
-            state_root=deployment["config"]["state_root"], artifact_roots=[tmp_path / "new-artifacts"],
-            secret_ref=deployment["config"]["secret_ref"], source_root=REPO,
+            tmp_path / "bundles",
+            sidecar_path=deployment["sidecar_path"],
+            state_root=deployment["config"]["state_root"],
+            artifact_roots=[tmp_path / "new-artifacts"],
+            secret_ref=deployment["config"]["secret_ref"],
+            source_root=REPO,
         )
     assert Path(deployment["wrapper_path"]).read_bytes() == original
 
@@ -135,10 +165,15 @@ def test_probe_signature_and_freshness_are_required(deployment):
 
 def test_environment_never_silently_overrides_sidecar(deployment, tmp_path):
     with pytest.raises(ValueError, match="opt-in"):
-        load_bridge_config(deployment["sidecar_path"], environ={"MARVD_MCP_STATE": str(tmp_path / "v3")})
+        load_bridge_config(
+            deployment["sidecar_path"], environ={"MARVD_MCP_STATE": str(tmp_path / "v3")}
+        )
     with pytest.raises(ValueError, match="conflicts"):
-        load_bridge_config(deployment["sidecar_path"], allow_development_overrides=True,
-                           environ={"MARVD_MCP_STATE": str(tmp_path / "v3")})
+        load_bridge_config(
+            deployment["sidecar_path"],
+            allow_development_overrides=True,
+            environ={"MARVD_MCP_STATE": str(tmp_path / "v3")},
+        )
 
 
 def test_server_digest_changes_with_server_source_and_is_layout_independent(tmp_path):
@@ -164,8 +199,10 @@ def test_packaged_resources_work_without_checkout_guessing(tmp_path, monkeypatch
     monkeypatch.setattr("marvd_mcp.bundle.importlib.resources.files", lambda name: packaged)
     state = tmp_path / "state" / "v3"
     result = install_plugin_bundle(
-        tmp_path / "out", sidecar_path=tmp_path / "config" / "bridge-v3.json",
-        state_root=state, artifact_roots=[tmp_path / "artifacts"],
+        tmp_path / "out",
+        sidecar_path=tmp_path / "config" / "bridge-v3.json",
+        state_root=state,
+        artifact_roots=[tmp_path / "artifacts"],
         secret_ref="file:" + str(state / "secret-v3.bin"),
     )
     verify_bundle(result["bundle_root"], result["bundle_id"])
@@ -176,17 +213,22 @@ def test_worker_timeout_kills_only_its_child_and_retains_uncertainty(monkeypatch
     class Child:
         killed = False
         returncode = 0
+
         def communicate(self, input=None, timeout=None):
             if not self.killed:
                 raise subprocess.TimeoutExpired("synthetic-child", timeout)
             return b"", None
+
         def kill(self):
             self.killed = True
+
     child = Child()
     commands = []
+
     def spawn(command, **kwargs):
         commands.append(command)
         return child
+
     monkeypatch.setattr("marvd_mcp.ui_worker.subprocess.Popen", spawn)
     client = UIWorkerClient(instance=_identity(), timeout=0.1)
     result = client.invoke_dispatcher(str(uuid.uuid4()))
@@ -202,8 +244,11 @@ def test_worker_rejects_unbound_identity_selector_override_and_authentication_ac
     with pytest.raises(UIWorkerError, match="BOOTSTRAP_REQUIRED"):
         UIWorkerClient(4123).invoke_dispatcher(str(uuid.uuid4()))
     client = UIWorkerClient(instance=_identity())
-    for action, selector in (("click", {"title": "Login"}), ("hotkey", {}),
-                             ("invoke_dispatcher", {"title": "some-other-plugin"})):
+    for action, selector in (
+        ("click", {"title": "Login"}),
+        ("hotkey", {}),
+        ("invoke_dispatcher", {"title": "some-other-plugin"}),
+    ):
         with pytest.raises(UIWorkerError, match="NOT_APPROVED"):
             client.invoke(action, selector, {"request_id": str(uuid.uuid4())})
 
@@ -220,52 +265,104 @@ def plugin(monkeypatch):
 
 def _journal(deployment, *, operation, binding):
     identity = InstanceIdentity.from_mapping(_identity())
-    database = StateDatabase(Path(deployment["config"]["state_root"]) / "state-v3.sqlite3", clock=time.time)
+    database = StateDatabase(
+        Path(deployment["config"]["state_root"]) / "state-v3.sqlite3", clock=time.time
+    )
     coordinator = InstanceCoordinator(database)
     actions = PreparedActionStore(database)
     session = str(uuid.uuid4())
     token = coordinator.claim_instance(identity, session, lease_seconds=60)
     prepared = actions.prepare_action(
-        instance=identity, document_id="synthetic-document", session_id=session,
-        transaction_id=str(uuid.uuid4()), operation=operation, outputs=[], destination=None,
-        plan_sha256="b" * 64, config_sha256=compute_config_digest(deployment["config"]),
-        contract_sha256=binding["contract_sha256"], ttl=60,
+        instance=identity,
+        document_id="synthetic-document",
+        session_id=session,
+        transaction_id=str(uuid.uuid4()),
+        operation=operation,
+        outputs=[],
+        destination=None,
+        plan_sha256="b" * 64,
+        config_sha256=compute_config_digest(deployment["config"]),
+        contract_sha256=binding["contract_sha256"],
+        ttl=60,
     )
     approval = str(uuid.uuid4())
-    actions.authorize_action(prepared.id, action_hash=prepared.action_hash, instance=identity,
-                             document_id="synthetic-document", approval_id=approval, approval_basis="local_policy")
-    assert actions.claim_action(prepared.id, action_hash=prepared.action_hash, approval_id=approval,
-                                instance=identity, document_id="synthetic-document")
-    request = prepared.request(deadline_at=(datetime.now(timezone.utc) + timedelta(seconds=30)).isoformat(), secret=SECRET)
+    actions.authorize_action(
+        prepared.id,
+        action_hash=prepared.action_hash,
+        instance=identity,
+        document_id="synthetic-document",
+        approval_id=approval,
+        approval_basis="local_policy",
+    )
+    assert actions.claim_action(
+        prepared.id,
+        action_hash=prepared.action_hash,
+        approval_id=approval,
+        instance=identity,
+        document_id="synthetic-document",
+    )
+    request = prepared.request(
+        deadline_at=(datetime.now(UTC) + timedelta(seconds=30)).isoformat(), secret=SECRET
+    )
     assert coordinator.register_ready(request, token)
-    assert coordinator.transition(request["request_id"], instance=identity,
-                                  expected="ready", state="dispatching", owner_token=token)
+    assert coordinator.transition(
+        request["request_id"],
+        instance=identity,
+        expected="ready",
+        state="dispatching",
+        owner_token=token,
+    )
     paths = QueuePaths(Path(deployment["config"]["state_root"]) / "queue", identity)
     paths.ensure()
     paths.file("inbox", request["request_id"]).write_bytes(canonical_bytes(request))
     return coordinator, identity, request, paths
 
 
-def test_native_call_uses_real_journal_marker_order_and_is_not_replayed(plugin, deployment, monkeypatch):
-    operation = {"kind": "api", "capability_id": "api.pattern_api.SyntheticRead",
-                 "module": "pattern_api", "function": "SyntheticRead", "workflow": None,
-                 "args": [], "kwargs": {}}
-    binding = {"profile_id": "core", **{key: operation[key] for key in ("kind", "module", "function", "workflow")},
-               "effects": ["scene_read"], "return_rule": "GetterValue", "contract_sha256": "c" * 64,
-               "signature": "SyntheticRead () -> bool"}
-    coordinator, identity, request, paths = _journal(deployment, operation=operation, binding=binding)
+def test_native_call_uses_real_journal_marker_order_and_is_not_replayed(
+    plugin, deployment, monkeypatch
+):
+    operation = {
+        "kind": "api",
+        "capability_id": "api.pattern_api.SyntheticRead",
+        "module": "pattern_api",
+        "function": "SyntheticRead",
+        "workflow": None,
+        "args": [],
+        "kwargs": {},
+    }
+    binding = {
+        "profile_id": "core",
+        **{key: operation[key] for key in ("kind", "module", "function", "workflow")},
+        "effects": ["scene_read"],
+        "return_rule": "GetterValue",
+        "contract_sha256": "c" * 64,
+        "signature": "SyntheticRead () -> bool",
+    }
+    coordinator, identity, request, paths = _journal(
+        deployment, operation=operation, binding=binding
+    )
     calls = []
+
     def native():
         assert threading.current_thread() is threading.main_thread()
         row = coordinator.get_request(request["request_id"])
         assert row["state"] == "native_started"
-        marker = loads(paths.file("markers", request["request_id"], ".native_started.json").read_bytes())
+        marker = loads(
+            paths.file("markers", request["request_id"], ".native_started.json").read_bytes()
+        )
         assert validate_marker(marker, request, SECRET)["stage"] == "native_started"
         calls.append(True)
         return False
+
     monkeypatch.setitem(sys.modules, "pattern_api", types.SimpleNamespace(SyntheticRead=native))
-    kwargs = dict(config=deployment["config"], instance=identity, secret=SECRET,
-                  bindings={operation["capability_id"]: binding}, helpers={}, coordinator=coordinator)
+    kwargs = dict(
+        config=deployment["config"],
+        instance=identity,
+        secret=SECRET,
+        bindings={operation["capability_id"]: binding},
+        helpers={},
+        coordinator=coordinator,
+    )
     receipt = plugin.dispatch_one(**kwargs)
     result = validate_receipt(receipt, request, SECRET)["operation_result"]
     assert result["result"] is False and result["api_outcome"] == "success"
@@ -274,17 +371,40 @@ def test_native_call_uses_real_journal_marker_order_and_is_not_replayed(plugin, 
 
 
 def test_signed_route_override_is_claimed_but_never_calls_native(plugin, deployment, monkeypatch):
-    operation = {"kind": "api", "capability_id": "api.pattern_api.Approved",
-                 "module": "pattern_api", "function": "NotApproved", "workflow": None,
-                 "args": [], "kwargs": {}}
-    binding = {"profile_id": "core", "kind": "api", "module": "pattern_api",
-               "function": "Approved", "workflow": None, "effects": ["scene_write"],
-               "return_rule": "BooleanSuccess", "contract_sha256": "c" * 64}
-    coordinator, identity, request, paths = _journal(deployment, operation=operation, binding=binding)
+    operation = {
+        "kind": "api",
+        "capability_id": "api.pattern_api.Approved",
+        "module": "pattern_api",
+        "function": "NotApproved",
+        "workflow": None,
+        "args": [],
+        "kwargs": {},
+    }
+    binding = {
+        "profile_id": "core",
+        "kind": "api",
+        "module": "pattern_api",
+        "function": "Approved",
+        "workflow": None,
+        "effects": ["scene_write"],
+        "return_rule": "BooleanSuccess",
+        "contract_sha256": "c" * 64,
+    }
+    coordinator, identity, request, paths = _journal(
+        deployment, operation=operation, binding=binding
+    )
     calls = []
-    monkeypatch.setitem(sys.modules, "pattern_api", types.SimpleNamespace(NotApproved=lambda: calls.append(1)))
-    receipt = plugin.dispatch_one(config=deployment["config"], instance=identity, secret=SECRET,
-                                  bindings={operation["capability_id"]: binding}, helpers={}, coordinator=coordinator)
+    monkeypatch.setitem(
+        sys.modules, "pattern_api", types.SimpleNamespace(NotApproved=lambda: calls.append(1))
+    )
+    receipt = plugin.dispatch_one(
+        config=deployment["config"],
+        instance=identity,
+        secret=SECRET,
+        bindings={operation["capability_id"]: binding},
+        helpers={},
+        coordinator=coordinator,
+    )
     assert receipt["operation_result"]["reason_code"] == "CAPABILITY_ROUTE_MISMATCH"
     assert receipt["operation_result"]["native_started"] is False
     assert not paths.file("markers", request["request_id"], ".native_started.json").exists()
@@ -292,7 +412,9 @@ def test_signed_route_override_is_claimed_but_never_calls_native(plugin, deploym
 
 
 def test_legacy_helper_loading_does_not_run_v2_entry_or_use_v2_paths(plugin, deployment):
-    helpers = plugin._legacy_helpers(REPO / "plugin" / "marvd_mcp_dispatcher.py", deployment["config"])
+    helpers = plugin._legacy_helpers(
+        REPO / "plugin" / "marvd_mcp_dispatcher.py", deployment["config"]
+    )
     assert "main" not in helpers and "_claim_request" not in helpers
     assert helpers["STATE_ROOT"] == Path(deployment["config"]["state_root"])
     assert helpers["SECRET_PATH"].name == "secret-v3.bin"
@@ -301,44 +423,78 @@ def test_legacy_helper_loading_does_not_run_v2_entry_or_use_v2_paths(plugin, dep
 
 def test_void_mutation_requires_readback_and_cannot_claim_completion(plugin):
     request = {"request_id": str(uuid.uuid4()), "operation": {"kind": "api"}}
-    result = plugin._evaluate_call(request, {"effects": ["scene_write"], "return_rule": "VoidReadback"},
-                                   lambda: None, None, NativeCodec())
+    result = plugin._evaluate_call(
+        request,
+        {"effects": ["scene_write"], "return_rule": "VoidReadback"},
+        lambda: None,
+        None,
+        NativeCodec(),
+    )
     assert result["api_outcome"] == "unknown"
     assert result["postcondition_state"] == "unavailable"
     assert result["effect_state"] == "unknown"
 
 
-def test_bootstrap_ticket_has_no_session_nonce_and_main_skips_inbox(plugin, deployment, tmp_path, monkeypatch):
+def test_bootstrap_ticket_has_no_session_nonce_and_main_skips_inbox(
+    plugin, deployment, tmp_path, monkeypatch
+):
     identity = _identity()
     _write_receipt(deployment, identity)
     registration = tmp_path / "registry.json"
-    registration.write_bytes(canonical_bytes({"plugins": [{
-        "m_PlugInTitle": "MarvD MCP Dispatcher v3", "m_SourceType": "script",
-        "m_SourcePath": deployment["wrapper_path"],
-    }]}))
+    registration.write_bytes(
+        canonical_bytes(
+            {
+                "plugins": [
+                    {
+                        "m_PlugInTitle": "MarvD MCP Dispatcher v3",
+                        "m_SourceType": "script",
+                        "m_SourcePath": deployment["wrapper_path"],
+                    }
+                ]
+            }
+        )
+    )
     ticket = prepare_bootstrap_trigger(
-        deployment["sidecar_path"], process=identity, wrapper_path=deployment["wrapper_path"],
-        bundle_id=deployment["bundle_id"], expected_wrapper_sha256=deployment["wrapper_sha256"],
+        deployment["sidecar_path"],
+        process=identity,
+        wrapper_path=deployment["wrapper_path"],
+        bundle_id=deployment["bundle_id"],
+        expected_wrapper_sha256=deployment["wrapper_sha256"],
         registration_path=registration,
     )
     assert "plugin_session_nonce" not in ticket["process"]
-    monkeypatch.setattr(plugin, "__file__",
-                        str(Path(deployment["bundle_root"]) / "marvd_mcp_v3.py"))
+    monkeypatch.setattr(
+        plugin, "__file__", str(Path(deployment["bundle_root"]) / "marvd_mcp_v3.py")
+    )
     monkeypatch.setattr(plugin, "observe_process_identity", lambda pid: identity)
-    monkeypatch.setitem(sys.modules, "utility_api", types.SimpleNamespace(GetCLOVersion=lambda: "fixture-build"))
+    monkeypatch.setitem(
+        sys.modules, "utility_api", types.SimpleNamespace(GetCLOVersion=lambda: "fixture-build")
+    )
+
     def unexpected(**kwargs):
         raise AssertionError("Bootstrap-only invocation must not dispatch any inbox")
+
     monkeypatch.setattr(plugin, "dispatch_one", unexpected)
-    assert plugin.main(deployment["sidecar_path"], deployment["bundle_id"], deployment["wrapper_path"]) is None
-    receipt = loads(bootstrap_receipt_path(deployment["sidecar_path"], identity["pid"]).read_bytes())
+    assert (
+        plugin.main(deployment["sidecar_path"], deployment["bundle_id"], deployment["wrapper_path"])
+        is None
+    )
+    receipt = loads(
+        bootstrap_receipt_path(deployment["sidecar_path"], identity["pid"]).read_bytes()
+    )
     assert receipt["bootstrap_challenge"] == ticket["challenge"]
-    assert receipt["md_build"] == {"value": "fixture-build", "source": "utility_api.GetCLOVersion", "observed": True}
+    assert receipt["md_build"] == {
+        "value": "fixture-build",
+        "source": "utility_api.GetCLOVersion",
+        "observed": True,
+    }
     assert not bootstrap_trigger_path(deployment["sidecar_path"], identity["pid"]).exists()
     assert not Path(receipt["state_database"]).exists()
 
 
-def test_expired_bootstrap_intent_is_archived_and_the_entry_still_runs(plugin, deployment, tmp_path,
-                                                                      monkeypatch):
+def test_expired_bootstrap_intent_is_archived_and_the_entry_still_runs(
+    plugin, deployment, tmp_path, monkeypatch
+):
     """Regression: an expired intent wedged every ticket-free invocation of that instance.
 
     A click that never landed leaves a signed intent behind; once its expiry passed, no reader may
@@ -350,33 +506,55 @@ def test_expired_bootstrap_intent_is_archived_and_the_entry_still_runs(plugin, d
     identity = _identity()
     _write_receipt(deployment, identity)
     registration = tmp_path / "registry.json"
-    registration.write_bytes(canonical_bytes({"plugins": [{
-        "m_PlugInTitle": "MarvD MCP Dispatcher v3", "m_SourceType": "script",
-        "m_SourcePath": deployment["wrapper_path"],
-    }]}))
+    registration.write_bytes(
+        canonical_bytes(
+            {
+                "plugins": [
+                    {
+                        "m_PlugInTitle": "MarvD MCP Dispatcher v3",
+                        "m_SourceType": "script",
+                        "m_SourcePath": deployment["wrapper_path"],
+                    }
+                ]
+            }
+        )
+    )
     prepare_bootstrap_trigger(
-        deployment["sidecar_path"], process=identity, wrapper_path=deployment["wrapper_path"],
-        bundle_id=deployment["bundle_id"], expected_wrapper_sha256=deployment["wrapper_sha256"],
-        registration_path=registration, lifetime_seconds=0.05)
+        deployment["sidecar_path"],
+        process=identity,
+        wrapper_path=deployment["wrapper_path"],
+        bundle_id=deployment["bundle_id"],
+        expected_wrapper_sha256=deployment["wrapper_sha256"],
+        registration_path=registration,
+        lifetime_seconds=0.05,
+    )
     trigger = bootstrap_trigger_path(deployment["sidecar_path"], identity["pid"])
     assert trigger.is_file()
     time.sleep(0.2)
-    monkeypatch.setattr(plugin, "__file__", str(Path(deployment["bundle_root"]) / "marvd_mcp_v3.py"))
+    monkeypatch.setattr(
+        plugin, "__file__", str(Path(deployment["bundle_root"]) / "marvd_mcp_v3.py")
+    )
     monkeypatch.setattr(plugin, "observe_process_identity", lambda pid: identity)
-    monkeypatch.setitem(sys.modules, "utility_api",
-                        types.SimpleNamespace(GetCLOVersion=lambda: "fixture-build"))
+    monkeypatch.setitem(
+        sys.modules, "utility_api", types.SimpleNamespace(GetCLOVersion=lambda: "fixture-build")
+    )
 
     def unexpected(**kwargs):
         raise AssertionError("no state database exists, so nothing may be dispatched")
 
     monkeypatch.setattr(plugin, "dispatch_one_v4", unexpected)
-    assert plugin.main(deployment["sidecar_path"], deployment["bundle_id"],
-                       deployment["wrapper_path"]) is None
+    assert (
+        plugin.main(deployment["sidecar_path"], deployment["bundle_id"], deployment["wrapper_path"])
+        is None
+    )
     assert not trigger.exists(), "the expired intent is archived, never left in place"
     archived = sorted(trigger.parent.glob(trigger.stem + "*.expired-*.json"))
     assert len(archived) == 1
-    fault_path = (Path(deployment["config"]["state_root"]) / "kernel-faults"
-                  / (str(identity["pid"]) + ".json"))
+    fault_path = (
+        Path(deployment["config"]["state_root"])
+        / "kernel-faults"
+        / (str(identity["pid"]) + ".json")
+    )
     fault = loads(fault_path.read_bytes())
     assert fault["phase"] == "expired_bootstrap_intent_archived"
     assert fault["reason_code"] == "BOOTSTRAP_INTENT_EXPIRED"
@@ -388,52 +566,106 @@ def test_expired_bootstrap_intent_is_archived_and_the_entry_still_runs(plugin, d
 
 
 @pytest.mark.parametrize("matched", [True, False])
-def test_name_readback_precedes_final_receipt_and_failed_match_keeps_unknown(plugin, deployment, monkeypatch, matched):
-    operation = {"kind": "api", "capability_id": "api.pattern_api.SetPatternPieceName",
-                 "module": "pattern_api", "function": "SetPatternPieceName", "workflow": None,
-                 "args": [0, "new-name"], "kwargs": {"__marvd_guard_v3": {
-                     "project_path": str(Path(deployment["bundle_root"]) / "source.zprj"),
-                     "pattern": {"index": 0, "name": "before", "fabric_index": 0}}}}
-    binding = {"profile_id": "core", **{key: operation[key] for key in ("kind", "module", "function", "workflow")},
-               "effects": ["scene_read", "scene_write"], "return_rule": "VoidReadback",
-               "contract_sha256": "c" * 64,
-               "signature": "SetPatternPieceName (_patternIndex: int, _patternName: str) -> None",
-               "required_postconditions": ["pattern_name_matches"]}
-    coordinator, identity, request, paths = _journal(deployment, operation=operation, binding=binding)
+def test_name_readback_precedes_final_receipt_and_failed_match_keeps_unknown(
+    plugin, deployment, monkeypatch, matched
+):
+    operation = {
+        "kind": "api",
+        "capability_id": "api.pattern_api.SetPatternPieceName",
+        "module": "pattern_api",
+        "function": "SetPatternPieceName",
+        "workflow": None,
+        "args": [0, "new-name"],
+        "kwargs": {
+            "__marvd_guard_v3": {
+                "project_path": str(Path(deployment["bundle_root"]) / "source.zprj"),
+                "pattern": {"index": 0, "name": "before", "fabric_index": 0},
+            }
+        },
+    }
+    binding = {
+        "profile_id": "core",
+        **{key: operation[key] for key in ("kind", "module", "function", "workflow")},
+        "effects": ["scene_read", "scene_write"],
+        "return_rule": "VoidReadback",
+        "contract_sha256": "c" * 64,
+        "signature": "SetPatternPieceName (_patternIndex: int, _patternName: str) -> None",
+        "required_postconditions": ["pattern_name_matches"],
+    }
+    coordinator, identity, request, paths = _journal(
+        deployment, operation=operation, binding=binding
+    )
     calls = []
+
     def setter(index, name):
         assert coordinator.get_request(request["request_id"])["state"] == "native_started"
         calls.append(("set", index, name))
+
     def getter(index):
         assert calls == [("set", 0, "new-name")]
         assert not paths.file("responses", request["request_id"]).exists()
         calls.append(("read", index))
         return "new-name" if matched else "different"
-    monkeypatch.setitem(sys.modules, "pattern_api", types.SimpleNamespace(SetPatternPieceName=setter, GetPatternPieceName=getter))
-    helpers = {"_scene_snapshot": lambda: {"project_path": operation["kwargs"]["__marvd_guard_v3"]["project_path"]},
-               "_workflow": lambda name, options: [{"index": 0, "name": "before", "fabric_index": 0}]}
-    receipt = plugin.dispatch_one(config=deployment["config"], instance=identity, secret=SECRET,
-                                  bindings={operation["capability_id"]: binding}, helpers=helpers, coordinator=coordinator)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "pattern_api",
+        types.SimpleNamespace(SetPatternPieceName=setter, GetPatternPieceName=getter),
+    )
+    helpers = {
+        "_scene_snapshot": lambda: {
+            "project_path": operation["kwargs"]["__marvd_guard_v3"]["project_path"]
+        },
+        "_workflow": lambda name, options: [{"index": 0, "name": "before", "fabric_index": 0}],
+    }
+    receipt = plugin.dispatch_one(
+        config=deployment["config"],
+        instance=identity,
+        secret=SECRET,
+        bindings={operation["capability_id"]: binding},
+        helpers=helpers,
+        coordinator=coordinator,
+    )
     result = receipt["operation_result"]
     assert result["postcondition_state"] == ("passed" if matched else "failed")
     assert result["effect_state"] == ("applied" if matched else "unknown")
     assert result["api_outcome"] == ("success" if matched else "unknown")
-    assert coordinator.get_request(request["request_id"])["state"] == ("responded" if matched else "unknown")
+    assert coordinator.get_request(request["request_id"])["state"] == (
+        "responded" if matched else "unknown"
+    )
 
 
 def test_fabric_all_scope_is_rejected_before_mutation(plugin, deployment, monkeypatch):
-    operation = {"kind": "api", "module": "fabric_api", "function": "AssignFabricToPattern",
-                 "workflow": None, "args": [1, 0, 2], "kwargs": {}}
+    operation = {
+        "kind": "api",
+        "module": "fabric_api",
+        "function": "AssignFabricToPattern",
+        "workflow": None,
+        "args": [1, 0, 2],
+        "kwargs": {},
+    }
     binding = {"required_postconditions": ["fabric_assignment_matches_scope"]}
     calls = []
-    monkeypatch.setitem(sys.modules, "fabric_api", types.SimpleNamespace(GetFabricIndexForPattern=lambda i: calls.append(i)))
+    monkeypatch.setitem(
+        sys.modules,
+        "fabric_api",
+        types.SimpleNamespace(GetFabricIndexForPattern=lambda i: calls.append(i)),
+    )
     with pytest.raises(ValueError, match="COLORWAY_SCOPE_ADAPTER_REQUIRED"):
         plugin._prepare_postcondition(operation, binding, deployment["config"])
     assert calls == []
 
 
-@pytest.mark.parametrize("args,kwargs", [([True, "x"], {}), ([0], {}), ([0, "x", 1], {}),
-                                        ([0, "x"], {"_patternIndex": 0}), ([0, "x"], {"unexpected": 1})])
+@pytest.mark.parametrize(
+    "args,kwargs",
+    [
+        ([True, "x"], {}),
+        ([0], {}),
+        ([0, "x", 1], {}),
+        ([0, "x"], {"_patternIndex": 0}),
+        ([0, "x"], {"unexpected": 1}),
+    ],
+)
 def test_signature_type_arity_and_duplicate_arguments_fail_before_native(plugin, args, kwargs):
     operation = {"kind": "api", "function": "SetPatternPieceName", "args": args, "kwargs": kwargs}
     binding = {"signature": "SetPatternPieceName (_patternIndex: int, _patternName: str) -> None"}
@@ -442,34 +674,74 @@ def test_signature_type_arity_and_duplicate_arguments_fail_before_native(plugin,
 
 
 @pytest.mark.parametrize("changed", ["document", "fabric"])
-def test_main_thread_guard_rejects_changed_document_or_fabric_before_native(plugin, deployment, monkeypatch, changed):
+def test_main_thread_guard_rejects_changed_document_or_fabric_before_native(
+    plugin, deployment, monkeypatch, changed
+):
     from marvd_mcp.shared.codec import digest
+
     path = str(Path(deployment["bundle_root"]) / "source.zprj")
     catalog = [{"index": 0, "name": "Original fabric"}]
-    guard = {"project_path": path, "pattern": {"index": 0, "name": "Front", "fabric_index": 0},
-             "fabric": catalog[0], "fabric_catalog_sha256": digest(catalog)}
-    operation = {"kind": "api", "capability_id": "api.fabric_api.AssignFabricToPattern",
-                 "module": "fabric_api", "function": "AssignFabricToPattern", "workflow": None,
-                 "args": [0, 0, 1], "kwargs": {"__marvd_guard_v3": guard}}
-    binding = {"profile_id": "core", **{key: operation[key] for key in ("kind", "module", "function", "workflow")},
-               "effects": ["scene_read", "scene_write"], "return_rule": "BooleanSuccess",
-               "contract_sha256": "c" * 64,
-               "signature": "AssignFabricToPattern (_fabricIndex: int, _patternIndex: int, _assignOption: int) -> bool",
-               "required_postconditions": ["fabric_assignment_matches_scope"]}
-    coordinator, identity, request, paths = _journal(deployment, operation=operation, binding=binding)
-    calls = []
-    monkeypatch.setitem(sys.modules, "fabric_api", types.SimpleNamespace(
-        AssignFabricToPattern=lambda *args: calls.append(args) or True,
-        GetFabricIndexForPattern=lambda index: 0))
-    helpers = {
-        "_scene_snapshot": lambda: {"project_path": path + ".different" if changed == "document" else path},
-        "_workflow": lambda name, options: ([{"index": 0, "name": "Front", "fabric_index": 0}]
-            if name == "list_patterns" else [{"index": 0, "name": "Replacement"}]),
+    guard = {
+        "project_path": path,
+        "pattern": {"index": 0, "name": "Front", "fabric_index": 0},
+        "fabric": catalog[0],
+        "fabric_catalog_sha256": digest(catalog),
     }
-    receipt = plugin.dispatch_one(config=deployment["config"], instance=identity, secret=SECRET,
-                                  bindings={operation["capability_id"]: binding}, helpers=helpers, coordinator=coordinator)
+    operation = {
+        "kind": "api",
+        "capability_id": "api.fabric_api.AssignFabricToPattern",
+        "module": "fabric_api",
+        "function": "AssignFabricToPattern",
+        "workflow": None,
+        "args": [0, 0, 1],
+        "kwargs": {"__marvd_guard_v3": guard},
+    }
+    binding = {
+        "profile_id": "core",
+        **{key: operation[key] for key in ("kind", "module", "function", "workflow")},
+        "effects": ["scene_read", "scene_write"],
+        "return_rule": "BooleanSuccess",
+        "contract_sha256": "c" * 64,
+        "signature": (
+            "AssignFabricToPattern (_fabricIndex: int, _patternIndex: int, "
+            "_assignOption: int) -> bool"
+        ),
+        "required_postconditions": ["fabric_assignment_matches_scope"],
+    }
+    coordinator, identity, request, paths = _journal(
+        deployment, operation=operation, binding=binding
+    )
+    calls = []
+    monkeypatch.setitem(
+        sys.modules,
+        "fabric_api",
+        types.SimpleNamespace(
+            AssignFabricToPattern=lambda *args: calls.append(args) or True,
+            GetFabricIndexForPattern=lambda index: 0,
+        ),
+    )
+    helpers = {
+        "_scene_snapshot": lambda: {
+            "project_path": path + ".different" if changed == "document" else path
+        },
+        "_workflow": lambda name, options: (
+            [{"index": 0, "name": "Front", "fabric_index": 0}]
+            if name == "list_patterns"
+            else [{"index": 0, "name": "Replacement"}]
+        ),
+    }
+    receipt = plugin.dispatch_one(
+        config=deployment["config"],
+        instance=identity,
+        secret=SECRET,
+        bindings={operation["capability_id"]: binding},
+        helpers=helpers,
+        coordinator=coordinator,
+    )
     outcome = receipt["operation_result"]
-    assert outcome["reason_code"] == ("DOCUMENT_TARGET_STALE" if changed == "document" else "FABRIC_TARGET_STALE")
+    assert outcome["reason_code"] == (
+        "DOCUMENT_TARGET_STALE" if changed == "document" else "FABRIC_TARGET_STALE"
+    )
     assert outcome["api_outcome"] == "not_called" and outcome["effect_state"] == "none"
     assert outcome["native_started"] is False
     assert calls == []

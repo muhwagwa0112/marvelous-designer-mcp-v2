@@ -1,10 +1,11 @@
 """FC-053/055/056: cross-process OS lock evidence, synthetic click markers only."""
+
 from pathlib import Path
 
 import pytest
+from support.desktop_lock_harness import run_scenario
 
 from marvd_mcp import ui_worker
-from support.desktop_lock_harness import run_scenario
 
 
 def test_two_instances_serialise_mouse_input_on_the_production_lock(tmp_path):
@@ -17,6 +18,7 @@ def test_two_instances_serialise_mouse_input_on_the_production_lock(tmp_path):
 def test_private_locks_would_be_detected_as_interleaved(tmp_path):
     result = run_scenario(tmp_path / "private", private=True)
     assert result["passed"] and result["overlap_detected"]
+
 
 def test_lock_timeout_is_capped_by_the_worker_not_by_the_caller(monkeypatch):
     """The child cannot extend its own wait: the payload timeout is a ceiling, not the value."""
@@ -39,4 +41,5 @@ def test_lock_timeout_is_capped_by_the_worker_not_by_the_caller(monkeypatch):
 def test_worker_payload_rejects_timeout_above_the_cap():
     with pytest.raises(ValueError):
         ui_worker._validate_worker_payload(
-            {"timeout": ui_worker.DESKTOP_INPUT_LOCK_TIMEOUT_SECONDS + 1})
+            {"timeout": ui_worker.DESKTOP_INPUT_LOCK_TIMEOUT_SECONDS + 1}
+        )

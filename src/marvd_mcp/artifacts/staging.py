@@ -1,4 +1,5 @@
 """Fresh per-export staging and last-write completion publication."""
+
 from __future__ import annotations
 
 import os
@@ -11,6 +12,8 @@ from uuid import UUID
 from ..presets.export_profiles import ExportError
 from ..shared.codec import canonical_bytes, digest, loads
 from .paths import InspectionLimits, checked_path, file_record, within
+
+_DEFAULT_LIMITS = InspectionLimits()
 
 STAGING_MARKER = "staging.json"
 COMPLETION_MANIFEST = "completion.json"
@@ -32,8 +35,13 @@ def create_staging_dir(output_root: Path, export_id: str, *, profile_digest: str
         raise ExportError("OUTPUT_ROOT_MISSING")
     directory = root / ("export-" + export_id)
     directory.mkdir(mode=0o700, exist_ok=False)  # never reopen or overwrite an older run
-    marker = {"schema_version": 1, "export_id": export_id, "profile_sha256": profile_digest,
-              "created_ns": time.time_ns(), "state": "incomplete"}
+    marker = {
+        "schema_version": 1,
+        "export_id": export_id,
+        "profile_sha256": profile_digest,
+        "created_ns": time.time_ns(),
+        "state": "incomplete",
+    }
     with (directory / STAGING_MARKER).open("xb") as handle:
         handle.write(canonical_bytes(marker))
         handle.flush()
@@ -76,16 +84,24 @@ def inventory(area: StagingArea, limits: InspectionLimits) -> list[Path]:
     return sorted(paths)
 
 
-def publish_completion_manifest(area: StagingArea, verification: dict, *, metadata: dict,
-                                limits: InspectionLimits = InspectionLimits()) -> Path:
+def publish_completion_manifest(
+    area: StagingArea,
+    verification: dict,
+    *,
+    metadata: dict,
+    limits: InspectionLimits = _DEFAULT_LIMITS,
+) -> Path:
     """Recheck every measured file, then exclusively publish one final manifest.
 
     The staging directory stays in place on success/failure. This is not an
     OS-level atomic publication of the entire multi-file bundle.
     """
     validate_staging(area)
-    if (verification.get("complete") is not True or verification.get("staging") != str(area.path)
-            or verification.get("export_id") != area.export_id):
+    if (
+        verification.get("complete") is not True
+        or verification.get("staging") != str(area.path)
+        or verification.get("export_id") != area.export_id
+    ):
         raise ExportError("BUNDLE_NOT_VERIFIED")
     records = verification["files"]
     actual = {str(path) for path in inventory(area, limits)}
@@ -98,9 +114,14 @@ def publish_completion_manifest(area: StagingArea, verification: dict, *, metada
         current = file_record(path, limits)
         if any(current[key] != record[key] for key in ("bytes", "sha256", "mtime_ns")):
             raise ExportError("ARTIFACT_CHANGED_BEFORE_PUBLICATION")
-    content = {"schema_version": 1, "complete": True, "export_id": area.export_id,
-               "verification": verification, "metadata": metadata,
-               "publication": "completion_manifest_last_write_not_bundle_atomic"}
+    content = {
+        "schema_version": 1,
+        "complete": True,
+        "export_id": area.export_id,
+        "verification": verification,
+        "metadata": metadata,
+        "publication": "completion_manifest_last_write_not_bundle_atomic",
+    }
     data = canonical_bytes(content)
     descriptor, temporary = tempfile.mkstemp(prefix=".export-completion-", dir=area.path.parent)
     target = area.path / COMPLETION_MANIFEST

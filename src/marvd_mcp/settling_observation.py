@@ -27,6 +27,7 @@ millimetres, whichever is larger. Only then can ``settling_verified`` be true: t
 beyond that resolution and the last two equal-size chunks both stayed within it. Solver time is
 counted in steps; no host wall clock is used as solver time, so no velocity is reported.
 """
+
 import math
 from pathlib import Path
 
@@ -42,8 +43,10 @@ NOOP_SAMPLES = 2
 #: The sampler's own limit (NativeObjGeometryObserver keeps at most 16 samples) minus the no-op
 #: control: the largest finite chunk recipe one observation can sample.
 MAX_SAMPLED_CHUNKS = 14
-DIFFERENCE_METRIC = ('per array index; linf = largest absolute coordinate difference, '
-                     'max_vertex_l2 = largest Euclidean difference of one index, in sample units')
+DIFFERENCE_METRIC = (
+    'per array index; linf = largest absolute coordinate difference, '
+    'max_vertex_l2 = largest Euclidean difference of one index, in sample units'
+)
 #: Candidate length units and their size in millimetres, for unit identification by area.
 UNIT_MM = {'mm': 1.0, 'cm': 10.0, 'inch': 25.4, 'm': 1000.0}
 
@@ -74,21 +77,34 @@ def chunk_plan_valid(steps, chunk_steps, maximum):
         return False
     if chunk_steps is None:
         return steps <= maximum
-    return (type(chunk_steps) is int and 1 <= chunk_steps <= maximum and steps % chunk_steps == 0
-            and 1 <= steps // chunk_steps <= MAX_SAMPLED_CHUNKS)
+    return (
+        type(chunk_steps) is int
+        and 1 <= chunk_steps <= maximum
+        and steps % chunk_steps == 0
+        and 1 <= steps // chunk_steps <= MAX_SAMPLED_CHUNKS
+    )
 
 
 def _sample_record(sample):
     positions = [tuple(float(c) for c in row) for row in sample['positions']]
     if not positions:
         raise ValueError('SETTLING_SAMPLE_EMPTY')
-    return positions, {key: sample.get(key) for key in
-                       ('evidence_id', 'topology_sha256', 'vertex_count', 'artifact', 'request_id',
-                        'simulation_request_id')}
+    return positions, {
+        key: sample.get(key)
+        for key in (
+            'evidence_id',
+            'topology_sha256',
+            'vertex_count',
+            'artifact',
+            'request_id',
+            'simulation_request_id',
+        )
+    }
 
 
-def observe_settling(session, *, steps, sample, chunk_steps=None, timeout=120, on_receipt=None,
-                     cancel=lambda: False):
+def observe_settling(
+    session, *, steps, sample, chunk_steps=None, timeout=120, on_receipt=None, cancel=lambda: False
+):
     """Run bounded solver steps and sample the garment after every chunk (raw observation).
 
     ``sample(simulation_request_id_or_None)`` returns ``positions`` (complete vertex XYZ),
@@ -102,7 +118,11 @@ def observe_settling(session, *, steps, sample, chunk_steps=None, timeout=120, o
     """
     simulate = session.bridge.bindings.get(SIMULATE_CAPABILITY) or {}
     maximum = simulate.get('max_call_steps')
-    if type(steps) is bool or type(chunk_steps) is bool or not chunk_plan_valid(steps, chunk_steps, maximum):
+    if (
+        type(steps) is bool
+        or type(chunk_steps) is bool
+        or not chunk_plan_valid(steps, chunk_steps, maximum)
+    ):
         raise ValueError('SETTLING_STEPS_OUT_OF_BOUNDS')
     first = sample(None)
     baseline, record = _sample_record(first)
@@ -113,17 +133,27 @@ def observe_settling(session, *, steps, sample, chunk_steps=None, timeout=120, o
         noop.append(array_difference(previous, positions))
         records.append(record)
         previous = positions
-    observation = {'adapter': 'garment_settling_trajectory', 'requested_steps': steps,
-                   'declared_chunk_steps': chunk_steps,
-                   'max_call_steps': maximum, 'difference_metric': DIFFERENCE_METRIC,
-                   'vertex_count': len(baseline), 'coordinate_count': len(baseline) * 3,
-                   'faces': [list(face) for face in first['faces']],
-                   'sample_quantum': first.get('quantum'),
-                   'noop_control': {'samples': NOOP_SAMPLES, 'differences': noop,
-                                    'noise_linf': max(d['linf'] for d in noop),
-                                    'scope': 'consecutive samples with no solver call in between'},
-                   'baseline_positions_xyz': [list(v) for v in previous],
-                   'time_unit': 'solver_steps', 'samples': records, 'chunks': []}
+    observation = {
+        'adapter': 'garment_settling_trajectory',
+        'requested_steps': steps,
+        'declared_chunk_steps': chunk_steps,
+        'max_call_steps': maximum,
+        'difference_metric': DIFFERENCE_METRIC,
+        'vertex_count': len(baseline),
+        'coordinate_count': len(baseline) * 3,
+        'faces': [list(face) for face in first['faces']],
+        'sample_quantum': first.get('quantum'),
+        'noop_control': {
+            'samples': NOOP_SAMPLES,
+            'differences': noop,
+            'noise_linf': max(d['linf'] for d in noop),
+            'scope': 'consecutive samples with no solver call in between',
+        },
+        'baseline_positions_xyz': [list(v) for v in previous],
+        'time_unit': 'solver_steps',
+        'samples': records,
+        'chunks': [],
+    }
     if observation['noop_control']['noise_linf'] != 0.0:
         observation.update(status='refused_noop_samples_differ', completed_steps=0)
         return _seal(observation, previous)
@@ -132,10 +162,20 @@ def observe_settling(session, *, steps, sample, chunk_steps=None, timeout=120, o
         if cancel():
             status = 'cancelled'
             break
-        operation = {'kind': 'api', 'capability_id': SIMULATE_CAPABILITY, 'module': 'utility_api',
-                     'function': 'Simulate', 'workflow': None, 'args': [size], 'kwargs': {}}
-        result = session.call(operation, timeout=timeout,
-                              observed_preconditions=('simulation_preconditions_observed',))
+        operation = {
+            'kind': 'api',
+            'capability_id': SIMULATE_CAPABILITY,
+            'module': 'utility_api',
+            'function': 'Simulate',
+            'workflow': None,
+            'args': [size],
+            'kwargs': {},
+        }
+        result = session.call(
+            operation,
+            timeout=timeout,
+            observed_preconditions=('simulation_preconditions_observed',),
+        )
         if on_receipt is not None:
             on_receipt(result)
         if not settled_result(result):
@@ -147,9 +187,16 @@ def observe_settling(session, *, steps, sample, chunk_steps=None, timeout=120, o
         positions, record = _sample_record(sample(result.get('request_id')))
         records.append(record)
         difference = array_difference(previous, positions)
-        observation['chunks'].append({'requested_steps': size, 'completed_steps': completed,
-            'result': result, 'difference': difference,
-            'identical_to_previous': positions == previous, 'sample': record})
+        observation['chunks'].append(
+            {
+                'requested_steps': size,
+                'completed_steps': completed,
+                'result': result,
+                'difference': difference,
+                'identical_to_previous': positions == previous,
+                'sample': record,
+            }
+        )
         previous = positions
     observation['status'] = status
     observation['completed_steps'] = completed_total
@@ -162,19 +209,27 @@ def _seal(observation, final):
     observation['equal_chunks'] = len(set(observation['chunk_steps'])) <= 1
     observation['final_positions_xyz'] = [list(v) for v in final]
     observation['net_difference'] = array_difference(
-        [tuple(v) for v in observation['baseline_positions_xyz']], final)
+        [tuple(v) for v in observation['baseline_positions_xyz']], final
+    )
     observation['max_chunk_difference'] = {
         'linf': max((c['difference']['linf'] for c in chunks), default=0.0),
-        'max_vertex_l2': max((c['difference']['max_vertex_l2'] for c in chunks), default=0.0)}
+        'max_vertex_l2': max((c['difference']['max_vertex_l2'] for c in chunks), default=0.0),
+    }
     observation['array_changed'] = any(not c['identical_to_previous'] for c in chunks)
     # Raw array statement only: the last chunk left the same values. Not a physical rest claim.
     observation['fixed_point_observed'] = bool(chunks) and chunks[-1]['identical_to_previous']
-    observation['scope'] = ('bounded solver steps with the complete garment geometry sampled after '
-                            'every chunk; differences are same-index array differences in sample '
-                            'units; physical settling is decided only by calibrate_settling')
-    observation['evidence_id'] = digest({key: value for key, value in observation.items()
-                                        if key not in {'chunks', 'baseline_positions_xyz',
-                                                       'final_positions_xyz', 'faces'}})
+    observation['scope'] = (
+        'bounded solver steps with the complete garment geometry sampled after '
+        'every chunk; differences are same-index array differences in sample '
+        'units; physical settling is decided only by calibrate_settling'
+    )
+    observation['evidence_id'] = digest(
+        {
+            key: value
+            for key, value in observation.items()
+            if key not in {'chunks', 'baseline_positions_xyz', 'final_positions_xyz', 'faces'}
+        }
+    )
     return observation
 
 
@@ -187,20 +242,28 @@ def obj_quantum(path):
                 for token in line.split()[1:4]:
                     if '.' in token:
                         decimals = max(decimals, len(token.split('.')[1].rstrip('\n')))
-    return 0.5 * 10.0 ** -decimals if decimals else None
+    return 0.5 * 10.0**-decimals if decimals else None
 
 
 def obj_sampler(observer):
     """The production sampler: one authenticated garment OBJ export per sample."""
+
     def sample(simulation_request_id):
         taken = observer._sample(simulation_request_id)
         evidence = taken.evidence
         mesh = evidence['mesh']
-        return {'positions': mesh['vertices'], 'faces': mesh['faces'],
-                'topology_sha256': mesh['topology_sha256'], 'vertex_count': mesh['vertex_count'],
-                'quantum': obj_quantum(mesh['artifact']['path']), 'evidence_id': evidence['evidence_id'],
-                'artifact': mesh['artifact'], 'request_id': evidence['export_request']['request_id'],
-                'simulation_request_id': (evidence.get('simulation_request') or {}).get('request_id')}
+        return {
+            'positions': mesh['vertices'],
+            'faces': mesh['faces'],
+            'topology_sha256': mesh['topology_sha256'],
+            'vertex_count': mesh['vertex_count'],
+            'quantum': obj_quantum(mesh['artifact']['path']),
+            'evidence_id': evidence['evidence_id'],
+            'artifact': mesh['artifact'],
+            'request_id': evidence['export_request']['request_id'],
+            'simulation_request_id': (evidence.get('simulation_request') or {}).get('request_id'),
+        }
+
     return sample
 
 
@@ -209,10 +272,14 @@ def mesh_area(positions, faces):
     for face in faces:
         indices = [(corner[0] if isinstance(corner, (list, tuple)) else corner) for corner in face]
         origin = positions[indices[0]]
-        for left, right in zip(indices[1:], indices[2:]):
+        for left, right in zip(indices[1:], indices[2:], strict=False):
             a = [positions[left][k] - origin[k] for k in range(3)]
             b = [positions[right][k] - origin[k] for k in range(3)]
-            cross = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+            cross = (
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            )
             total += 0.5 * math.sqrt(sum(c * c for c in cross))
     return total
 
@@ -228,22 +295,37 @@ def identify_unit(area_native, expected_area_mm2):
     ratio = area_native / expected_area_mm2  # 1 for mm, 1/100 for cm, ...
     scores = {unit: abs(math.log(ratio * size * size)) for unit, size in UNIT_MM.items()}
     unit = min(scores, key=scores.get)
-    others = [abs(math.log((UNIT_MM[unit] / size) ** 2)) for other, size in UNIT_MM.items() if other != unit]
+    others = [
+        abs(math.log((UNIT_MM[unit] / size) ** 2))
+        for other, size in UNIT_MM.items()
+        if other != unit
+    ]
     accepted = scores[unit] < 0.5 * min(others)
-    return {'unit': unit if accepted else None, 'area_native': area_native,
-            'expected_area_mm2': expected_area_mm2, 'area_ratio_mm': ratio * UNIT_MM[unit] ** 2,
-            'reason': None if accepted else 'UNIT_AMBIGUOUS'}
+    return {
+        'unit': unit if accepted else None,
+        'area_native': area_native,
+        'expected_area_mm2': expected_area_mm2,
+        'area_ratio_mm': ratio * UNIT_MM[unit] ** 2,
+        'reason': None if accepted else 'UNIT_AMBIGUOUS',
+    }
 
 
 def calibrate_settling(observation, *, expected_area_mm2):
     """Decide the physical claim from verified indexing, unit and measured resolution."""
     limits = []
-    result = {'adapter': 'garment_settling_calibration', 'observation_id': observation['evidence_id']}
+    result = {
+        'adapter': 'garment_settling_calibration',
+        'observation_id': observation['evidence_id'],
+    }
     samples = observation['samples'] + [c['sample'] for c in observation['chunks']]
     topologies = {s.get('topology_sha256') for s in samples}
     counts = {s.get('vertex_count') for s in samples}
-    same_indexing = (len(topologies) == 1 and None not in topologies and len(counts) == 1
-                     and counts == {observation['vertex_count']})
+    same_indexing = (
+        len(topologies) == 1
+        and None not in topologies
+        and len(counts) == 1
+        and counts == {observation['vertex_count']}
+    )
     result['same_mesh_indexing_all_samples'] = same_indexing
     result['temporal_vertex_identity'] = same_indexing
     if not same_indexing:
@@ -257,24 +339,38 @@ def calibrate_settling(observation, *, expected_area_mm2):
 
     def mm(value):
         return None if scale is None else value * scale
+
     noise = observation['noop_control']['noise_linf']
     quantum = observation.get('sample_quantum')
     if quantum is None:
         limits.append('SETTLING_SAMPLE_RESOLUTION_UNOBSERVED')
     tolerance = max(noise, quantum or 0.0)
-    result['rest_tolerance'] = {'value_sample_units': tolerance, 'value_mm': mm(tolerance),
-                                'noise_linf': noise, 'sample_quantum': quantum, 'metric': 'linf'}
+    result['rest_tolerance'] = {
+        'value_sample_units': tolerance,
+        'value_mm': mm(tolerance),
+        'noise_linf': noise,
+        'sample_quantum': quantum,
+        'metric': 'linf',
+    }
     chunks = observation['chunks']
-    result['chunk_differences_mm'] = [{'steps': c['requested_steps'],
-                                       'linf': mm(c['difference']['linf']),
-                                       'max_vertex_l2': mm(c['difference']['max_vertex_l2'])}
-                                      for c in chunks]
+    result['chunk_differences_mm'] = [
+        {
+            'steps': c['requested_steps'],
+            'linf': mm(c['difference']['linf']),
+            'max_vertex_l2': mm(c['difference']['max_vertex_l2']),
+        }
+        for c in chunks
+    ]
     result['net_difference_mm'] = {k: mm(v) for k, v in observation['net_difference'].items()}
     last_two = chunks[-2:]
-    rest = (len(last_two) == 2 and last_two[0]['requested_steps'] == last_two[1]['requested_steps']
-            and all(c['difference']['linf'] <= tolerance for c in last_two))
+    rest = (
+        len(last_two) == 2
+        and last_two[0]['requested_steps'] == last_two[1]['requested_steps']
+        and all(c['difference']['linf'] <= tolerance for c in last_two)
+    )
     moved = observation['net_difference']['linf'] > tolerance or any(
-        c['difference']['linf'] > tolerance for c in chunks)
+        c['difference']['linf'] > tolerance for c in chunks
+    )
     result.update(moved_beyond_resolution=moved, rest_in_last_two_equal_chunks=rest)
     if observation.get('status') != 'completed':
         limits.append('SETTLING_OBSERVATION_' + str(observation.get('status')).upper())
@@ -284,7 +380,9 @@ def calibrate_settling(observation, *, expected_area_mm2):
         limits.append('SETTLING_REST_NOT_OBSERVED_IN_LAST_TWO_EQUAL_CHUNKS')
     result['settling_verified'] = not limits
     result['limits'] = limits
-    result['scope'] = ('garment on the owned fixture, steps as solver time; no velocity, '
-                       'collision or garment-fit claim')
+    result['scope'] = (
+        'garment on the owned fixture, steps as solver time; no velocity, '
+        'collision or garment-fit claim'
+    )
     result['evidence_id'] = digest(result)
     return result

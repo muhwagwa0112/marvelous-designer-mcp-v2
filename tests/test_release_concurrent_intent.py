@@ -1,15 +1,16 @@
 """R6 concurrent dispatch acquisition; real files, scripted external controller."""
+
+import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
-import json
 from pathlib import Path
-import sys
 from threading import Barrier, Lock
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.closeout_release import release
 from marvd_mcp.atomic import sha256_file
+from scripts.closeout_release import release
 
 
 def test_two_callers_dispatch_once_and_observe_same_immutable_intent(tmp_path):
@@ -17,7 +18,9 @@ def test_two_callers_dispatch_once_and_observe_same_immutable_intent(tmp_path):
     submission.write_text('{"evidence": []}', encoding='utf-8')
     evidence = tmp_path / 'evidence'
     evidence.mkdir()
-    args = SimpleNamespace(submission=submission, evidence_root=evidence, output_root=tmp_path / 'out')
+    args = SimpleNamespace(
+        submission=submission, evidence_root=evidence, output_root=tmp_path / 'out'
+    )
     barrier, lock = Barrier(2), Lock()
     dispatched, observed, snapshots = [], [], []
     authorizations = [[], []]
@@ -38,6 +41,7 @@ def test_two_callers_dispatch_once_and_observe_same_immutable_intent(tmp_path):
                 durable(request)  # Intent must exist BEFORE the first external effect.
                 dispatched.append(request)
             return 'tracking-only-not-approval'
+
         def observe_release(self, request):
             with lock:
                 durable(request)
@@ -45,6 +49,7 @@ def test_two_callers_dispatch_once_and_observe_same_immutable_intent(tmp_path):
             return 'tracking-only-not-approval'
 
     controller = Controller()
+
     def caller(index):
         def authorize(port, request):
             assert port is controller
@@ -58,7 +63,9 @@ def test_two_callers_dispatch_once_and_observe_same_immutable_intent(tmp_path):
             # The losing caller must reauthorize the winner's stored request;
             # that second call must never wait on a barrier whose peer has left.
             return True
+
         return release(args, controller=controller, authorize_controller=authorize)
+
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [pool.submit(caller, index) for index in range(2)]
         codes = [future.result(timeout=15) for future in futures]
@@ -72,9 +79,13 @@ def test_two_callers_dispatch_once_and_observe_same_immutable_intent(tmp_path):
     assert snapshots[0] == snapshots[1] == intent.read_bytes()
     original = dispatched[0]
     # A subsequent observer must still use exactly the initial durable intent.
-    assert release(args, controller=controller, authorize_controller=lambda port, request: True) == 3
+    assert (
+        release(args, controller=controller, authorize_controller=lambda port, request: True) == 3
+    )
     assert len(dispatched) == 1 and observed == [original, original]
     assert all(raw == snapshots[0] for raw in snapshots)
     assert intent.read_bytes() == snapshots[0]
-    receipt = json.loads((args.output_root / ('release-dispatch-' + original.request_id + '.json')).read_bytes())
+    receipt = json.loads(
+        (args.output_root / ('release-dispatch-' + original.request_id + '.json')).read_bytes()
+    )
     assert receipt['goal_status'] == 'ACTIVE' and receipt['product_ready'] is False

@@ -1,4 +1,5 @@
 """Import only explicitly hash-bound public files; never reopen their private origins."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -31,11 +32,17 @@ def import_public_history(spec_path, sources, origins, metadata, dependencies):
             if ref.get("origin"):
                 # Mapping only. Never read an original path, including a private one.
                 origins[ref["origin"]] = name
-            metadata[name] = dict(source_commit=group.get("source_commit"),
-                run_id=group["run_id"], candidate_id=group.get("candidate_id"),
+            metadata[name] = dict(
+                source_commit=group.get("source_commit"),
+                run_id=group["run_id"],
+                candidate_id=group.get("candidate_id"),
                 integration_source_commit=group.get("integration_source_commit"),
-                case_id=None, role=group["role"], execution_origin="recorded_replay",
-                native_executed_now=False, original_sha256=ref["sha256"])
+                case_id=None,
+                role=group["role"],
+                execution_origin="recorded_replay",
+                native_executed_now=False,
+                original_sha256=ref["sha256"],
+            )
             imported.append(dict(path=name, size=ref["size"], sha256=ref["sha256"]))
     for entry in imported:
         name = entry["path"]
@@ -44,14 +51,33 @@ def import_public_history(spec_path, sources, origins, metadata, dependencies):
         value = read(sources[name])
         for ref in value.get("dependencies", []):
             # Resolve by the exact raw origin plus stage-relative path, not basename.
-            origin = next((p for p, target in origins.items()
-                           if target == name and "/stages/" in p.replace("\\", "/")
-                           and "/native/runs/" in p.replace("\\", "/")), None)
-            original = str(Path(origin.replace("\\", "/").split("/stages/", 1)[0]) / ref["path"]) if origin else None
+            origin = next(
+                (
+                    p
+                    for p, target in origins.items()
+                    if target == name
+                    and "/stages/" in p.replace("\\", "/")
+                    and "/native/runs/" in p.replace("\\", "/")
+                ),
+                None,
+            )
+            original = (
+                str(Path(origin.replace("\\", "/").split("/stages/", 1)[0]) / ref["path"])
+                if origin
+                else None
+            )
             target = origins.get(original)
             if target is None:
-                unresolved.append(dict(parent=name, reference=ref,
-                    reason="Not present in supplied public export; historical context only, not native admission"))
+                unresolved.append(
+                    dict(
+                        parent=name,
+                        reference=ref,
+                        reason=(
+                            "Not present in supplied public export; historical context only, not "
+                            "native admission"
+                        ),
+                    )
+                )
                 continue
             actual = file_reference(sources[target], sources[target].parent)
             if any(actual[k] != ref[k] for k in ("sha256", "size")):
@@ -59,7 +85,11 @@ def import_public_history(spec_path, sources, origins, metadata, dependencies):
             dependencies.setdefault(name, []).append(target)
     sources["PUBLIC_HISTORY_INPUT.json"] = spec_path
     origins[str(spec_path)] = "PUBLIC_HISTORY_INPUT.json"
-    return dict(files=imported, observations=spec.get("observations", []),
-                unresolved_historical_dependencies=unresolved,
-                report_markdown=spec.get("report_markdown", ""),
-                native_pass_claimed=False, private_origins_opened=False)
+    return dict(
+        files=imported,
+        observations=spec.get("observations", []),
+        unresolved_historical_dependencies=unresolved,
+        report_markdown=spec.get("report_markdown", ""),
+        native_pass_claimed=False,
+        private_origins_opened=False,
+    )

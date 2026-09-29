@@ -8,6 +8,7 @@ report file so the claim can be re-checked later.
 Ceilings kept explicit in the report: cross-user / cross-session peer refusal needs a second
 logon session, so it stays ``host_required`` here even though the rule is unit-tested.
 """
+
 from __future__ import annotations
 
 import json
@@ -72,8 +73,13 @@ def start_child(root: Path, sleep_seconds: float) -> tuple[subprocess.Popen, dic
     script = CHILD_SCRIPT.format(src=str(REPO / "src"), root=str(root), sleep=sleep_seconds)
     env = dict(os.environ)
     env["PYTHONPATH"] = str(REPO / "src")
-    child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, env=env)
+    child = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+    )
     line = child.stdout.readline()
     if not line.strip():
         raise RuntimeError(f"child submitted nothing: {child.stderr.read()[:400]}")
@@ -115,33 +121,43 @@ def lr10(client: BrokerClient, job_id: str) -> dict:
         if answer.get("state") is None:
             raise AssertionError(f"status did not answer: {answer}")
     samples.sort()
-    return {"case": "LR10", "level": "offline_integration", "calls": len(samples),
-            "status_ms_p50": round(samples[len(samples) // 2], 3),
-            "status_ms_max": round(samples[-1], 3),
-            "md_started": False, "native_calls": 0,
-            "note": "control answered by the broker pipe; no MD, bootstrap or writer claim"}
+    return {
+        "case": "LR10",
+        "level": "offline_integration",
+        "calls": len(samples),
+        "status_ms_p50": round(samples[len(samples) // 2], 3),
+        "status_ms_max": round(samples[-1], 3),
+        "md_started": False,
+        "native_calls": 0,
+        "note": "control answered by the broker pipe; no MD, bootstrap or writer claim",
+    }
 
 
 def lr19(client: BrokerClient, root: Path, descriptor: dict) -> dict:
-    oversized = named_pipe.call(descriptor["pipe"], {"op": "ping",
-                                                     "blob": "x" * (named_pipe.MAX_FRAME_BYTES + 1)})
+    oversized = named_pipe.call(
+        descriptor["pipe"], {"op": "ping", "blob": "x" * (named_pipe.MAX_FRAME_BYTES + 1)}
+    )
     probe_id = client.submit("broker.selftest", {"sleep_seconds": 0})["job_id"]
-    stale = named_pipe.call(descriptor["pipe"], {"op": "status", "nonce": "stale",
-                                                "args": {"job_id": probe_id}})
+    stale = named_pipe.call(
+        descriptor["pipe"], {"op": "status", "nonce": "stale", "args": {"job_id": probe_id}}
+    )
     reused_id = str(uuid.uuid4())
     first = client.submit("broker.selftest", {"sleep_seconds": 0}, job_id=reused_id)
     second = client.submit("broker.selftest", {"sleep_seconds": 0}, job_id=reused_id)
     import win32pipe
 
-    return {"case": "LR19", "level": "offline_integration_and_windows",
-            "remote_clients_refused_by_flag": bool(named_pipe.pipe_mode()
-                                                   & win32pipe.PIPE_REJECT_REMOTE_CLIENTS),
-            "oversized_frame": oversized.get("reason_code"),
-            "stale_instance_nonce": stale.get("reason_code"),
-            "reused_request_identity": {"first": first["state"],
-                                        "second": second.get("reason_code")},
-            "other_user_or_session_peer": "host_required: needs a second logon session",
-            "md_started": False}
+    return {
+        "case": "LR19",
+        "level": "offline_integration_and_windows",
+        "remote_clients_refused_by_flag": bool(
+            named_pipe.pipe_mode() & win32pipe.PIPE_REJECT_REMOTE_CLIENTS
+        ),
+        "oversized_frame": oversized.get("reason_code"),
+        "stale_instance_nonce": stale.get("reason_code"),
+        "reused_request_identity": {"first": first["state"], "second": second.get("reason_code")},
+        "other_user_or_session_peer": "host_required: needs a second logon session",
+        "md_started": False,
+    }
 
 
 def main() -> int:
@@ -149,15 +165,21 @@ def main() -> int:
     out_dir = REPO / "artifacts" / "broker-qualification" / stamp
     root = out_dir / "state"
     out_dir.mkdir(parents=True, exist_ok=True)
-    report: dict = {"schema_version": 1, "generated_at": stamp, "root": str(root),
-                    "host": {"python": sys.version.split()[0], "cwd": str(REPO)}}
+    report: dict = {
+        "schema_version": 1,
+        "generated_at": stamp,
+        "root": str(root),
+        "host": {"python": sys.version.split()[0], "cwd": str(REPO)},
+    }
     client = BrokerClient(root)
     if client.live() is not None:
         client.shutdown()
     launched = launch_broker(root)
     descriptor = client.ensure(timeout=30.0)
-    report["broker"] = {key: descriptor[key] for key in ("pid", "instance_id", "epoch", "pipe",
-                                                         "session_id", "schema_version")}
+    report["broker"] = {
+        key: descriptor[key]
+        for key in ("pid", "instance_id", "epoch", "pipe", "session_id", "schema_version")
+    }
     report["launch"] = launched
     try:
         report["lr01"] = lr01(client, root, descriptor)
@@ -168,17 +190,31 @@ def main() -> int:
         report["descriptor_removed"] = read_descriptor(root) is None
     path = out_dir / "report.json"
     path.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-    print(json.dumps({"report": str(path), "lr01": report["lr01"]["state_after_client_death"],
-                      "lr01_same_process": report["lr01"]["same_process"],
-                      "lr10_status_ms_max": report["lr10"]["status_ms_max"],
-                      "lr19": report["lr19"]}, indent=2, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "report": str(path),
+                "lr01": report["lr01"]["state_after_client_death"],
+                "lr01_same_process": report["lr01"]["same_process"],
+                "lr10_status_ms_max": report["lr10"]["status_ms_max"],
+                "lr19": report["lr19"],
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
     failures = []
-    if report["lr01"]["state_after_client_death"] != "completed" \
-            or not report["lr01"]["same_process"] or not report["lr01"]["executed_once"]:
+    if (
+        report["lr01"]["state_after_client_death"] != "completed"
+        or not report["lr01"]["same_process"]
+        or not report["lr01"]["executed_once"]
+    ):
         failures.append("LR01")
-    if report["lr19"]["oversized_frame"] != "frame_too_large" \
-            or report["lr19"]["stale_instance_nonce"] != "instance_nonce_invalid" \
-            or report["lr19"]["reused_request_identity"]["second"] != "request_identity_reused":
+    if (
+        report["lr19"]["oversized_frame"] != "frame_too_large"
+        or report["lr19"]["stale_instance_nonce"] != "instance_nonce_invalid"
+        or report["lr19"]["reused_request_identity"]["second"] != "request_identity_reused"
+    ):
         failures.append("LR19")
     if not report["descriptor_removed"]:
         failures.append("shutdown")

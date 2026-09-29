@@ -1,4 +1,5 @@
 """Run-local driver configuration, immutable evidence and owned child cleanup."""
+
 from __future__ import annotations
 
 import hashlib
@@ -23,7 +24,10 @@ class DriverConfig:
     sealed_runtime: Path | None = None
 
     def __post_init__(self):
-        if not self.run_id or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in self.run_id):
+        if not self.run_id or any(
+            c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+            for c in self.run_id
+        ):
             raise ValueError("INVALID_RUN_ID")
 
     @property
@@ -31,9 +35,22 @@ class DriverConfig:
         return self.output_root / "runs" / self.run_id
 
     def child_args(self):
-        result = ["--repo", str(self.repo), "--output-root", str(self.output_root),
-                  "--run-id", self.run_id]
-        for key in ("deployment", "md_exe", "runtime_manifest", "environment_root", "build_result", "sealed_runtime"):
+        result = [
+            "--repo",
+            str(self.repo),
+            "--output-root",
+            str(self.output_root),
+            "--run-id",
+            self.run_id,
+        ]
+        for key in (
+            "deployment",
+            "md_exe",
+            "runtime_manifest",
+            "environment_root",
+            "build_result",
+            "sealed_runtime",
+        ):
             if getattr(self, key) is not None:
                 result += ["--" + key.replace("_", "-"), str(getattr(self, key))]
         return result
@@ -46,15 +63,23 @@ def write_attempt(root: Path, run_id: str, stage: str, payload: dict) -> Path:
     attempt = directory / str(uuid.uuid4())
     attempt.mkdir(parents=True, exist_ok=False)
     target = attempt / "receipt.json"
-    data = json.dumps({**payload, "run_id": run_id, "stage": stage,
-                       "attempt_id": attempt.name}, ensure_ascii=False, sort_keys=True,
-                      indent=2, allow_nan=False).encode("utf-8")
+    data = json.dumps(
+        {**payload, "run_id": run_id, "stage": stage, "attempt_id": attempt.name},
+        ensure_ascii=False,
+        sort_keys=True,
+        indent=2,
+        allow_nan=False,
+    ).encode("utf-8")
     with target.open("xb") as stream:
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
-    pointer = {"path": target.relative_to(root).as_posix(), "sha256": hashlib.sha256(data).hexdigest(),
-               "run_id": run_id, "stage": stage}
+    pointer = {
+        "path": target.relative_to(root).as_posix(),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "run_id": run_id,
+        "stage": stage,
+    }
     temporary = directory / (str(uuid.uuid4()) + ".tmp")
     with temporary.open("x", encoding="utf-8") as stream:
         json.dump(pointer, stream)
@@ -86,6 +111,7 @@ BLOCKING_LIBRARY_TABS = ("m_CONNECTLibraryPage",)
 def md_autosave_root() -> Path:
     """MD's autosave folders live beside the public plug-in settings (Configuration/Autosaves)."""
     from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
+
     return Path(PUBLIC_PLUGIN_SETTINGS).parents[1] / "Configuration" / "Autosaves"
 
 
@@ -116,12 +142,19 @@ def suppress_owned_autosave_recovery(pid: int, root: Path | None = None) -> dict
     marker = folder / ".no_recover"
     if not marker.exists():
         marker.write_bytes(b"")
-    return {"folder": str(folder), "present": True, "marked": True,
-            "autosaves_kept": sorted(p.name for p in folder.iterdir() if p.name != ".no_recover")}
+    return {
+        "folder": str(folder),
+        "present": True,
+        "marked": True,
+        "autosaves_kept": sorted(p.name for p in folder.iterdir() if p.name != ".no_recover"),
+    }
 
 
 def saved_library_tabs(read_key=None) -> dict:
-    """The Library tabs MD will restore at start and the current one, read-only from its settings."""
+    (
+        """The Library tabs MD will restore at start and the current one, """
+        """read-only from its settings."""
+    )
     if read_key is None:
         import winreg
 
@@ -139,6 +172,7 @@ def saved_library_tabs(read_key=None) -> dict:
                         index += 1
             except OSError:
                 return None
+
     base = MD_SETTINGS_KEY + r"\LibraryWindowSettings\tab\order"
     order = read_key(base) or {}
     names = []
@@ -147,8 +181,11 @@ def saved_library_tabs(read_key=None) -> dict:
         if entry.get("name"):
             names.append(str(entry["name"]))
     current = (read_key(MD_SETTINGS_KEY + r"\LibraryWindowSettings\tab") or {}).get("currentIndex")
-    return {"tabs": names, "current_index": current,
-            "current": names[current] if type(current) is int and 0 <= current < len(names) else None}
+    return {
+        "tabs": names,
+        "current_index": current,
+        "current": names[current] if type(current) is int and 0 <= current < len(names) else None,
+    }
 
 
 #: A command in one of these states may still enter, or has entered without a receipt.
@@ -168,10 +205,18 @@ def launch_reentry(prior: dict | None, *, alive) -> dict:
         return {"action": "launch", "reason_code": None}
     pid, created = int(prior["pid"]), prior.get("creation_time")
     if alive(pid, created):
-        return {"action": "reuse", "reason_code": "RUN_INSTANCE_ALIVE_REUSED", "pid": pid,
-                "creation_time": created}
-    return {"action": "refuse", "reason_code": "RUN_INSTANCE_ENDED_NEW_RUN_REQUIRED", "pid": pid,
-            "creation_time": created}
+        return {
+            "action": "reuse",
+            "reason_code": "RUN_INSTANCE_ALIVE_REUSED",
+            "pid": pid,
+            "creation_time": created,
+        }
+    return {
+        "action": "refuse",
+        "reason_code": "RUN_INSTANCE_ENDED_NEW_RUN_REQUIRED",
+        "pid": pid,
+        "creation_time": created,
+    }
 
 
 def fixture_reentry(prior_jobs: list[dict]) -> dict:
@@ -188,24 +233,51 @@ def fixture_reentry(prior_jobs: list[dict]) -> dict:
     last = prior_jobs[-1]
     state, effect = last.get("state"), last.get("effect_state")
     if state in ACTIVE_JOB_STATES:
-        return {"action": "observe", "reason_code": "FIXTURE_JOB_IN_FLIGHT", "job_id": last["job_id"]}
+        return {
+            "action": "observe",
+            "reason_code": "FIXTURE_JOB_IN_FLIGHT",
+            "job_id": last["job_id"],
+        }
     if state == "completed":
-        return {"action": "refuse", "reason_code": "FIXTURE_ALREADY_COMPLETED_IN_RUN", "job_id": last["job_id"]}
+        return {
+            "action": "refuse",
+            "reason_code": "FIXTURE_ALREADY_COMPLETED_IN_RUN",
+            "job_id": last["job_id"],
+        }
     if state in {"failed", "cancelled"} and effect == "none":
         # Refused before any native effect: the document is the one the guard accepted.
-        return {"action": "submit", "reason_code": "FIXTURE_PRIOR_REFUSED_WITHOUT_EFFECT",
-                "job_id": last["job_id"]}
+        return {
+            "action": "submit",
+            "reason_code": "FIXTURE_PRIOR_REFUSED_WITHOUT_EFFECT",
+            "job_id": last["job_id"],
+        }
     if state == "unknown":
-        return {"action": "refuse", "reason_code": "FIXTURE_PRIOR_OUTCOME_UNKNOWN_SETTLE_ORIGINAL",
-                "job_id": last["job_id"]}
-    return {"action": "refuse", "reason_code": "FIXTURE_PRIOR_DOCUMENT_TOUCHED_NEW_RUN_REQUIRED",
-            "job_id": last["job_id"]}
+        return {
+            "action": "refuse",
+            "reason_code": "FIXTURE_PRIOR_OUTCOME_UNKNOWN_SETTLE_ORIGINAL",
+            "job_id": last["job_id"],
+        }
+    return {
+        "action": "refuse",
+        "reason_code": "FIXTURE_PRIOR_DOCUMENT_TOUCHED_NEW_RUN_REQUIRED",
+        "job_id": last["job_id"],
+    }
 
 
-def followon_preflight(*, launch: dict | None, alive, request: dict, deployment_path: str,
-                       fixture_stage: dict | None, policy_fixtures: dict, owned_fixture_ref: str,
-                       fixture_file_sha256, jobs: list[dict], unsettled_commands: list[dict],
-                       ownership: list[dict]) -> dict:
+def followon_preflight(
+    *,
+    launch: dict | None,
+    alive,
+    request: dict,
+    deployment_path: str,
+    fixture_stage: dict | None,
+    policy_fixtures: dict,
+    owned_fixture_ref: str,
+    fixture_file_sha256,
+    jobs: list[dict],
+    unsettled_commands: list[dict],
+    ownership: list[dict],
+) -> dict:
     """Read-only admission of one dependent native job, before anything is published.
 
     Every check reads the run's own receipts and stores; nothing is inferred from a report. The
@@ -221,38 +293,75 @@ def followon_preflight(*, launch: dict | None, alive, request: dict, deployment_
 
     owned = bool(launch) and launch.get("status") == "owned"
     check("launch_owned", owned, "FOLLOWON_NO_OWNED_LAUNCH")
-    check("instance_alive", owned and alive(int(launch["pid"]), launch.get("creation_time")),
-          "FOLLOWON_RUN_INSTANCE_ENDED_NEW_RUN_REQUIRED")
-    check("request_pid_matches_launch", owned and request.get("pid") == int(launch["pid"]),
-          "FOLLOWON_REQUEST_PID_NOT_RUN_INSTANCE")
-    check("request_deployment_matches", str(request.get("deployment")) == str(deployment_path),
-          "FOLLOWON_REQUEST_DEPLOYMENT_MISMATCH")
+    check(
+        "instance_alive",
+        owned and alive(int(launch["pid"]), launch.get("creation_time")),
+        "FOLLOWON_RUN_INSTANCE_ENDED_NEW_RUN_REQUIRED",
+    )
+    check(
+        "request_pid_matches_launch",
+        owned and request.get("pid") == int(launch["pid"]),
+        "FOLLOWON_REQUEST_PID_NOT_RUN_INSTANCE",
+    )
+    check(
+        "request_deployment_matches",
+        str(request.get("deployment")) == str(deployment_path),
+        "FOLLOWON_REQUEST_DEPLOYMENT_MISMATCH",
+    )
     ref = request.get("owned_fixture_ref")
     if ref == owned_fixture_ref:
         registered = policy_fixtures.get(ref)
-        check("fixture_stage_completed", bool(fixture_stage) and fixture_stage.get("status") == "completed",
-              "FOLLOWON_FIXTURE_NOT_COMPLETED_IN_RUN")
+        check(
+            "fixture_stage_completed",
+            bool(fixture_stage) and fixture_stage.get("status") == "completed",
+            "FOLLOWON_FIXTURE_NOT_COMPLETED_IN_RUN",
+        )
         check("fixture_registered", registered is not None, "FOLLOWON_FIXTURE_NOT_REGISTERED")
-        check("fixture_bytes_match", registered is not None
-              and fixture_file_sha256(registered.get("canonical_path")) == registered.get("sha256"),
-              "FOLLOWON_FIXTURE_BYTES_CHANGED")
+        check(
+            "fixture_bytes_match",
+            registered is not None
+            and fixture_file_sha256(registered.get("canonical_path")) == registered.get("sha256"),
+            "FOLLOWON_FIXTURE_BYTES_CHANGED",
+        )
         reopened = ((fixture_stage or {}).get("catalog_after_reopen") or {}).get("instance") or {}
-        check("fixture_same_instance", owned and reopened.get("pid") == int(launch["pid"])
-              and reopened.get("process_created_at") == launch.get("creation_time"),
-              "FOLLOWON_FIXTURE_FROM_OTHER_INSTANCE")
+        check(
+            "fixture_same_instance",
+            owned
+            and reopened.get("pid") == int(launch["pid"])
+            and reopened.get("process_created_at") == launch.get("creation_time"),
+            "FOLLOWON_FIXTURE_FROM_OTHER_INSTANCE",
+        )
     active = [job["job_id"] for job in jobs if job.get("state") in ACTIVE_JOB_STATES]
     check("no_active_job", not active, "FOLLOWON_JOB_IN_FLIGHT")
     check("no_unsettled_command", not unsettled_commands, "FOLLOWON_UNSETTLED_COMMAND")
     # One run owns one instance, so every slot row of the run's store must be idle and trusted.
-    slots = [{"instance_key": row.get("instance_key"), "native_state": row.get("native_state") or "idle",
-              "native_job_id": row.get("native_job_id"), "document_trust": row.get("document_trust")}
-             for row in ownership]
-    check("native_slot_idle", all(slot["native_state"] == "idle" for slot in slots),
-          "FOLLOWON_NATIVE_SLOT_NOT_IDLE")
-    check("document_not_in_recovery", all(slot["document_trust"] != "recovery_required" for slot in slots),
-          "FOLLOWON_DOCUMENT_RECOVERY_REQUIRED")
-    return {"admitted": not reasons, "checks": checks, "reason_codes": reasons,
-            "active_jobs": active, "unsettled_commands": unsettled_commands, "ownership": slots}
+    slots = [
+        {
+            "instance_key": row.get("instance_key"),
+            "native_state": row.get("native_state") or "idle",
+            "native_job_id": row.get("native_job_id"),
+            "document_trust": row.get("document_trust"),
+        }
+        for row in ownership
+    ]
+    check(
+        "native_slot_idle",
+        all(slot["native_state"] == "idle" for slot in slots),
+        "FOLLOWON_NATIVE_SLOT_NOT_IDLE",
+    )
+    check(
+        "document_not_in_recovery",
+        all(slot["document_trust"] != "recovery_required" for slot in slots),
+        "FOLLOWON_DOCUMENT_RECOVERY_REQUIRED",
+    )
+    return {
+        "admitted": not reasons,
+        "checks": checks,
+        "reason_codes": reasons,
+        "active_jobs": active,
+        "unsettled_commands": unsettled_commands,
+        "ownership": slots,
+    }
 
 
 def reap_child(child, *, timeout=15):
@@ -272,9 +381,14 @@ def reap_child(child, *, timeout=15):
             errors.append(repr(final))
             if isinstance(final, subprocess.TimeoutExpired):
                 stdout, stderr = final.output or "", final.stderr or ""
-    return {"pid": child.pid, "returncode": child.returncode,
-            "stdout": stdout, "stderr": stderr, "cleanup_errors": errors,
-            "reaped": child.returncode is not None}
+    return {
+        "pid": child.pid,
+        "returncode": child.returncode,
+        "stdout": stdout,
+        "stderr": stderr,
+        "cleanup_errors": errors,
+        "reaped": child.returncode is not None,
+    }
 
 
 def snapshot_matches(snapshot: Path, repo: Path) -> bool:
@@ -287,17 +401,22 @@ def snapshot_matches(snapshot: Path, repo: Path) -> bool:
     try:
         inventory = json.loads((snapshot / "input-inventory.json").read_text(encoding="utf-8"))
         from marvd_mcp.qualification.source_identity import is_execution_input, source_manifest
+
         manifest = source_manifest(repo)
-        expected_inventory = {name: sha256 for name, sha256 in inventory.items()
-                              if is_execution_input(name)}
-        current = {row["path"]: row["sha256"] for row in manifest["files"]
-                   if is_execution_input(row["path"])}
+        expected_inventory = {
+            name: sha256 for name, sha256 in inventory.items() if is_execution_input(name)
+        }
+        current = {
+            row["path"]: row["sha256"]
+            for row in manifest["files"]
+            if is_execution_input(row["path"])
+        }
         if not expected_inventory or current != expected_inventory:
             return False
         # Every copied byte stays accounted for; only the repo-side comparison is limited
         # to the product runtime, because tooling and documents may move on.
         for name, expected in inventory.items():
-            for root in ((repo, snapshot) if is_execution_input(name) else (snapshot,)):
+            for root in (repo, snapshot) if is_execution_input(name) else (snapshot,):
                 path = root / name
                 if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
                     return False
@@ -310,12 +429,25 @@ def snapshot_matches(snapshot: Path, repo: Path) -> bool:
 
 def sealed_runtime_identity(path: Path, *, repo: Path, deployment: Path) -> dict:
     """Validate the exact installation tuple and its source/authority inputs before launch."""
-    from marvd_mcp.qualification.source_identity import (content_digest, source_manifest,
-                                                        require_same_execution_inputs)
+    from marvd_mcp.qualification.source_identity import (
+        content_digest,
+        require_same_execution_inputs,
+        source_manifest,
+    )
+
     record = json.loads(path.read_text(encoding="utf-8"))
-    keys = ("schema_version", "source_commit", "source_content_manifest_sha256",
-            "execution_inputs_sha256", "lockfile_sha256", "runtime_fingerprint",
-            "wheel", "bundle", "deployment", "import_observation")
+    keys = (
+        "schema_version",
+        "source_commit",
+        "source_content_manifest_sha256",
+        "execution_inputs_sha256",
+        "lockfile_sha256",
+        "runtime_fingerprint",
+        "wheel",
+        "bundle",
+        "deployment",
+        "import_observation",
+    )
     if content_digest({key: record[key] for key in keys}) != record["candidate_id"]:
         raise ValueError("SEALED_RUNTIME_DIGEST_MISMATCH")
     root = path.parent.resolve()
@@ -333,15 +465,20 @@ def sealed_runtime_identity(path: Path, *, repo: Path, deployment: Path) -> dict
     inputs = json.loads((root / "EXECUTION_INPUT_MANIFEST.json").read_text(encoding="utf-8"))
     # Documentation prose may change while this candidate runs; executable inputs may not.
     record["documentation_delta"] = require_same_execution_inputs(source, source_manifest(repo))
-    if (source["content_sha256"] != record["source_content_manifest_sha256"]
-            or content_digest(inputs["files"]) != inputs["content_sha256"]
-            or inputs["content_sha256"] != record["execution_inputs_sha256"]):
+    if (
+        source["content_sha256"] != record["source_content_manifest_sha256"]
+        or content_digest(inputs["files"]) != inputs["content_sha256"]
+        or inputs["content_sha256"] != record["execution_inputs_sha256"]
+    ):
         raise ValueError("SEALED_EXECUTION_INPUT_MISMATCH")
     from marvd_mcp.qualification.source_identity import is_execution_input
+
     source_paths = {entry["path"] for entry in source["files"]}
     # The repo keeps only the product runtime authoritative; every other sealed source input
     # is read from the build snapshot the candidate was actually made from.
-    snapshot = Path(json.loads((root / "CANDIDATE_BUILD.json").read_text(encoding="utf-8"))["snapshot"])
+    snapshot = Path(
+        json.loads((root / "CANDIDATE_BUILD.json").read_text(encoding="utf-8"))["snapshot"]
+    )
     for ref in inputs["files"]:
         if ref["path"] in source_paths:
             base = repo if is_execution_input(ref["path"]) else snapshot

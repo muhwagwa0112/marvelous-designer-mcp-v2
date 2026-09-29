@@ -5,6 +5,7 @@ and through the control-plane module directly, then proves that nothing was star
 no broker descriptor appears, no broker process exists afterwards, and the store digests are
 unchanged. ``cancel`` is deliberately not called - it is the one control op that writes.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -33,11 +34,18 @@ def digest(path: Path) -> str:
 def broker_processes() -> list[int]:
     import subprocess
 
-    completed = subprocess.run(["powershell", "-NoProfile", "-Command",
-                                "(Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
-                                "Where-Object { $_.CommandLine -match 'broker-serve' } | "
-                                "Select-Object -ExpandProperty ProcessId) -join ','"],
-                               capture_output=True, text=True)
+    completed = subprocess.run(
+        [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            "(Get-CimInstance Win32_Process -Filter \"Name like 'python%'\" | "
+            "Where-Object { $_.CommandLine -match 'broker-serve' } | "
+            "Select-Object -ExpandProperty ProcessId) -join ','",
+        ],
+        capture_output=True,
+        text=True,
+    )
     raw = completed.stdout.strip()
     return [int(value) for value in raw.split(",") if value.strip().isdigit()]
 
@@ -50,8 +58,12 @@ def sample(call, *, repetitions: int) -> dict:
         answers.append(call())
         samples.append((time.perf_counter() - started) * 1000.0)
     samples.sort()
-    return {"calls": len(samples), "ms_p50": round(samples[len(samples) // 2], 3),
-            "ms_max": round(samples[-1], 3), "answers": answers}
+    return {
+        "calls": len(samples),
+        "ms_p50": round(samples[len(samples) // 2], 3),
+        "ms_max": round(samples[-1], 3),
+        "answers": answers,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -67,55 +79,92 @@ def main(argv: list[str] | None = None) -> int:
         if args.job_id:
             job_ids = list(args.job_id)
         else:
-            job_ids = [row["id"] for row in connection.execute(
-                "SELECT id FROM jobs ORDER BY created_at DESC LIMIT 2")]
+            job_ids = [
+                row["id"]
+                for row in connection.execute(
+                    "SELECT id FROM jobs ORDER BY created_at DESC LIMIT 2"
+                )
+            ]
     if not job_ids:
         print(json.dumps({"status": "no_jobs", "root": str(root)}))
         return 2
-    before = {"descriptor": digest(descriptor_path(root)), "jobs_db": digest(root / "jobs.sqlite3"),
-              "ready": broker_ready(root) is not None, "processes": broker_processes()}
+    before = {
+        "descriptor": digest(descriptor_path(root)),
+        "jobs_db": digest(root / "jobs.sqlite3"),
+        "ready": broker_ready(root) is not None,
+        "processes": broker_processes(),
+    }
     client = BrokerClient(root)
     measurements = {}
     for job_id in job_ids:
         measurements[job_id] = {
-            "client_status": sample(lambda job=job_id: client.control("status", job_id=job),
-                                    repetitions=args.repetitions),
-            "client_events": sample(lambda job=job_id: client.control("events", job_id=job),
-                                    repetitions=max(1, args.repetitions // 2)),
-            "module_status": sample(lambda job=job_id: control.status(job, root=root),
-                                    repetitions=args.repetitions),
+            "client_status": sample(
+                lambda job=job_id: client.control("status", job_id=job),
+                repetitions=args.repetitions,
+            ),
+            "client_events": sample(
+                lambda job=job_id: client.control("events", job_id=job),
+                repetitions=max(1, args.repetitions // 2),
+            ),
+            "module_status": sample(
+                lambda job=job_id: control.status(job, root=root), repetitions=args.repetitions
+            ),
         }
-    after = {"descriptor": digest(descriptor_path(root)), "jobs_db": digest(root / "jobs.sqlite3"),
-             "ready": broker_ready(root) is not None, "processes": broker_processes()}
+    after = {
+        "descriptor": digest(descriptor_path(root)),
+        "jobs_db": digest(root / "jobs.sqlite3"),
+        "ready": broker_ready(root) is not None,
+        "processes": broker_processes(),
+    }
     report = {
         "schema_version": 1,
         "generated_at": datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ"),
-        "root": str(root), "job_ids": job_ids, "measurements": measurements,
-        "before": before, "after": after,
+        "root": str(root),
+        "job_ids": job_ids,
+        "measurements": measurements,
+        "before": before,
+        "after": after,
         "started_broker": after["ready"] and not before["ready"],
         "store_unchanged": before["jobs_db"] == after["jobs_db"],
         "descriptor_unchanged": before["descriptor"] == after["descriptor"],
         "new_processes": sorted(set(after["processes"]) - set(before["processes"])),
-        "md_started": False, "native_calls": 0,
-        "latency_ms": {job: round(max(row["ms_max"] for row in measured.values()), 3)
-                       for job, measured in measurements.items()},
+        "md_started": False,
+        "native_calls": 0,
+        "latency_ms": {
+            job: round(max(row["ms_max"] for row in measured.values()), 3)
+            for job, measured in measurements.items()
+        },
     }
-    out = args.out or (REPO / "docs" / "verification"
-                       / f"lr10-control-plane-live-{report['generated_at']}.json")
+    out = args.out or (
+        REPO / "docs" / "verification" / f"lr10-control-plane-live-{report['generated_at']}.json"
+    )
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, sort_keys=True), encoding="utf-8")
-    failures = [name for name, value in (("started_broker", report["started_broker"]),
-                                         ("new_processes", bool(report["new_processes"])),
-                                         ("store_changed", not report["store_unchanged"]),
-                                         ("descriptor_changed",
-                                          not report["descriptor_unchanged"]))
-                if value]
-    print(json.dumps({"report": str(out), "jobs": len(job_ids),
-                      "max_latency_ms": report["latency_ms"],
-                      "started_broker": report["started_broker"],
-                      "store_unchanged": report["store_unchanged"],
-                      "new_processes": report["new_processes"], "failures": failures},
-                     indent=2, sort_keys=True))
+    failures = [
+        name
+        for name, value in (
+            ("started_broker", report["started_broker"]),
+            ("new_processes", bool(report["new_processes"])),
+            ("store_changed", not report["store_unchanged"]),
+            ("descriptor_changed", not report["descriptor_unchanged"]),
+        )
+        if value
+    ]
+    print(
+        json.dumps(
+            {
+                "report": str(out),
+                "jobs": len(job_ids),
+                "max_latency_ms": report["latency_ms"],
+                "started_broker": report["started_broker"],
+                "store_unchanged": report["store_unchanged"],
+                "new_processes": report["new_processes"],
+                "failures": failures,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
     return 1 if failures else 0
 
 

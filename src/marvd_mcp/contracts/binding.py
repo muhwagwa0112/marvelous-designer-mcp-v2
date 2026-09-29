@@ -18,12 +18,21 @@ def validate_type(value: Any, spec: TypeSpec, option_codecs: tuple[str, ...] = (
     children = spec.arguments
     kind = type(value)
     # NativeCodec's tagged containers preserve tuple/map types on the JSON wire.
-    if name == "tuple" and kind is dict and set(value) == {"$codec", "items"} and value["$codec"] == "tuple":
+    if (
+        name == "tuple"
+        and kind is dict
+        and set(value) == {"$codec", "items"}
+        and value["$codec"] == "tuple"
+    ):
         if type(value["items"]) is not list:
             raise ContractError("ARGUMENT_INVALID", "Malformed tuple envelope")
         value, kind = value["items"], list
     if name in ("map", "dict") and kind is dict and "$codec" in value:
-        if set(value) != {"$codec", "items"} or value["$codec"] != "map" or type(value["items"]) is not list:
+        if (
+            set(value) != {"$codec", "items"}
+            or value["$codec"] != "map"
+            or type(value["items"]) is not list
+        ):
             raise ContractError("ARGUMENT_INVALID", "Malformed map envelope")
         if len(children) != 2:
             raise ContractError("CONTRACT_UNRESOLVED", "Map type requires two annotations")
@@ -41,9 +50,12 @@ def validate_type(value: Any, spec: TypeSpec, option_codecs: tuple[str, ...] = (
         return
     if name == "int" and kind is int:
         return
-    if name in ("float", "double") and kind in (int, float):
-        if kind is int or math.isfinite(value):
-            return
+    if (
+        name in ("float", "double")
+        and kind in (int, float)
+        and (kind is int or math.isfinite(value))
+    ):
+        return
     if name == "optional" and len(children) == 1:
         if value is None:
             return
@@ -65,7 +77,7 @@ def validate_type(value: Any, spec: TypeSpec, option_codecs: tuple[str, ...] = (
                 validate_type(child, children[0], option_codecs)
             return
         if len(value) == len(children):
-            for child, annotation in zip(value, children):
+            for child, annotation in zip(value, children, strict=False):
                 validate_type(child, annotation, option_codecs)
             return
     if name in ("map", "dict") and kind is dict and len(children) == 2:
@@ -74,11 +86,18 @@ def validate_type(value: Any, spec: TypeSpec, option_codecs: tuple[str, ...] = (
             validate_type(child, children[1], option_codecs)
         return
     native_name = REVIEWED_OPTION_TYPE_ALIASES.get(spec.name, spec.name.removeprefix("ApiTypes."))
-    if native_name in option_codecs and kind is dict:
-        if (set(value) == {"$codec", "type", "fields"} and value["$codec"] == "native"
-                and value["type"] == native_name and type(value["fields"]) is dict):
-            # Field validation/construction must additionally pass the registered NativeCodec.
-            return
+    if (
+        native_name in option_codecs
+        and kind is dict
+        and (
+            set(value) == {"$codec", "type", "fields"}
+            and value["$codec"] == "native"
+            and value["type"] == native_name
+            and type(value["fields"]) is dict
+        )
+    ):
+        # Field validation/construction must additionally pass the registered NativeCodec.
+        return
     raise ContractError("ARGUMENT_INVALID", f"Argument does not match {spec.raw}")
 
 
@@ -90,13 +109,15 @@ def _bind(overload: OverloadContract, args: tuple | list, kwargs: dict) -> dict[
     positional = [p for p in parameters if p.kind != "keyword_only"]
     if len(args) > len(positional):
         raise ContractError("ARGUMENT_INVALID", "Too many positional arguments")
-    values = {p.name: value for p, value in zip(positional, args)}
+    values = {p.name: value for p, value in zip(positional, args, strict=False)}
     by_name = {p.name: p for p in parameters}
     aliases = dict(binding.argument_aliases)
     for key, value in kwargs.items():
         key = aliases.get(key, key)
         if key not in by_name or key in values or by_name[key].kind == "positional_only":
-            raise ContractError("ARGUMENT_INVALID", "Unknown, duplicate or positional-only argument")
+            raise ContractError(
+                "ARGUMENT_INVALID", "Unknown, duplicate or positional-only argument"
+            )
         values[key] = value
     for parameter in parameters:
         if parameter.name not in values:
@@ -111,9 +132,14 @@ def _bind(overload: OverloadContract, args: tuple | list, kwargs: dict) -> dict[
     return values
 
 
-def bind_overload(contract: APIContract, args: tuple | list = (), kwargs: dict | None = None,
-                  *, preconditions: dict[str, bool] | None = None,
-                  overload_id: str | None = None) -> BoundCall:
+def bind_overload(
+    contract: APIContract,
+    args: tuple | list = (),
+    kwargs: dict | None = None,
+    *,
+    preconditions: dict[str, bool] | None = None,
+    overload_id: str | None = None,
+) -> BoundCall:
     """Pure binding. Preconditions must be trusted observations, not caller assertions.
 
     Native option envelopes remain encoded; the dispatcher decodes them only with
@@ -139,8 +165,12 @@ def bind_overload(contract: APIContract, args: tuple | list = (), kwargs: dict |
             if exc.reason_code != "ARGUMENT_INVALID":
                 raise
     if not matches:
-        raise ContractError("CONTRACT_UNRESOLVED" if not any(o.resolved for o in contract.overloads)
-                            else "ARGUMENT_INVALID", "No approved overload accepts these arguments")
+        raise ContractError(
+            "CONTRACT_UNRESOLVED"
+            if not any(o.resolved for o in contract.overloads)
+            else "ARGUMENT_INVALID",
+            "No approved overload accepts these arguments",
+        )
     if len(matches) != 1:
         raise ContractError("OVERLOAD_AMBIGUOUS", "Choose an explicit reviewed overload")
     overload, values = matches[0]
@@ -153,7 +183,21 @@ def bind_overload(contract: APIContract, args: tuple | list = (), kwargs: dict |
     if binding.signature_adapter_id:
         # The reviewed native wrappers expose argN names but use positional calls.
         # These pinned signatures have no omitted defaults or keyword-only slots.
-        return BoundCall(contract.capability_id, contract.contract_hash, overload,
-                         tuple(values[p.name] for p in overload.signature.parameters), {}, values, paths)
-    return BoundCall(contract.capability_id, contract.contract_hash, overload, tuple(args),
-                     dict(kwargs), values, paths)
+        return BoundCall(
+            contract.capability_id,
+            contract.contract_hash,
+            overload,
+            tuple(values[p.name] for p in overload.signature.parameters),
+            {},
+            values,
+            paths,
+        )
+    return BoundCall(
+        contract.capability_id,
+        contract.contract_hash,
+        overload,
+        tuple(args),
+        dict(kwargs),
+        values,
+        paths,
+    )

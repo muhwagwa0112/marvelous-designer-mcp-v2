@@ -1,4 +1,5 @@
 """Original-host replay admission and portable closure for final surface evidence."""
+
 from pathlib import Path
 
 from marvd_mcp.qualification.source_identity import file_reference
@@ -44,13 +45,26 @@ def collect_surface_report(root, matrix):
                 raise ValueError("SURFACE_REFERENCE_ESCAPE")
             evidence.append(file_reference(path, root))
         evidence.append(file_reference(surface_root / "surface-capture.json", root))
-        status = {"PASS": "PASS", "FAIL": "FAIL", "FAILED": "FAIL",
-                  "UNQUALIFIED": "INCONCLUSIVE", "NOT_RUN": "NOT_RUN"}.get(value["status"], "INCONCLUSIVE")
-        rows.append({"id": case, "status": status, "evidence": evidence,
-                     "reason": value.get("reason", "Original-host authenticated surface observations"),
-                     "execution_origin": "recorded_replay", "native_executed_now": False})
+        status = {
+            "PASS": "PASS",
+            "FAIL": "FAIL",
+            "FAILED": "FAIL",
+            "UNQUALIFIED": "INCONCLUSIVE",
+            "NOT_RUN": "NOT_RUN",
+        }.get(value["status"], "INCONCLUSIVE")
+        rows.append(
+            {
+                "id": case,
+                "status": status,
+                "evidence": evidence,
+                "reason": value.get("reason", "Original-host authenticated surface observations"),
+                "execution_origin": "recorded_replay",
+                "native_executed_now": False,
+            }
+        )
     projected = update_surface_evidence(matrix, cases)
     for row in projected["rows"]:
-        row["evidence"] = [file_reference(surface_root / ref["path"], root)
-                           for ref in row.get("evidence", [])]
+        row["evidence"] = [
+            file_reference(surface_root / ref["path"], root) for ref in row.get("evidence", [])
+        ]
     return rows, projected, sources, dependencies, None

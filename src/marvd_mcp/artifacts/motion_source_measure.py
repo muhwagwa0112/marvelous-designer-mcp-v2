@@ -5,6 +5,7 @@ the armature/bone inventory, the imported rest pose, the action's own frame rang
 pose samples of the measured rig. Nothing here claims how Marvelous Designer loads the file;
 the parent compares these source facts with the loaded motion it observes separately.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -23,10 +24,18 @@ class _Refusal(Exception):
 
 def _import_motion(bpy, source):
     # Animation stays enabled: a motion source without its action is not a motion source.
-    bpy.ops.import_scene.fbx(filepath=str(source), global_scale=1.0, use_manual_orientation=False,
-                             use_anim=True, use_image_search=False, use_subsurf=False,
-                             use_custom_normals=False, ignore_leaf_bones=False,
-                             bake_space_transform=False, automatic_bone_orientation=False)
+    bpy.ops.import_scene.fbx(
+        filepath=str(source),
+        global_scale=1.0,
+        use_manual_orientation=False,
+        use_anim=True,
+        use_image_search=False,
+        use_subsurf=False,
+        use_custom_normals=False,
+        ignore_leaf_bones=False,
+        bake_space_transform=False,
+        automatic_bone_orientation=False,
+    )
 
 
 def _flatten_matrix(matrix):
@@ -63,9 +72,11 @@ def _pose_rows(bpy, armature, frames):
         for name in bones:
             pose = armature.pose.bones[name]
             location, rotation, scale = pose.matrix.decompose()
-            values = [float(location[axis]) for axis in range(3)] + \
-                     [float(rotation[axis]) for axis in range(4)] + \
-                     [float(scale[axis]) for axis in range(3)]
+            values = (
+                [float(location[axis]) for axis in range(3)]
+                + [float(rotation[axis]) for axis in range(4)]
+                + [float(scale[axis]) for axis in range(3)]
+            )
             if any(not math.isfinite(value) for value in values):
                 raise ValueError('MOTION_SOURCE_POSE_NONFINITE')
             poses.append({'bone': name, 'matrix': _flatten_matrix(pose.matrix), 'values': values})
@@ -77,17 +88,20 @@ def _distinct(samples):
     """Whether the sampled poses actually differ over the action's own range."""
     baseline = samples[0]['poses']
     for sample in samples[1:]:
-        for before, after in zip(baseline, sample['poses']):
+        for before, after in zip(baseline, sample['poses'], strict=False):
             if before['bone'] != after['bone']:
                 raise ValueError('MOTION_SOURCE_BONE_ORDER_UNSTABLE')
-            if any(abs(a - b) > 1e-6 for a, b in zip(before['matrix'], after['matrix'])):
+            if any(
+                abs(a - b) > 1e-6 for a, b in zip(before['matrix'], after['matrix'], strict=False)
+            ):
                 return True
     return False
 
 
 def main():
     import bpy
-    arguments = sys.argv[sys.argv.index('--') + 1:]
+
+    arguments = sys.argv[sys.argv.index('--') + 1 :]
     if len(arguments) != 2:
         raise ValueError('Two measurement file paths required')
     request_path, response_path = map(Path, arguments)
@@ -115,7 +129,9 @@ def main():
                 raise _Refusal('MOTION_SOURCE_NO_ACTION')
             # Pose mode reads the rig's own current pose(s): a host export of a loaded motion
             # carries the pose without necessarily carrying an action to play it back.
-            frames = [int(value) for value in (request.get('frames') or [bpy.context.scene.frame_current])]
+            frames = [
+                int(value) for value in (request.get('frames') or [bpy.context.scene.frame_current])
+            ]
             if not frames or len(set(frames)) != len(frames):
                 raise _Refusal('MOTION_SOURCE_POSE_FRAME_INVALID')
             start = end = None
@@ -127,29 +143,52 @@ def main():
     except _Refusal as stop:
         if hashlib.sha256(source.read_bytes()).hexdigest() != before_hash:
             raise ValueError('MOTION_SOURCE_INPUT_CHANGED') from None
-        refusal = {'nonce': request['nonce'], 'source_sha256': before_hash, 'format': 'fbx',
-                   'blender_version': bpy.app.version_string, 'refusal': str(stop),
-                   'measurement_scope': 'source_property_refusal_before_any_motion_fact'}
+        refusal = {
+            'nonce': request['nonce'],
+            'source_sha256': before_hash,
+            'format': 'fbx',
+            'blender_version': bpy.app.version_string,
+            'refusal': str(stop),
+            'measurement_scope': 'source_property_refusal_before_any_motion_fact',
+        }
         with response_path.open('x', encoding='utf-8') as stream:
-            json.dump(refusal, stream, ensure_ascii=False, allow_nan=False, indent=2, sort_keys=True)
+            json.dump(
+                refusal, stream, ensure_ascii=False, allow_nan=False, indent=2, sort_keys=True
+            )
         return
-    rest = [{'bone': bone.name, 'parent': bone.parent.name if bone.parent else None,
-             'matrix_local': _flatten_matrix(bone.matrix_local)}
-            for bone in sorted(armature.data.bones, key=lambda bone: bone.name)]
+    rest = [
+        {
+            'bone': bone.name,
+            'parent': bone.parent.name if bone.parent else None,
+            'matrix_local': _flatten_matrix(bone.matrix_local),
+        }
+        for bone in sorted(armature.data.bones, key=lambda bone: bone.name)
+    ]
     if hashlib.sha256(source.read_bytes()).hexdigest() != before_hash:
         raise ValueError('MOTION_SOURCE_INPUT_CHANGED')
-    result = {'nonce': request['nonce'], 'source_sha256': before_hash, 'format': 'fbx',
-        'blender_version': bpy.app.version_string, 'import_axes': 'auto_detected_by_importer',
+    result = {
+        'nonce': request['nonce'],
+        'source_sha256': before_hash,
+        'format': 'fbx',
+        'blender_version': bpy.app.version_string,
+        'import_axes': 'auto_detected_by_importer',
         'mode': request.get('mode') or 'clip',
-        'armature': armature.name, 'bone_count': len(bones), 'bones': bones, 'rest': rest,
+        'armature': armature.name,
+        'bone_count': len(bones),
+        'bones': bones,
+        'rest': rest,
         'action': action.name if action is not None else None,
-        'frame_start': start, 'frame_end': end,
-        'fps_numerator': rate.numerator, 'fps_denominator': rate.denominator,
+        'frame_start': start,
+        'frame_end': end,
+        'fps_numerator': rate.numerator,
+        'fps_denominator': rate.denominator,
         'sample_frames': [sample['frame'] for sample in samples],
         'sample_seconds': [float(Fraction(sample['frame']) / rate) for sample in samples],
-        'samples': samples, 'distinct_pose': _distinct(samples),
+        'samples': samples,
+        'distinct_pose': _distinct(samples),
         'measurement_scope': 'imported_armature_rest_pose_and_sampled_armature_space_pose_matrices',
-        'animation_scope': 'action_frame_range_and_scene_fps_only_no_curve_interpolation_claim'}
+        'animation_scope': 'action_frame_range_and_scene_fps_only_no_curve_interpolation_claim',
+    }
     with response_path.open('x', encoding='utf-8') as stream:
         json.dump(result, stream, ensure_ascii=False, allow_nan=False, indent=2, sort_keys=True)
 

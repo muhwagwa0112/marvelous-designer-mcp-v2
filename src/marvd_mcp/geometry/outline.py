@@ -1,10 +1,13 @@
 """Bounded Bezier subdivision, exact polynomial area and conservative contour checks."""
+
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass
 
 from .model import Contour, GeometryError, GeometryTolerance, Point, Segment
+
+_DEFAULT_TOLERANCE = GeometryTolerance()
 
 
 def distance(a: Point, b: Point) -> float:
@@ -20,7 +23,9 @@ def point_line_distance(point: Point, a: Point, b: Point) -> float:
     return distance(point, Point(a.x + t * dx, a.y + t * dy))
 
 
-def flatten(segment: Segment, tolerance_mm: float, *, max_segments: int = 4096) -> tuple[Point, ...]:
+def flatten(
+    segment: Segment, tolerance_mm: float, *, max_segments: int = 4096
+) -> tuple[Point, ...]:
     """Convex-hull distance bound, with control-polygon excess guarding backtracking.
 
     This is a bounded approximation for validation/explicit output approximation;
@@ -33,8 +38,10 @@ def flatten(segment: Segment, tolerance_mm: float, *, max_segments: int = 4096) 
     while stack:
         polygon, depth = stack.pop()
         chord = distance(polygon[0], polygon[-1])
-        excess = sum(distance(a, b) for a, b in zip(polygon, polygon[1:])) - chord
-        flat = max((point_line_distance(p, polygon[0], polygon[-1]) for p in polygon[1:-1]), default=0)
+        excess = sum(distance(a, b) for a, b in zip(polygon, polygon[1:], strict=False)) - chord
+        flat = max(
+            (point_line_distance(p, polygon[0], polygon[-1]) for p in polygon[1:-1]), default=0
+        )
         if flat <= tolerance_mm and excess <= tolerance_mm:
             output.append(polygon[-1])
         else:
@@ -42,8 +49,12 @@ def flatten(segment: Segment, tolerance_mm: float, *, max_segments: int = 4096) 
                 raise GeometryError("CURVE_SUBDIVISION_LIMIT")
             levels = [polygon]
             while len(levels[-1]) > 1:
-                levels.append(tuple(Point((a.x + b.x) / 2, (a.y + b.y) / 2)
-                                    for a, b in zip(levels[-1], levels[-1][1:])))
+                levels.append(
+                    tuple(
+                        Point((a.x + b.x) / 2, (a.y + b.y) / 2)
+                        for a, b in zip(levels[-1], levels[-1][1:], strict=False)
+                    )
+                )
             left = tuple(level[0] for level in levels)
             right = tuple(level[-1] for level in reversed(levels))
             stack.extend(((right, depth + 1), (left, depth + 1)))
@@ -54,8 +65,13 @@ def flatten(segment: Segment, tolerance_mm: float, *, max_segments: int = 4096) 
 
 def _power(values: tuple[float, ...]) -> tuple[float, ...]:
     n = len(values) - 1
-    return tuple(sum(values[i] * math.comb(n, i) * math.comb(n - i, k - i) * (-1) ** (k - i)
-                     for i in range(k + 1)) for k in range(n + 1))
+    return tuple(
+        sum(
+            values[i] * math.comb(n, i) * math.comb(n - i, k - i) * (-1) ** (k - i)
+            for i in range(k + 1)
+        )
+        for k in range(n + 1)
+    )
 
 
 def signed_area(contour: Contour) -> float:
@@ -80,8 +96,12 @@ def segment_gap(a: Point, b: Point, c: Point, d: Point) -> float:
     u, v, w, z = _cross(a, b, c), _cross(a, b, d), _cross(c, d, a), _cross(c, d, b)
     if ((u > 0 and v < 0) or (u < 0 and v > 0)) and ((w > 0 and z < 0) or (w < 0 and z > 0)):
         return 0.0
-    return min(point_line_distance(a, c, d), point_line_distance(b, c, d),
-               point_line_distance(c, a, b), point_line_distance(d, a, b))
+    return min(
+        point_line_distance(a, c, d),
+        point_line_distance(b, c, d),
+        point_line_distance(c, a, b),
+        point_line_distance(d, a, b),
+    )
 
 
 @dataclass(frozen=True)
@@ -93,7 +113,9 @@ class ValidatedContour:
     validation_tolerance_mm: float
 
 
-def validate_path(contour: Contour, *, tolerance: GeometryTolerance = GeometryTolerance()) -> ValidatedContour:
+def validate_path(
+    contour: Contour, *, tolerance: GeometryTolerance = _DEFAULT_TOLERANCE
+) -> ValidatedContour:
     normalized = contour.millimetres()
     edges = normalized.segments
     if len(edges) > tolerance.max_segments or len({edge.id for edge in edges}) != len(edges):
@@ -108,7 +130,7 @@ def validate_path(contour: Contour, *, tolerance: GeometryTolerance = GeometryTo
         raise GeometryError("CONTOUR_NOT_CLOSED")
     vertices = [edge.start for edge in edges] + ([] if normalized.closed else [edges[-1].end])
     for i, point in enumerate(vertices):
-        if any(distance(point, other) <= tolerance.length_mm for other in vertices[i + 1:]):
+        if any(distance(point, other) <= tolerance.length_mm for other in vertices[i + 1 :]):
             raise GeometryError("DUPLICATE_POINT")
     samples, remaining = [], tolerance.max_segments
     for edge in edges:
@@ -116,8 +138,11 @@ def validate_path(contour: Contour, *, tolerance: GeometryTolerance = GeometryTo
         samples.append(points)
         remaining -= len(points) - 1
     sampled = tuple(samples)
-    spans = [(a, b, edge.controls != ()) for edge, points in zip(edges, sampled)
-             for a, b in zip(points, points[1:])]
+    spans = [
+        (a, b, edge.controls != ())
+        for edge, points in zip(edges, sampled, strict=False)
+        for a, b in zip(points, points[1:], strict=False)
+    ]
     if len(spans) > tolerance.max_segments:
         raise GeometryError("CURVE_SEGMENT_BUDGET_EXCEEDED")
     for i, (a, b, curved) in enumerate(spans):
@@ -131,9 +156,13 @@ def validate_path(contour: Contour, *, tolerance: GeometryTolerance = GeometryTo
                 shared = b if j == i + 1 else a
                 first = a if shared == b else b
                 last = d if shared == c else c
-                if (abs(_cross(first, shared, last)) <= tolerance.length_mm * distance(first, shared)
-                        and (first.x - shared.x) * (last.x - shared.x)
-                        + (first.y - shared.y) * (last.y - shared.y) > 0):
+                if (
+                    abs(_cross(first, shared, last))
+                    <= tolerance.length_mm * distance(first, shared)
+                    and (first.x - shared.x) * (last.x - shared.x)
+                    + (first.y - shared.y) * (last.y - shared.y)
+                    > 0
+                ):
                     raise GeometryError("ADJACENT_EDGE_OVERLAP")
                 continue
             gap = segment_gap(a, b, c, d)
@@ -145,12 +174,18 @@ def validate_path(contour: Contour, *, tolerance: GeometryTolerance = GeometryTo
     area = signed_area(normalized) if normalized.closed else None
     if area is not None and abs(area) <= tolerance.area_mm2:
         raise GeometryError("ZERO_AREA")
-    return ValidatedContour(normalized, sampled, area,
-                            None if area is None else "ccw" if area > 0 else "cw",
-                            tolerance.curve_validation_mm)
+    return ValidatedContour(
+        normalized,
+        sampled,
+        area,
+        None if area is None else "ccw" if area > 0 else "cw",
+        tolerance.curve_validation_mm,
+    )
 
 
-def validate_outline(contour: Contour, *, tolerance: GeometryTolerance = GeometryTolerance()) -> ValidatedContour:
+def validate_outline(
+    contour: Contour, *, tolerance: GeometryTolerance = _DEFAULT_TOLERANCE
+) -> ValidatedContour:
     if not contour.closed or len(contour.segments) < 2:
         raise GeometryError("CLOSED_OUTLINE_REQUIRED")
     return validate_path(contour, tolerance=tolerance)

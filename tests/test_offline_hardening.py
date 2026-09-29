@@ -1,8 +1,8 @@
 """Targeted offline tests. Native modules and MCP registration are not certified here."""
+
 from __future__ import annotations
 
 import ast
-import json
 import sys
 import time
 import types
@@ -47,8 +47,9 @@ def native(monkeypatch, name, **functions):
 
 
 def test_pattern_getters_use_documented_modules(plugin, monkeypatch):
-    native(monkeypatch, "pattern_api", GetPatternCount=lambda: 1,
-           GetPatternPieceName=lambda i: "앞판")
+    native(
+        monkeypatch, "pattern_api", GetPatternCount=lambda: 1, GetPatternPieceName=lambda i: "앞판"
+    )
     native(monkeypatch, "fabric_api", GetFabricIndexForPattern=lambda i: 0)
     assert plugin["_workflow"]("list_patterns", {}) == [
         {"index": 0, "name": "앞판", "fabric_index": 0, "field_errors": {}}
@@ -94,9 +95,11 @@ def test_checkpoint_requires_new_file(plugin, tmp_path, monkeypatch):
 
 def test_export_typeerror_does_not_retry(plugin, tmp_path, monkeypatch):
     calls = []
+
     def export(*args):
         calls.append(args)
         raise TypeError("could be inside native code")
+
     native(monkeypatch, "export_api", ExportZPrjW=export, ExportZPrj=export)
     with pytest.raises(TypeError):
         plugin["_save_project"](str(tmp_path / "test.zprj"))
@@ -107,6 +110,7 @@ def test_checkpoint_success_is_presence_only(plugin, tmp_path, monkeypatch):
     def export(path, thumbnail):
         Path(path).write_bytes(b"not a native ZPRJ; presence fixture")
         return path
+
     native(monkeypatch, "export_api", ExportZPrjW=export)
     result = plugin["_workflow"]("checkpoint", {"path": str(tmp_path / "fresh.zprj")})
     assert result["validation"] == "artifact_presence" and not result["reopen_verified"]
@@ -122,7 +126,9 @@ def test_raw_export_also_validates_return(plugin, monkeypatch):
 def test_assignment_failure_not_reported_success(plugin, monkeypatch, returned):
     native(monkeypatch, "fabric_api", AssignFabricToPattern=lambda *args: returned)
     with pytest.raises(RuntimeError):
-        plugin["_invoke_api"]({"module": "fabric_api", "function": "AssignFabricToPattern", "args": [0, 0, 1]})
+        plugin["_invoke_api"](
+            {"module": "fabric_api", "function": "AssignFabricToPattern", "args": [0, 0, 1]}
+        )
 
 
 def test_false_getter_is_valid(plugin, monkeypatch):
@@ -136,9 +142,13 @@ def test_untrusted_request_id_cannot_select_output_path(plugin):
     plugin["SECRET_PATH"].write_bytes(b"k" * 32)
     plugin["REQUESTS_DIR"].mkdir()
     request_id = str(uuid.uuid4())
-    request = {"request_id": "../outside", "protocol_version": 2,
-               "deadline_at": (datetime.now(UTC) + timedelta(seconds=10)).isoformat(),
-               "risk": "read_only", "operation": {"kind": "workflow", "workflow": "ping"}}
+    request = {
+        "request_id": "../outside",
+        "protocol_version": 2,
+        "deadline_at": (datetime.now(UTC) + timedelta(seconds=10)).isoformat(),
+        "risk": "read_only",
+        "operation": {"kind": "workflow", "workflow": "ping"},
+    }
     request["signature"] = plugin["_sign"](request, b"k" * 32)
     atomic_write_json(plugin["REQUESTS_DIR"] / f"{request_id}.json", request)
     plugin["main"]()
@@ -167,8 +177,9 @@ class GuardedEngine:
         self.arguments_seen.append(arguments)
         cap = f"workflow.{workflow}"
         # Real guard store, signed token, and argument binding; native execution is simulated.
-        operation = DispatchOperation(kind="workflow", capability_id=cap,
-                                      workflow=workflow, kwargs=arguments)
+        operation = DispatchOperation(
+            kind="workflow", capability_id=cap, workflow=workflow, kwargs=arguments
+        )
         guarded_args = operation.model_dump(mode="json", exclude={"capability_id"})
         token = options.get("confirmation_token")
         if not token or not self.confirmations.consume(token, cap, guarded_args):
@@ -183,21 +194,35 @@ class GuardedEngine:
 class NoRunExecutor:
     def __init__(self):
         self.calls = []
+
     def submit(self, *args):
         self.calls.append(args)
 
 
 @pytest.fixture
 def callback_case(tmp_path):
-    return GuardedEngine(tmp_path), CallbackSubmissionStore(tmp_path / "actions.sqlite3"), NoRunExecutor()
+    return (
+        GuardedEngine(tmp_path),
+        CallbackSubmissionStore(tmp_path / "actions.sqlite3"),
+        NoRunExecutor(),
+    )
 
 
 def submit(case, **changes):
     engine, store, executor = case
-    params = dict(engine=engine, store=store, workflow="rest_callback_request",
-                  arguments={"request": {"url": "https://example.invalid/test"}},
-                  pid=123, timeout=5.0, confirmation_token=None, prepared_action_id=None,
-                  executor=executor, monitor=lambda *a: None, external_risk=Risk.EXTERNAL)
+    params = dict(
+        engine=engine,
+        store=store,
+        workflow="rest_callback_request",
+        arguments={"request": {"url": "https://example.invalid/test"}},
+        pid=123,
+        timeout=5.0,
+        confirmation_token=None,
+        prepared_action_id=None,
+        executor=executor,
+        monitor=lambda *a: None,
+        external_risk=Risk.EXTERNAL,
+    )
     params.update(changes)
     return submit_callback(**params)
 
@@ -215,8 +240,12 @@ def test_approval_retry_reuses_identity_and_native_submission(callback_case):
 
 def test_prepared_arguments_cannot_change(callback_case):
     first = submit(callback_case)
-    result = submit(callback_case, prepared_action_id=first["prepared_action_id"],
-                    confirmation_token=first["confirmation_token"], pid=124)
+    result = submit(
+        callback_case,
+        prepared_action_id=first["prepared_action_id"],
+        confirmation_token=first["confirmation_token"],
+        pid=124,
+    )
     assert result["status"] == "precondition_failed"
     assert callback_case[0].native_calls == 0
 
@@ -235,7 +264,9 @@ def test_callback_claim_is_atomic_and_durable(tmp_path):
     store = CallbackSubmissionStore(path)
     action = store.prepare({"example": True})
     with ThreadPoolExecutor(max_workers=4) as pool:
-        results = list(pool.map(lambda _: CallbackSubmissionStore(path).claim(action["id"]), range(8)))
+        results = list(
+            pool.map(lambda _: CallbackSubmissionStore(path).claim(action["id"]), range(8))
+        )
     assert sum(results) == 1
     assert CallbackSubmissionStore(path).replay_result(action["id"])["status"] == "unknown_outcome"
 
@@ -249,10 +280,14 @@ def test_bad_callback_timeout_rejected_before_guard(callback_case, timeout):
 
 def test_monitor_failure_preserved_on_replay(callback_case):
     first = submit(callback_case)
+
     class BrokenExecutor:
         def submit(self, *args):
             raise RuntimeError("executor shut down")
-    failed = submit(callback_case, confirmation_token=first["confirmation_token"], executor=BrokenExecutor())
+
+    failed = submit(
+        callback_case, confirmation_token=first["confirmation_token"], executor=BrokenExecutor()
+    )
     replay = submit(callback_case, prepared_action_id=first["prepared_action_id"])
     assert failed["status"] == replay["status"] == "unknown_outcome"
     assert callback_case[0].native_calls == 1
@@ -304,16 +339,25 @@ def ipc_case(tmp_path, responder):
     secret = b"i" * 32
     requests, responses = tmp_path / "requests", tmp_path / "responses"
     calls = []
+
     def trigger(request_id):
         calls.append(request_id)
         request = read_json(requests / f"{request_id}.json")
-        response = {"status": "ok", "request_id": request_id,
-                    "capability_id": request["operation"]["capability_id"], "route": "workflow",
-                    "changed": False, "result": {"pong": True}}
+        response = {
+            "status": "ok",
+            "request_id": request_id,
+            "capability_id": request["operation"]["capability_id"],
+            "route": "workflow",
+            "changed": False,
+            "result": {"pong": True},
+        }
         responder(response)
         response["signature"] = sign_mapping(response, secret)
         atomic_write_json(responses / f"{request_id}.json", response)
-    return DispatcherClient(trigger, secret=secret, requests_dir=requests, responses_dir=responses), calls
+
+    return DispatcherClient(
+        trigger, secret=secret, requests_dir=requests, responses_dir=responses
+    ), calls
 
 
 def ping():
@@ -328,8 +372,15 @@ def test_valid_signed_response_accepted(tmp_path):
     assert result["status"] == "ok" and len(calls) == 1
 
 
-@pytest.mark.parametrize("field,value", [("request_id", "other"), ("capability_id", "other"),
-                                         ("route", "python_api"), ("protocol_version", 99)])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("request_id", "other"),
+        ("capability_id", "other"),
+        ("route", "python_api"),
+        ("protocol_version", 99),
+    ],
+)
 def test_signed_wrong_response_is_quarantined(tmp_path, field, value):
     client, calls = ipc_case(tmp_path, lambda r: r.update({field: value}))
     result = client.submit(ping(), Risk.MUTATING, timeout=2.0)
@@ -339,25 +390,37 @@ def test_signed_wrong_response_is_quarantined(tmp_path, field, value):
 
 def test_trigger_exception_not_treated_as_definitely_unsent(tmp_path):
     calls = []
+
     def trigger(request_id):
         calls.append(request_id)
         raise RuntimeError("could have clicked")
-    client = DispatcherClient(trigger, secret=b"i" * 32, requests_dir=tmp_path / "req",
-                              responses_dir=tmp_path / "res")
+
+    client = DispatcherClient(
+        trigger, secret=b"i" * 32, requests_dir=tmp_path / "req", responses_dir=tmp_path / "res"
+    )
     result = client.submit(ping(), Risk.MUTATING, timeout=0.1)
     assert result["status"] == "unknown_outcome" and len(calls) == 1
     assert list((tmp_path / "req").glob("*.json"))
 
 
 def snapshot():
-    return {"document_id": "fixture-document", "patterns": [
-        {"ref": "front", "index": 0, "name": "Front", "fabric_index": 0}],
-        "fabrics": [{"ref": "cotton", "index": 0, "name": "Cotton"}]}
+    return {
+        "document_id": "fixture-document",
+        "patterns": [{"ref": "front", "index": 0, "name": "Front", "fabric_index": 0}],
+        "fabrics": [{"ref": "cotton", "index": 0, "name": "Cotton"}],
+    }
 
 
 def test_plan_is_deterministic_not_approved_or_executed():
-    edits = [{"kind": "rename", "pattern_ref": "front", "name": "앞판"},
-             {"kind": "assign_fabric", "pattern_ref": "front", "fabric_ref": "cotton", "scope": "current_colorway"}]
+    edits = [
+        {"kind": "rename", "pattern_ref": "front", "name": "앞판"},
+        {
+            "kind": "assign_fabric",
+            "pattern_ref": "front",
+            "fabric_ref": "cotton",
+            "scope": "current_colorway",
+        },
+    ]
     first = compile_edit_plan(snapshot(), edits, output_path=r"D:\Output\new.zprj")
     second = compile_edit_plan(snapshot(), edits, output_path=r"D:\Output\new.zprj")
     assert first == second and not first["executable"]
@@ -365,9 +428,18 @@ def test_plan_is_deterministic_not_approved_or_executed():
     assert "runtime_unprobed" in first["blockers"]
 
 
-@pytest.mark.parametrize("path", [r"D:relative.zprj", "relative.zprj", r"D:\..\other.zprj",
-                                  r"D:\CON.zprj", r"D:\file:stream.zprj", r"\\server\share\x.zprj",
-                                  r"D:\file.obj"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        r"D:relative.zprj",
+        "relative.zprj",
+        r"D:\..\other.zprj",
+        r"D:\CON.zprj",
+        r"D:\file:stream.zprj",
+        r"\\server\share\x.zprj",
+        r"D:\file.obj",
+    ],
+)
 def test_offline_windows_paths_reject_unsafe_syntax(path):
     with pytest.raises(ValueError):
         compile_edit_plan(snapshot(), [], output_path=path)
@@ -395,19 +467,29 @@ def server_function(name, namespace):
     node = next(x for x in ast.walk(tree) if isinstance(x, ast.FunctionDef) and x.name == name)
     node.decorator_list = []
     ns = {"Any": Any, "Literal": Literal, **namespace}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), "server-function-under-test", "exec"), ns)
+    exec(
+        compile(ast.Module(body=[node], type_ignores=[]), "server-function-under-test", "exec"), ns
+    )
     return ns[name]
 
 
 def test_mcp_workflow_function_wires_prepared_action(tmp_path):
     calls = []
-    function = server_function("md_workflow_execute", {
-        "STATE_ROOT": tmp_path, "CallbackSubmissionStore": lambda p: "store",
-        "submit_callback": lambda **kw: calls.append(kw) or {"status": "working"},
-        "engine": object(), "executor": object(), "_monitor_callback": object(), "Risk": Risk,
-        # The function now branches on the v3 context; a bridge-less stub selects the legacy
-        # submit_callback path this test asserts.
-        "context": types.SimpleNamespace(bridge=None)})
+    function = server_function(
+        "md_workflow_execute",
+        {
+            "STATE_ROOT": tmp_path,
+            "CallbackSubmissionStore": lambda p: "store",
+            "submit_callback": lambda **kw: calls.append(kw) or {"status": "working"},
+            "engine": object(),
+            "executor": object(),
+            "_monitor_callback": object(),
+            "Risk": Risk,
+            # The function now branches on the v3 context; a bridge-less stub selects the legacy
+            # submit_callback path this test asserts.
+            "context": types.SimpleNamespace(bridge=None),
+        },
+    )
     result = function("rest_callback_request", as_job=True, prepared_action_id="id", pid=1)
     assert result["status"] == "working" and calls[0]["prepared_action_id"] == "id"
 
@@ -428,9 +510,18 @@ def test_callback_monitor_prefers_actual_receipt_over_cancel(tmp_path):
     response["signature"] = sign_mapping(response, secret)
     atomic_write_json(tmp_path / f"{callback_id}.json", response)
     from marvd_mcp.security import verify_mapping
-    function = server_function("_monitor_callback", {
-        "CALLBACKS_DIR": tmp_path, "STATE_ROOT": tmp_path,
-        "load_or_create_secret": lambda path=None: secret, "time": time,
-        "engine": engine, "read_json": read_json, "verify_mapping": verify_mapping})
+
+    function = server_function(
+        "_monitor_callback",
+        {
+            "CALLBACKS_DIR": tmp_path,
+            "STATE_ROOT": tmp_path,
+            "load_or_create_secret": lambda path=None: secret,
+            "time": time,
+            "engine": engine,
+            "read_json": read_json,
+            "verify_mapping": verify_mapping,
+        },
+    )
     function(job.id, callback_id, 0.1)
     assert engine.jobs.get(job.id).status == "completed"

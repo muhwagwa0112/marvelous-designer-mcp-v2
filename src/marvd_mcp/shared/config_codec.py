@@ -1,18 +1,29 @@
 """Strict, stdlib-only v3 sidecar contract. Reading never provisions state or keys."""
+
 from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from .codec import canonical_bytes, digest, loads
 
 MAX_CONFIG_BYTES = 64 * 1024
-CONFIG_FIELDS = frozenset({
-    "schema_version", "protocol_version", "profile_id", "state_root", "artifact_roots",
-    "secret_ref", "server_bundle_sha256", "plugin_bundle_sha256", "shared_codec_sha256",
-})
+CONFIG_FIELDS = frozenset(
+    {
+        "schema_version",
+        "protocol_version",
+        "profile_id",
+        "state_root",
+        "artifact_roots",
+        "secret_ref",
+        "server_bundle_sha256",
+        "plugin_bundle_sha256",
+        "shared_codec_sha256",
+    }
+)
 
 
 def absolute_path(value: Any) -> Path:
@@ -52,7 +63,9 @@ def validate_bridge_config(value: Any) -> dict[str, Any]:
     result["artifact_roots"] = sorted(str(item) for item in normalized)
     reference = value["secret_ref"]
     if not isinstance(reference, str) or not reference.startswith("file:"):
-        raise ValueError("This host bridge requires an installer-provisioned file: secret reference")
+        raise ValueError(
+            "This host bridge requires an installer-provisioned file: secret reference"
+        )
     key = absolute_path(reference[5:])
     if key != state / "secret-v3.bin":
         raise ValueError("Key must be the distinct v3 state/secret-v3.bin")
@@ -64,8 +77,12 @@ def validate_bridge_config(value: Any) -> dict[str, Any]:
     return result
 
 
-def load_bridge_config(path: str | Path, *, allow_development_overrides: bool = False,
-                       environ: Mapping[str, str] | None = None) -> dict[str, Any]:
+def load_bridge_config(
+    path: str | Path,
+    *,
+    allow_development_overrides: bool = False,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
     sidecar = absolute_path(str(path))
     with sidecar.open("rb") as handle:
         raw = handle.read(MAX_CONFIG_BYTES + 1)

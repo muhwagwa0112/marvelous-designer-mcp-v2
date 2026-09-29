@@ -1,4 +1,5 @@
 """Small synthetic containers, not native project-reopen or semantic evidence."""
+
 import io
 import json
 import stat
@@ -25,10 +26,19 @@ def _archive(tmp_path, extras=(), *, pair=True, compression=zipfile.ZIP_STORED):
 
 
 def test_observed_layout_structure_does_not_certify_references(tmp_path):
-    names = ["img_3dwindow_bg.png", "arranged-fixture.osw", "arranged-fixture.cmt",
-             "arranged-fixture.cmp", "arranged-fixture.cpt", "arranged-fixture_0.avt",
-             "arranged-fixture.smp", "displaysettings.json", "snapshotoptionsettings.json",
-             "fitmapsettings.json", "clofiles.json"]
+    names = [
+        "img_3dwindow_bg.png",
+        "arranged-fixture.osw",
+        "arranged-fixture.cmt",
+        "arranged-fixture.cmp",
+        "arranged-fixture.cpt",
+        "arranged-fixture_0.avt",
+        "arranged-fixture.smp",
+        "displaysettings.json",
+        "snapshotoptionsettings.json",
+        "fitmapsettings.json",
+        "clofiles.json",
+    ]
     path = _archive(tmp_path, [(name, b"opaque") for name in names])
     before = path.read_bytes()
     result = inspect_zprj(path, InspectionLimits())
@@ -54,28 +64,43 @@ def _zpac(members):
 
 def test_observed_container_and_manifest_are_enumerated(tmp_path):
     """Live MD2026 layout: ZPAC magic + container header + nested ZIP + clofiles.json."""
-    manifest = json.dumps({"arranged-fixture.xml": "C:/tmp/arranged-fixture.xml",
-                           "arranged-fixture.zpac": "C:/tmp/arranged-fixture.zpac"})
-    path = _archive(tmp_path, [("arranged-fixture.xml", b"opaque document bytes"),
-                               ("clofiles.json", manifest.encode("utf-8")),
-                               ("arranged-fixture.zpac", _zpac([("arranged-fixture.pac", b"p" * 32),
-                                                                 ("seam_texture.png", b"t" * 16)]))],
-                     pair=False)
+    manifest = json.dumps(
+        {
+            "arranged-fixture.xml": "C:/tmp/arranged-fixture.xml",
+            "arranged-fixture.zpac": "C:/tmp/arranged-fixture.zpac",
+        }
+    )
+    path = _archive(
+        tmp_path,
+        [
+            ("arranged-fixture.xml", b"opaque document bytes"),
+            ("clofiles.json", manifest.encode("utf-8")),
+            (
+                "arranged-fixture.zpac",
+                _zpac([("arranged-fixture.pac", b"p" * 32), ("seam_texture.png", b"t" * 16)]),
+            ),
+        ],
+        pair=False,
+    )
     result = inspect_zprj(path, InspectionLimits())
     assert result.structure == "passed"
     assert result.reference_state == "passed"
     assert result.reason_code is None
-    assert set(result.references) == {"arranged-fixture.xml", "arranged-fixture.zpac",
-                                      "arranged-fixture.zpac:arranged-fixture.pac",
-                                      "arranged-fixture.zpac:seam_texture.png"}
+    assert set(result.references) == {
+        "arranged-fixture.xml",
+        "arranged-fixture.zpac",
+        "arranged-fixture.zpac:arranged-fixture.pac",
+        "arranged-fixture.zpac:seam_texture.png",
+    }
     assert result.details["manifest_entries"] == 2
     assert result.details["embedded_members"] == {"arranged-fixture.zpac": 2}
     assert result.details["semantics"] == "unqualified"
 
 
 def test_manifest_reference_missing_fails_closed(tmp_path):
-    manifest = json.dumps({"arranged-fixture.xml": "C:/tmp/arranged-fixture.xml",
-                           "absent.png": "C:/tmp/absent.png"})
+    manifest = json.dumps(
+        {"arranged-fixture.xml": "C:/tmp/arranged-fixture.xml", "absent.png": "C:/tmp/absent.png"}
+    )
     path = _archive(tmp_path, [("clofiles.json", manifest.encode("utf-8"))])
     result = inspect_zprj(path, InspectionLimits())
     assert result.reference_state == "failed"
@@ -83,8 +108,18 @@ def test_manifest_reference_missing_fails_closed(tmp_path):
     assert result.details["missing_references"] == ["absent.png"]
 
 
-@pytest.mark.parametrize("name", ["../escape", "sub/../../escape", r"..\escape",
-                                      "/absolute", "C:/absolute", "C:relative", r"\\host\file"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../escape",
+        "sub/../../escape",
+        r"..\escape",
+        "/absolute",
+        "C:/absolute",
+        "C:relative",
+        r"\\host\file",
+    ],
+)
 def test_unsafe_member_paths_rejected(tmp_path, name):
     with pytest.raises(ExportError, match="ARTIFACT_TRAVERSAL_OR_INVALID_NAME"):
         inspect_zprj(_archive(tmp_path, [(name, b"x")]), InspectionLimits())
@@ -110,8 +145,14 @@ def test_special_members_rejected(tmp_path, kind):
         inspect_zprj(_archive(tmp_path, [(member, b"x")]), InspectionLimits())
 
 
-@pytest.mark.parametrize("entries", [[], [("other.xml", b"x"), ("different.zpac", b"x")],
-    [("sub/doc.xml", b"x"), ("sub/doc.zpac", b"x")]])
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [],
+        [("other.xml", b"x"), ("different.zpac", b"x")],
+        [("sub/doc.xml", b"x"), ("sub/doc.zpac", b"x")],
+    ],
+)
 def test_root_pair_required(tmp_path, entries):
     with pytest.raises(ExportError, match="ZPRJ_ROOT_DOCUMENT_PAIR_MISSING"):
         inspect_zprj(_archive(tmp_path, entries, pair=False), InspectionLimits())
@@ -139,7 +180,8 @@ def test_deflated_multichunk_member_is_streamed(tmp_path):
     result = inspect_zprj(path, InspectionLimits())
     assert result.structure == "passed"
     assert result.details["uncompressed_bytes"] == (
-        len(payload) + len(b"opaque document bytes") + len(b"opaque embedded archive"))
+        len(payload) + len(b"opaque document bytes") + len(b"opaque embedded archive")
+    )
 
 
 def test_encrypted_flag_rejected(tmp_path):
@@ -152,12 +194,15 @@ def test_encrypted_flag_rejected(tmp_path):
         inspect_zprj(path, InspectionLimits())
 
 
-@pytest.mark.parametrize("limits,reason", [
-    (InspectionLimits(max_files=1), "ZPRJ_ENTRY_LIMIT"),
-    (InspectionLimits(max_file_bytes=32), "ZPRJ_COMPRESSED_INPUT_LIMIT"),
-    (InspectionLimits(max_file_bytes=1024), "ZPRJ_MEMBER_SIZE_LIMIT"),
-    (InspectionLimits(max_file_bytes=8192, max_total_bytes=2048), "ZPRJ_TOTAL_SIZE_LIMIT"),
-])
+@pytest.mark.parametrize(
+    "limits,reason",
+    [
+        (InspectionLimits(max_files=1), "ZPRJ_ENTRY_LIMIT"),
+        (InspectionLimits(max_file_bytes=32), "ZPRJ_COMPRESSED_INPUT_LIMIT"),
+        (InspectionLimits(max_file_bytes=1024), "ZPRJ_MEMBER_SIZE_LIMIT"),
+        (InspectionLimits(max_file_bytes=8192, max_total_bytes=2048), "ZPRJ_TOTAL_SIZE_LIMIT"),
+    ],
+)
 def test_small_resource_limits(tmp_path, limits, reason):
     path = _archive(tmp_path, [("large", b"x" * 4096)], compression=zipfile.ZIP_DEFLATED)
     with pytest.raises(ExportError, match=reason):

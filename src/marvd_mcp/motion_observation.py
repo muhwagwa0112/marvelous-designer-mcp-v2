@@ -5,8 +5,9 @@ walks three sampled frames (declared scene_write), exports the host's own pose a
 compares those exports with the source through one pinned reader. A mismatch, a static range or an
 export that cannot be read is a measured refusal - never a loaded_verified claim.
 """
-from pathlib import Path
+
 import json
+from pathlib import Path
 
 from .atomic import sha256_file
 from .fabric_checkpoint import returned
@@ -42,8 +43,15 @@ EXPORT_PRECONDITIONS = ('calibration_options_explicit', 'fresh_output_approved')
 
 
 def _operation(module, function, args=()):
-    return {'kind': 'api', 'capability_id': 'api.%s.%s' % (module, function), 'module': module,
-            'function': function, 'workflow': None, 'args': list(args), 'kwargs': {}}
+    return {
+        'kind': 'api',
+        'capability_id': f'api.{module}.{function}',
+        'module': module,
+        'function': function,
+        'workflow': None,
+        'args': list(args),
+        'kwargs': {},
+    }
 
 
 def _job_motion(session):
@@ -67,7 +75,10 @@ def _job_motion(session):
 
 def _frame(session, function, *, timeout):
     from .animation_observation import call_with_frame_observation
-    receipt = call_with_frame_observation(session, _operation('utility_api', function), timeout=timeout)
+
+    receipt = call_with_frame_observation(
+        session, _operation('utility_api', function), timeout=timeout
+    )
     value = returned(receipt)
     if type(value) not in (int, float):
         raise ValueError('MOTION_OBSERVE_FRAME_UNOBSERVED:' + function)
@@ -87,17 +98,26 @@ def _layer_range(session, *, timeout):
     if capability not in session.bridge.bindings:
         return None
     from .animation_observation import call_with_frame_observation
+
     receipt = call_with_frame_observation(
-        session, _operation('utility_api', 'GetAnimationLayerFrameRange', [0]), timeout=timeout)
+        session, _operation('utility_api', 'GetAnimationLayerFrameRange', [0]), timeout=timeout
+    )
     value = returned(receipt)
-    if (type(value) not in (list, tuple) or len(value) != 2
-            or any(type(item) not in (int, float) for item in value)):
+    if (
+        type(value) not in (list, tuple)
+        or len(value) != 2
+        or any(type(item) not in (int, float) for item in value)
+    ):
         return None
     start, end = float(value[0]), float(value[1])
     if not end > start:
         return None
-    return {'layer': 0, 'frame_start': start, 'frame_end': end,
-            'request_id': receipt.get('request_id')}
+    return {
+        'layer': 0,
+        'frame_start': start,
+        'frame_end': end,
+        'request_id': receipt.get('request_id'),
+    }
 
 
 def _sampler(session, *, mode, evidence_root):
@@ -112,8 +132,13 @@ def _sampler(session, *, mode, evidence_root):
     sha256(digest)
     if not Path(executable).is_file():
         raise ValueError('MOTION_OBSERVE_CONSUMER_EXECUTABLE_MISSING')
-    return MotionSourceSampler(executable=executable, executable_sha256=digest,
-                               sampler_id='motion-observation', evidence_root=evidence_root, mode=mode)
+    return MotionSourceSampler(
+        executable=executable,
+        executable_sha256=digest,
+        sampler_id='motion-observation',
+        evidence_root=evidence_root,
+        mode=mode,
+    )
 
 
 def host_timebase(session):
@@ -124,14 +149,22 @@ def host_timebase(session):
     source file or from documentation.
     """
     profiles = getattr(session.bridge, 'domain_profiles', None) or {}
-    entry = ((profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {})
+    entry = (profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {}
     value = entry.get('host_timebase')
-    if (not isinstance(value, dict) or type(value.get('fps')) not in (int, float) or value['fps'] <= 0
-            or type(value.get('frame_start')) not in (int, float)
-            or not isinstance(value.get('evidence_id'), str) or not value['evidence_id']):
+    if (
+        not isinstance(value, dict)
+        or type(value.get('fps')) not in (int, float)
+        or value['fps'] <= 0
+        or type(value.get('frame_start')) not in (int, float)
+        or not isinstance(value.get('evidence_id'), str)
+        or not value['evidence_id']
+    ):
         return None
-    return {'fps': float(value['fps']), 'frame_start': float(value['frame_start']),
-            'evidence_id': value['evidence_id']}
+    return {
+        'fps': float(value['fps']),
+        'frame_start': float(value['frame_start']),
+        'evidence_id': value['evidence_id'],
+    }
 
 
 def _sample_frames(source_timebase, host, *, document_start, document_end):
@@ -148,20 +181,34 @@ def _sample_frames(source_timebase, host, *, document_start, document_end):
     if len(frames) < 2 or len(set(frames)) < 2:
         raise ValueError('MOTION_OBSERVE_SOURCE_FRAMES_UNOBSERVED')
     source_fps, source_start = source_timebase.get('fps'), source_timebase.get('frame_start')
-    if type(source_fps) not in (int, float) or source_fps <= 0 or type(source_start) not in (int, float):
+    if (
+        type(source_fps) not in (int, float)
+        or source_fps <= 0
+        or type(source_start) not in (int, float)
+    ):
         raise ValueError('MOTION_OBSERVE_SOURCE_TIMEBASE_UNOBSERVED')
     if host is None:
         raise ValueError('MOTION_OBSERVE_HOST_TIMEBASE_UNOBSERVED')
     samples = []
     for frame in frames:
         seconds = (frame - float(source_start)) / float(source_fps)
-        samples.append({'source_frame': frame, 'seconds': seconds,
-                        'host_frame': round(host['frame_start'] + seconds * host['fps'], 6)})
-    outside = [s['host_frame'] for s in samples
-               if s['host_frame'] < document_start or s['host_frame'] > document_end]
+        samples.append(
+            {
+                'source_frame': frame,
+                'seconds': seconds,
+                'host_frame': round(host['frame_start'] + seconds * host['fps'], 6),
+            }
+        )
+    outside = [
+        s['host_frame']
+        for s in samples
+        if s['host_frame'] < document_start or s['host_frame'] > document_end
+    ]
     if outside:
-        raise ValueError('MOTION_OBSERVE_SOURCE_FRAME_OUTSIDE_HOST_RANGE:'
-                         + ','.join('%g' % frame for frame in outside))
+        raise ValueError(
+            'MOTION_OBSERVE_SOURCE_FRAME_OUTSIDE_HOST_RANGE:'
+            + ','.join(f'{frame:g}' for frame in outside)
+        )
     return samples
 
 
@@ -176,26 +223,37 @@ def _record_animation(session, start, end, *, timeout):
     """
     receipt = session.call(
         _operation('utility_api', 'RunAnimationRecording', [float(start), float(end)]),
-        timeout=timeout, observed_preconditions=FRAME_SET_PRECONDITIONS)
-    settled = (receipt.get('transport_state') == 'responded' and receipt.get('api_outcome') == 'success'
-               and receipt.get('postcondition_state') == 'passed'
-               and receipt.get('effect_state') == 'applied')
+        timeout=timeout,
+        observed_preconditions=FRAME_SET_PRECONDITIONS,
+    )
+    settled = (
+        receipt.get('transport_state') == 'responded'
+        and receipt.get('api_outcome') == 'success'
+        and receipt.get('postcondition_state') == 'passed'
+        and receipt.get('effect_state') == 'applied'
+    )
     if not settled:
         raise ValueError('MOTION_OBSERVE_RECORDING_UNSETTLED:' + str(receipt.get('reason_code')))
-    return {'requested_range': [float(start), float(end)], 'receipt': receipt,
-            'layer_after_recording': _layer_range(session, timeout=timeout),
-            'evidence': 'RunAnimationRecording same-call animation layer range readback'}
+    return {
+        'requested_range': [float(start), float(end)],
+        'receipt': receipt,
+        'layer_after_recording': _layer_range(session, timeout=timeout),
+        'evidence': 'RunAnimationRecording same-call animation layer range readback',
+    }
 
 
 def export_profile(session):
     """The reviewed avatar export profile this motion load declares, or a refusal."""
     profiles = getattr(session.bridge, 'domain_profiles', None) or {}
-    entry = ((profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {})
+    entry = (profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {}
     entry = entry.get('export_profile')
-    if (not isinstance(entry, dict) or not isinstance(entry.get('profile'), dict)
-            or not isinstance(entry.get('binding'), dict)
-            or entry['profile'].get('options', {}).get('bExportAvatar') is not True
-            or entry['profile'].get('options', {}).get('bExportGarment') is not False):
+    if (
+        not isinstance(entry, dict)
+        or not isinstance(entry.get('profile'), dict)
+        or not isinstance(entry.get('binding'), dict)
+        or entry['profile'].get('options', {}).get('bExportAvatar') is not True
+        or entry['profile'].get('options', {}).get('bExportGarment') is not False
+    ):
         raise ValueError('MOTION_OBSERVE_AVATAR_EXPORT_PROFILE_UNOBSERVED')
     return entry
 
@@ -216,8 +274,9 @@ def _export_operation(session, target):
     for key in ('inactive_fields', 'unavailable_fields'):
         values[key] = frozenset(values.get(key, []))
     binding = ReviewedExportBinding(**values)
-    options = compile_export_options(profile, binding,
-                                     runtime_fingerprint=values['runtime_fingerprint'])
+    options = compile_export_options(
+        profile, binding, runtime_fingerprint=values['runtime_fingerprint']
+    )
     return export_operation(profile, Path(target), options)
 
 
@@ -234,33 +293,45 @@ def export_alembic_evidence(session, directory, *, document_start, document_end,
     from .presets.export_profiles import ReviewedExportBinding, profile_from_mapping
 
     profiles = getattr(session.bridge, 'domain_profiles', None) or {}
-    entry = ((profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {})
+    entry = (profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {}
     entry = entry.get('alembic_export_profile')
-    if (not isinstance(entry, dict) or not isinstance(entry.get('profile'), dict)
-            or not isinstance(entry.get('binding'), dict)):
+    if (
+        not isinstance(entry, dict)
+        or not isinstance(entry.get('profile'), dict)
+        or not isinstance(entry.get('binding'), dict)
+    ):
         return None
     profile = profile_from_mapping(entry['profile'])
     values = dict(entry['binding'])
     for key in ('inactive_fields', 'unavailable_fields'):
         values[key] = frozenset(values.get(key, []))
-    options = compile_export_options(profile, ReviewedExportBinding(**values),
-                                     runtime_fingerprint=values['runtime_fingerprint'])
+    options = compile_export_options(
+        profile, ReviewedExportBinding(**values), runtime_fingerprint=values['runtime_fingerprint']
+    )
     target = Path(directory) / 'motion.abc'
     if target.exists():
         raise ValueError('MOTION_OBSERVE_ALEMBIC_TARGET_EXISTS')
-    receipt = session.call(export_operation(profile, target, options), timeout=timeout,
-                           observed_preconditions=EXPORT_PRECONDITIONS)
-    evidence = {'target': str(target), 'exists': target.is_file(),
-                'sha256': sha256_file(target) if target.is_file() else None,
-                'size': target.stat().st_size if target.is_file() else None,
-                'transport_state': receipt.get('transport_state'),
-                'api_outcome': receipt.get('api_outcome'),
-                'postcondition_state': receipt.get('postcondition_state'),
-                'effect_state': receipt.get('effect_state'),
-                'reason_code': receipt.get('reason_code'), 'request_id': receipt.get('request_id'),
-                'document_frame_range': [document_start, document_end]}
+    receipt = session.call(
+        export_operation(profile, target, options),
+        timeout=timeout,
+        observed_preconditions=EXPORT_PRECONDITIONS,
+    )
+    evidence = {
+        'target': str(target),
+        'exists': target.is_file(),
+        'sha256': sha256_file(target) if target.is_file() else None,
+        'size': target.stat().st_size if target.is_file() else None,
+        'transport_state': receipt.get('transport_state'),
+        'api_outcome': receipt.get('api_outcome'),
+        'postcondition_state': receipt.get('postcondition_state'),
+        'effect_state': receipt.get('effect_state'),
+        'reason_code': receipt.get('reason_code'),
+        'request_id': receipt.get('request_id'),
+        'document_frame_range': [document_start, document_end],
+    }
     (Path(directory) / 'alembic-export.json').write_text(
-        json.dumps(evidence, ensure_ascii=False, indent=1, default=str), encoding='utf-8')
+        json.dumps(evidence, ensure_ascii=False, indent=1, default=str), encoding='utf-8'
+    )
     return evidence
 
 
@@ -281,22 +352,35 @@ def observe_loaded_motion(session, snapshot, result):
         raise ValueError('MOTION_OBSERVE_SOURCE_MISSING')
     if sha256_file(source) != motion['source_sha256']:
         raise ValueError('MOTION_OBSERVE_SOURCE_CHANGED')
-    timeout = float((session.bridge.bindings.get('api.import_api.ImportFBXW') or {}).get('timeout') or 120)
+    timeout = float(
+        (session.bridge.bindings.get('api.import_api.ImportFBXW') or {}).get('timeout') or 120
+    )
     layer = _layer_range(session, timeout=timeout)
     document_start = _frame(session, 'GetStartAnimationFrame', timeout=timeout)
     document_end = _frame(session, 'GetEndAnimationFrame', timeout=timeout)
     original = _frame(session, 'GetCurrentAnimationFrame', timeout=timeout)
     if not document_end > document_start:
         raise ValueError('MOTION_OBSERVE_RANGE_TOO_SHORT')
-    source_sampler = _sampler(session, mode='clip', evidence_root=Path(session.bridge.output_roots[0])
-                              / 'motion-observation' / request_id / 'source-read')
+    source_sampler = _sampler(
+        session,
+        mode='clip',
+        evidence_root=Path(session.bridge.output_roots[0])
+        / 'motion-observation'
+        / request_id
+        / 'source-read',
+    )
     measured_source = source_sampler(str(source), {})
     if measured_source.get('state') != 'passed':
-        raise ValueError('MOTION_OBSERVE_SOURCE_READ_FAILED:' + str(measured_source.get('reason_code')))
+        raise ValueError(
+            'MOTION_OBSERVE_SOURCE_READ_FAILED:' + str(measured_source.get('reason_code'))
+        )
     host = host_timebase(session)
-    samples = _sample_frames(measured_source['measurements'].get('timebase'), host,
-                             document_start=document_start,
-                             document_end=document_end)
+    samples = _sample_frames(
+        measured_source['measurements'].get('timebase'),
+        host,
+        document_start=document_start,
+        document_end=document_end,
+    )
     range_source = 'source_clip_seconds_mapped_to_host_frames'
     host_frames = [sample['host_frame'] for sample in samples]
     output_root = Path(session.bridge.output_roots[0])
@@ -304,33 +388,50 @@ def observe_loaded_motion(session, snapshot, result):
     directory.mkdir(parents=True, exist_ok=True)
     # The animation-carrying export is measured before the recording attempt: a recording that
     # produces no layer would otherwise take this measurement with it.
-    alembic = export_alembic_evidence(session, directory, document_start=document_start,
-                                     document_end=document_end, timeout=timeout)
+    alembic = export_alembic_evidence(
+        session,
+        directory,
+        document_start=document_start,
+        document_end=document_end,
+        timeout=timeout,
+    )
     # The host exposes no clip-range getter, so the reviewed recording entry point is what turns
     # the loaded motion into a host-side artifact with its own native range readback.
     recorded = _record_animation(session, host_frames[0], host_frames[-1], timeout=timeout)
     exports, receipts = [], []
     for frame in host_frames:
-        moved = session.call(_operation('utility_api', FRAME_MOVE_FUNCTION, [float(frame)]),
-                             timeout=timeout, observed_preconditions=FRAME_SET_PRECONDITIONS)
+        moved = session.call(
+            _operation('utility_api', FRAME_MOVE_FUNCTION, [float(frame)]),
+            timeout=timeout,
+            observed_preconditions=FRAME_SET_PRECONDITIONS,
+        )
         receipts.append(moved)
         if moved.get('transport_state') != 'responded':
             raise ValueError('MOTION_OBSERVE_FRAME_MOVE_UNSETTLED:' + str(frame))
-        target = directory / ('pose-%s.fbx' % ('%g' % frame).replace('.', '_'))
+        target = directory / ('pose-{}.fbx'.format((f'{frame:g}').replace('.', '_')))
         if target.exists():
             raise ValueError('MOTION_OBSERVE_EXPORT_TARGET_EXISTS')
-        exported = session.call(_export_operation(session, target), timeout=timeout,
-                                observed_preconditions=EXPORT_PRECONDITIONS)
+        exported = session.call(
+            _export_operation(session, target),
+            timeout=timeout,
+            observed_preconditions=EXPORT_PRECONDITIONS,
+        )
         receipts.append(exported)
         if exported.get('transport_state') != 'responded' or not target.is_file():
             raise ValueError('MOTION_OBSERVE_EXPORT_UNSETTLED:' + str(frame))
         exports.append({'frame': frame, 'path': str(target), 'sha256': sha256_file(target)})
-    restored = session.call(_operation('utility_api', FRAME_SET_FUNCTION, [float(original)]),
-                            timeout=timeout, observed_preconditions=FRAME_SET_PRECONDITIONS)
+    restored = session.call(
+        _operation('utility_api', FRAME_SET_FUNCTION, [float(original)]),
+        timeout=timeout,
+        observed_preconditions=FRAME_SET_PRECONDITIONS,
+    )
     receipts.append(restored)
     observed_back = _frame(session, 'GetCurrentAnimationFrame', timeout=timeout)
-    frame_restore = {'original': original, 'restored': observed_back,
-                     'verified': abs(observed_back - original) <= FRAME_TOLERANCE}
+    frame_restore = {
+        'original': original,
+        'restored': observed_back,
+        'verified': abs(observed_back - original) <= FRAME_TOLERANCE,
+    }
     if frame_restore['verified'] is not True:
         raise ValueError('MOTION_OBSERVE_FRAME_RESTORE_UNVERIFIED')
     pose_sampler = _sampler(session, mode='pose', evidence_root=directory / 'host-read')
@@ -341,8 +442,9 @@ def observe_loaded_motion(session, snapshot, result):
             raise ValueError('MOTION_OBSERVE_HOST_POSE_READ_FAILED:' + str(read.get('reason_code')))
         pose_reads.append(read['measurements'])
     first = pose_reads[0]
-    pose_signatures = [digest([pose['matrix'] for pose in read['pose_samples'][0]['poses']])
-                       for read in pose_reads]
+    pose_signatures = [
+        digest([pose['matrix'] for pose in read['pose_samples'][0]['poses']]) for read in pose_reads
+    ]
     if len(set(pose_signatures)) < 2:
         # Measured 2026-09-28 on this runtime: MD's ExportFBXW writes one avatar pose no matter
         # which animation frame the session reports as current (six exports at frames
@@ -350,62 +452,110 @@ def observe_loaded_motion(session, snapshot, result):
         # move). A host that exports a frame-independent pose cannot witness a loaded motion
         # through this path, so the observation refuses instead of comparing one pose with three.
         raise ValueError('MOTION_OBSERVE_HOST_POSE_FRAME_INDEPENDENT')
-    combined = {'source_sha256': digest([row['sha256'] for row in exports]), 'mode': 'pose',
-                'blender_version': first['blender_version'], 'action': first.get('action'),
-                'skeleton': first['skeleton'],
-                'pose_samples': [sample for read in pose_reads for sample in read['pose_samples']],
-                'timebase': {'sample_frames': [row['frame'] for row in exports],
-                             'frame_start': host_frames[0], 'frame_end': host_frames[-1],
-                             'sample_seconds': [sample['seconds'] for sample in samples],
-                             'fps': host['fps'], 'host_timebase_evidence': host['evidence_id'],
-                             'timecode_origin': 'host_frames_at_source_sample_seconds'}}
+    combined = {
+        'source_sha256': digest([row['sha256'] for row in exports]),
+        'mode': 'pose',
+        'blender_version': first['blender_version'],
+        'action': first.get('action'),
+        'skeleton': first['skeleton'],
+        'pose_samples': [sample for read in pose_reads for sample in read['pose_samples']],
+        'timebase': {
+            'sample_frames': [row['frame'] for row in exports],
+            'frame_start': host_frames[0],
+            'frame_end': host_frames[-1],
+            'sample_seconds': [sample['seconds'] for sample in samples],
+            'fps': host['fps'],
+            'host_timebase_evidence': host['evidence_id'],
+            'timecode_origin': 'host_frames_at_source_sample_seconds',
+        },
+    }
     combined['samples'] = combined['pose_samples']
     comparison = compare_motion(measured_source['measurements'], combined)
     # The comparison is written beside the sampler responses: a refusal has to be readable as
     # measurements (deltas, bone names, ranges), not only as a reason code.
     (directory / 'comparison.json').write_text(
-        json.dumps({'comparison': comparison, 'host_timebase': combined['timebase'],
-                    'exports': exports,
-                    'frame_range': {'source': range_source, 'sample_frames': samples,
-                                    'document': {'frame_start': document_start,
-                                                 'frame_end': document_end},
-                                    'animation_layer': layer}},
-                   ensure_ascii=False, indent=1, default=str), encoding='utf-8')
+        json.dumps(
+            {
+                'comparison': comparison,
+                'host_timebase': combined['timebase'],
+                'exports': exports,
+                'frame_range': {
+                    'source': range_source,
+                    'sample_frames': samples,
+                    'document': {'frame_start': document_start, 'frame_end': document_end},
+                    'animation_layer': layer,
+                },
+            },
+            ensure_ascii=False,
+            indent=1,
+            default=str,
+        ),
+        encoding='utf-8',
+    )
     if comparison.get('matches') is not True:
         raise ValueError('MOTION_OBSERVE_COMPARISON_FAILED:' + str(comparison.get('reason_code')))
     identity = semantic_identity(measured_source['measurements'], combined, comparison)
-    evidence_id = digest({'request_id': request_id, 'exports': exports,
-                          'comparison': comparison, 'clip_identity': identity['clip_identity']})
-    observation = {'identity_kind': identity['identity_kind'],
-                  'provenance': {'source_path': str(source), 'source_sha256': motion['source_sha256'],
-                                 'rest_pose_sha256': motion['rest_pose_sha256'],
-                                  'rest_pose_source': 'declared_input',
-                                  'import_request_id': request_id},
-                   'timebase': {'host': {'document_frame_start': document_start,
-                                         'document_frame_end': document_end,
-                                         'sample_frames': combined['timebase']['sample_frames']},
-                                'source': measured_source['measurements'].get('timebase')},
-                   'frame_range': {'source': range_source, 'sample_frames': samples,
-                                  'document': {'frame_start': document_start,
-                                               'frame_end': document_end},
-                                  'animation_layer': layer},
-                  'recording': {'requested_range': recorded['requested_range'],
-                                'layer_after_recording': recorded['layer_after_recording'],
-                                'request_id': recorded['receipt'].get('request_id'),
-                                'evidence': recorded['evidence'],
-                                'observation': ((recorded['receipt'].get('operation_result') or {})
-                                                .get('result'))},
-                  'alembic_export': alembic,
-                   'comparison': comparison,
-                   'frame_restore': frame_restore,
-                   'evidence': {'exports': exports, 'source_read': measured_source.get('response_path'),
-                                'host_reads': [read.get('response_path') for read in pose_reads],
-                                'receipt_request_ids': [row.get('request_id') for row in receipts if isinstance(row, dict)]}}
-    return LoadedMotionObservation(source=session, snapshot_sha256=snapshot_hash(snapshot.value),
-        import_request_id=request_id, motion_sha256=motion['source_sha256'],
-        rest_pose_sha256=motion['rest_pose_sha256'], clip_identity=identity['clip_identity'],
-        skeleton_identity=identity['skeleton_identity'], evidence_id=evidence_id,
-        observation=observation)
+    evidence_id = digest(
+        {
+            'request_id': request_id,
+            'exports': exports,
+            'comparison': comparison,
+            'clip_identity': identity['clip_identity'],
+        }
+    )
+    observation = {
+        'identity_kind': identity['identity_kind'],
+        'provenance': {
+            'source_path': str(source),
+            'source_sha256': motion['source_sha256'],
+            'rest_pose_sha256': motion['rest_pose_sha256'],
+            'rest_pose_source': 'declared_input',
+            'import_request_id': request_id,
+        },
+        'timebase': {
+            'host': {
+                'document_frame_start': document_start,
+                'document_frame_end': document_end,
+                'sample_frames': combined['timebase']['sample_frames'],
+            },
+            'source': measured_source['measurements'].get('timebase'),
+        },
+        'frame_range': {
+            'source': range_source,
+            'sample_frames': samples,
+            'document': {'frame_start': document_start, 'frame_end': document_end},
+            'animation_layer': layer,
+        },
+        'recording': {
+            'requested_range': recorded['requested_range'],
+            'layer_after_recording': recorded['layer_after_recording'],
+            'request_id': recorded['receipt'].get('request_id'),
+            'evidence': recorded['evidence'],
+            'observation': ((recorded['receipt'].get('operation_result') or {}).get('result')),
+        },
+        'alembic_export': alembic,
+        'comparison': comparison,
+        'frame_restore': frame_restore,
+        'evidence': {
+            'exports': exports,
+            'source_read': measured_source.get('response_path'),
+            'host_reads': [read.get('response_path') for read in pose_reads],
+            'receipt_request_ids': [
+                row.get('request_id') for row in receipts if isinstance(row, dict)
+            ],
+        },
+    }
+    return LoadedMotionObservation(
+        source=session,
+        snapshot_sha256=snapshot_hash(snapshot.value),
+        import_request_id=request_id,
+        motion_sha256=motion['source_sha256'],
+        rest_pose_sha256=motion['rest_pose_sha256'],
+        clip_identity=identity['clip_identity'],
+        skeleton_identity=identity['skeleton_identity'],
+        evidence_id=evidence_id,
+        observation=observation,
+    )
 
 
 observe_loaded_motion.required_bindings = REQUIRED_BINDINGS
@@ -424,18 +574,35 @@ def seal_host_timebase(export_evidence, reader_result):
     archive's time span, known only to within that +/-1 frame rounding. A rate is sealed only
     when exactly one standard rate lies inside that bound; otherwise nothing is assumed.
     """
-    if (not isinstance(export_evidence, dict) or not isinstance(reader_result, dict)
-            or reader_result.get('state') != 'passed' or not reader_result.get('evidence_id')):
+    if (
+        not isinstance(export_evidence, dict)
+        or not isinstance(reader_result, dict)
+        or reader_result.get('state') != 'passed'
+        or not reader_result.get('evidence_id')
+    ):
         raise ValueError('HOST_TIMEBASE_CONTROL_UNPASSED')
     target = Path(str(export_evidence.get('target') or ''))
-    if (not export_evidence.get('sha256') or reader_result.get('source_sha256') != export_evidence['sha256']
-            or not target.is_file() or sha256_file(target) != export_evidence['sha256']):
+    if (
+        not export_evidence.get('sha256')
+        or reader_result.get('source_sha256') != export_evidence['sha256']
+        or not target.is_file()
+        or sha256_file(target) != export_evidence['sha256']
+    ):
         raise ValueError('HOST_TIMEBASE_CONTROL_SCOPE_MISMATCH')
     document_start, document_end = export_evidence.get('document_frame_range') or (None, None)
     measured = reader_result.get('measurements') or {}
-    blender_fps, start, end = measured.get('fps'), measured.get('frame_start'), measured.get('frame_end')
-    if (type(document_start) not in (int, float) or type(document_end) not in (int, float)
-            or type(blender_fps) not in (int, float) or type(start) is not int or type(end) is not int):
+    blender_fps, start, end = (
+        measured.get('fps'),
+        measured.get('frame_start'),
+        measured.get('frame_end'),
+    )
+    if (
+        type(document_start) not in (int, float)
+        or type(document_end) not in (int, float)
+        or type(blender_fps) not in (int, float)
+        or type(start) is not int
+        or type(end) is not int
+    ):
         raise ValueError('HOST_TIMEBASE_CONTROL_INCOMPLETE')
     host_span, archive_span = float(document_end - document_start), end - start
     if host_span <= 0 or archive_span < 2 or blender_fps <= 0:
@@ -445,8 +612,15 @@ def seal_host_timebase(export_evidence, reader_result):
     candidates = [rate for rate in STANDARD_RATES if low <= rate <= high]
     if len(candidates) != 1:
         raise ValueError('HOST_TIMEBASE_AMBIGUOUS' if candidates else 'HOST_TIMEBASE_NONSTANDARD')
-    return {'fps': candidates[0], 'frame_start': float(document_start),
-            'evidence_id': str(reader_result.get('evidence_id')),
-            'derivation': {'host_frame_span': host_span, 'archive_frame_span': archive_span,
-                           'reader_fps': float(blender_fps), 'bound': [low, high],
-                           'source_sha256': export_evidence['sha256']}}
+    return {
+        'fps': candidates[0],
+        'frame_start': float(document_start),
+        'evidence_id': str(reader_result.get('evidence_id')),
+        'derivation': {
+            'host_frame_span': host_span,
+            'archive_frame_span': archive_span,
+            'reader_fps': float(blender_fps),
+            'bound': [low, high],
+            'source_sha256': export_evidence['sha256'],
+        },
+    }

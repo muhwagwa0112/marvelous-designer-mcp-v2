@@ -1,18 +1,19 @@
 """Offline actual acquisition/client paths with synthetic OS/pipe observations; no service spawn."""
+
 import json
 import os
-from pathlib import Path
 import sys
-from types import SimpleNamespace
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from scripts import native_driver_broker as acquisition
-from scripts.native_driver_support import latest_attempt, write_attempt
 from marvd_mcp.broker import client as broker_client
 from marvd_mcp.shared import bootstrap
+from scripts import native_driver_broker as acquisition
+from scripts.native_driver_support import latest_attempt, write_attempt
 
 
 @pytest.fixture
@@ -20,43 +21,92 @@ def scope(tmp_path, monkeypatch):
     for key in ("MARVD_BROKER_ROOT", broker_client.EXPECTED_SERVICE_ENV):
         monkeypatch.delenv(key, raising=False)
     run, authority, run_id = tmp_path / "run", tmp_path / "authority", "future-run"
-    write_attempt(run, run_id, "install", {"status": "installed", "authority_root": str(authority),
-                                           "deployment_path": str(tmp_path / "deployment.json")})
-    state = {"live": None, "descriptor": None, "starts": [], "alive": set(), "identities": {},
-             "parents": {}, "commands": {}}
-    expected = {"launcher": {"path": str(Path(sys.executable).resolve()), "sha256": "a" * 64},
-                "base": {"path": str(Path(getattr(sys, "_base_executable", sys.executable)).resolve()),
-                         "sha256": "b" * 64}}
+    write_attempt(
+        run,
+        run_id,
+        "install",
+        {
+            "status": "installed",
+            "authority_root": str(authority),
+            "deployment_path": str(tmp_path / "deployment.json"),
+        },
+    )
+    state = {
+        "live": None,
+        "descriptor": None,
+        "starts": [],
+        "alive": set(),
+        "identities": {},
+        "parents": {},
+        "commands": {},
+    }
+    expected = {
+        "launcher": {"path": str(Path(sys.executable).resolve()), "sha256": "a" * 64},
+        "base": {
+            "path": str(Path(getattr(sys, "_base_executable", sys.executable)).resolve()),
+            "sha256": "b" * 64,
+        },
+    }
     monkeypatch.setattr(acquisition, "_expected_interpreters", lambda: expected)
-    def observe(pid): return dict(state["identities"][pid])
+
+    def observe(pid):
+        return dict(state["identities"][pid])
+
     def detail(pid):
         if pid not in state["alive"]:
             raise OSError("offline process unavailable")
-        return {"process": observe(pid), "parent_pid": state["parents"][pid],
-                "command_line": list(state["commands"][pid])}
+        return {
+            "process": observe(pid),
+            "parent_pid": state["parents"][pid],
+            "command_line": list(state["commands"][pid]),
+        }
+
     monkeypatch.setattr(acquisition, "_process_detail", detail)
     monkeypatch.setattr(acquisition, "observe_process_identity", observe)
     monkeypatch.setattr(bootstrap, "observe_process_identity", observe)
     monkeypatch.setattr(acquisition, "pid_alive", lambda pid: pid in state["alive"])
     monkeypatch.setattr(broker_client, "broker_ready", lambda *a, **k: state["live"])
     monkeypatch.setattr(broker_client, "read_descriptor", lambda *a: state["descriptor"])
+
     def spawn(command, **kwargs):
         state["starts"].append((command, kwargs))
         pid = 4000 + len(state["starts"])
-        created = datetime(2026, 9, 26, 13, 26, 58, 97444, tzinfo=timezone.utc) + timedelta(seconds=len(state["starts"]) - 1)
-        state["identities"][pid] = {"pid": pid, "process_created_at": created.isoformat(),
-            "executable_identity": "a" * 64, "executable_path": sys.executable}
+        created = datetime(2026, 9, 26, 13, 26, 58, 97444, tzinfo=UTC) + timedelta(
+            seconds=len(state["starts"]) - 1
+        )
+        state["identities"][pid] = {
+            "pid": pid,
+            "process_created_at": created.isoformat(),
+            "executable_identity": "a" * 64,
+            "executable_path": sys.executable,
+        }
         state["parents"][pid] = os.getpid()
         state["commands"][pid] = list(command)
         state["alive"].add(pid)
-        state["live"] = state["descriptor"] = {"pid": pid, "root": str(authority),
-            "instance_id": str(uuid.uuid4()), "epoch": len(state["starts"]), "nonce": "DO_NOT_RECORD_NONCE",
-            "schema_version": 1, "pipe": "synthetic-pipe"}
+        state["live"] = state["descriptor"] = {
+            "pid": pid,
+            "root": str(authority),
+            "instance_id": str(uuid.uuid4()),
+            "epoch": len(state["starts"]),
+            "nonce": "DO_NOT_RECORD_NONCE",
+            "schema_version": 1,
+            "pipe": "synthetic-pipe",
+        }
         return SimpleNamespace(pid=pid)
+
     monkeypatch.setattr(broker_client.subprocess, "Popen", spawn)
-    monkeypatch.setattr(broker_client.BrokerClient, "shutdown", lambda *a, **k: pytest.fail("no shutdown authorized"))
-    return SimpleNamespace(run=run, authority=authority, run_id=run_id, state=state,
-                           owner=acquisition.ServiceAcquisition(run, run_id))
+    monkeypatch.setattr(
+        broker_client.BrokerClient,
+        "shutdown",
+        lambda *a, **k: pytest.fail("no shutdown authorized"),
+    )
+    return SimpleNamespace(
+        run=run,
+        authority=authority,
+        run_id=run_id,
+        state=state,
+        owner=acquisition.ServiceAcquisition(run, run_id),
+    )
 
 
 def test_fresh_caller_without_env_reuses_original_service_without_restart(scope, monkeypatch):
@@ -75,7 +125,12 @@ def test_fresh_caller_without_env_reuses_original_service_without_restart(scope,
 
 @pytest.mark.parametrize("ready", [True, False])
 def test_unrecorded_foreign_service_or_descriptor_is_protected(scope, ready):
-    foreign = {"pid": 16748, "root": str(scope.authority), "epoch": 2, "instance_id": str(uuid.uuid4())}
+    foreign = {
+        "pid": 16748,
+        "root": str(scope.authority),
+        "epoch": 2,
+        "instance_id": str(uuid.uuid4()),
+    }
     scope.state["descriptor"] = foreign
     scope.state["live"] = foreign if ready else None
     scope.state["alive"].add(16748)
@@ -87,14 +142,17 @@ def test_unrecorded_foreign_service_or_descriptor_is_protected(scope, ready):
 
 def test_failure_after_start_preserves_original_owner_before_job_can_fail(scope, monkeypatch):
     from test_final_native_driver import load_driver
+
     monkeypatch.setitem(sys.modules, "native_driver_broker", acquisition)
     driver = load_driver()
     monkeypatch.setattr(driver, "NATIVE_ROOT", scope.run)
     monkeypatch.setattr(driver, "CONFIG", SimpleNamespace(run_id=scope.run_id, deployment=None))
     monkeypatch.setattr(driver, "_launch", lambda: {"pid": 999})
+
     def fail_before_job(pid):
         assert scope.owner.recorded() is not None
         raise RuntimeError("offline pre-submit failure")
+
     monkeypatch.setattr(driver, "_focus_window", fail_before_job)
     with pytest.raises(RuntimeError, match="offline pre-submit failure"):
         driver._submit("domain.plan", {})
@@ -104,15 +162,24 @@ def test_failure_after_start_preserves_original_owner_before_job_can_fail(scope,
     assert owners[0]["broker_launch_ref"] == recorded["launch_ref"]
     assert owners[0]["pid"] == 4001
     assert "stages/broker-service-acquired" in recorded["acquisition_ref"]["path"]
-    assert driver._READ_DEPENDENCIES[recorded["acquisition_ref"]["path"]]["stage"] == "broker-service-acquired"
+    assert (
+        driver._READ_DEPENDENCIES[recorded["acquisition_ref"]["path"]]["stage"]
+        == "broker-service-acquired"
+    )
 
 
-def test_spawn_receipt_survives_identity_observation_failure_without_second_spawn(scope, monkeypatch):
-    def unavailable(pid): raise OSError("offline identity unavailable")
+def test_spawn_receipt_survives_identity_observation_failure_without_second_spawn(
+    scope, monkeypatch
+):
+    def unavailable(pid):
+        raise OSError("offline identity unavailable")
+
     monkeypatch.setattr(acquisition, "observe_process_identity", unavailable)
     with pytest.raises(OSError, match="offline identity unavailable"):
         scope.owner.ensure()
-    record = json.loads(latest_attempt(scope.run, scope.run_id, "broker-service-launch").read_text())
+    record = json.loads(
+        latest_attempt(scope.run, scope.run_id, "broker-service-launch").read_text()
+    )
     assert record["launched"]["pid"] == 4001 and record["role"] == "broker_service_launch"
     assert len(scope.state["starts"]) == 1
     assert scope.owner.recorded() is None
@@ -153,9 +220,18 @@ def test_original_spawn_ref_tamper_refuses(scope):
 
 
 def test_publisher_identity_and_later_read_receipts_do_not_grant_service_ownership(scope):
-    write_attempt(scope.run, scope.run_id, "publisher-launch", {"role": "native_fence_publisher",
-        "pid": 999, "publisher_instance_id": str(uuid.uuid4())})
-    write_attempt(scope.run, scope.run_id, "read", {"broker": {"pid": 888, "instance_id": str(uuid.uuid4()), "epoch": 1}})
+    write_attempt(
+        scope.run,
+        scope.run_id,
+        "publisher-launch",
+        {"role": "native_fence_publisher", "pid": 999, "publisher_instance_id": str(uuid.uuid4())},
+    )
+    write_attempt(
+        scope.run,
+        scope.run_id,
+        "read",
+        {"broker": {"pid": 888, "instance_id": str(uuid.uuid4()), "epoch": 1}},
+    )
     assert scope.owner.cleanup_owners() == []
     service = scope.owner.ensure()
     assert scope.owner.cleanup_owners()[0]["pid"] == service["service"]["pid"] != 999
@@ -188,19 +264,32 @@ def test_child_launch_does_not_inherit_previous_service_pin(scope, monkeypatch):
 
 def test_original_launch_and_kernel_identity_precede_ready_admission(scope, monkeypatch):
     checked = []
+
     def ready(*a, **k):
         if scope.state["starts"]:
-            checked.append(latest_attempt(scope.run, scope.run_id, "broker-service-launch-identity"))
+            checked.append(
+                latest_attempt(scope.run, scope.run_id, "broker-service-launch-identity")
+            )
             assert not (scope.run / "stages/broker-service-acquired").exists()
         return scope.state["live"]
+
     monkeypatch.setattr(broker_client, "broker_ready", ready)
     result = scope.owner.ensure()
     assert checked and result["mode"] == "created"
 
 
 def test_racing_foreign_descriptor_is_not_adopted_without_spawn(scope, monkeypatch):
-    observations = iter([None, {"pid": 999, "instance_id": str(uuid.uuid4()),
-                               "root": str(scope.authority), "epoch": 1}])
+    observations = iter(
+        [
+            None,
+            {
+                "pid": 999,
+                "instance_id": str(uuid.uuid4()),
+                "root": str(scope.authority),
+                "epoch": 1,
+            },
+        ]
+    )
     monkeypatch.setattr(broker_client, "broker_ready", lambda *a, **k: next(observations))
     with pytest.raises(ValueError, match="BROKER_SPAWN_DESCRIPTOR_MISMATCH"):
         scope.owner.ensure()
@@ -221,14 +310,19 @@ def test_missing_descriptor_does_not_hide_unrecorded_broker_state(scope):
     assert scope.state["starts"] == []
 
 
-def test_detached_stdio_is_pinned_and_carries_original_acquisition_ref(scope, monkeypatch, capsys, tmp_path):
+def test_detached_stdio_is_pinned_and_carries_original_acquisition_ref(
+    scope, monkeypatch, capsys, tmp_path
+):
     from test_final_native_driver import load_driver
+
     monkeypatch.setitem(sys.modules, "native_driver_broker", acquisition)
     driver = load_driver()
     monkeypatch.setattr(driver, "NATIVE_ROOT", scope.run)
     monkeypatch.setattr(driver, "CONFIG", SimpleNamespace(run_id=scope.run_id, deployment=None))
     import native_driver_faults
+
     seen = []
+
     async def stdio(**kwargs):
         recorded = scope.owner.recorded()
         assert recorded is not None
@@ -237,12 +331,17 @@ def test_detached_stdio_is_pinned_and_carries_original_acquisition_ref(scope, mo
         assert kwargs["environment"]["MARVD_BROKER_AUTOSTART"] == "0"
         seen.append(recorded["acquisition_ref"])
         return {"results": [{"job_id": "offline-job"}]}
+
     monkeypatch.setattr(native_driver_faults, "stdio_calls", stdio)
-    request = tmp_path / "request.json"; request.write_text('{}')
+    request = tmp_path / "request.json"
+    request.write_text('{}')
     # Bootstrap readiness and follow-on admission are separate gates with their own tests.
     monkeypatch.setattr(driver, "_require_ready_bootstrap", lambda stage: None)
-    monkeypatch.setattr(driver, "_followon_admission", lambda request: {"admitted": True, "checks": {},
-                                                                         "reason_codes": []})
+    monkeypatch.setattr(
+        driver,
+        "_followon_admission",
+        lambda request: {"admitted": True, "checks": {}, "reason_codes": []},
+    )
     returned = driver.stage_submit_detached(SimpleNamespace(request=request, kind="domain.read"))
     emitted = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     transcript = json.loads(Path(emitted["transcript"]).read_text())
@@ -252,6 +351,7 @@ def test_detached_stdio_is_pinned_and_carries_original_acquisition_ref(scope, mo
 
 def test_helper_loads_as_top_level_driver_module_and_reuses_record(scope, monkeypatch):
     import importlib.util
+
     first = scope.owner.ensure()
     path = Path(acquisition.__file__)
     monkeypatch.syspath_prepend(str(path.parent))

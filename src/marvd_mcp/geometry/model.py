@@ -1,4 +1,5 @@
 """Unit-bearing, immutable design geometry, independent of MD's topology JSON."""
+
 from __future__ import annotations
 
 import math
@@ -70,9 +71,19 @@ class Contour:
 
     def millimetres(self) -> Contour:
         factor = unit_scale(self.unit)
-        return Contour(tuple(Segment(edge.id, edge.start.scaled(factor), edge.end.scaled(factor),
-                                     tuple(p.scaled(factor) for p in edge.controls))
-                             for edge in self.segments), "mm", self.closed)
+        return Contour(
+            tuple(
+                Segment(
+                    edge.id,
+                    edge.start.scaled(factor),
+                    edge.end.scaled(factor),
+                    tuple(p.scaled(factor) for p in edge.controls),
+                )
+                for edge in self.segments
+            ),
+            "mm",
+            self.closed,
+        )
 
 
 @dataclass(frozen=True)
@@ -95,5 +106,7 @@ def contour_from_points(points, *, unit: str, closed: bool, prefix: str = "edge"
     vertices = tuple(p if isinstance(p, Point) else Point(*p) for p in points)
     if len(vertices) < (3 if closed else 2):
         raise GeometryError("TOO_FEW_POINTS")
-    pairs = zip(vertices, vertices[1:] + (vertices[:1] if closed else ()))
-    return Contour(tuple(Segment(f"{prefix}:{i}", a, b) for i, (a, b) in enumerate(pairs)), unit, closed)
+    pairs = zip(vertices, vertices[1:] + (vertices[:1] if closed else ()), strict=False)
+    return Contour(
+        tuple(Segment(f"{prefix}:{i}", a, b) for i, (a, b) in enumerate(pairs)), unit, closed
+    )

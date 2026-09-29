@@ -1,4 +1,5 @@
 """Static import closure: what a case really executes, so a source change invalidates it (R4)."""
+
 import sys
 from pathlib import Path
 
@@ -21,8 +22,12 @@ def test_closure_follows_repository_imports():
     closure = static_closure(REPO / "tests/test_broker_control_plane.py", root=REPO)
     files = set(closure.files)
     assert "tests/test_broker_control_plane.py" in files
-    for expected in ("src/marvd_mcp/broker/__init__.py", "src/marvd_mcp/broker/store.py",
-                     "src/marvd_mcp/broker/control.py", "src/marvd_mcp/cli.py"):
+    for expected in (
+        "src/marvd_mcp/broker/__init__.py",
+        "src/marvd_mcp/broker/store.py",
+        "src/marvd_mcp/broker/control.py",
+        "src/marvd_mcp/cli.py",
+    ):
         assert expected in files, expected
     # A module from an unrelated area is not dragged in by the walk.
     assert "src/marvd_mcp/qualification/profiles.py" not in files
@@ -71,8 +76,9 @@ def test_closure_cache_key_covers_bytes_manifest_and_parser_version(tmp_path):
     assert first != closure_cache_key(source, dependency_manifest_hash="m2")
     source.write_text("X = 2\n", encoding="utf-8")
     assert closure_cache_key(source, dependency_manifest_hash="m1") != first
-    assert dependency_manifest_hash(files=["module.py"], root=tmp_path) != \
-        dependency_manifest_hash(files=[], root=tmp_path)
+    assert dependency_manifest_hash(files=["module.py"], root=tmp_path) != dependency_manifest_hash(
+        files=[], root=tmp_path
+    )
 
 
 def test_dynamic_import_and_parse_error_are_reported_not_dropped(tmp_path):
@@ -80,8 +86,10 @@ def test_dynamic_import_and_parse_error_are_reported_not_dropped(tmp_path):
     (tmp_path / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
     (tmp_path / "tests").mkdir()
     test = tmp_path / "tests" / "test_flags.py"
-    test.write_text("import importlib\n\ndef test_x(name):\n    importlib.import_module(name)\n",
-                    encoding="utf-8")
+    test.write_text(
+        "import importlib\n\ndef test_x(name):\n    importlib.import_module(name)\n",
+        encoding="utf-8",
+    )
     flagged = static_closure(test, root=tmp_path)
     assert flagged.incomplete is True and flagged.unresolved_dynamic
     assert flagged.as_dict()["incomplete"] is True
@@ -91,8 +99,9 @@ def test_dynamic_import_and_parse_error_are_reported_not_dropped(tmp_path):
     errored = static_closure(test, root=tmp_path)
     assert errored.import_error and errored.incomplete is True
     literal = tmp_path / "tests" / "test_literal.py"
-    literal.write_text("import importlib\n\ndef test_x():\n    importlib.import_module('json')\n",
-                       encoding="utf-8")
+    literal.write_text(
+        "import importlib\n\ndef test_x():\n    importlib.import_module('json')\n", encoding="utf-8"
+    )
     clean = static_closure(literal, root=tmp_path)
     assert clean.unresolved_dynamic == () and clean.incomplete is False
 
@@ -104,8 +113,11 @@ def test_closure_cache_reuses_only_an_unchanged_source(tmp_path):
     (tmp_path / "tests").mkdir()
     test = tmp_path / "tests" / "test_cache.py"
     test.write_text("from pkg import value\n", encoding="utf-8")
-    cache = ClosureCache(manifest_provider=lambda: dependency_manifest_hash(
-        files=["src/pkg/value.py"], root=tmp_path))
+    cache = ClosureCache(
+        manifest_provider=lambda: dependency_manifest_hash(
+            files=["src/pkg/value.py"], root=tmp_path
+        )
+    )
     first = closure_for_tests(["tests/test_cache.py"], root=tmp_path, cache=cache)
     second = closure_for_tests(["tests/test_cache.py"], root=tmp_path, cache=cache)
     assert first.files == second.files and cache.hits == 1
@@ -120,14 +132,21 @@ def test_closure_of_a_real_test_makes_a_source_change_decidable():
     from marvd_mcp.qualification import ApplicabilityRecord, evaluate_applicability
 
     closure = static_closure(REPO / "tests/test_broker_control_plane.py", root=REPO).files
-    record = ApplicabilityRecord(case_id="AC-014", capability="core_readonly", evidence_id="ev",
-                                 evidence_sha256="e" * 64,
-                                 test_id="tests/test_broker_control_plane.py",
-                                 test_revision=closure["tests/test_broker_control_plane.py"],
-                                 assertions=("a",), closure=closure)
-    inside = evaluate_applicability([record], changes={
-        "src/marvd_mcp/broker/store.py": "different"})
+    record = ApplicabilityRecord(
+        case_id="AC-014",
+        capability="core_readonly",
+        evidence_id="ev",
+        evidence_sha256="e" * 64,
+        test_id="tests/test_broker_control_plane.py",
+        test_revision=closure["tests/test_broker_control_plane.py"],
+        assertions=("a",),
+        closure=closure,
+    )
+    inside = evaluate_applicability(
+        [record], changes={"src/marvd_mcp/broker/store.py": "different"}
+    )
     assert inside["decisions"][0]["decision"] == "required_retest"
-    outside = evaluate_applicability([record], changes={
-        "src/marvd_mcp/qualification/profiles.py": "different"})
+    outside = evaluate_applicability(
+        [record], changes={"src/marvd_mcp/qualification/profiles.py": "different"}
+    )
     assert outside["decisions"][0]["decision"] == "reuse"

@@ -14,13 +14,14 @@ pair rule is refused. Curved lines are parsed and classified through
 geometry/curve_codec.py (measured 2026-09-22); arc length and MD's own dense sampling stay
 unclaimed, so the internal line remains the authority for those.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
 
-from .model import GeometryError, Point, finite
 from .curve_codec import classification, segments, typed_points
+from .model import GeometryError, Point, finite
 
 EVIDENCE_ID = "sewing-probe-7e042c5e-4c0e-40c2-a10a-f16be7128b49"
 SEAM_LIST_KEY = "SeamLinePairGroupList"
@@ -33,7 +34,7 @@ def _text(value: Any, reason: str) -> str:
     return value
 
 
-def _line(entry: Any, identifier_key: str, index: int) -> "ExportedLine":
+def _line(entry: Any, identifier_key: str, index: int) -> ExportedLine:
     if not isinstance(entry, dict):
         raise GeometryError("SEAM_JSON_LINE_INVALID")
     identifier = _text(entry.get(identifier_key), "SEAM_JSON_LINE_ID_INVALID")
@@ -41,12 +42,19 @@ def _line(entry: Any, identifier_key: str, index: int) -> "ExportedLine":
         points = typed_points(entry.get("PointList"))
         compiled = segments(points)
     except GeometryError as error:
-        raise GeometryError("SEAM_JSON_LINE_POINTS_INVALID" if error.reason_code == "CURVE_POINTS_INVALID"
-                            else error.reason_code) from None
-    return ExportedLine(identifier=identifier, index=index,
-                        points=tuple(point.position for point in points),
-                        point_types=tuple(point.kind for point in points),
-                        curve_segments=compiled, classification=classification(points))
+        raise GeometryError(
+            "SEAM_JSON_LINE_POINTS_INVALID"
+            if error.reason_code == "CURVE_POINTS_INVALID"
+            else error.reason_code
+        ) from None
+    return ExportedLine(
+        identifier=identifier,
+        index=index,
+        points=tuple(point.position for point in points),
+        point_types=tuple(point.kind for point in points),
+        curve_segments=compiled,
+        classification=classification(points),
+    )
 
 
 @dataclass(frozen=True)
@@ -80,7 +88,9 @@ class ExportedShape:
 
     def line(self, line_id: str) -> tuple[bool, int, ExportedLine]:
         """Return (is_base, index, line) for one exported line id, never guessing."""
-        matches = [(True, item.index, item) for item in self.base_lines if item.identifier == line_id]
+        matches = [
+            (True, item.index, item) for item in self.base_lines if item.identifier == line_id
+        ]
         for position, group in enumerate(self.internal_lines):
             matches.extend((False, position, item) for item in group if item.identifier == line_id)
         if len(matches) != 1:
@@ -122,10 +132,13 @@ def _end(entry: Any) -> ExportedSeamEnd:
     if type(direction) is not bool:
         raise GeometryError("SEAM_JSON_DIRECTION_UNOBSERVED")
     length = entry.get("LengthParam") if isinstance(entry.get("LengthParam"), dict) else {}
-    return ExportedSeamEnd(shape_id=_text(entry.get("ShapeID"), "SEAM_JSON_SHAPE_ID_INVALID"),
-        line_id=_text(entry.get("LineID"), "SEAM_JSON_LINE_ID_INVALID"), direction=direction,
+    return ExportedSeamEnd(
+        shape_id=_text(entry.get("ShapeID"), "SEAM_JSON_SHAPE_ID_INVALID"),
+        line_id=_text(entry.get("LineID"), "SEAM_JSON_LINE_ID_INVALID"),
+        direction=direction,
         start_ratio=_ratio(length.get("fStart"), "SEAM_JSON_RATIO_INVALID"),
-        end_ratio=_ratio(length.get("fEnd"), "SEAM_JSON_RATIO_INVALID"))
+        end_ratio=_ratio(length.get("fEnd"), "SEAM_JSON_RATIO_INVALID"),
+    )
 
 
 def parse_shapes(payload: Any) -> tuple[ExportedShape, ...]:
@@ -147,11 +160,17 @@ def parse_shapes(payload: Any) -> tuple[ExportedShape, ...]:
         for group in raw_internal:
             if not isinstance(group, dict) or not isinstance(group.get("LineList"), list):
                 raise GeometryError("SEAM_JSON_INTERNAL_LINES_INVALID")
-            internal.append(tuple(_line(item, "ID", index)
-                                   for index, item in enumerate(group["LineList"])))
-        shapes.append(ExportedShape(identifier=_text(entry.get("ID"), "SEAM_JSON_PATTERN_ID_INVALID"),
-            name=_text(entry.get("Name"), "SEAM_JSON_PATTERN_NAME_INVALID"),
-            base_lines=base, internal_lines=tuple(internal)))
+            internal.append(
+                tuple(_line(item, "ID", index) for index, item in enumerate(group["LineList"]))
+            )
+        shapes.append(
+            ExportedShape(
+                identifier=_text(entry.get("ID"), "SEAM_JSON_PATTERN_ID_INVALID"),
+                name=_text(entry.get("Name"), "SEAM_JSON_PATTERN_NAME_INVALID"),
+                base_lines=base,
+                internal_lines=tuple(internal),
+            )
+        )
     if not shapes or len({shape.identifier for shape in shapes}) != len(shapes):
         raise GeometryError("SEAM_JSON_PATTERN_IDENTITY_INVALID")
     return tuple(shapes)
@@ -171,10 +190,15 @@ def parse_seams(payload: Any) -> tuple[ExportedSeam, ...]:
         for pair in pairs:
             if not isinstance(pair, dict) or set(pair) != {"First", "Second"}:
                 raise GeometryError("SEAM_JSON_PAIR_INVALID")
-            seams.append(ExportedSeam(
-                name=_text(entry.get("Name"), "SEAM_JSON_GROUP_NAME_INVALID"),
-                first=_end(pair["First"]), second=_end(pair["Second"]),
-                pair_count=len(pairs), turned=entry.get("bIsTurned") is True))
+            seams.append(
+                ExportedSeam(
+                    name=_text(entry.get("Name"), "SEAM_JSON_GROUP_NAME_INVALID"),
+                    first=_end(pair["First"]),
+                    second=_end(pair["Second"]),
+                    pair_count=len(pairs),
+                    turned=entry.get("bIsTurned") is True,
+                )
+            )
     if len({seam.name for seam in seams}) != len(seams):
         raise GeometryError("SEAM_JSON_GROUP_NAME_DUPLICATE")
     return tuple(seams)

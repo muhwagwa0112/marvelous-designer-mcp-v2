@@ -1,4 +1,5 @@
 """Short FULL-synchronous SQLite transactions; never enclose native or trigger calls."""
+
 from __future__ import annotations
 
 import math
@@ -17,13 +18,23 @@ class InstanceBusy(StateConflict):
 
 
 class StateDatabase:
-    def __init__(self, path: Path, *, clock: Callable[[], float], busy_timeout: float = 0.0,
-                 read_only: bool = False):
+    def __init__(
+        self,
+        path: Path,
+        *,
+        clock: Callable[[], float],
+        busy_timeout: float = 0.0,
+        read_only: bool = False,
+    ):
         self.path = Path(path).resolve()
         self.clock = clock
         self.read_only = read_only
-        if (isinstance(busy_timeout, bool) or not isinstance(busy_timeout, (int, float))
-                or not math.isfinite(busy_timeout) or busy_timeout < 0):
+        if (
+            isinstance(busy_timeout, bool)
+            or not isinstance(busy_timeout, (int, float))
+            or not math.isfinite(busy_timeout)
+            or busy_timeout < 0
+        ):
             raise ValueError("Database timeout must be finite and nonnegative")
         self.busy_timeout = busy_timeout
         if read_only:
@@ -47,9 +58,12 @@ class StateDatabase:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if version not in (0, 3, 4):
                 raise StateConflict("Not a v3 state database; inventory legacy state separately")
-            existing = {row[0] for row in db.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
-            )}
+            existing = {
+                row[0]
+                for row in db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+                )
+            }
             if version == 0 and existing:
                 raise StateConflict("Refusing to initialize v3 in an existing database")
             for statement in (
@@ -94,7 +108,9 @@ class StateDatabase:
     @contextmanager
     def connection(self):
         target = self.path.as_uri() + '?mode=ro' if self.read_only else self.path
-        db = sqlite3.connect(target, uri=self.read_only, timeout=self.busy_timeout, isolation_level=None)
+        db = sqlite3.connect(
+            target, uri=self.read_only, timeout=self.busy_timeout, isolation_level=None
+        )
         db.row_factory = sqlite3.Row
         try:
             if not self.read_only:
@@ -117,5 +133,7 @@ class StateDatabase:
                 raise
 
     def event(self, db, request_id: str, state: str, reason: str | None = None) -> None:
-        db.execute("INSERT INTO journal(request_id,state,recorded_at,reason_code) VALUES(?,?,?,?)",
-                   (request_id, state, self.clock(), reason))
+        db.execute(
+            "INSERT INTO journal(request_id,state,recorded_at,reason_code) VALUES(?,?,?,?)",
+            (request_id, state, self.clock(), reason),
+        )

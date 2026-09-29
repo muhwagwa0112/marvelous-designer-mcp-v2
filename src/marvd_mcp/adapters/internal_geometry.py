@@ -1,9 +1,12 @@
 """Correlate native internal DTO endpoints with independently observed child rows."""
+
 from __future__ import annotations
 
 from ..geometry.model import Contour, GeometryError, GeometryTolerance, Point, Segment, finite
 from ..geometry.outline import distance, validate_path
 from .md2026_geometry import _index, _object, _rows
+
+_DEFAULT_TOLERANCE = GeometryTolerance()
 
 
 def _candidate(child, record, position, tolerance):
@@ -34,7 +37,11 @@ def _candidate(child, record, position, tolerance):
                 raise GeometryError('INTERNAL_ENDPOINT_UNOBSERVED')
             local = Point(*values)
             point = Point(local.x + position.x, local.y + position.y)
-            matches = [i for i, candidate in enumerate(points) if distance(point, candidate) <= tolerance.length_mm]
+            matches = [
+                i
+                for i, candidate in enumerate(points)
+                if distance(point, candidate) <= tolerance.length_mm
+            ]
             if len(matches) != 1:
                 raise GeometryError('INTERNAL_POINT_TRANSFORM_OR_MATCH_UNQUALIFIED')
             endpoints.append(point)
@@ -45,9 +52,13 @@ def _candidate(child, record, position, tolerance):
         length = distance(*endpoints)
         if abs(length - finite(expected[number]['Line length'])) > tolerance.length_mm:
             raise GeometryError('INTERNAL_NATIVE_LENGTH_MISMATCH')
-        edge = {'segment_index': number, 'start_mm': [endpoints[0].x, endpoints[0].y],
-                'end_mm': [endpoints[1].x, endpoints[1].y], 'length_mm': length,
-                'native_forward_observed': True}
+        edge = {
+            'segment_index': number,
+            'start_mm': [endpoints[0].x, endpoints[0].y],
+            'end_mm': [endpoints[1].x, endpoints[1].y],
+            'length_mm': length,
+            'native_forward_observed': True,
+        }
         outgoing[start] = (end, edge)
         incoming[end] = start
         by_number[number] = edge
@@ -60,28 +71,55 @@ def _candidate(child, record, position, tolerance):
     closed = not starts and not ends
     if not closed and (len(starts) != 1 or len(ends) != 1):
         raise GeometryError('INTERNAL_PATH_CONNECTIVITY_UNQUALIFIED')
-    first = min(vertices, key=lambda i: (points[i].x, points[i].y)) if closed else next(iter(starts))
+    first = (
+        min(vertices, key=lambda i: (points[i].x, points[i].y)) if closed else next(iter(starts))
+    )
     cursor, edges, visited = first, [], set()
     while cursor in outgoing and cursor not in visited:
         visited.add(cursor)
         cursor, edge = outgoing[cursor]
         edges.append(edge)
-    if len(edges) != len(lines) or (closed and cursor != first) or (not closed and cursor not in ends):
+    if (
+        len(edges) != len(lines)
+        or (closed and cursor != first)
+        or (not closed and cursor not in ends)
+    ):
         raise GeometryError('INTERNAL_PATH_DISCONNECTED')
-    contour = Contour(tuple(Segment(str(edge['segment_index']), Point(*edge['start_mm']),
-                                    Point(*edge['end_mm'])) for edge in edges), 'mm', closed)
+    contour = Contour(
+        tuple(
+            Segment(str(edge['segment_index']), Point(*edge['start_mm']), Point(*edge['end_mm']))
+            for edge in edges
+        ),
+        'mm',
+        closed,
+    )
     checked = validate_path(contour, tolerance=tolerance)
-    return {'child_index': _index(child.get('Shape index')), 'dto_name': record.get('name'),
-            'closed': closed, 'winding': checked.winding, 'edges': edges,
-            'transform': 'native DTO point + observed pattern position',
-            'native_length_call_verified': False}
+    return {
+        'child_index': _index(child.get('Shape index')),
+        'dto_name': record.get('name'),
+        'closed': closed,
+        'winding': checked.winding,
+        'edges': edges,
+        'transform': 'native DTO point + observed pattern position',
+        'native_length_call_verified': False,
+    }
 
 
-def correlate_internal_paths(input_raw, records_value, *, expected_name: str,
-                             pattern_position_2d, tolerance: GeometryTolerance = GeometryTolerance()) -> dict:
+def correlate_internal_paths(
+    input_raw,
+    records_value,
+    *,
+    expected_name: str,
+    pattern_position_2d,
+    tolerance: GeometryTolerance = _DEFAULT_TOLERANCE,
+) -> dict:
     source = _object(input_raw)
     patterns = source.get('Pattern InputInformation')
-    if type(patterns) is not list or len(patterns) != 1 or patterns[0].get('Pattern name') != expected_name:
+    if (
+        type(patterns) is not list
+        or len(patterns) != 1
+        or patterns[0].get('Pattern name') != expected_name
+    ):
         raise GeometryError('INTERNAL_PATTERN_TARGET_MISMATCH')
     position = Point(*pattern_position_2d)
     children = patterns[0].get('Children Information')
@@ -89,11 +127,21 @@ def correlate_internal_paths(input_raw, records_value, *, expected_name: str,
     if type(children) is not list or not children or type(records) is not list:
         raise GeometryError('INTERNAL_RECORD_SCHEMA_INVALID')
     inner = [row for row in children[1:] if row.get('Shape type') == 'InnerShape']
-    unknown = [row.get('Shape type') for row in children[1:] if row.get('Shape type') not in {'InnerShape', 'Base Line'}]
-    report = {'paths': [], 'unresolved': [], 'all_listed_inner_shapes_matched': False,
-              'whole_native_child_inventory_verified': False}
+    unknown = [
+        row.get('Shape type')
+        for row in children[1:]
+        if row.get('Shape type') not in {'InnerShape', 'Base Line'}
+    ]
+    report = {
+        'paths': [],
+        'unresolved': [],
+        'all_listed_inner_shapes_matched': False,
+        'whole_native_child_inventory_verified': False,
+    }
     if unknown:
-        report['unresolved'].append({'reason_code': 'UNSUPPORTED_NATIVE_CHILD_TYPES', 'types': unknown})
+        report['unresolved'].append(
+            {'reason_code': 'UNSUPPORTED_NATIVE_CHILD_TYPES', 'types': unknown}
+        )
     used = set()
     for child in inner:
         matches, failures = [], []
@@ -104,14 +152,22 @@ def correlate_internal_paths(input_raw, records_value, *, expected_name: str,
             except (GeometryError, KeyError, TypeError, ValueError) as error:
                 failures.append(getattr(error, 'reason_code', 'INTERNAL_DATA_INVALID'))
         if len(matches) != 1 or matches[0][0] in used:
-            report['unresolved'].append({'child_index': child.get('Shape index'),
-                'reason_code': 'INTERNAL_RECORD_MATCH_AMBIGUOUS' if matches else 'INTERNAL_RECORD_UNMATCHED',
-                'candidate_failures': sorted(set(failures))})
+            report['unresolved'].append(
+                {
+                    'child_index': child.get('Shape index'),
+                    'reason_code': 'INTERNAL_RECORD_MATCH_AMBIGUOUS'
+                    if matches
+                    else 'INTERNAL_RECORD_UNMATCHED',
+                    'candidate_failures': sorted(set(failures)),
+                }
+            )
             continue
         ordinal, path = matches[0]
         used.add(ordinal)
         report['paths'].append(path)
     if len(used) != len(records):
         report['unresolved'].append({'reason_code': 'UNMATCHED_NATIVE_INTERNAL_RECORDS'})
-    report['all_listed_inner_shapes_matched'] = not report['unresolved'] and len(report['paths']) == len(inner)
+    report['all_listed_inner_shapes_matched'] = not report['unresolved'] and len(
+        report['paths']
+    ) == len(inner)
     return report

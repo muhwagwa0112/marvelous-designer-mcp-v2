@@ -1,4 +1,5 @@
 """Installer-owned bindings selected from documented AND observed signatures."""
+
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -16,19 +17,31 @@ def _json_containers(value):
     return value
 
 
-def build_profile_bindings(official: dict[str, Any], runtime: dict[str, Any], *,
-                           profile_id: str = "first_edit") -> dict[str, dict[str, Any]]:
+def build_profile_bindings(
+    official: dict[str, Any], runtime: dict[str, Any], *, profile_id: str = "first_edit"
+) -> dict[str, dict[str, Any]]:
     fingerprint = runtime_fingerprint(runtime)
     if fingerprint is None:
         raise ValueError("RUNTIME_FINGERPRINT_UNRESOLVED")
-    reviewed = reviewed_builtin_bindings(official, runtime_fingerprint=fingerprint,
-                                         approval_id="md-mcp-work-order-20260921-adapters", runtime=runtime)
+    reviewed = reviewed_builtin_bindings(
+        official,
+        runtime_fingerprint=fingerprint,
+        approval_id="md-mcp-work-order-20260921-adapters",
+        runtime=runtime,
+    )
     registry = ContractRegistry(official, runtime, approved_bindings=reviewed)
-    names = {"api.pattern_api.GetPatternCount", "api.pattern_api.GetPatternPieceName",
-             "api.fabric_api.GetFabricIndexForPattern"}
+    names = {
+        "api.pattern_api.GetPatternCount",
+        "api.pattern_api.GetPatternPieceName",
+        "api.fabric_api.GetFabricIndexForPattern",
+    }
     if profile_id != "core_readonly":
-        names |= {"api.pattern_api.SetPatternPieceName", "api.fabric_api.AssignFabricToPattern",
-                  "api.import_api.ImportZprjW", "api.export_api.ExportZPrjW"}
+        names |= {
+            "api.pattern_api.SetPatternPieceName",
+            "api.fabric_api.AssignFabricToPattern",
+            "api.import_api.ImportZprjW",
+            "api.export_api.ExportZPrjW",
+        }
     bindings = {}
     for name in sorted(names):
         contract = registry.get(name)
@@ -40,34 +53,54 @@ def build_profile_bindings(official: dict[str, Any], runtime: dict[str, Any], *,
         overload = overloads[0]
         reviewed_binding = overload.binding
         _, module, function = name.split(".", 2)
-        bindings[name] = {"profile_id": profile_id, "kind": "api", "module": module,
-            "function": function, "workflow": None, "effects": sorted(reviewed_binding.effects),
+        bindings[name] = {
+            "profile_id": profile_id,
+            "kind": "api",
+            "module": module,
+            "function": function,
+            "workflow": None,
+            "effects": sorted(reviewed_binding.effects),
             "return_rule": reviewed_binding.return_rule,
-            "contract_sha256": contract.contract_hash, "signature": overload.signature.raw,
+            "contract_sha256": contract.contract_hash,
+            "signature": overload.signature.raw,
             "preconditions": list(reviewed_binding.preconditions),
             "required_postconditions": list(reviewed_binding.required_postconditions),
             "validators": [asdict(v) for v in reviewed_binding.validators],
             "runtime_fingerprint": fingerprint,
-            "documented_signature": reviewed_binding.documented_signature or reviewed_binding.signature,
+            "documented_signature": reviewed_binding.documented_signature
+            or reviewed_binding.signature,
             "signature_adapter_id": reviewed_binding.signature_adapter_id,
             "argument_aliases": dict(reviewed_binding.argument_aliases),
             "type_aliases": dict(reviewed_binding.type_aliases),
             "signature_provenance": list(overload.provenance),
             "approval_id": reviewed_binding.approval_id,
-            "paths": [{"position": next(i for i, p in enumerate(overload.signature.parameters)
-                                         if p.name == path.argument),
-                       "name": path.argument, "direction": path.role}
-                      for path in reviewed_binding.path_specs]}
+            "paths": [
+                {
+                    "position": next(
+                        i
+                        for i, p in enumerate(overload.signature.parameters)
+                        if p.name == path.argument
+                    ),
+                    "name": path.argument,
+                    "direction": path.role,
+                }
+                for path in reviewed_binding.path_specs
+            ],
+        }
         if name == "api.import_api.ImportZprjW":
             from .adapters.project import ZPRJ_FIELDS
-            bindings[name].update(option_fields={"ImportZPRJOption": ZPRJ_FIELDS},
-                                  invalidates_topology=True,
-                                  required_postconditions=["project_path_matches"],
-                                  postcondition_adapter="project_path_matches",
-                                  option_fields_provenance="official_api_types_reviewed_not_runtime_defaults",
-                                  workflow_postconditions="restored managed targets verified by WorkflowRunner")
-            bindings[name]["contract_sha256"] = digest({key: value for key, value in bindings[name].items()
-                                                       if key != "contract_sha256"})
+
+            bindings[name].update(
+                option_fields={"ImportZPRJOption": ZPRJ_FIELDS},
+                invalidates_topology=True,
+                required_postconditions=["project_path_matches"],
+                postcondition_adapter="project_path_matches",
+                option_fields_provenance="official_api_types_reviewed_not_runtime_defaults",
+                workflow_postconditions="restored managed targets verified by WorkflowRunner",
+            )
+            bindings[name]["contract_sha256"] = digest(
+                {key: value for key, value in bindings[name].items() if key != "contract_sha256"}
+            )
     workflows = ["list_patterns", "list_fabrics", "scene_info", "runtime_manifest"]
     if profile_id != "core_readonly":
         workflows += ["checkpoint", "save_project"]
@@ -77,22 +110,29 @@ def build_profile_bindings(official: dict[str, Any], runtime: dict[str, Any], *,
             save = registry.get("api.export_api.ExportZPrjW")
             if save.contract_state != "resolved":
                 raise ValueError("CONTRACT_UNRESOLVED:api.export_api.ExportZPrjW")
-        binding = {"profile_id": profile_id, "kind": "workflow", "module": None,
-                   "function": None, "workflow": workflow,
-                   "effects": ["scene_read", "file_write"] if saving else ["scene_read"],
-                   "return_rule": "GetterValue",
-                   "required_postconditions": ["artifact_presence"] if saving else [],
-                   "paths": [{"position": None, "name": "path", "direction": "output"}] if saving else [],
-                   "runtime_fingerprint": fingerprint}
+        binding = {
+            "profile_id": profile_id,
+            "kind": "workflow",
+            "module": None,
+            "function": None,
+            "workflow": workflow,
+            "effects": ["scene_read", "file_write"] if saving else ["scene_read"],
+            "return_rule": "GetterValue",
+            "required_postconditions": ["artifact_presence"] if saving else [],
+            "paths": [{"position": None, "name": "path", "direction": "output"}] if saving else [],
+            "runtime_fingerprint": fingerprint,
+        }
         if saving:
             native = save.overloads[0]
-            binding.update(native_capability_id=save.capability_id,
-                           native_contract_sha256=save.contract_hash,
-                           native_signature=native.signature.raw,
-                           documented_signature=native.binding.documented_signature or native.signature.raw,
-                           signature_adapter_id=native.binding.signature_adapter_id,
-                           argument_aliases=dict(native.binding.argument_aliases),
-                           signature_provenance=list(native.provenance))
+            binding.update(
+                native_capability_id=save.capability_id,
+                native_contract_sha256=save.contract_hash,
+                native_signature=native.signature.raw,
+                documented_signature=native.binding.documented_signature or native.signature.raw,
+                signature_adapter_id=native.binding.signature_adapter_id,
+                argument_aliases=dict(native.binding.argument_aliases),
+                signature_provenance=list(native.provenance),
+            )
         binding["contract_sha256"] = digest(binding)
         bindings["workflow." + workflow] = binding
     return loads(canonical_bytes(_json_containers(bindings)))

@@ -5,18 +5,28 @@ write, and whether independent work continues. Nothing here returns an ask, a wa
 prerequisite request - ``ask_user`` is false on every route and unknown codes fall through to the
 bounded ``UNCLASSIFIED_FAILURE`` path.
 """
+
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
-DEFAULT_MATRIX_PATH = Path(__file__).resolve().parents[1] / "data" / "cdwo" / "RESOLUTION_MATRIX.json"
+DEFAULT_MATRIX_PATH = (
+    Path(__file__).resolve().parents[1] / "data" / "cdwo" / "RESOLUTION_MATRIX.json"
+)
 UNKNOWN_CODE = "UNCLASSIFIED_FAILURE"
 # Orchestration states that would turn the work order back into a question loop.
-CONTROL_STATES_FORBIDDEN = ("waiting_user", "needs_prerequisite", "operator_ask",
-                           "requires_user_decision", "prerequisites_needed", "wait_for_user")
+CONTROL_STATES_FORBIDDEN = (
+    "waiting_user",
+    "needs_prerequisite",
+    "operator_ask",
+    "requires_user_decision",
+    "prerequisites_needed",
+    "wait_for_user",
+)
 
 
 @dataclass(frozen=True)
@@ -33,21 +43,30 @@ class Route:
 
     @classmethod
     def from_mapping(cls, value: Mapping[str, Any], *, code: str | None = None) -> Route:
-        return cls(code=str(value.get("code") or code),
-                   action=str(value["action"]), record_code=str(value["record_code"]),
-                   task_behavior=str(value["task_behavior"]),
-                   instruction=str(value.get("instruction", "")),
-                   max_additional_attempts=int(value.get("max_additional_attempts") or 0),
-                   ask_user=bool(value.get("ask_user")),
-                   requires_user_decision=bool(value.get("requires_user_decision")),
-                   may_bypass_safety=bool(value.get("may_bypass_safety")))
+        return cls(
+            code=str(value.get("code") or code),
+            action=str(value["action"]),
+            record_code=str(value["record_code"]),
+            task_behavior=str(value["task_behavior"]),
+            instruction=str(value.get("instruction", "")),
+            max_additional_attempts=int(value.get("max_additional_attempts") or 0),
+            ask_user=bool(value.get("ask_user")),
+            requires_user_decision=bool(value.get("requires_user_decision")),
+            may_bypass_safety=bool(value.get("may_bypass_safety")),
+        )
 
     def as_dict(self) -> dict[str, Any]:
-        return {"code": self.code, "action": self.action, "record_code": self.record_code,
-                "task_behavior": self.task_behavior, "instruction": self.instruction,
-                "max_additional_attempts": self.max_additional_attempts,
-                "ask_user": self.ask_user, "requires_user_decision": self.requires_user_decision,
-                "may_bypass_safety": self.may_bypass_safety}
+        return {
+            "code": self.code,
+            "action": self.action,
+            "record_code": self.record_code,
+            "task_behavior": self.task_behavior,
+            "instruction": self.instruction,
+            "max_additional_attempts": self.max_additional_attempts,
+            "ask_user": self.ask_user,
+            "requires_user_decision": self.requires_user_decision,
+            "may_bypass_safety": self.may_bypass_safety,
+        }
 
 
 def matrix_path() -> Path:
@@ -83,8 +102,13 @@ def route_work_order_exception(code: str | None, *, path: Path | None = None) ->
     fallback = table[UNKNOWN_CODE]
     if not code or code == UNKNOWN_CODE:
         return fallback
-    return Route.from_mapping({**fallback.as_dict(), "code": code,
-                               "instruction": f"unregistered code {code}: {fallback.instruction}"})
+    return Route.from_mapping(
+        {
+            **fallback.as_dict(),
+            "code": code,
+            "instruction": f"unregistered code {code}: {fallback.instruction}",
+        }
+    )
 
 
 def validate_control_state(state: str) -> str:

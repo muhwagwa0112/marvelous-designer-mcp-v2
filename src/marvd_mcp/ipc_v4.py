@@ -6,6 +6,7 @@ exact instance queue and wakes the candidate entry once. The kernel owns entry: 
 wire under the OS guard, performs the exact-binding CAS from ``issued`` to ``entered`` and only then
 calls native. A client timeout is never a native failure - observation continues from the receipt.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -89,8 +90,12 @@ class CommandPaths:
 
     def file(self, area: str, request_id: str) -> Path:
         strict_uuid(request_id)
-        suffixes = {"commands": ".json", "receipts": ".v4.json", "markers": ".entered.json",
-                    "quarantine": ".json"}
+        suffixes = {
+            "commands": ".json",
+            "receipts": ".v4.json",
+            "markers": ".entered.json",
+            "quarantine": ".json",
+        }
         if area not in suffixes:
             raise ProtocolError("Unknown v4 queue area")
         path = getattr(self, area) / (request_id + suffixes[area])
@@ -109,11 +114,21 @@ class ClaimedCommand:
 class DispatcherClientV4:
     """Broker/CLI side: publish once, wake once, then observe the receipt."""
 
-    def __init__(self, paths: CommandPaths, execution: ExecutionStore, *, secret: bytes,
-                 broker_id: str, authority_root: str, epoch: int,
-                 trigger: Callable[[str, float], None], clock: Callable[[], float],
-                 monotonic: Callable[[], float], sleep: Callable[[float], None],
-                 accepted_versions: tuple[int, ...] = CANDIDATE_ACCEPTED_VERSIONS) -> None:
+    def __init__(
+        self,
+        paths: CommandPaths,
+        execution: ExecutionStore,
+        *,
+        secret: bytes,
+        broker_id: str,
+        authority_root: str,
+        epoch: int,
+        trigger: Callable[[str, float], None],
+        clock: Callable[[], float],
+        monotonic: Callable[[], float],
+        sleep: Callable[[float], None],
+        accepted_versions: tuple[int, ...] = CANDIDATE_ACCEPTED_VERSIONS,
+    ) -> None:
         if not isinstance(secret, bytes) or not secret:
             raise ValueError("An existing dedicated key is required")
         strict_uuid(broker_id)
@@ -124,12 +139,18 @@ class DispatcherClientV4:
 
     # -- outcome helpers ---------------------------------------------------------
     @staticmethod
-    def outcome(request_id: str, *, submitted: bool, reason: str,
-                native_entry_state: str = "not_entered", responded: bool = False,
-                result: Mapping[str, Any] | None = None,
-                receipt_ref: Mapping[str, Any] | None = None,
-                command_state: str | None = None,
-                transport_meta: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    def outcome(
+        request_id: str,
+        *,
+        submitted: bool,
+        reason: str,
+        native_entry_state: str = "not_entered",
+        responded: bool = False,
+        result: Mapping[str, Any] | None = None,
+        receipt_ref: Mapping[str, Any] | None = None,
+        command_state: str | None = None,
+        transport_meta: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Project a receipt's operation_result onto the caller's contract (M02 D-M02.1).
 
         The encoded native payload stays in result, the receipt's own artifact list stays in
@@ -141,52 +162,93 @@ class DispatcherClientV4:
         observed = bool(operation)
         submitted_state = "uncertain" if submitted else "not_submitted"
         return {
-            "protocol_version": COMMAND_VERSION, "request_id": request_id,
+            "protocol_version": COMMAND_VERSION,
+            "request_id": request_id,
             "transport_state": "responded" if responded else submitted_state,
-            "api_outcome": (operation.get("api_outcome") if observed
-                            else "unknown" if submitted else "not_called"),
-            "postcondition_state": (operation.get("postcondition_state") if observed
-                                    else "not_checked"),
-            "effect_state": (operation.get("effect_state") if observed
-                             else "unknown" if submitted else "none"),
-            "native_started": bool(operation.get("native_started")) if observed
+            "api_outcome": (
+                operation.get("api_outcome")
+                if observed
+                else "unknown"
+                if submitted
+                else "not_called"
+            ),
+            "postcondition_state": (
+                operation.get("postcondition_state") if observed else "not_checked"
+            ),
+            "effect_state": (
+                operation.get("effect_state") if observed else "unknown" if submitted else "none"
+            ),
+            "native_started": bool(operation.get("native_started"))
+            if observed
             else native_entry_state in {"entry_committed", "returned", "async_pending"},
-            "native_entry_state": native_entry_state, "reason_code": reason,
-            "evidence_origin": (operation.get("evidence_origin") if observed
-                                else "host_observation"),
+            "native_entry_state": native_entry_state,
+            "reason_code": reason,
+            "evidence_origin": (
+                operation.get("evidence_origin") if observed else "host_observation"
+            ),
             "result": operation.get("result") if observed else None,
             "artifacts": list(operation.get("artifacts") or []) if observed else [],
             "receipt_ref": dict(receipt_ref) if receipt_ref else None,
             "command_state": command_state,
-            "transport_meta": dict(transport_meta) if transport_meta else None}
+            "transport_meta": dict(transport_meta) if transport_meta else None,
+        }
 
     # -- publication -------------------------------------------------------------
-    def publish(self, request: Mapping[str, Any], *, fence_fields: Mapping[str, Any],
-                policy_hash: str, document_id: str, document_generation: int,
-                instance_process_key: str, plugin_nonce: str, job_id: str, step_id: str,
-                permit_id: str, timeout: float, request_id: str | None = None) -> dict[str, Any]:
+    def publish(
+        self,
+        request: Mapping[str, Any],
+        *,
+        fence_fields: Mapping[str, Any],
+        policy_hash: str,
+        document_id: str,
+        document_generation: int,
+        instance_process_key: str,
+        plugin_nonce: str,
+        job_id: str,
+        step_id: str,
+        permit_id: str,
+        timeout: float,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
         """Record, publish and wake once; identical re-publication is idempotent (CD-020)."""
         request_id = str(request.get("request_id") if request_id is None else request_id)
-        fence = FenceV4(epoch=self.epoch, broker_instance_id=self.broker_id, permit_id=permit_id,
-                        job_id=job_id, step_id=step_id, request_id=request_id,
-                        document_generation=int(document_generation),
-                        policy_grant_sha256=str(policy_hash))
-        encoded = envelope_v4(request, fence=fence, broker_root=self.authority_root,
-                              secret=self.secret)
-        command_hash = hashlib.sha256(canonical_bytes(
-            {key: value for key, value in encoded.items() if key != "signature"})).hexdigest()
+        fence = FenceV4(
+            epoch=self.epoch,
+            broker_instance_id=self.broker_id,
+            permit_id=permit_id,
+            job_id=job_id,
+            step_id=step_id,
+            request_id=request_id,
+            document_generation=int(document_generation),
+            policy_grant_sha256=str(policy_hash),
+        )
+        encoded = envelope_v4(
+            request, fence=fence, broker_root=self.authority_root, secret=self.secret
+        )
+        command_hash = hashlib.sha256(
+            canonical_bytes({key: value for key, value in encoded.items() if key != "signature"})
+        ).hexdigest()
         # The signed request deadline bounds the permit: the caller's wakeup budget is not the
         # native entry deadline, and a late receipt is reconciled from the file, never re-sent.
         expires_at = timestamp(str(request["deadline_at"]))
         if expires_at <= self.clock():
             raise ProtocolError("REQUEST_DEADLINE_EXPIRED")
         self.execution.record_command(
-            request_id=request_id, command_sha256=command_hash,
-            raw_bytes=canonical_bytes(encoded), instance_process_key=instance_process_key,
-            plugin_nonce=plugin_nonce, job_id=job_id, step_id=step_id, broker_id=self.broker_id,
-            epoch=self.epoch, permit_id=permit_id, policy_hash=policy_hash,
-            document_id=document_id, document_generation=int(document_generation),
-            expires_at=expires_at)
+            request_id=request_id,
+            command_sha256=command_hash,
+            raw_bytes=canonical_bytes(encoded),
+            instance_process_key=instance_process_key,
+            plugin_nonce=plugin_nonce,
+            job_id=job_id,
+            step_id=step_id,
+            broker_id=self.broker_id,
+            epoch=self.epoch,
+            permit_id=permit_id,
+            policy_hash=policy_hash,
+            document_id=document_id,
+            document_generation=int(document_generation),
+            expires_at=expires_at,
+        )
         self.paths.ensure()
         command_path = self.paths.file("commands", request_id)
         already_published = command_path.exists()
@@ -225,14 +287,22 @@ class DispatcherClientV4:
                 return observed
             self.sleep(min(0.01, max(0.0, deadline - self.monotonic())))
         self.execution.mark_unknown(request_id, reason_code="REQUEST_UNCERTAIN")
-        return self.outcome(request_id, submitted=True, reason="REQUEST_UNCERTAIN",
-                            native_entry_state=self._entry_state(request_id))
+        return self.outcome(
+            request_id,
+            submitted=True,
+            reason="REQUEST_UNCERTAIN",
+            native_entry_state=self._entry_state(request_id),
+        )
 
     def _entry_state(self, request_id: str) -> str:
         command = self.execution.command(request_id) or {}
-        return {"issued": "not_entered", "revoked": "not_entered", "entering": "entry_committed",
-                "unknown": "entry_committed", "receipted": "returned"}.get(
-                    str(command.get("state")), "not_entered")
+        return {
+            "issued": "not_entered",
+            "revoked": "not_entered",
+            "entering": "entry_committed",
+            "unknown": "entry_committed",
+            "receipted": "returned",
+        }.get(str(command.get("state")), "not_entered")
 
     # -- observation -------------------------------------------------------------
     def observe(self, request_id: str) -> dict[str, Any]:
@@ -242,38 +312,61 @@ class DispatcherClientV4:
         if stored is not None:
             scope = self._receipt_scope()
             validate_receipt_v4(stored["receipt"], parsed, secret=self.secret, **scope)
-            return self.outcome(request_id, submitted=True, reason=None, responded=True,
-                                native_entry_state=stored["native_entry_state"],
-                                result=stored["receipt"]["operation_result"],
-                                receipt_ref={"stored": "db",
-                                             "receipt_hash": stored["receipt_hash"],
-                                             "request_id": request_id},
-                                command_state=self._command_state(request_id),
-                                transport_meta=self._transport_meta(stored["receipt"]))
+            return self.outcome(
+                request_id,
+                submitted=True,
+                reason=None,
+                responded=True,
+                native_entry_state=stored["native_entry_state"],
+                result=stored["receipt"]["operation_result"],
+                receipt_ref={
+                    "stored": "db",
+                    "receipt_hash": stored["receipt_hash"],
+                    "request_id": request_id,
+                },
+                command_state=self._command_state(request_id),
+                transport_meta=self._transport_meta(stored["receipt"]),
+            )
         receipt_path = self.paths.file("receipts", request_id)
         if receipt_path.exists():
             try:
-                receipt = validate_receipt_v4(read_envelope(receipt_path), parsed,
-                                              secret=self.secret, **self._receipt_scope())
+                receipt = validate_receipt_v4(
+                    read_envelope(receipt_path), parsed, secret=self.secret, **self._receipt_scope()
+                )
                 receipt_hash = hashlib.sha256(canonical_bytes(receipt)).hexdigest()
                 self.execution.finalize_receipt(receipt, receipt_hash=receipt_hash)
-                return self.outcome(request_id, submitted=True, reason=None, responded=True,
-                                    native_entry_state=receipt["native_entry_state"],
-                                    result=receipt["operation_result"],
-                                    receipt_ref={"stored": "file",
-                                                 "receipt_hash": receipt_hash,
-                                                 "request_id": request_id,
-                                                 "path": str(receipt_path)},
-                                    command_state=self._command_state(request_id),
-                                    transport_meta=self._transport_meta(receipt))
+                return self.outcome(
+                    request_id,
+                    submitted=True,
+                    reason=None,
+                    responded=True,
+                    native_entry_state=receipt["native_entry_state"],
+                    result=receipt["operation_result"],
+                    receipt_ref={
+                        "stored": "file",
+                        "receipt_hash": receipt_hash,
+                        "request_id": request_id,
+                        "path": str(receipt_path),
+                    },
+                    command_state=self._command_state(request_id),
+                    transport_meta=self._transport_meta(receipt),
+                )
             except (ValueError, TypeError, OSError, StateConflict):
                 quarantine(self.paths.quarantine, receipt_path)
-                return self.outcome(request_id, submitted=True, reason="RECEIPT_REJECTED",
-                                    native_entry_state=self._entry_state(request_id),
-                                    command_state=self._command_state(request_id))
-        return self.outcome(request_id, submitted=True, reason="RECOVERY_REQUIRED",
-                            native_entry_state=self._entry_state(request_id),
-                            command_state=self._command_state(request_id))
+                return self.outcome(
+                    request_id,
+                    submitted=True,
+                    reason="RECEIPT_REJECTED",
+                    native_entry_state=self._entry_state(request_id),
+                    command_state=self._command_state(request_id),
+                )
+        return self.outcome(
+            request_id,
+            submitted=True,
+            reason="RECOVERY_REQUIRED",
+            native_entry_state=self._entry_state(request_id),
+            command_state=self._command_state(request_id),
+        )
 
     def _command_state(self, request_id: str) -> str:
         return str((self.execution.command(request_id) or {}).get("state") or "")
@@ -281,14 +374,27 @@ class DispatcherClientV4:
     @staticmethod
     def _transport_meta(receipt: Mapping[str, Any]) -> dict[str, Any]:
         """Outer receipt facts stay outside the projected result (M02 D-M02.1)."""
-        return {key: receipt.get(key) for key in
-                ("native_entry_state", "return_kind", "physical_instance_key", "plugin_nonce",
-                 "document_id", "document_generation", "job_id", "step_id", "permit_id")}
+        return {
+            key: receipt.get(key)
+            for key in (
+                "native_entry_state",
+                "return_kind",
+                "physical_instance_key",
+                "plugin_nonce",
+                "document_id",
+                "document_generation",
+                "job_id",
+                "step_id",
+                "permit_id",
+            )
+        }
 
     def _receipt_scope(self) -> dict[str, str]:
         """The exact process identity a receipt has to name to belong to this command."""
-        return {"physical_instance_key": self.paths.instance.key,
-                "plugin_nonce": str(self.paths.instance.plugin_session_nonce)}
+        return {
+            "physical_instance_key": self.paths.instance.key,
+            "plugin_nonce": str(self.paths.instance.plugin_session_nonce),
+        }
 
     def _parse_published(self, request_id: str) -> ParsedCommand:
         path = self.paths.file("commands", request_id)
@@ -296,25 +402,40 @@ class DispatcherClientV4:
             raise LookupError("V4_COMMAND_NOT_PUBLISHED")
         # Observation authenticates the stored command; it never re-judges its entry deadline,
         # because a late authentic receipt must still be settlable (M02 D-M02.2).
-        return parse_command(read_envelope(path), self.secret, instance=self.paths.instance,
-                             now=self.clock(), authority_root=self.authority_root,
-                             authorize_entry=False,
-                             accepted_versions=self.accepted_versions)
+        return parse_command(
+            read_envelope(path),
+            self.secret,
+            instance=self.paths.instance,
+            now=self.clock(),
+            authority_root=self.authority_root,
+            authorize_entry=False,
+            accepted_versions=self.accepted_versions,
+        )
 
-    def cancel_queued(self, request_id: str, *,
-                      reason_code: str = "CANCEL_QUEUED") -> dict[str, Any]:
+    def cancel_queued(
+        self, request_id: str, *, reason_code: str = "CANCEL_QUEUED"
+    ) -> dict[str, Any]:
         return self.execution.revoke_issued(request_id, reason_code=reason_code)
 
 
 class DispatcherPortV4:
     """Kernel side: strict claim under the OS guard, then one native call, then the receipt."""
 
-    def __init__(self, paths: CommandPaths, execution: ExecutionStore, *, secret: bytes,
-                 authority_root: str, config_sha256: str, contract_sha256: str,
-                 instance_process_key: str, clock: Callable[[], float] = None,
-                 guard_timeout_ms: int = 0,
-                 authority: FenceAuthority | None = None,
-                 accepted_versions: tuple[int, ...] = CANDIDATE_ACCEPTED_VERSIONS) -> None:
+    def __init__(
+        self,
+        paths: CommandPaths,
+        execution: ExecutionStore,
+        *,
+        secret: bytes,
+        authority_root: str,
+        config_sha256: str,
+        contract_sha256: str,
+        instance_process_key: str,
+        clock: Callable[[], float] = None,
+        guard_timeout_ms: int = 0,
+        authority: FenceAuthority | None = None,
+        accepted_versions: tuple[int, ...] = CANDIDATE_ACCEPTED_VERSIONS,
+    ) -> None:
         if not isinstance(secret, bytes) or not secret:
             raise ValueError("An existing dedicated key is required")
         import time as _time
@@ -336,20 +457,26 @@ class DispatcherPortV4:
         if not path.exists():
             raise ExecutionRefused("COMMAND_NOT_FOUND")
         try:
-            parsed = parse_command(read_envelope(path), self.secret, instance=self.paths.instance,
-                                   now=self.clock(), authority_root=self.authority_root,
-                                   accepted_versions=self.accepted_versions)
+            parsed = parse_command(
+                read_envelope(path),
+                self.secret,
+                instance=self.paths.instance,
+                now=self.clock(),
+                authority_root=self.authority_root,
+                accepted_versions=self.accepted_versions,
+            )
         except ProtocolError as error:
             if str(error) == "REQUEST_DEADLINE_EXPIRED":
                 # An issued-but-unentered command past its deadline is revoked, never executed, and
                 # its authentic bytes stay in place for the recovery inventory (04.3).
-                self.execution.revoke_issued(request_id,
-                                             reason_code="REQUEST_DEADLINE_EXPIRED")
+                self.execution.revoke_issued(request_id, reason_code="REQUEST_DEADLINE_EXPIRED")
                 raise ExecutionRefused("REQUEST_DEADLINE_EXPIRED") from None
             quarantine(self.paths.quarantine, path)
             raise ExecutionRefused(str(error)) from None
-        if parsed.request_view["config_sha256"] != self.config_sha256 \
-                or parsed.request_view["contract_sha256"] != self.contract_sha256:
+        if (
+            parsed.request_view["config_sha256"] != self.config_sha256
+            or parsed.request_view["contract_sha256"] != self.contract_sha256
+        ):
             raise ExecutionRefused("CONFIG_OR_CONTRACT_MISMATCH")
         return parsed
 
@@ -377,46 +504,70 @@ class DispatcherPortV4:
                 if refusal is not None:
                     raise ExecutionRefused(refusal)
             entered = self.execution.enter_native(
-                request_id=request_id, command_sha256=parsed.command_sha256,
-                permit_id=fence.permit_id, instance_process_key=self.instance_process_key,
+                request_id=request_id,
+                command_sha256=parsed.command_sha256,
+                permit_id=fence.permit_id,
+                instance_process_key=self.instance_process_key,
                 plugin_nonce=str(self.paths.instance.plugin_session_nonce),
                 broker_id=fence.broker_instance_id,
-                epoch=fence.epoch, job_id=fence.job_id, step_id=fence.step_id,
+                epoch=fence.epoch,
+                job_id=fence.job_id,
+                step_id=fence.step_id,
                 document_generation=fence.document_generation,
-                grant_hash=fence.policy_grant_sha256)
+                grant_hash=fence.policy_grant_sha256,
+            )
             if not entered["entered"]:
                 raise ExecutionRefused(str(entered["reason_code"]), entered)
-            marker = {"protocol_version": COMMAND_VERSION, "request_id": request_id,
-                      "command_sha256": parsed.command_sha256, "permit_id": fence.permit_id,
-                      "stage": "entered", "at": self.clock()}
+            marker = {
+                "protocol_version": COMMAND_VERSION,
+                "request_id": request_id,
+                "command_sha256": parsed.command_sha256,
+                "permit_id": fence.permit_id,
+                "stage": "entered",
+                "at": self.clock(),
+            }
             marker_path = self.paths.file("markers", request_id)
             if not marker_path.exists():
                 publish(marker_path, marker)
-            yield ClaimedCommand(parsed=parsed, permit=self.execution.permit(request_id) or {},
-                                 marker=marker)
+            yield ClaimedCommand(
+                parsed=parsed, permit=self.execution.permit(request_id) or {}, marker=marker
+            )
         finally:
             guard.release()
 
-    def write_receipt(self, claimed: ClaimedCommand, result: Mapping[str, Any], *,
-                      native_entry_state: str = "returned",
-                      return_kind: str = "synchronous") -> dict[str, Any]:
+    def write_receipt(
+        self,
+        claimed: ClaimedCommand,
+        result: Mapping[str, Any],
+        *,
+        native_entry_state: str = "returned",
+        return_kind: str = "synchronous",
+    ) -> dict[str, Any]:
         """Receipt file first, then the DB reflection; identical repeats are idempotent."""
         parsed = claimed.parsed
-        receipt = make_receipt_v4(parsed, result, secret=self.secret,
-                                  native_entry_state=native_entry_state,
-                                  physical_instance_key=self.instance_process_key,
-                                  plugin_nonce=str(self.paths.instance.plugin_session_nonce),
-                                  document_id=str(parsed.request_view["document_id"]),
-                                  return_kind=return_kind)
+        receipt = make_receipt_v4(
+            parsed,
+            result,
+            secret=self.secret,
+            native_entry_state=native_entry_state,
+            physical_instance_key=self.instance_process_key,
+            plugin_nonce=str(self.paths.instance.plugin_session_nonce),
+            document_id=str(parsed.request_view["document_id"]),
+            return_kind=return_kind,
+        )
         path = self.paths.file("receipts", parsed.request_id)
         receipt_hash = hashlib.sha256(canonical_bytes(receipt)).hexdigest()
         try:
             publish(path, receipt)
         except FileExistsError:
             current = read_envelope(path)
-            validate_receipt_v4(current, parsed, secret=self.secret,
-                                physical_instance_key=self.instance_process_key,
-                                plugin_nonce=str(self.paths.instance.plugin_session_nonce))
+            validate_receipt_v4(
+                current,
+                parsed,
+                secret=self.secret,
+                physical_instance_key=self.instance_process_key,
+                plugin_nonce=str(self.paths.instance.plugin_session_nonce),
+            )
             if canonical_bytes(current) != canonical_bytes(receipt):
                 raise StateConflict("CONFLICTING_TERMINAL") from None
         with suppress(sqlite3.Error):

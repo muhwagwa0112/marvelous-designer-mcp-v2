@@ -6,6 +6,7 @@ name for every delivery failure, a live signed bootstrap intent is re-delivered 
 replaced (or silently treated as a fresh authorization), and a click that may have landed is never
 repeated. The host-side acquisition itself is exercised by the native run, not here.
 """
+
 from __future__ import annotations
 
 import json
@@ -31,8 +32,11 @@ from marvd_mcp.ui_worker import UIWorkerClient
 REPO = Path(__file__).resolve().parents[1]
 SECRET = b"synthetic-delivery-test-secret-32-bytes"
 PID = 4123
-PROCESS = {"pid": PID, "process_created_at": "2026-09-21T00:00:00+00:00",
-           "executable_identity": "a" * 64}
+PROCESS = {
+    "pid": PID,
+    "process_created_at": "2026-09-21T00:00:00+00:00",
+    "executable_identity": "a" * 64,
+}
 IDENTITY = {**PROCESS, "plugin_session_nonce": str(uuid.uuid4())}
 
 
@@ -42,9 +46,12 @@ def deployment(tmp_path, monkeypatch):
     monkeypatch.delenv("MARVD_MCP_V3_STATE", raising=False)
     state = tmp_path / "state" / "v3"
     result = install_plugin_bundle(
-        tmp_path / "bundles", sidecar_path=tmp_path / "config" / "bridge-v3.json",
-        state_root=state, artifact_roots=[tmp_path / "artifacts"],
-        secret_ref="file:" + str(state / "secret-v3.bin"), source_root=REPO,
+        tmp_path / "bundles",
+        sidecar_path=tmp_path / "config" / "bridge-v3.json",
+        state_root=state,
+        artifact_roots=[tmp_path / "artifacts"],
+        secret_ref="file:" + str(state / "secret-v3.bin"),
+        source_root=REPO,
     )
     key = Path(result["config"]["secret_ref"][5:])
     key.parent.mkdir(parents=True, exist_ok=True)
@@ -56,25 +63,44 @@ def deployment(tmp_path, monkeypatch):
 def registration(deployment, tmp_path):
     """The host registry entry the reviewed seam checks before it may click anything."""
     path = tmp_path / "pluginSettings.json"
-    path.write_text(json.dumps({"plugins": [
-        {"m_PlugInTitle": ui_worker.PLUGIN_TITLE, "m_SourceType": "script",
-         "m_SourcePath": deployment["wrapper_path"]}]}), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "plugins": [
+                    {
+                        "m_PlugInTitle": ui_worker.PLUGIN_TITLE,
+                        "m_SourceType": "script",
+                        "m_SourcePath": deployment["wrapper_path"],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
     return path
 
 
 def _publish(deployment, registration, *, lifetime_seconds=30):
     return prepare_bootstrap_trigger(
-        deployment["sidecar_path"], process=PROCESS, wrapper_path=deployment["wrapper_path"],
+        deployment["sidecar_path"],
+        process=PROCESS,
+        wrapper_path=deployment["wrapper_path"],
         bundle_id=deployment["bundle_id"],
         expected_wrapper_sha256=deployment["wrapper_sha256"],
-        registration_path=registration, lifetime_seconds=lifetime_seconds)
+        registration_path=registration,
+        lifetime_seconds=lifetime_seconds,
+    )
 
 
 def _dispatcher(client, deployment, registration, *, reuse_pending):
     return client.bootstrap_dispatcher(
-        sidecar_path=deployment["sidecar_path"], wrapper_path=deployment["wrapper_path"],
-        bundle_id=deployment["bundle_id"], expected_wrapper_sha256=deployment["wrapper_sha256"],
-        registration_path=registration, reuse_pending=reuse_pending)
+        sidecar_path=deployment["sidecar_path"],
+        wrapper_path=deployment["wrapper_path"],
+        bundle_id=deployment["bundle_id"],
+        expected_wrapper_sha256=deployment["wrapper_sha256"],
+        registration_path=registration,
+        reuse_pending=reuse_pending,
+    )
 
 
 def _fake_run(monkeypatch):
@@ -85,8 +111,9 @@ def _fake_run(monkeypatch):
         return ui_worker.collect_action_evidence(request_id, None, attempted=True)
 
     monkeypatch.setattr(UIWorkerClient, "_run", capture)
-    monkeypatch.setattr("marvd_mcp.shared.bootstrap.observe_process_identity",
-                        lambda pid: dict(PROCESS))
+    monkeypatch.setattr(
+        "marvd_mcp.shared.bootstrap.observe_process_identity", lambda pid: dict(PROCESS)
+    )
     return calls
 
 
@@ -94,9 +121,13 @@ def test_a_failed_job_reports_the_refusals_own_reason_code():
     """Regression: every delivery failure settled as the class name BootstrapMismatch."""
     assert exception_reason_code(BootstrapMismatch("BOOTSTRAP_STALE")) == "BOOTSTRAP_STALE"
     assert exception_reason_code(ValueError("JOB_CONTEXT_REQUIRED")) == "JOB_CONTEXT_REQUIRED"
-    assert exception_reason_code(ui_worker.UIWorkerError("UI_FOCUS_MISMATCH")) == "UI_FOCUS_MISMATCH"
-    assert exception_reason_code(
-        RuntimeError("INSTANCE_BUSY: writer row requires release")) == "RuntimeError"
+    assert (
+        exception_reason_code(ui_worker.UIWorkerError("UI_FOCUS_MISMATCH")) == "UI_FOCUS_MISMATCH"
+    )
+    assert (
+        exception_reason_code(RuntimeError("INSTANCE_BUSY: writer row requires release"))
+        == "RuntimeError"
+    )
 
 
 def test_the_job_row_carries_the_delivery_refusal(tmp_path):
@@ -105,7 +136,7 @@ def test_the_job_row_carries_the_delivery_refusal(tmp_path):
     def runner(job):
         raise BootstrapMismatch("UI_FOCUS_MISMATCH")
 
-    job = store.submit("domain.read", {"workflows": ["scene_info"]})
+    store.submit("domain.read", {"workflows": ["scene_info"]})
     settled = JobWorker(store, runner=runner).run_once()
     assert settled["state"] == "unknown"
     assert settled["result"]["reason_code"] == "UI_FOCUS_MISMATCH"
@@ -123,8 +154,9 @@ def test_prepare_refuses_to_overwrite_a_live_intent(deployment, registration):
     assert trigger.read_bytes() == published
 
 
-def test_a_live_intent_is_redelivered_verbatim_and_never_replaced(deployment, registration,
-                                                                 monkeypatch):
+def test_a_live_intent_is_redelivered_verbatim_and_never_replaced(
+    deployment, registration, monkeypatch
+):
     """A re-delivered wake carries the same signed challenge; clicking grants nothing new."""
     calls = _fake_run(monkeypatch)
     client = UIWorkerClient(PID, timeout=5.0)
@@ -170,8 +202,6 @@ def test_the_state_database_opens_while_another_connection_is_reading(tmp_path):
         assert str(connection.execute("PRAGMA journal_mode").fetchone()[0]).lower() == "wal"
 
 
-
-
 class _RefreshingBridge:
     """The attributes NativeBridge.session() uses for a refresh, and nothing else."""
 
@@ -182,6 +212,7 @@ class _RefreshingBridge:
         self._sessions = {}
         self.session_id = "delivery-regression"
         import tempfile
+
         # session() looks for an incident context under the authority root; none exists here.
         self._authority_root = Path(tempfile.mkdtemp(prefix="m07d-authority-"))
         self._incident_context = None  # NativeBridge.__init__ default: no incident control
@@ -209,8 +240,12 @@ def bridge(monkeypatch, registration):
 
 
 def _bridge_with(monkeypatch, deployment, replies):
-    bridge = _RefreshingBridge({key: deployment[key] for key in
-                                ("sidecar_path", "wrapper_path", "bundle_id", "wrapper_sha256")})
+    bridge = _RefreshingBridge(
+        {
+            key: deployment[key]
+            for key in ("sidecar_path", "wrapper_path", "bundle_id", "wrapper_sha256")
+        }
+    )
     calls, challenge = [], str(uuid.uuid4())
 
     class FakeClient:
@@ -230,10 +265,12 @@ def _bridge_with(monkeypatch, deployment, replies):
     return bridge, calls, challenge
 
 
-def test_a_pre_click_refusal_is_retried_once_with_the_same_live_intent(monkeypatch, deployment,
-                                                                      bridge):
-    bridge_obj, calls, challenge = _bridge_with(monkeypatch, deployment, [
-        _evidence("UI_FOCUS_MISMATCH", False), _evidence(None, True)])
+def test_a_pre_click_refusal_is_retried_once_with_the_same_live_intent(
+    monkeypatch, deployment, bridge
+):
+    bridge_obj, calls, challenge = _bridge_with(
+        monkeypatch, deployment, [_evidence("UI_FOCUS_MISMATCH", False), _evidence(None, True)]
+    )
     session = native_runtime.NativeBridge.session(bridge_obj, None)
     assert session.instance.pid == PID
     assert len(calls) == 2 and all(call["reuse_pending"] is True for call in calls)
@@ -241,17 +278,23 @@ def test_a_pre_click_refusal_is_retried_once_with_the_same_live_intent(monkeypat
 
 
 def test_a_delivered_click_is_never_repeated(monkeypatch, deployment, bridge):
-    bridge_obj, calls, _ = _bridge_with(monkeypatch, deployment, [
-        _evidence("UI_WORKER_TIMEOUT", True)])
+    bridge_obj, calls, _ = _bridge_with(
+        monkeypatch, deployment, [_evidence("UI_WORKER_TIMEOUT", True)]
+    )
     with pytest.raises(BootstrapMismatch, match="UI_WORKER_TIMEOUT"):
         native_runtime.NativeBridge.session(bridge_obj, None)
     assert len(calls) == 1
 
 
 def test_repeated_pre_click_refusals_stop_with_their_own_code(monkeypatch, deployment, bridge):
-    bridge_obj, calls, _ = _bridge_with(monkeypatch, deployment, [
-        _evidence("UI_OWNER_WINDOW_AMBIGUOUS", False),
-        _evidence("UI_OWNER_WINDOW_AMBIGUOUS", False)])
+    bridge_obj, calls, _ = _bridge_with(
+        monkeypatch,
+        deployment,
+        [
+            _evidence("UI_OWNER_WINDOW_AMBIGUOUS", False),
+            _evidence("UI_OWNER_WINDOW_AMBIGUOUS", False),
+        ],
+    )
     with pytest.raises(BootstrapMismatch, match="UI_OWNER_WINDOW_AMBIGUOUS"):
         native_runtime.NativeBridge.session(bridge_obj, None)
     assert len(calls) == native_runtime.BOOTSTRAP_DELIVERY_ATTEMPTS == 2

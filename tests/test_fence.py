@@ -1,4 +1,5 @@
 """Native fence and OS guard (R2): epochs, permits, abandonment (LR03/LR18 shape)."""
+
 import subprocess
 import sys
 import textwrap
@@ -12,42 +13,62 @@ from marvd_mcp.shared import fence as fence_module
 from marvd_mcp.shared.fence import Fence, InstanceGuard, guard_name, validate_fence
 
 
-def trust_with_resolution(ownership, instance_key, *, classification="no_native_permit",
-                          settled_requests=(), guard_abandoned=False):
+def trust_with_resolution(
+    ownership,
+    instance_key,
+    *,
+    classification="no_native_permit",
+    settled_requests=(),
+    guard_abandoned=False,
+):
     """Promote document trust the way recovery does: a recorded resolution plus a typed proof.
 
     A nonempty dict is not evidence any more (CD-029); this helper records the resolution first so
     the proof can be verified against persisted broker state.
     """
     resolution = ownership.record_resolution(
-        instance_key, "orphan_adopted",
-        detail={"classification": classification, "epoch": 1,
-                "guard_abandoned": guard_abandoned,
-                "unsettled_before": list(settled_requests)})
-    proof = VerifiedResolutionProof(resolution_id=resolution["resolution_id"],
-                                    classification=classification,
-                                    settled_requests=tuple(settled_requests),
-                                    guard_abandoned=guard_abandoned)
-    return ownership.set_document_trust(instance_key, "trusted", reason=classification,
-                                        evidence=proof)
+        instance_key,
+        "orphan_adopted",
+        detail={
+            "classification": classification,
+            "epoch": 1,
+            "guard_abandoned": guard_abandoned,
+            "unsettled_before": list(settled_requests),
+        },
+    )
+    proof = VerifiedResolutionProof(
+        resolution_id=resolution["resolution_id"],
+        classification=classification,
+        settled_requests=tuple(settled_requests),
+        guard_abandoned=guard_abandoned,
+    )
+    return ownership.set_document_trust(
+        instance_key, "trusted", reason=classification, evidence=proof
+    )
 
 
 def test_fence_round_trip_and_refusals():
     broker = str(uuid.uuid4())
     permit = str(uuid.uuid4())
-    value = Fence(epoch=7, broker_instance_id=broker, permit_id=permit, job_id="job", step_id="step")
+    value = Fence(
+        epoch=7, broker_instance_id=broker, permit_id=permit, job_id="job", step_id="step"
+    )
     parsed = Fence.from_mapping(value.as_dict())
     assert parsed == value
     assert Fence.from_mapping(None) is None
     assert validate_fence(value, epoch=7, broker_instance_id=broker) is None
     assert validate_fence(value, epoch=8, broker_instance_id=broker) == "fence_epoch_stale"
-    assert validate_fence(value, epoch=7, broker_instance_id=str(uuid.uuid4())) == \
-        "fence_broker_mismatch"
+    assert (
+        validate_fence(value, epoch=7, broker_instance_id=str(uuid.uuid4()))
+        == "fence_broker_mismatch"
+    )
     assert validate_fence(None, epoch=7, broker_instance_id=broker) == "fence_missing"
 
 
 def test_fence_rejects_malformed_and_unsigned_fields():
-    good = Fence(epoch=1, broker_instance_id=str(uuid.uuid4()), permit_id=str(uuid.uuid4())).as_dict()
+    good = Fence(
+        epoch=1, broker_instance_id=str(uuid.uuid4()), permit_id=str(uuid.uuid4())
+    ).as_dict()
     with pytest.raises(ValueError):
         Fence.from_mapping({**good, "extra": 1})
     with pytest.raises(ValueError):
@@ -150,16 +171,34 @@ def test_fence_authority_reads_the_broker_store(tmp_path):
     ownership.claim_leadership(instance, broker_instance_id=broker_id, epoch=1)
     trust_with_resolution(ownership, instance)
     permit = ownership.issue_permit(instance, job_id="job-1", step_id="step-1")
-    fence = Fence(epoch=1, broker_instance_id=broker_id, permit_id=permit["permit_id"],
-                  job_id="job-1", step_id="step-1")
+    fence = Fence(
+        epoch=1,
+        broker_instance_id=broker_id,
+        permit_id=permit["permit_id"],
+        job_id="job-1",
+        step_id="step-1",
+    )
     assert authority.check(instance, fence) == "fence_native_not_reserved"
-    assert authority.check(instance, Fence(epoch=2, broker_instance_id=broker_id,
-                                          permit_id=permit["permit_id"])) == "fence_epoch_stale"
+    assert (
+        authority.check(
+            instance, Fence(epoch=2, broker_instance_id=broker_id, permit_id=permit["permit_id"])
+        )
+        == "fence_epoch_stale"
+    )
     ownership.begin_native(instance, fence)
     assert authority.check(instance, fence) is None
     assert authority.check(instance, fence, job_id="job-2") == "fence_job_mismatch"
     assert authority.check(instance, fence, step_id="step-2") == "fence_step_mismatch"
-    assert authority.check(instance, Fence(epoch=1, broker_instance_id=str(uuid.uuid4()),
-                                          permit_id=permit["permit_id"])) == "fence_broker_mismatch"
-    assert authority.check(instance, Fence(epoch=1, broker_instance_id=broker_id,
-                                          permit_id=str(uuid.uuid4()))) == "fence_permit_unknown"
+    assert (
+        authority.check(
+            instance,
+            Fence(epoch=1, broker_instance_id=str(uuid.uuid4()), permit_id=permit["permit_id"]),
+        )
+        == "fence_broker_mismatch"
+    )
+    assert (
+        authority.check(
+            instance, Fence(epoch=1, broker_instance_id=broker_id, permit_id=str(uuid.uuid4()))
+        )
+        == "fence_permit_unknown"
+    )

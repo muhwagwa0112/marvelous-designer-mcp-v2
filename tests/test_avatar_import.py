@@ -1,4 +1,5 @@
 """Avatar import: the workflow that consumes the reviewed ImportAvatar binding."""
+
 from types import SimpleNamespace
 
 import pytest
@@ -10,24 +11,45 @@ from marvd_mcp.avatar_import import (
     avatar_load_profile,
     load_avatar,
 )
-from marvd_mcp.avatar_import_profile import SIGNATURE as AVATAR_SIGNATURE
 from marvd_mcp.avatar_import_profile import _FIELD_TYPES
-from marvd_mcp.contracts import runtime_fingerprint
+from marvd_mcp.avatar_import_profile import SIGNATURE as AVATAR_SIGNATURE
 
 
 def runtime_manifest():
     fields = []
     for name, kind in _FIELD_TYPES.items():
         value = True if kind == 'bool' else (1 if kind == 'int' else 1.0)
-        fields.append({'name': name, 'documented_type': kind, 'runtime_type': kind,
-                       'default_observed': True, 'error': None, 'value': value})
-    fields.append({'name': 'bExportAnimation', 'documented_type': 'bool',
-                   'default_observed': False, 'error': 'AttributeError'})
-    return {'md_build': '2026.1.149.58486', 'python_abi': 'cpython-311', 'plugin_hash': 'a' * 64,
-            'option_types': [{'name': 'ImportExportOption', 'fields': fields, 'error': None}],
-            'modules': {'import_api': {'available': True, 'functions': [
-                {'name': 'ImportAvatar', 'signatures': [AVATAR_SIGNATURE]}]},
-                'export_api': {'available': True, 'functions': []}}}
+        fields.append(
+            {
+                'name': name,
+                'documented_type': kind,
+                'runtime_type': kind,
+                'default_observed': True,
+                'error': None,
+                'value': value,
+            }
+        )
+    fields.append(
+        {
+            'name': 'bExportAnimation',
+            'documented_type': 'bool',
+            'default_observed': False,
+            'error': 'AttributeError',
+        }
+    )
+    return {
+        'md_build': '2026.1.149.58486',
+        'python_abi': 'cpython-311',
+        'plugin_hash': 'a' * 64,
+        'option_types': [{'name': 'ImportExportOption', 'fields': fields, 'error': None}],
+        'modules': {
+            'import_api': {
+                'available': True,
+                'functions': [{'name': 'ImportAvatar', 'signatures': [AVATAR_SIGNATURE]}],
+            },
+            'export_api': {'available': True, 'functions': []},
+        },
+    }
 
 
 class FakeSession:
@@ -41,11 +63,16 @@ class FakeSession:
         self.calls = []
         self.transitions = []
         bridge = SimpleNamespace(
-            bindings={CAPABILITY: binding, AVATAR_COUNT: {},
-                      AVATAR_NAMES: {'preconditions': ['scene_observed']}},
-            job_context={'policy_grant': ({'mutation': True, 'fixture_ref': 'cdwo-source'}
-                                          if grant else {})},
-            verify_authority_root=lambda: 'unused')
+            bindings={
+                CAPABILITY: binding,
+                AVATAR_COUNT: {},
+                AVATAR_NAMES: {'preconditions': ['scene_observed']},
+            },
+            job_context={
+                'policy_grant': ({'mutation': True, 'fixture_ref': 'cdwo-source'} if grant else {})
+            },
+            verify_authority_root=lambda: 'unused',
+        )
         self.bridge = bridge
         self.bridge.domain_profiles = {'avatar': {'import': profile}}
         self.bridge.observation_adapters = {}
@@ -57,6 +84,7 @@ class FakeSession:
 
             def __exit__(self_inner, *exc):
                 return False
+
         return _Writer()
 
     def read(self, workflow):
@@ -73,10 +101,19 @@ class FakeSession:
         else:
             assert function == 'ImportAvatar'
             value = True
-        return {'transport_state': 'responded', 'api_outcome': 'success',
-                'postcondition_state': 'passed' if (self.settled or function != 'ImportAvatar') else 'failed',
-                'effect_state': 'applied' if (self.settled or function != 'ImportAvatar') else 'unknown',
-                'native_started': True, 'request_id': 'r' + str(len(self.calls)), 'result': value}
+        return {
+            'transport_state': 'responded',
+            'api_outcome': 'success',
+            'postcondition_state': 'passed'
+            if (self.settled or function != 'ImportAvatar')
+            else 'failed',
+            'effect_state': 'applied'
+            if (self.settled or function != 'ImportAvatar')
+            else 'unknown',
+            'native_started': True,
+            'request_id': 'r' + str(len(self.calls)),
+            'result': value,
+        }
 
     def checkpoint(self, payload):
         return {'valid': True, 'sha256': 'b' * 64, 'purpose': payload.get('purpose')}
@@ -93,8 +130,14 @@ class FakeSession:
 def avatar_source(tmp_path):
     path = tmp_path / 'owned.avt'
     path.write_bytes(b'avatar-bytes')
-    return SimpleNamespace(path=str(path), source_sha256=__import__('hashlib').sha256(
-        path.read_bytes()).hexdigest(), unit='cm', scale=1.0, pose_sha256='c' * 64, pose_path=None)
+    return SimpleNamespace(
+        path=str(path),
+        source_sha256=__import__('hashlib').sha256(path.read_bytes()).hexdigest(),
+        unit='cm',
+        scale=1.0,
+        pose_sha256='c' * 64,
+        pose_path=None,
+    )
 
 
 def prepared(tmp_path, **kwargs):
@@ -110,7 +153,12 @@ def test_the_avatar_import_is_verified_by_the_host_inventory(tmp_path):
     assert report['avatar_count_before'] == 0 and report['avatar_count_after'] == 1
     assert report['avatar_names_after'] == ['Avatar1']
     assert report['document_transition']['kind'] == 'import_confirmed'
-    assert [call[0] for call in session.calls] == [AVATAR_COUNT, CAPABILITY, AVATAR_COUNT, AVATAR_NAMES]
+    assert [call[0] for call in session.calls] == [
+        AVATAR_COUNT,
+        CAPABILITY,
+        AVATAR_COUNT,
+        AVATAR_NAMES,
+    ]
     assert session.calls[1][1] == ('checkpoint_valid', 'empty_avatar_scene_observed')
 
 
@@ -131,7 +179,9 @@ def test_an_unsettled_receipt_is_not_an_import(tmp_path):
     session, profile, avatar = prepared(tmp_path, counts=[0], settled=False)
     report = load_avatar(session, profile, avatar)
     assert report['status'] == 'recovery_required'
-    assert report['reason_code'] == 'AVATAR_IMPORT_UNSETTLED' and report['imported_verified'] is False
+    assert (
+        report['reason_code'] == 'AVATAR_IMPORT_UNSETTLED' and report['imported_verified'] is False
+    )
 
 
 def test_an_inventory_that_does_not_show_one_avatar_is_refused(tmp_path):
@@ -153,7 +203,9 @@ def test_the_name_read_declares_exactly_the_label_its_binding_requires(tmp_path)
 def test_a_declared_label_this_workflow_cannot_observe_is_refused(tmp_path):
     session, profile, avatar = prepared(tmp_path, counts=[0])
     session.bridge.bindings[AVATAR_COUNT] = {'preconditions': ['target_resolved']}
-    with pytest.raises(ValueError, match='AVATAR_INVENTORY_PRECONDITION_UNSUPPORTED:target_resolved'):
+    with pytest.raises(
+        ValueError, match='AVATAR_INVENTORY_PRECONDITION_UNSUPPORTED:target_resolved'
+    ):
         load_avatar(session, profile, avatar)
 
 
@@ -162,9 +214,14 @@ def test_a_changed_live_option_default_is_not_an_abi_change(tmp_path):
     # ImportExportOption default between runs, and the value comparison refused an unchanged
     # profile. The ABI is the field set and the per-field types; the sealed values are sent.
     session, profile, avatar = prepared(tmp_path, counts=[0, 1])
-    changed = {'$codec': 'native', 'type': 'ImportExportOption',
-               'fields': {name: (False if value is True else (True if value is False else value))
-                          for name, value in profile['options']['fields'].items()}}
+    changed = {
+        '$codec': 'native',
+        'type': 'ImportExportOption',
+        'fields': {
+            name: (False if value is True else (True if value is False else value))
+            for name, value in profile['options']['fields'].items()
+        },
+    }
     session.expected_options_override = changed
     original_read = session.read
 
@@ -173,6 +230,7 @@ def test_a_changed_live_option_default_is_not_an_abi_change(tmp_path):
         return manifest
 
     import marvd_mcp.avatar_import as module
+
     original_profile = module.avatar_load_profile
 
     def patched(mantest, *, profile_id):

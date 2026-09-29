@@ -27,13 +27,22 @@ def lexical_path(value: str) -> PureWindowsPath:
     path = PureWindowsPath(value)
     if not path.is_absolute() or len(path.drive) != 2 or not path.drive[0].isalpha():
         raise ValueError("PATH_ABSOLUTE_DRIVE_REQUIRED")
-    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1,10)),
-                *(f"LPT{i}" for i in range(1,10))}
+    reserved = {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }
     if ".." in re.split(r"[\\/]", value):
         raise ValueError("PATH_TRAVERSAL")
     for part in path.parts[1:]:
-        if (part.endswith((" ", ".")) or part.split(".")[0].upper() in reserved
-                or any(c in '<>:"|?*' or ord(c) < 32 for c in part)):
+        if (
+            part.endswith((" ", "."))
+            or part.split(".")[0].upper() in reserved
+            or any(c in '<>:"|?*' or ord(c) < 32 for c in part)
+        ):
             raise ValueError("PATH_INVALID_COMPONENT")
     return path
 
@@ -98,7 +107,7 @@ def canonical_components(value: Any) -> tuple[str, tuple[str, ...]] | None:
 
 
 def containment_state(candidate: Any, root: Any) -> str:
-    """"inside" | "outside" | "unresolved": component containment, never a string prefix.
+    """ "inside" | "outside" | "unresolved": component containment, never a string prefix.
 
     "unresolved" covers a value that is not a usable path and a candidate/root pair in different
     path flavours (for example a Windows candidate against a POSIX root). Callers that gate an
@@ -126,9 +135,14 @@ def _within(path, root) -> bool:
     return is_within(path, root)
 
 
-def validate_output_path(value: str, *, output_roots: tuple[Path, ...],
-                         reserved_roots: tuple[Path, ...], overwrite: bool = False,
-                         host_check: bool = True) -> dict[str, Any]:
+def validate_output_path(
+    value: str,
+    *,
+    output_roots: tuple[Path, ...],
+    reserved_roots: tuple[Path, ...],
+    overwrite: bool = False,
+    host_check: bool = True,
+) -> dict[str, Any]:
     lexical = lexical_path(value)
     for reserved in reserved_roots:
         if _within(lexical, PureWindowsPath(str(reserved))):
@@ -149,10 +163,16 @@ def validate_output_path(value: str, *, output_roots: tuple[Path, ...],
     return {"path": str(path), "host_state": "observed", "exists": path.exists()}
 
 
-def validate_path_arguments(specs: tuple[PathArgumentSpec, ...], args: list[Any],
-                            kwargs: dict[str, Any], *, output_roots: tuple[Path, ...],
-                            reserved_roots: tuple[Path, ...], overwrite: bool = False,
-                            host_check: bool = True) -> list[dict[str, Any]]:
+def validate_path_arguments(
+    specs: tuple[PathArgumentSpec, ...],
+    args: list[Any],
+    kwargs: dict[str, Any],
+    *,
+    output_roots: tuple[Path, ...],
+    reserved_roots: tuple[Path, ...],
+    overwrite: bool = False,
+    host_check: bool = True,
+) -> list[dict[str, Any]]:
     observations = []
     for spec in specs:
         positional = spec.position is not None and spec.position < len(args)
@@ -165,12 +185,19 @@ def validate_path_arguments(specs: tuple[PathArgumentSpec, ...], args: list[Any]
         if spec.extensions and path.suffix.lower() not in spec.extensions:
             raise ValueError("PATH_EXTENSION_MISMATCH")
         if spec.direction == "output":
-            observation = validate_output_path(value, output_roots=output_roots,
-                reserved_roots=reserved_roots, overwrite=overwrite, host_check=host_check)
+            observation = validate_output_path(
+                value,
+                output_roots=output_roots,
+                reserved_roots=reserved_roots,
+                overwrite=overwrite,
+                host_check=host_check,
+            )
         elif spec.direction == "input":
             observed = host_check and os.name == "nt"
             observation = {"path": str(path), "host_state": "observed" if observed else "unchecked"}
-            if observed and not (Path(value).is_dir() if spec.kind == "directory" else Path(value).is_file()):
+            if observed and not (
+                Path(value).is_dir() if spec.kind == "directory" else Path(value).is_file()
+            ):
                 raise ValueError("PATH_INPUT_MISSING")
         else:
             raise ValueError("PATH_CONTRACT_INVALID")

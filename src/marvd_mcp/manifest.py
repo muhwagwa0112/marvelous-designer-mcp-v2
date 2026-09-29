@@ -113,8 +113,14 @@ class CapabilityRegistry:
         self.ui_path = ui_path
         self.runtime_ui_path = runtime_ui_path
         self.dependency_provider = dependency_provider or dependency_status
-        self.verification_path = verification_root / "verification.json" if verification_root else VERIFICATION_PATH
-        self.capability_verification_path = verification_root / "capability-verification.json" if verification_root else CAPABILITY_VERIFICATION_PATH
+        self.verification_path = (
+            verification_root / "verification.json" if verification_root else VERIFICATION_PATH
+        )
+        self.capability_verification_path = (
+            verification_root / "capability-verification.json"
+            if verification_root
+            else CAPABILITY_VERIFICATION_PATH
+        )
         self._capabilities: dict[str, Capability] = {}
         self.reload()
 
@@ -133,8 +139,10 @@ class CapabilityRegistry:
                 function = str(item["name"])
                 state = (
                     CapabilityState.PRESENT
-                    if (module, function) in runtime_names else
-                    CapabilityState.UNAVAILABLE if module in runtime_modules else CapabilityState.CONDITIONAL
+                    if (module, function) in runtime_names
+                    else CapabilityState.UNAVAILABLE
+                    if module in runtime_modules
+                    else CapabilityState.CONDITIONAL
                 )
                 cap = Capability(
                     id=capability_id(module, function),
@@ -153,8 +161,13 @@ class CapabilityRegistry:
                     signatures=list(item.get("signatures", [])),
                     description=str(item.get("doc", ""))[:4000],
                     documented=True,
-                    runtime_presence=("present" if (module, function) in runtime_names else
-                                      "absent" if module in runtime_modules else "unprobed"),
+                    runtime_presence=(
+                        "present"
+                        if (module, function) in runtime_names
+                        else "absent"
+                        if module in runtime_modules
+                        else "unprobed"
+                    ),
                 )
                 capabilities[cap.id] = cap
 

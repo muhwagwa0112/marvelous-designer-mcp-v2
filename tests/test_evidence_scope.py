@@ -1,14 +1,20 @@
 """Synthetic signed envelopes test evidence identity, not actual MD execution."""
+
 import ast
+import time
 from pathlib import Path
 from uuid import uuid4
 
-import time
-
 import pytest
 
-from marvd_mcp.evidence import (DEFAULT_SOURCE_SCOPE, EvidenceStore, IDENTITY_FIELDS, KEY_FIELDS,
-                                evaluate_profile_gate, identity_digest)
+from marvd_mcp.evidence import (
+    DEFAULT_SOURCE_SCOPE,
+    IDENTITY_FIELDS,
+    KEY_FIELDS,
+    EvidenceStore,
+    evaluate_profile_gate,
+    identity_digest,
+)
 from marvd_mcp.results import evaluate_result
 from marvd_mcp.shared.codec import digest, sign
 from marvd_mcp.shared.protocol import InstanceIdentity, iso_time, make_receipt
@@ -19,25 +25,58 @@ REPO = Path(__file__).resolve().parents[1]
 def sample(tmp_path, *, failure=False):
     secret = b'synthetic-evidence-binding-key-only'
     instance = InstanceIdentity(1234, '2026-09-21T00:00:00+00:00', 'a' * 64, str(uuid4()))
-    request = {'protocol_version': 3, 'request_id': str(uuid4()), 'session_id': str(uuid4()),
-        'instance': instance.to_dict(), 'document_id': 'synthetic-document',
-        'transaction_id': str(uuid4()), 'prepared_action_id': str(uuid4()), 'plan_sha256': 'b' * 64,
-        'config_sha256': 'c' * 64, 'contract_sha256': 'd' * 64, 'deadline_at': iso_time(time.time() + 60),
-        'operation': {'kind': 'workflow', 'module': None, 'function': None, 'workflow': 'scene_info',
-                      'capability_id': 'workflow.scene_info', 'args': [], 'kwargs': {}}}
+    request = {
+        'protocol_version': 3,
+        'request_id': str(uuid4()),
+        'session_id': str(uuid4()),
+        'instance': instance.to_dict(),
+        'document_id': 'synthetic-document',
+        'transaction_id': str(uuid4()),
+        'prepared_action_id': str(uuid4()),
+        'plan_sha256': 'b' * 64,
+        'config_sha256': 'c' * 64,
+        'contract_sha256': 'd' * 64,
+        'deadline_at': iso_time(time.time() + 60),
+        'operation': {
+            'kind': 'workflow',
+            'module': None,
+            'function': None,
+            'workflow': 'scene_info',
+            'capability_id': 'workflow.scene_info',
+            'args': [],
+            'kwargs': {},
+        },
+    }
     request['signature'] = sign(request, secret)
-    result = evaluate_result(request_id=request['request_id'], rule='GetterValue', value=1,
+    result = evaluate_result(
+        request_id=request['request_id'],
+        rule='GetterValue',
+        value=1,
         exception=RuntimeError('synthetic negative result') if failure else None,
-        evidence_origin='md_native').to_dict()
+        evidence_origin='md_native',
+    ).to_dict()
     key = {field: 'synthetic' for field in KEY_FIELDS}
     key.update({field: 'e' * 64 for field in KEY_FIELDS if field.endswith('sha256')})
-    key.update(config_sha256=request['config_sha256'], contract_sha256=request['contract_sha256'],
-               instance_generation=instance.plugin_session_nonce)
+    key.update(
+        config_sha256=request['config_sha256'],
+        contract_sha256=request['contract_sha256'],
+        instance_generation=instance.plugin_session_nonce,
+    )
     store = EvidenceStore(tmp_path / 'evidence', secret)
-    values = dict(key=key, case_ids=['AC-082'] if failure else ['AC-027'], layer='md_fixture',
-        execution_state='verified', evidence_origin='md_native', commands=['synthetic fixture'],
-        assertions=[{'passed': True, 'scope': 'synthetic expected result'}], artifacts=[],
-        request=request, receipt=make_receipt(request, result, secret), native_secret=secret, native_calls_count=1)
+    values = dict(
+        key=key,
+        case_ids=['AC-082'] if failure else ['AC-027'],
+        layer='md_fixture',
+        execution_state='verified',
+        evidence_origin='md_native',
+        commands=['synthetic fixture'],
+        assertions=[{'passed': True, 'scope': 'synthetic expected result'}],
+        artifacts=[],
+        request=request,
+        receipt=make_receipt(request, result, secret),
+        native_secret=secret,
+        native_calls_count=1,
+    )
     return store, values
 
 
@@ -66,10 +105,12 @@ def test_case_layer_mismatch_is_rejected_before_write(tmp_path):
     assert not store.root.exists()
 
 
-RECORDERS_SHARING_ONE_SCOPE = ('scripts/record_offline_case_evidence.py',
-                               'scripts/record_package_case_evidence.py',
-                               'scripts/record_work_order_evidence.py',
-                               'scripts/record_windows_host_evidence.py')
+RECORDERS_SHARING_ONE_SCOPE = (
+    'scripts/record_offline_case_evidence.py',
+    'scripts/record_package_case_evidence.py',
+    'scripts/record_work_order_evidence.py',
+    'scripts/record_windows_host_evidence.py',
+)
 
 
 def _source_scope_default(tree):
@@ -77,8 +118,11 @@ def _source_scope_default(tree):
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        flags = [argument.value for argument in node.args
-                 if isinstance(argument, ast.Constant) and isinstance(argument.value, str)]
+        flags = [
+            argument.value
+            for argument in node.args
+            if isinstance(argument, ast.Constant) and isinstance(argument.value, str)
+        ]
         if '--source-scope' not in flags:
             continue
         found.extend(keyword.value for keyword in node.keywords if keyword.arg == 'default')
@@ -97,10 +141,15 @@ def test_work_order_recorders_share_the_single_default_source_scope(relative):
     defaults = _source_scope_default(tree)
     assert len(defaults) == 1, defaults
     assert isinstance(defaults[0], ast.Name) and defaults[0].id == 'DEFAULT_SOURCE_SCOPE'
-    imported = [(node.module, {alias.name for alias in node.names})
-                for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
-    assert any(module == 'marvd_mcp.evidence' and 'DEFAULT_SOURCE_SCOPE' in names
-               for module, names in imported), imported
+    imported = [
+        (node.module, {alias.name for alias in node.names})
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+    ]
+    assert any(
+        module == 'marvd_mcp.evidence' and 'DEFAULT_SOURCE_SCOPE' in names
+        for module, names in imported
+    ), imported
 
 
 def test_no_recorder_carries_its_own_copy_of_the_shared_scope_text():
@@ -140,5 +189,7 @@ def test_per_operation_binding_does_not_split_the_deployment_identity(tmp_path):
     gate = evaluate_profile_gate('first_edit', store.records(), current_key=other)
     assert gate['cases']['AC-027'] == 'verified'
     moved = {**values['key'], 'fixture_sha256': 'b' * 64}
-    assert evaluate_profile_gate('first_edit', store.records(),
-                                current_key=moved)['cases']['AC-027'] == 'stale'
+    assert (
+        evaluate_profile_gate('first_edit', store.records(), current_key=moved)['cases']['AC-027']
+        == 'stale'
+    )

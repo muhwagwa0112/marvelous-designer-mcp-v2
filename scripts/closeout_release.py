@@ -12,19 +12,19 @@ AUTONOMOUS_EXECUTION_AUTHORITY.md for the host's obligations.
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
 import hashlib
 import json
 import os
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import Lock
-from typing import Callable, Protocol
+from typing import Protocol
 from uuid import uuid4
 
-from scripts.closeout_common import write
 from marvd_mcp.atomic import atomic_write_json
 from marvd_mcp.lock import InterProcessLock
-
+from scripts.closeout_common import write
 
 # Explicit in-process exclusion complements the platform file locks. These
 # independent locks cover only local intent/receipt IO, never controller calls.
@@ -69,8 +69,10 @@ def _record_observation(output_root: Path, request_id: str, result: dict, name: 
     """Append one immutable observation and refresh the latest projection only."""
     path = output_root / (name + "-" + request_id + ".json")
     history = output_root / 'release-observations' / request_id
-    receipt_lock = InterProcessLock(hashlib.sha256(request_id.encode('utf-8')).hexdigest(),
-        directory=output_root / 'release-observations' / 'locks')
+    receipt_lock = InterProcessLock(
+        hashlib.sha256(request_id.encode('utf-8')).hexdigest(),
+        directory=output_root / 'release-observations' / 'locks',
+    )
     with _RECEIPT_THREAD_LOCK, receipt_lock:
         if path.exists():
             previous_raw = path.read_bytes()
@@ -110,6 +112,7 @@ def _bind_local_package(root, report, submission):
     index, changed artifact bytes, or READY set by hand without the cases that derive it.
     """
     import copy
+
     reasons, observed = [], {}
     root = Path(root)
     ref = report.get("evidence_index") or {}
@@ -121,22 +124,31 @@ def _bind_local_package(root, report, submission):
         reasons.append("EVIDENCE_INDEX_NOT_THE_REPORTED_ONE")
     index = json.loads(index_raw, object_pairs_hook=_strict_pairs, parse_constant=_invalid_constant)
     runtime = root / "RUNTIME_MANIFEST.json"
-    sealed = json.loads(runtime.read_text(encoding="utf-8")).get("candidate_id") if runtime.is_file() else "unsealed"
+    sealed = (
+        json.loads(runtime.read_text(encoding="utf-8")).get("candidate_id")
+        if runtime.is_file()
+        else "unsealed"
+    )
     observed.update(index_candidate=index.get("candidate_id"), sealed_candidate=sealed)
     if index.get("candidate_id") != sealed:
         reasons.append("REPORT_CANDIDATE_NOT_THIS_OUTPUT_ROOT")
-    submitted = json.loads(Path(submission).read_bytes(), object_pairs_hook=_strict_pairs,
-                           parse_constant=_invalid_constant)
+    submitted = json.loads(
+        Path(submission).read_bytes(),
+        object_pairs_hook=_strict_pairs,
+        parse_constant=_invalid_constant,
+    )
     observed["submission_candidate"] = submitted.get("candidate_id")
     if submitted.get("candidate_id") != index.get("candidate_id"):
         reasons.append("SUBMISSION_CANDIDATE_MISMATCH")
     try:
         from marvd_mcp.qualification.evidence_export import verify_index
+
         verify_index(root / "portable-evidence", index)
     except (ValueError, OSError, KeyError) as error:
         reasons.append("EVIDENCE_BYTES_CHANGED:" + str(error)[:120])
     try:
         from scripts.closeout_package import checkpoint_gate
+
         derived = copy.deepcopy(report)
         checkpoint_gate(derived)
         observed["derived_product_ready"] = derived.get("product_ready")
@@ -157,35 +169,50 @@ def release_local(args):
     false; exit 4 means the delivery input was invalid.
     """
     request_id = str(uuid4())
-    result = {"schema_version": 1, "request_id": request_id, "artifact_kind": "local_delivery",
-              "goal_status": "ACTIVE", "product_ready": False, "remote_publish_authorized": False,
-              "execution_status": "LOCAL_DELIVERY_RECORDED_NOT_READY"}
+    result = {
+        "schema_version": 1,
+        "request_id": request_id,
+        "artifact_kind": "local_delivery",
+        "goal_status": "ACTIVE",
+        "product_ready": False,
+        "remote_publish_authorized": False,
+        "execution_status": "LOCAL_DELIVERY_RECORDED_NOT_READY",
+    }
     try:
         submission, evidence_root, submission_sha256 = _validate_submission(args)
-        result["delivery"] = {"submission": str(submission), "submission_sha256": submission_sha256,
-                              "evidence_root": str(evidence_root)}
+        result["delivery"] = {
+            "submission": str(submission),
+            "submission_sha256": submission_sha256,
+            "evidence_root": str(evidence_root),
+        }
         report_path = args.output_root / "FINAL_REPORT.json"
         local_ready, gate_reasons = False, ["LOCAL_PACKAGE_REPORT_MISSING"]
         result["local_package_report"] = None
         if report_path.is_file():
             raw_report = report_path.read_bytes()
-            report = json.loads(raw_report, object_pairs_hook=_strict_pairs,
-                                parse_constant=_invalid_constant)
+            report = json.loads(
+                raw_report, object_pairs_hook=_strict_pairs, parse_constant=_invalid_constant
+            )
             if type(report) is not dict:
                 raise ValueError("LOCAL_PACKAGE_REPORT_INVALID")
             gate = report.get("gate") or {}
             gate_reasons = [str(reason) for reason in (gate.get("reasons") or [])]
-            local_ready = (report.get("product_ready") is True
-                           and report.get("axes", {}).get("product_ready") is True
-                           and gate.get("product_ready") is True)
+            local_ready = (
+                report.get("product_ready") is True
+                and report.get("axes", {}).get("product_ready") is True
+                and gate.get("product_ready") is True
+            )
             binding = _bind_local_package(args.output_root, report, submission)
             result["package_binding"] = binding
             if binding["reasons"]:
                 gate_reasons = [*gate_reasons, *binding["reasons"]]
                 local_ready = False
             result["local_package_report"] = {
-                "path": str(report_path), "sha256": hashlib.sha256(raw_report).hexdigest(),
-                "artifact_kind": report.get("artifact_kind"), "gate_reasons": gate_reasons}
+                "path": str(report_path),
+                "sha256": hashlib.sha256(raw_report).hexdigest(),
+                "artifact_kind": report.get("artifact_kind"),
+                "gate_reasons": gate_reasons,
+            }
         result["gate_reasons"] = gate_reasons
         result["product_ready"] = local_ready
         if local_ready:
@@ -194,16 +221,23 @@ def release_local(args):
         else:
             code = 2
     except Exception as exc:
-        result.update(error=str(exc), error_type=type(exc).__name__,
-                      execution_status="LOCAL_DELIVERY_INPUT_INVALID")
+        result.update(
+            error=str(exc),
+            error_type=type(exc).__name__,
+            execution_status="LOCAL_DELIVERY_INPUT_INVALID",
+        )
         code = 4
     path = _record_observation(args.output_root, request_id, result, "release-local")
     print(json.dumps({**result, "receipt": str(path)}, ensure_ascii=False))
     return code
 
 
-def release(args, *, controller: ReleaseController | None = None,
-            authorize_controller: Callable[[ReleaseController, ReleaseRequest], bool] | None = None):
+def release(
+    args,
+    *,
+    controller: ReleaseController | None = None,
+    authorize_controller: Callable[[ReleaseController, ReleaseRequest], bool] | None = None,
+):
     """Dispatch once after host authorization; never interpret an ACK as approval.
 
     authorize_controller must be supplied by the external supervisor's protected
@@ -212,9 +246,13 @@ def release(args, *, controller: ReleaseController | None = None,
     for it. The controller must recheck the submitted hash before verification.
     """
     request_id = str(uuid4())  # Correlation only, never an approval nonce.
-    result = {"schema_version": 1, "request_id": request_id,
-              "goal_status": "ACTIVE", "product_ready": False,
-              "execution_status": "WAIT_EXTERNAL"}
+    result = {
+        "schema_version": 1,
+        "request_id": request_id,
+        "goal_status": "ACTIVE",
+        "product_ready": False,
+        "execution_status": "WAIT_EXTERNAL",
+    }
 
     def finish(reason, code=3):
         result["reason"] = reason
@@ -228,34 +266,54 @@ def release(args, *, controller: ReleaseController | None = None,
 
     if controller is None:
         return finish("EXTERNAL_CONTROLLER_NOT_CONNECTED")
-    if not callable(authorize_controller) or not callable(getattr(controller, "dispatch_release", None)):
+    if not callable(authorize_controller) or not callable(
+        getattr(controller, "dispatch_release", None)
+    ):
         return finish("EXTERNAL_CONTROLLER_UNTRUSTED_OR_UNAPPROVED")
     try:
         submission, evidence_root, submission_sha256 = _validate_submission(args)
         request = ReleaseRequest(
-            protocol="marvd-full-completion-release/v1", request_id=request_id,
+            protocol="marvd-full-completion-release/v1",
+            request_id=request_id,
             contract_id="MD-MCP-FULL-COMPLETION-20260927-r2",
-            submission=str(submission), submission_sha256=submission_sha256,
-            evidence_root=str(evidence_root))
-        identity = hashlib.sha256(json.dumps({
-            'contract_id': request.contract_id, 'submission_sha256': request.submission_sha256,
-            'evidence_root': request.evidence_root}, sort_keys=True).encode()).hexdigest()
+            submission=str(submission),
+            submission_sha256=submission_sha256,
+            evidence_root=str(evidence_root),
+        )
+        identity = hashlib.sha256(
+            json.dumps(
+                {
+                    'contract_id': request.contract_id,
+                    'submission_sha256': request.submission_sha256,
+                    'evidence_root': request.evidence_root,
+                },
+                sort_keys=True,
+            ).encode()
+        ).hexdigest()
         intent_path = args.output_root / 'release-intents' / (identity + '.json')
         intent_lock = InterProcessLock(identity, directory=intent_path.parent / 'locks')
 
         def read_original_intent():
-            intent = json.loads(intent_path.read_text(encoding='utf-8'), object_pairs_hook=_strict_pairs,
-                                parse_constant=_invalid_constant)
-            if (type(intent) is not dict or intent.get('state') != 'dispatch_may_begin'
-                    or intent.get('product_ready') is not False):
+            intent = json.loads(
+                intent_path.read_text(encoding='utf-8'),
+                object_pairs_hook=_strict_pairs,
+                parse_constant=_invalid_constant,
+            )
+            if (
+                type(intent) is not dict
+                or intent.get('state') != 'dispatch_may_begin'
+                or intent.get('product_ready') is not False
+            ):
                 raise ValueError('RELEASE_INTENT_INVALID')
             original_request = ReleaseRequest(**intent['request'])
-            if (original_request.submission_sha256 != request.submission_sha256
-                    or original_request.evidence_root != request.evidence_root
-                    or original_request.contract_id != request.contract_id
-                    or original_request.protocol != request.protocol
-                    or type(original_request.request_id) is not str
-                    or not original_request.request_id):
+            if (
+                original_request.submission_sha256 != request.submission_sha256
+                or original_request.evidence_root != request.evidence_root
+                or original_request.contract_id != request.contract_id
+                or original_request.protocol != request.protocol
+                or type(original_request.request_id) is not str
+                or not original_request.request_id
+            ):
                 raise ValueError('RELEASE_INTENT_SCOPE_CHANGED')
             return original_request
 
@@ -276,7 +334,9 @@ def release(args, *, controller: ReleaseController | None = None,
         result["error"] = str(exc)
         return finish("EXTERNAL_CONTROLLER_UNTRUSTED_OR_UNAPPROVED")
     except Exception as exc:
-        result.update(error=str(exc), error_type=type(exc).__name__, execution_status="HOLD_UNCERTAIN")
+        result.update(
+            error=str(exc), error_type=type(exc).__name__, execution_status="HOLD_UNCERTAIN"
+        )
         return finish("RELEASE_INPUT_OR_AUTHORIZATION_FAILED", 4)
 
     # An exception after dispatch begins may mean the external request was accepted.
@@ -290,9 +350,17 @@ def release(args, *, controller: ReleaseController | None = None,
                     original_intent = read_original_intent()
                 else:
                     with intent_path.open('xb') as stream:
-                        stream.write(json.dumps({'request': asdict(request),
-                            'state': 'dispatch_may_begin', 'product_ready': False},
-                            ensure_ascii=False, allow_nan=False).encode('utf-8'))
+                        stream.write(
+                            json.dumps(
+                                {
+                                    'request': asdict(request),
+                                    'state': 'dispatch_may_begin',
+                                    'product_ready': False,
+                                },
+                                ensure_ascii=False,
+                                allow_nan=False,
+                            ).encode('utf-8')
+                        )
                         stream.flush()
                         os.fsync(stream.fileno())
             if original_intent is not None:
@@ -316,6 +384,8 @@ def release(args, *, controller: ReleaseController | None = None,
             raise ValueError("CONTROLLER_TRACKING_ID_REQUIRED_NOT_APPROVAL_JSON")
         result["controller_tracking_id"] = tracking_id
     except Exception as exc:
-        result.update(error=str(exc), error_type=type(exc).__name__, execution_status="HOLD_UNCERTAIN")
+        result.update(
+            error=str(exc), error_type=type(exc).__name__, execution_status="HOLD_UNCERTAIN"
+        )
         return finish("EXTERNAL_DISPATCH_UNCERTAIN_DO_NOT_RESUBMIT", 4)
     return finish("DISPATCHED_AWAIT_EXTERNAL_GUARD_AND_NONCE_CONSUMPTION")

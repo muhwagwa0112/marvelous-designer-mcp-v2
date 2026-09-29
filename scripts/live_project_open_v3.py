@@ -5,6 +5,7 @@ explicit native api.import_api.ImportZprjW call carrying a typed ImportZPRJOptio
 ImportFile fallback - reads the opened target back from the native scene observers, then restores
 the original and proves both the empty scene and the original file hash came back.
 """
+
 import argparse
 from pathlib import Path
 from uuid import uuid4
@@ -15,21 +16,30 @@ from marvd_mcp.bootstrap import create_v3_runtime
 from marvd_mcp.fabric_checkpoint import returned
 from marvd_mcp.shared.codec import canonical_bytes
 
-PRECONDITIONS = ('project_load_semantics_explicit', 'checkpoint_valid',
-                 'import_zprj_codec_registered')
+PRECONDITIONS = (
+    'project_load_semantics_explicit',
+    'checkpoint_valid',
+    'import_zprj_codec_registered',
+)
 
 
 def _target_rows(snapshot):
     fabric_names = {row['index']: row.get('name') for row in snapshot['fabrics']}
-    return {'patterns_count': len(snapshot['patterns']),
-            'fabrics_count': len(snapshot['fabrics']),
-            'patterns': [{'name': row.get('name'),
-                          'uuid': (row.get('information') or {}).get('uuid'),
-                          'area': row.get('area'),
-                          'fabric_name': fabric_names.get(row.get('fabric_index'))}
-                         for row in snapshot['patterns']],
-            'fabric_names': sorted(name for name in fabric_names.values() if name),
-            'active_path': (snapshot.get('document_observation') or {}).get('active_path')}
+    return {
+        'patterns_count': len(snapshot['patterns']),
+        'fabrics_count': len(snapshot['fabrics']),
+        'patterns': [
+            {
+                'name': row.get('name'),
+                'uuid': (row.get('information') or {}).get('uuid'),
+                'area': row.get('area'),
+                'fabric_name': fabric_names.get(row.get('fabric_index')),
+            }
+            for row in snapshot['patterns']
+        ],
+        'fabric_names': sorted(name for name in fabric_names.values() if name),
+        'active_path': (snapshot.get('document_observation') or {}).get('active_path'),
+    }
 
 
 def run(args):
@@ -39,8 +49,12 @@ def run(args):
     root.mkdir(parents=True, exist_ok=False)
     context = create_v3_runtime(args.deployment, allow_local_edits=True, allow_local_restore=True)
     session = context.bridge.session(args.pid)
-    record = {'status': 'running', 'kind': 'native_project_open',
-              'project': str(args.project.resolve()), 'project_sha256': args.project_sha256}
+    record = {
+        'status': 'running',
+        'kind': 'native_project_open',
+        'project': str(args.project.resolve()),
+        'project_sha256': args.project_sha256,
+    }
     checkpoint = None
 
     def persist(phase):
@@ -49,9 +63,19 @@ def run(args):
         print(phase, str(root), flush=True)
 
     def avatars():
-        return returned(session.call({'kind': 'api', 'capability_id': 'api.export_api.GetAvatarCount',
-            'module': 'export_api', 'function': 'GetAvatarCount', 'workflow': None, 'args': [],
-            'kwargs': {}}))
+        return returned(
+            session.call(
+                {
+                    'kind': 'api',
+                    'capability_id': 'api.export_api.GetAvatarCount',
+                    'module': 'export_api',
+                    'function': 'GetAvatarCount',
+                    'workflow': None,
+                    'args': [],
+                    'kwargs': {},
+                }
+            )
+        )
 
     try:
         with session.writer():
@@ -59,8 +83,9 @@ def run(args):
             if before['patterns'] or avatars() != 0:
                 raise ValueError('Expected empty original scene')
             original = Path(session.original_path)
-            record.update(before=before, original_path=str(original),
-                          original_sha256=sha256_file(original))
+            record.update(
+                before=before, original_path=str(original), original_sha256=sha256_file(original)
+            )
             checkpoint = session.checkpoint({'purpose': 'project_open_original'})
             record['checkpoint'] = checkpoint
             persist('checkpoint')
@@ -68,10 +93,15 @@ def run(args):
                 raise ValueError('Original checkpoint invalid')
             # The open is the production compiler's explicit native request; the guard kwargs and
             # the native option object are built by the runtime, not by this probe.
-            record['request'] = {'capability_id': 'api.import_api.ImportZprjW',
-                                 'operation': compile_open_project(str(args.project.resolve()))}
-            opened = session.call(compile_open_project(str(args.project.resolve())),
-                                  internal_restore=True, observed_preconditions=PRECONDITIONS)
+            record['request'] = {
+                'capability_id': 'api.import_api.ImportZprjW',
+                'operation': compile_open_project(str(args.project.resolve())),
+            }
+            opened = session.call(
+                compile_open_project(str(args.project.resolve())),
+                internal_restore=True,
+                observed_preconditions=PRECONDITIONS,
+            )
             record['open_result'] = opened
             returned(opened)
             session._accept_native_project_path(opened)
@@ -87,15 +117,22 @@ def run(args):
             record['restore'] = session.restore(checkpoint)
             record['final'] = session.inspect().value
             record['final_avatar_count'] = avatars()
-            if (not record['restore']['valid'] or record['final']['patterns']
-                    or record['final_avatar_count'] != 0
-                    or sha256_file(original) != record['original_sha256']):
+            if (
+                not record['restore']['valid']
+                or record['final']['patterns']
+                or record['final_avatar_count'] != 0
+                or sha256_file(original) != record['original_sha256']
+            ):
                 raise ValueError('Original restoration failed')
             record.update(status='opened_verified_and_restored', original_file_preserved=True)
             persist('opened_verified_and_restored')
     except BaseException as error:
-        record.update(status='incomplete', error=str(error), error_type=type(error).__name__,
-                      replay_allowed=False)
+        record.update(
+            status='incomplete',
+            error=str(error),
+            error_type=type(error).__name__,
+            replay_allowed=False,
+        )
         persist('stopped')
         if checkpoint:
             with session.writer():

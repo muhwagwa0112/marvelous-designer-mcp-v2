@@ -1,11 +1,12 @@
 """Broker control plane: durable jobs, cancel semantics and MD-free status (R1 / LR10 shape)."""
+
 import json
 import sys
 
 import pytest
 
-from marvd_mcp.broker import JobStore, control
 from marvd_mcp import cli
+from marvd_mcp.broker import JobStore, control
 
 
 def test_submit_is_durable_across_store_instances(tmp_path):
@@ -37,6 +38,7 @@ def test_cancel_is_durable_and_idempotent(tmp_path):
 
 def test_control_plane_needs_no_md_and_starts_no_native_work(tmp_path, monkeypatch):
     """LR10: status/events/cancel answer inside a local budget with zero native attempts."""
+
     def forbidden(*_args, **_kwargs):  # pragma: no cover - must never run
         raise AssertionError("control plane touched MD")
 
@@ -50,8 +52,10 @@ def test_control_plane_needs_no_md_and_starts_no_native_work(tmp_path, monkeypat
     assert "marvd_mcp.broker.control" in sys.modules
     import ast
     import pathlib
-    source = (pathlib.Path(__file__).resolve().parents[1]
-              / "src/marvd_mcp/broker/control.py").read_text(encoding="utf-8")
+
+    source = (
+        pathlib.Path(__file__).resolve().parents[1] / "src/marvd_mcp/broker/control.py"
+    ).read_text(encoding="utf-8")
     imported = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ImportFrom) and node.module:
@@ -71,8 +75,12 @@ def test_job_id_validation(tmp_path, bad):
 
 
 def test_cli_submit_status_and_cancel(tmp_path, capsys):
-    assert cli.main(["--root", str(tmp_path), "submit", "--kind", "demo",
-                     "--request", json.dumps({"x": 1})]) == 0
+    assert (
+        cli.main(
+            ["--root", str(tmp_path), "submit", "--kind", "demo", "--request", json.dumps({"x": 1})]
+        )
+        == 0
+    )
     submitted = json.loads(capsys.readouterr().out.strip())
     job_id = submitted["job_id"]
     assert cli.main(["--root", str(tmp_path), "status", job_id]) == 0

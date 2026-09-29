@@ -1,31 +1,48 @@
 """Observed bundle verification; four levels never collapse into one truthy status."""
+
 from __future__ import annotations
 
 import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
-from ..presets.export_profiles import ExportError, LEVELS
+from ..presets.export_profiles import LEVELS, ExportError
 from ..shared.codec import canonical_bytes
 from .consumer import compare_consumer_measurements
 from .formats import FormatInspection, OpenUSDInspector, inspect_mtl, inspect_obj
-from .paths import (InspectionLimits, checked_path, file_record, relative_name,
-                    resolve_reference, within)
+from .paths import (
+    InspectionLimits,
+    checked_path,
+    file_record,
+    relative_name,
+    resolve_reference,
+    within,
+)
 from .staging import StagingArea, inventory, validate_staging
 from .zprj import inspect_zprj
+
+_DEFAULT_LIMITS = InspectionLimits()
 
 FormatInspector = Callable[[Path, InspectionLimits], FormatInspection]
 ConsumerInspector = Callable[[Path, dict], dict]
 
 
-def verify_bundle(area: StagingArea, returned_files: list[str], *, format: str,
-                  expected_files: tuple[str, ...], required_level: str,
-                  require_uv: bool = False, require_materials: bool = False,
-                  approved_source_roots: tuple[Path, ...] = (),
-                  inspectors: dict[str, FormatInspector] | None = None,
-                  consumer: ConsumerInspector | None = None, consumer_id: str | None = None,
-                  consumer_context: dict | None = None,
-                  limits: InspectionLimits = InspectionLimits()) -> dict:
+def verify_bundle(
+    area: StagingArea,
+    returned_files: list[str],
+    *,
+    format: str,
+    expected_files: tuple[str, ...],
+    required_level: str,
+    require_uv: bool = False,
+    require_materials: bool = False,
+    approved_source_roots: tuple[Path, ...] = (),
+    inspectors: dict[str, FormatInspector] | None = None,
+    consumer: ConsumerInspector | None = None,
+    consumer_id: str | None = None,
+    consumer_context: dict | None = None,
+    limits: InspectionLimits = _DEFAULT_LIMITS,
+) -> dict:
     """Inspect actual files only. expected_files[0] is the returned primary artifact.
 
     Consumer adapter receives the primary path and explicit units/axes/tolerances
@@ -36,19 +53,35 @@ def verify_bundle(area: StagingArea, returned_files: list[str], *, format: str,
         raise ExportError("BUNDLE_REQUIREMENTS_INVALID")
     source_roots = tuple(Path(os.path.abspath(root)) for root in approved_source_roots)
     roots = (area.path, *source_roots)
-    report = {"schema_version": 1, "export_id": area.export_id, "staging": str(area.path),
-        "complete": False, "required_level": required_level,
-        "levels": {"presence": "not_checked", "structure": "not_checked",
-                   "dependency_closure": "not_checked", "consumer": "not_tested"},
-        "files": [], "references": [], "format_details": {}, "issues": [],
+    report = {
+        "schema_version": 1,
+        "export_id": area.export_id,
+        "staging": str(area.path),
+        "complete": False,
+        "required_level": required_level,
+        "levels": {
+            "presence": "not_checked",
+            "structure": "not_checked",
+            "dependency_closure": "not_checked",
+            "consumer": "not_tested",
+        },
+        "files": [],
+        "references": [],
+        "format_details": {},
+        "issues": [],
         "approved_source_roots": [str(root) for root in source_roots],
-        "case_policy": "exact", "consumer": None}
+        "case_policy": "exact",
+        "consumer": None,
+    }
     active_level = "presence"
     try:
         validate_staging(area)
-        if (type(returned_files) is not list or not returned_files or
-                any(type(value) is not str or not value for value in returned_files)
-                or len(returned_files) > limits.max_files):
+        if (
+            type(returned_files) is not list
+            or not returned_files
+            or any(type(value) is not str or not value for value in returned_files)
+            or len(returned_files) > limits.max_files
+        ):
             raise ExportError("EXPORT_RETURNED_FILES_INVALID")
         expected = [area.path / relative_name(name) for name in expected_files]
         returned = []
@@ -81,8 +114,10 @@ def verify_bundle(area: StagingArea, returned_files: list[str], *, format: str,
             total_bytes += observed["bytes"]
             if total_bytes > limits.max_total_bytes:
                 raise ExportError("ARTIFACT_TOTAL_BYTES_LIMIT")
-            observed.update(scope="staging" if within(path, area.path) else "approved_source",
-                            verification_level="presence")
+            observed.update(
+                scope="staging" if within(path, area.path) else "approved_source",
+                verification_level="presence",
+            )
             records[path] = observed
             report["files"].append(observed)
 
@@ -92,13 +127,29 @@ def verify_bundle(area: StagingArea, returned_files: list[str], *, format: str,
             raise ExportError("RETURNED_ARTIFACT_NOT_A_BUNDLE_FILE")
         report["levels"]["presence"] = "passed"
         active_level = "structure"
-        parsers = {"obj": inspect_obj, "mtl": inspect_mtl, "usd": OpenUSDInspector(),
-                   "usda": OpenUSDInspector(), "usdc": OpenUSDInspector(), "zprj": inspect_zprj, **(inspectors or {})}
+        parsers = {
+            "obj": inspect_obj,
+            "mtl": inspect_mtl,
+            "usd": OpenUSDInspector(),
+            "usda": OpenUSDInspector(),
+            "usdc": OpenUSDInspector(),
+            "zprj": inspect_zprj,
+            **(inspectors or {}),
+        }
         pending = [(expected[0], format)]
         # Additional returned geometry/layers also need inspection, not just the primary.
         for path in staged_files:
             suffix = path.suffix.lower().lstrip(".")
-            if path != expected[0] and suffix in {"obj", "mtl", "usd", "usda", "usdc", "fbx", "abc", "zprj"}:
+            if path != expected[0] and suffix in {
+                "obj",
+                "mtl",
+                "usd",
+                "usda",
+                "usdc",
+                "fbx",
+                "abc",
+                "zprj",
+            }:
                 pending.append((path, suffix))
         inspections: dict[Path, FormatInspection] = {}
         missing_parser = False
@@ -108,25 +159,42 @@ def verify_bundle(area: StagingArea, returned_files: list[str], *, format: str,
             if path in inspections:
                 continue
             parser = parsers.get(kind)
-            result = (parser(path, limits) if parser else
-                      FormatInspection("unavailable", reference_state="unavailable",
-                                       reason_code="FORMAT_INSPECTOR_UNAVAILABLE"))
+            result = (
+                parser(path, limits)
+                if parser
+                else FormatInspection(
+                    "unavailable",
+                    reference_state="unavailable",
+                    reason_code="FORMAT_INSPECTOR_UNAVAILABLE",
+                )
+            )
             if not isinstance(result, FormatInspection):
                 raise ExportError("FORMAT_INSPECTOR_CONTRACT_INVALID")
             inspections[path] = result
-            report["format_details"][str(path)] = {"structure": result.structure,
-                "reference_state": result.reference_state, "details": result.details}
+            report["format_details"][str(path)] = {
+                "structure": result.structure,
+                "reference_state": result.reference_state,
+                "details": result.details,
+            }
             if result.structure == "unavailable":
                 missing_parser = True
-                report["issues"].append({"level": active_level,
-                                        "reason_code": result.reason_code or "FORMAT_INSPECTOR_UNAVAILABLE"})
+                report["issues"].append(
+                    {
+                        "level": active_level,
+                        "reason_code": result.reason_code or "FORMAT_INSPECTOR_UNAVAILABLE",
+                    }
+                )
                 continue
             if result.structure != "passed":
                 raise ExportError(result.reason_code or "ARTIFACT_STRUCTURE_INVALID")
             if result.reference_state == 'unavailable':
                 missing_references = True
-                report['issues'].append({'level': 'dependency_closure',
-                    'reason_code': result.reason_code or 'ARTIFACT_REFERENCES_UNAVAILABLE'})
+                report['issues'].append(
+                    {
+                        'level': 'dependency_closure',
+                        'reason_code': result.reason_code or 'ARTIFACT_REFERENCES_UNAVAILABLE',
+                    }
+                )
             elif result.reference_state != 'passed':
                 active_level = 'dependency_closure'
                 raise ExportError(result.reason_code or 'ARTIFACT_REFERENCES_INVALID')
@@ -135,21 +203,35 @@ def verify_bundle(area: StagingArea, returned_files: list[str], *, format: str,
                 if format not in {"obj"}:
                     if require_uv and result.details.get("uv_scope_verified") is not True:
                         raise ExportError("FORMAT_UV_SCOPE_UNVERIFIED")
-                    if require_materials and result.details.get("material_scope_verified") is not True:
+                    if (
+                        require_materials
+                        and result.details.get("material_scope_verified") is not True
+                    ):
                         raise ExportError("FORMAT_MATERIAL_SCOPE_UNVERIFIED")
             records[path]["verification_level"] = "structure"
             active_level = "dependency_closure"
             for reference in result.references:
                 target = resolve_reference(path, reference, roots)
                 record(target)
-                report["references"].append({"from": str(path), "reference": reference,
-                                             "to": str(target), "case": "exact"})
+                report["references"].append(
+                    {"from": str(path), "reference": reference, "to": str(target), "case": "exact"}
+                )
                 if len(report["references"]) > limits.max_records:
                     raise ExportError("ARTIFACT_REFERENCE_COUNT_LIMIT")
                 target_kind = target.suffix.lower().lstrip(".")
                 if kind == "obj" and target_kind != "mtl":
                     raise ExportError("OBJ_MTLLIB_FORMAT_MISMATCH")
-                if target_kind in {"obj", "mtl", "usd", "usda", "usdc", "usdz", "fbx", "abc", "zprj"}:
+                if target_kind in {
+                    "obj",
+                    "mtl",
+                    "usd",
+                    "usda",
+                    "usdc",
+                    "usdz",
+                    "fbx",
+                    "abc",
+                    "zprj",
+                }:
                     pending.append((target, target_kind))
             active_level = "structure"
         for path, result in inspections.items():
@@ -157,7 +239,9 @@ def verify_bundle(area: StagingArea, returned_files: list[str], *, format: str,
                 details = result.details
                 if require_uv and not details.get("all_faces_have_uv"):
                     raise ExportError("OBJ_REQUIRED_UV_MISSING")
-                if require_materials and (not details.get("all_faces_have_material") or not result.references):
+                if require_materials and (
+                    not details.get("all_faces_have_material") or not result.references
+                ):
                     raise ExportError("OBJ_REQUIRED_MATERIAL_MISSING")
                 declared = set()
                 for edge in report["references"]:
@@ -173,7 +257,9 @@ def verify_bundle(area: StagingArea, returned_files: list[str], *, format: str,
                     raise ExportError("OBJ_MATERIAL_UNDEFINED")
                 active_level = "structure"
         report["levels"]["structure"] = "unavailable" if missing_parser else "passed"
-        report["levels"]["dependency_closure"] = "unavailable" if missing_parser or missing_references else "passed"
+        report["levels"]["dependency_closure"] = (
+            "unavailable" if missing_parser or missing_references else "passed"
+        )
         if not missing_parser and not missing_references:
             for path in inspections:
                 records[path]["verification_level"] = "dependency_closure"
@@ -181,30 +267,44 @@ def verify_bundle(area: StagingArea, returned_files: list[str], *, format: str,
         if consumer is not None and not missing_parser and not missing_references:
             observation = consumer(expected[0], consumer_context or {})
             canonical_bytes(observation)
-            if (type(observation) is not dict or observation.get("consumer_id") != consumer_id
-                    or observation.get("state") not in {"passed", "failed", "unavailable", "not_tested"}):
+            if (
+                type(observation) is not dict
+                or observation.get("consumer_id") != consumer_id
+                or observation.get("state") not in {"passed", "failed", "unavailable", "not_tested"}
+            ):
                 raise ExportError("CONSUMER_RESULT_INVALID")
             if observation["state"] == "passed" and (
-                    not observation.get("evidence_id") or not observation.get("measurements")):
+                not observation.get("evidence_id") or not observation.get("measurements")
+            ):
                 raise ExportError("CONSUMER_MEASUREMENT_REQUIRED")
             if observation["state"] == "passed":
                 expectation = (consumer_context or {}).get("consumer_expectation")
-                comparison = compare_consumer_measurements(observation, expectation,
-                                                            require_materials=require_materials)
-                observation = {**observation, "comparison": comparison,
-                               "state": "passed" if comparison["passed"] else "failed"}
+                comparison = compare_consumer_measurements(
+                    observation, expectation, require_materials=require_materials
+                )
+                observation = {
+                    **observation,
+                    "comparison": comparison,
+                    "state": "passed" if comparison["passed"] else "failed",
+                }
             report["consumer"] = observation
             report["levels"]["consumer"] = observation["state"]
         if required_level == "consumer" and report["levels"]["consumer"] != "passed":
             report["issues"].append({"level": "consumer", "reason_code": "CONSUMER_UNVERIFIED"})
-        required = LEVELS[:LEVELS.index(required_level) + 1]
+        required = LEVELS[: LEVELS.index(required_level) + 1]
         report["complete"] = all(report["levels"][level] == "passed" for level in required)
         # A measured failure is never ignored by a lower requested level.
         if any(state == "failed" for state in report["levels"].values()):
             report["complete"] = False
     except (ExportError, OSError, UnicodeError, ValueError) as exc:
         report["levels"][active_level] = "failed"
-        report["issues"].append({"level": active_level,
-            "reason_code": exc.reason_code if isinstance(exc, ExportError) else "ARTIFACT_INSPECTION_FAILED"})
+        report["issues"].append(
+            {
+                "level": active_level,
+                "reason_code": exc.reason_code
+                if isinstance(exc, ExportError)
+                else "ARTIFACT_INSPECTION_FAILED",
+            }
+        )
         report["complete"] = False
     return report

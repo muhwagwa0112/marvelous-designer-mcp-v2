@@ -1,9 +1,14 @@
 """Bounded batches and consistent read batches: explicit limits, honest partial results (R5)."""
+
 import pytest
 
 from marvd_mcp.broker.batches import BatchPlan, BatchRunner
-from marvd_mcp.broker.snapshots import (DEFAULT_READ_PLAN, MAX_READ_CALLS, collect_read_batch,
-                                        refresh_read_batch)
+from marvd_mcp.broker.snapshots import (
+    DEFAULT_READ_PLAN,
+    MAX_READ_CALLS,
+    collect_read_batch,
+    refresh_read_batch,
+)
 
 
 class FakeSession:
@@ -24,7 +29,7 @@ def test_read_batch_counts_calls_and_hands_out_copies():
     assert batch.calls == 2 and session.reads == ["scene_info", "list_patterns"]
     first = batch.get("scene_info")
     first["rows"].append({"index": 99})
-    assert batch.get("scene_info")["rows"] == [{"index": 0}]     # never a live mutable row
+    assert batch.get("scene_info")["rows"] == [{"index": 0}]  # never a live mutable row
     assert batch.field_errors == {} and batch.stale == ()
 
 
@@ -39,7 +44,9 @@ def test_read_batch_records_partial_failures_instead_of_hiding_them():
 def test_read_budget_is_enforced_before_any_call():
     session = FakeSession()
     with pytest.raises(ValueError, match="READ_BUDGET_EXCEEDED"):
-        collect_read_batch(session, workflows=tuple(f"workflow-{i}" for i in range(MAX_READ_CALLS + 1)))
+        collect_read_batch(
+            session, workflows=tuple(f"workflow-{i}" for i in range(MAX_READ_CALLS + 1))
+        )
     assert session.reads == []
     with pytest.raises(ValueError, match="READ_BUDGET_INVALID"):
         collect_read_batch(session, workflows=("scene_info",), max_calls=0)
@@ -86,7 +93,7 @@ def test_cancel_is_honoured_only_between_steps():
 
     runner = BatchRunner(execute, cancel=cancel)
     report = runner.run(BatchPlan("bounded", [step("a"), step("b"), step("c")]))
-    assert executed == ["a"]                              # the running step was never interrupted
+    assert executed == ["a"]  # the running step was never interrupted
     assert report["status"] == "cancelled" and report["cancelled_at_boundary"] is True
     assert report["completed_steps"] == 1
 
@@ -99,10 +106,12 @@ def test_compute_budget_stops_before_the_next_step():
         return now["value"]
 
     executed = []
-    runner = BatchRunner(lambda step_, context: executed.append(step_["id"]) or {"status": "ok"},
-                         clock=clock)
-    report = runner.run(BatchPlan("budgeted", [step("a"), step("b"), step("c")],
-                                  compute_budget_seconds=25.0))
+    runner = BatchRunner(
+        lambda step_, context: executed.append(step_["id"]) or {"status": "ok"}, clock=clock
+    )
+    report = runner.run(
+        BatchPlan("budgeted", [step("a"), step("b"), step("c")], compute_budget_seconds=25.0)
+    )
     assert report["budget_exceeded"] is True and report["status"] == "budget_exceeded"
     assert executed == ["a"]
 
@@ -113,8 +122,11 @@ def test_failing_step_stops_the_batch_and_keeps_partial_results():
     def execute(step_, context):
         executed.append(step_["id"])
         if step_["id"] == "b":
-            return {"status": "failed", "reason_code": "READBACK_MISMATCH",
-                    "effect_state": "partial"}
+            return {
+                "status": "failed",
+                "reason_code": "READBACK_MISMATCH",
+                "effect_state": "partial",
+            }
         return {"status": "ok", "effect_state": "applied"}
 
     report = BatchRunner(execute).run(BatchPlan("partial", [step("a"), step("b"), step("c")]))

@@ -4,6 +4,7 @@ The package is built from the repository's own specification data and its qualif
 these tests copy the spec into a temporary directory, point the builder at it and check what was
 actually written: hashes, members, task ids, case ledger rows, residual keys and scope flags.
 """
+
 from __future__ import annotations
 
 import json
@@ -31,15 +32,26 @@ def spec(tmp_path, monkeypatch):
     for name in ("TASKS.json", "ACCEPTANCE_CASES.json"):
         shutil.copy2(delivery.SPEC_DIR / name, directory / name)
     projection = directory / "QUALIFICATION_LATEST.json"
-    ladder = qualify_candidate(verification_path=projection, phase="offline",
-                               run_id="test-run", catalog=load_case_catalog(directory /
-                                                                            "ACCEPTANCE_CASES.json"),
-                               offline_command=[sys.executable, "-c", "print('selection ok')"])
+    ladder = qualify_candidate(
+        verification_path=projection,
+        phase="offline",
+        run_id="test-run",
+        catalog=load_case_catalog(directory / "ACCEPTANCE_CASES.json"),
+        offline_command=[sys.executable, "-c", "print('selection ok')"],
+    )
     reports = json.loads((delivery.SPEC_DIR / "TASK_REPORTS.json").read_text(encoding="utf-8"))
-    residuals = {"schema_version": 1, "residuals": [
-        {"id": "R-TEST", "task": "M06", "status": "not_run",
-         "detail": "no candidate-owned host was acquired on this machine",
-         "artifacts": ["docs/remaining_work_20260923/TASK_REPORTS.json"]}]}
+    residuals = {
+        "schema_version": 1,
+        "residuals": [
+            {
+                "id": "R-TEST",
+                "task": "M06",
+                "status": "not_run",
+                "detail": "no candidate-owned host was acquired on this machine",
+                "artifacts": ["docs/remaining_work_20260923/TASK_REPORTS.json"],
+            }
+        ],
+    }
     (directory / "TASK_REPORTS.json").write_text(json.dumps(reports), encoding="utf-8")
     (directory / "RESIDUALS.json").write_text(json.dumps(residuals), encoding="utf-8")
     monkeypatch.setattr(delivery, "SPEC_DIR", directory)
@@ -55,11 +67,15 @@ def spec(tmp_path, monkeypatch):
 @pytest.fixture
 def package(spec, tmp_path):
     receipt = delivery.build_delivery_receipt()
-    built = delivery.package_delivery(out_dir=tmp_path / "delivery",
-                                      extra_files=(delivery.RECEIPT_PATH,
-                                                   delivery.PROJECTION_PATH,
-                                                   delivery.RESIDUALS_PATH,
-                                                   delivery.TASK_REPORTS_PATH))
+    built = delivery.package_delivery(
+        out_dir=tmp_path / "delivery",
+        extra_files=(
+            delivery.RECEIPT_PATH,
+            delivery.PROJECTION_PATH,
+            delivery.RESIDUALS_PATH,
+            delivery.TASK_REPORTS_PATH,
+        ),
+    )
     return {**spec, "out": tmp_path / "delivery", "build": built, "receipt": receipt}
 
 
@@ -69,8 +85,7 @@ def test_rw_055_the_patch_zip_and_manifest_all_verify(package):
     assert verified["ok"] is True, verified["problems"]
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     patch = manifest_path.parent / manifest["patch"]["name"]
-    assert patch.is_file() and "diff --git" in patch.read_text(encoding="utf-8",
-                                                              errors="replace")
+    assert patch.is_file() and "diff --git" in patch.read_text(encoding="utf-8", errors="replace")
     with zipfile.ZipFile(manifest_path.parent / manifest["zip"]["name"]) as archive:
         names = set(archive.namelist())
     assert manifest["patch"]["name"] in names
@@ -128,8 +143,9 @@ def test_rw_058_a_packaging_only_commit_is_recognised(package):
     compared = delivery.packaging_only_difference(tested=None, delivered="HEAD")
     assert compared["packaging_only"] is False
     assert compared["reason"] == "TESTED_SOURCE_REQUIRED"
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True,
-                          check=True).stdout.strip()
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True, check=True
+    ).stdout.strip()
     same = delivery.packaging_only_difference(tested=head, delivered=head)
     assert same["packaging_only"] is True and same["paths"] == []
 
@@ -141,8 +157,11 @@ def test_rw_059_residual_rows_use_real_keys_and_no_question_language(spec, tmp_p
     tampered = tmp_path / "receipt.md"
     tampered.write_text(clean + "\n승인 대기: 준비되면 진행합니다.\n", encoding="utf-8")
     monkeypatch.setattr(delivery, "RECEIPT_PATH", tampered)
-    manifest = Path(delivery.package_delivery(out_dir=tmp_path / "out",
-                                              extra_files=(delivery.PROJECTION_PATH,))["manifest"])
+    manifest = Path(
+        delivery.package_delivery(
+            out_dir=tmp_path / "out", extra_files=(delivery.PROJECTION_PATH,)
+        )["manifest"]
+    )
     result = delivery.verify_delivery_manifest(manifest_path=manifest)
     assert any(problem.startswith("question_language:") for problem in result["problems"])
     monkeypatch.setattr(delivery, "RECEIPT_PATH", receipt_before)
@@ -154,16 +173,25 @@ def test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched(pack
     assert manifest["remote_push_performed"] is False
     assert manifest["main_branch_changed"] is False
     assert manifest["default_mcp_changed"] is False
-    branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=REPO,
-                            capture_output=True, text=True, check=True).stdout.strip()
+    branch = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
     # Delivery work happens on a work branch, never on main or a detached checkout.
     assert branch not in {"main", "master", "HEAD"}
-    main = subprocess.run(["git", "rev-parse", "main"], cwd=REPO, capture_output=True, text=True).stdout.strip()
-    origin_main = subprocess.run(["git", "rev-parse", "origin/main"], cwd=REPO,
-                                 capture_output=True, text=True).stdout.strip()
+    main = subprocess.run(
+        ["git", "rev-parse", "main"], cwd=REPO, capture_output=True, text=True
+    ).stdout.strip()
+    origin_main = subprocess.run(
+        ["git", "rev-parse", "origin/main"], cwd=REPO, capture_output=True, text=True
+    ).stdout.strip()
     assert main == origin_main  # the local main branch was not moved by delivery work
     # The audited candidate tracking ref is preserved; the new final branch is local only.
     remote_branch = "codex/md-mcp-closed-decisions-20260922"
-    pushed = subprocess.run(["git", "rev-parse", f"origin/{remote_branch}"], cwd=REPO,
-                            capture_output=True, text=True).stdout.strip()
+    pushed = subprocess.run(
+        ["git", "rev-parse", f"origin/{remote_branch}"], cwd=REPO, capture_output=True, text=True
+    ).stdout.strip()
     assert pushed == "d85605c678f0f4f40cb1ada6e545fafdc17ebec2"

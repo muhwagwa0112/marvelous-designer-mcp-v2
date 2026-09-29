@@ -5,44 +5,75 @@ from uuid import uuid4
 import pytest
 
 from marvd_mcp.contracts import (
-    ApprovedBinding, ContractError, ContractRegistry, bind_overload,
-    reconcile_contract, reviewed_builtin_bindings, runtime_fingerprint,
+    ApprovedBinding,
+    ContractError,
+    ContractRegistry,
+    bind_overload,
+    reconcile_contract,
+    reviewed_builtin_bindings,
+    runtime_fingerprint,
 )
 from marvd_mcp.contracts.return_rules import evaluate_api_return
 from marvd_mcp.docs_api import parse_module_blocks, parse_option_fields, parse_signature
 from marvd_mcp.results import evaluate_result, invoke_once
 from marvd_mcp.shared.codec import (
-    CodecError, NativeCodec, NativeField, NativeType, canonical_bytes, digest,
-    loads, sign, verify,
+    CodecError,
+    NativeCodec,
+    NativeField,
+    NativeType,
+    canonical_bytes,
+    digest,
+    loads,
+    sign,
+    verify,
 )
 
 
 def _manifest(raw="SetName(index: int, name: str) -> None"):
-    return {"source": "synthetic", "modules": {"pattern_api": {"functions": [
-        {"name": "SetName", "signatures": [raw], "doc": "synthetic"}
-    ]}}}
+    return {
+        "source": "synthetic",
+        "modules": {
+            "pattern_api": {
+                "functions": [{"name": "SetName", "signatures": [raw], "doc": "synthetic"}]
+            }
+        },
+    }
 
 
 def _runtime(manifest):
-    return {**manifest, "md_build": "synthetic-build", "python_abi": "synthetic-abi",
-            "plugin_hash": "a" * 64, "option_types": [{"name": "Example", "fields": ["path"]}]}
+    return {
+        **manifest,
+        "md_build": "synthetic-build",
+        "python_abi": "synthetic-abi",
+        "plugin_hash": "a" * 64,
+        "option_types": [{"name": "Example", "fields": ["path"]}],
+    }
 
 
 def _resolved():
     official = _manifest()
     runtime = _runtime(official)
-    binding = ApprovedBinding("SetName(index: int, name: str) -> None",
-        frozenset({"scene_read", "scene_write"}), "VoidReadback", "synthetic-review",
-        runtime_fingerprint(runtime), required_postconditions=("name_matches",),
-        modal_behavior="none", thread_affinity="md_main")
-    registry = ContractRegistry(official, runtime,
-        approved_bindings={"api.pattern_api.SetName": (binding,)})
+    binding = ApprovedBinding(
+        "SetName(index: int, name: str) -> None",
+        frozenset({"scene_read", "scene_write"}),
+        "VoidReadback",
+        "synthetic-review",
+        runtime_fingerprint(runtime),
+        required_postconditions=("name_matches",),
+        modal_behavior="none",
+        thread_affinity="md_main",
+    )
+    registry = ContractRegistry(
+        official, runtime, approved_bindings={"api.pattern_api.SetName": (binding,)}
+    )
     return registry.get("api.pattern_api.SetName"), binding, official, runtime
 
 
 def test_ac014_nested_types_and_quoted_default_preserved():
-    signature = parse_signature('Create(points: list[tuple[float,float]], labels: map[str,list[int]], '
-                                'title: str = "한,글") -> tuple[int, bool]')
+    signature = parse_signature(
+        'Create(points: list[tuple[float,float]], labels: map[str,list[int]], '
+        'title: str = "한,글") -> tuple[int, bool]'
+    )
     assert signature.status == "parsed"
     points = signature.parameters[0].type
     assert points.name == "list"
@@ -53,10 +84,13 @@ def test_ac014_nested_types_and_quoted_default_preserved():
 
 
 def test_ac015_overloads_and_unknowns_keep_provenance():
-    html = '<h2 id="pattern_api">PATTERN_API</h2><pre>def A(x: int) -> int\n' \
-           'def A(x: list[tuple[float,float]]) -> bool\ndef A(x: QWidget *) -> None</pre>'
-    function = parse_module_blocks(html, source="fixture", collected_at="synthetic")[
-        "pattern_api"]["functions"][0]
+    html = (
+        '<h2 id="pattern_api">PATTERN_API</h2><pre>def A(x: int) -> int\n'
+        'def A(x: list[tuple[float,float]]) -> bool\ndef A(x: QWidget *) -> None</pre>'
+    )
+    function = parse_module_blocks(html, source="fixture", collected_at="synthetic")["pattern_api"][
+        "functions"
+    ][0]
     assert len(function["signatures"]) == 3
     assert function["overloads"][2]["status"] == "unknown"
     assert "QWidget *" in function["overloads"][2]["raw"]
@@ -64,9 +98,10 @@ def test_ac015_overloads_and_unknowns_keep_provenance():
 
 
 def test_ac016_sewing_conflict_not_resolved_by_bool_signature():
-    contract = reconcile_contract("api.pattern_api.AddSeamlinePairGroup", [
-        {"signatures": ["AddSeamlinePairGroup(a: int) -> bool"]}
-    ])
+    contract = reconcile_contract(
+        "api.pattern_api.AddSeamlinePairGroup",
+        [{"signatures": ["AddSeamlinePairGroup(a: int) -> bool"]}],
+    )
     assert contract.contract_state == "conflict"
     assert "SEAM_RETURN_BOOL_VS_NAME" in contract.conflicts
     assert contract.return_rule == "Unresolved"
@@ -80,8 +115,11 @@ def test_ac017_docs_only_is_unprobed():
 
 
 def test_ac018_scenario_calls_are_not_executed_or_signatures():
-    modules = parse_module_blocks('<pre>pattern_api.ExampleOnly("한글")\nraise RuntimeError()</pre>',
-                                  source="fixture", source_kind="scenario")
+    modules = parse_module_blocks(
+        '<pre>pattern_api.ExampleOnly("한글")\nraise RuntimeError()</pre>',
+        source="fixture",
+        source_kind="scenario",
+    )
     function = modules["pattern_api"]["functions"][0]
     assert function["name"] == "ExampleOnly"
     assert function["signatures"] == []
@@ -93,8 +131,9 @@ def test_ac019_option_drift_invalidates_binding_without_upgrading_evidence():
     assert contract.contract_state == "resolved"
     assert contract.verification_level == "none"
     runtime["option_types"][0]["fields"].append("new_field")
-    changed = ContractRegistry(official, runtime,
-        approved_bindings={contract.capability_id: (binding,)}).get(contract.capability_id)
+    changed = ContractRegistry(
+        official, runtime, approved_bindings={contract.capability_id: (binding,)}
+    ).get(contract.capability_id)
     assert changed.contract_state == "candidate"
     assert "BINDING_STALE" in changed.overloads[0].blockers
     with pytest.raises(ContractError):
@@ -120,8 +159,13 @@ def test_ac022_boolean_argument_cannot_be_an_index():
 
 
 def test_ac023_false_mutation_failure_preserves_unknown_effect():
-    result = evaluate_result(request_id=str(uuid4()), rule="BooleanSuccess", value=False,
-                             effects=frozenset({"scene_write"}), evidence_origin="synthetic")
+    result = evaluate_result(
+        request_id=str(uuid4()),
+        rule="BooleanSuccess",
+        value=False,
+        effects=frozenset({"scene_write"}),
+        evidence_origin="synthetic",
+    )
     assert result.api_outcome == "failed"
     assert result.effect_state == "unknown"
     assert result.to_v2()["ok"] is False
@@ -130,8 +174,13 @@ def test_ac023_false_mutation_failure_preserves_unknown_effect():
 
 
 def test_ac024_void_readback_mismatch_or_absence_cannot_complete():
-    args = dict(request_id=str(uuid4()), rule="VoidReadback", effects=frozenset({"scene_write"}),
-                required_postconditions=("name_matches",), evidence_origin="synthetic")
+    args = dict(
+        request_id=str(uuid4()),
+        rule="VoidReadback",
+        effects=frozenset({"scene_write"}),
+        required_postconditions=("name_matches",),
+        evidence_origin="synthetic",
+    )
     absent = evaluate_result(**args)
     mismatch = evaluate_result(**args, observations={"name_matches": False})
     observed = evaluate_result(**args, observations={"name_matches": True})
@@ -158,15 +207,17 @@ def test_readback_runs_in_same_invocation_before_completed_result():
         events.append("readback")
         return {"name_matches": scene["name"] == "새이름"}
 
-    result = invoke_once(bound, native, request_id=str(uuid4()),
-                         evidence_origin="synthetic", observe=readback)
+    result = invoke_once(
+        bound, native, request_id=str(uuid4()), evidence_origin="synthetic", observe=readback
+    )
     events.append("receipt")
     assert events == ["native", "readback", "receipt"]
     assert result.completed
 
 
-@pytest.mark.parametrize("data", ['{"a":1,"a":2}', 'NaN', 'Infinity', '1e999',
-                                 '[' * 66 + '0' + ']' * 66, '"\\ud800"'])
+@pytest.mark.parametrize(
+    "data", ['{"a":1,"a":2}', 'NaN', 'Infinity', '1e999', '[' * 66 + '0' + ']' * 66, '"\\ud800"']
+)
 def test_ac025_invalid_wire_rejected(data):
     with pytest.raises(CodecError):
         loads(data)
@@ -180,7 +231,7 @@ def test_ac025_no_implicit_string_coercion(value):
 
 def test_canonical_fixture_signature_exclusion_and_tampering():
     value = {"z": [False, 0], "a": "한글"}
-    assert canonical_bytes(value) == '{"a":"한글","z":[false,0]}'.encode("utf-8")
+    assert canonical_bytes(value) == '{"a":"한글","z":[false,0]}'.encode()
     assert loads(canonical_bytes(value)) == value
     signed = {**value, "signature": sign(value, b"fixture-secret")}
     assert verify(signed, b"fixture-secret")
@@ -221,9 +272,24 @@ def test_allowlisted_option_roundtrip_never_probes_unregistered_properties():
         if type(value) is not str:
             raise CodecError("string required")
 
-    codec = NativeCodec((NativeType("Option", Option, (
-        NativeField("path", lambda obj: obj.path, validate_path,
-                    lambda obj, value: setattr(obj, "path", value), required=True),), Option),))
+    codec = NativeCodec(
+        (
+            NativeType(
+                "Option",
+                Option,
+                (
+                    NativeField(
+                        "path",
+                        lambda obj: obj.path,
+                        validate_path,
+                        lambda obj, value: setattr(obj, "path", value),
+                        required=True,
+                    ),
+                ),
+                Option,
+            ),
+        )
+    )
     assert creations == []
     value = Option()
     value.path = "D:/옷/셔츠.zprj"
@@ -240,8 +306,10 @@ def test_allowlisted_option_roundtrip_never_probes_unregistered_properties():
 
 
 def test_option_documented_default_is_not_a_runtime_observation():
-    options = parse_option_fields('<h4 id="Option">Option</h4><pre>path: str = "문서"\n'
-                                 'odd syntax ???</pre>', source="synthetic")
+    options = parse_option_fields(
+        '<h4 id="Option">Option</h4><pre>path: str = "문서"\nodd syntax ???</pre>',
+        source="synthetic",
+    )
     assert options[0]["fields"][0]["documented_default"] == '"문서"'
     assert options[0]["fields"][0]["runtime_default_observed"] is False
     assert options[0]["unknown_blocks"][0]["raw"] == "odd syntax ???"
@@ -249,13 +317,18 @@ def test_option_documented_default_is_not_a_runtime_observation():
 
 def test_builtin_fabric_readback_is_explicit_and_does_not_claim_verification():
     raw = "GetFabricIndexForPattern ( patternIndex : int ) -> int"
-    official = {"modules": {"fabric_api": {"functions": [
-        {"name": "GetFabricIndexForPattern", "signatures": [raw]}]}}}
+    official = {
+        "modules": {
+            "fabric_api": {"functions": [{"name": "GetFabricIndexForPattern", "signatures": [raw]}]}
+        }
+    }
     runtime = _runtime(official)
-    bindings = reviewed_builtin_bindings(official, runtime_fingerprint=runtime_fingerprint(runtime),
-                                         approval_id="synthetic-review")
+    bindings = reviewed_builtin_bindings(
+        official, runtime_fingerprint=runtime_fingerprint(runtime), approval_id="synthetic-review"
+    )
     contract = ContractRegistry(official, runtime, approved_bindings=bindings).get(
-        "api.fabric_api.GetFabricIndexForPattern")
+        "api.fabric_api.GetFabricIndexForPattern"
+    )
     bound = bind_overload(contract, [0], preconditions={"target_resolved": True})
     assert bound.overload.binding.return_rule == "GetterValue"
     assert bound.overload.binding.effects == frozenset({"scene_read"})

@@ -3,12 +3,13 @@
 The existing Save/capture harness and a read-only SDK port feed production
 StageEvidence. Geometry unit calibration is intentionally not bypassed.
 """
+
 from copy import deepcopy
 
 import pytest
-
 from test_full_completion_fixture_resume import prepared_save
 from test_ipc_v4 import SECRET, scripted_result
+
 from marvd_mcp.shared.codec import NativeCodec, loads
 from marvd_mcp.shared.command_v4 import parse_command
 from marvd_mcp.workflows.fixture_stage_evidence import StageEvidence
@@ -28,23 +29,43 @@ def read_receipts(case):
     """Script only the native read return; parsing, entry and receipt storage stay real."""
     entered = []
     raw = {'native_marker': 'original getter value'}
+
     def trigger(request_id, budget):
         with case.h.port.claim(request_id) as claimed:
-            parsed = parse_command(loads(bytes(case.h.execution.command(request_id)['raw_bytes'])),
-                                   SECRET, authority_root=case.h.authority)
+            parsed = parse_command(
+                loads(bytes(case.h.execution.command(request_id)['raw_bytes'])),
+                SECRET,
+                authority_root=case.h.authority,
+            )
             operation = parsed.request_view['operation']
             assert operation['function'] in {'GetPatternInputInformation', 'GetPatternLineInfo'}
             entered.append(request_id)
-            case.h.port.write_receipt(claimed, {
-                **scripted_result(request_id), 'effect_state': 'none',
-                'postcondition_state': 'not_applicable',
-                'result': NativeCodec().encode({'native_return': raw}),
-            })
+            case.h.port.write_receipt(
+                claimed,
+                {
+                    **scripted_result(request_id),
+                    'effect_state': 'none',
+                    'postcondition_state': 'not_applicable',
+                    'result': NativeCodec().encode({'native_return': raw}),
+                },
+            )
+
     case.h.client.trigger = trigger
     results = []
     for name in ('GetPatternInputInformation', 'GetPatternLineInfo', 'GetPatternInputInformation'):
-        results.append(case.session.call({'kind': 'api', 'capability_id': 'api.pattern_api.' + name,
-            'module': 'pattern_api', 'function': name, 'workflow': None, 'args': [0], 'kwargs': {}}))
+        results.append(
+            case.session.call(
+                {
+                    'kind': 'api',
+                    'capability_id': 'api.pattern_api.' + name,
+                    'module': 'pattern_api',
+                    'function': name,
+                    'workflow': None,
+                    'args': [0],
+                    'kwargs': {},
+                }
+            )
+        )
     return results, entered
 
 
@@ -53,24 +74,31 @@ def test_successful_save_cannot_be_geometry_even_when_in_boundary(tmp_path):
     evidence = StageEvidence(case.stages)
     owner = owner_for(case, [case.saved])
     # Positive control: this original is a valid successful Save in the same scope.
-    observed, _, _ = evidence.bound(case.saved['request_id'], owner=owner,
-                                   capability='workflow.save_project')
+    observed, _, _ = evidence.bound(
+        case.saved['request_id'], owner=owner, capability='workflow.save_project'
+    )
     assert observed['request_id'] == case.saved['request_id']
-    pattern = {'index': 0, 'name': 'Left', 'dimensions': {
-        'native_receipts': [deepcopy(case.saved) for _ in range(3)]}}
+    pattern = {
+        'index': 0,
+        'name': 'Left',
+        'dimensions': {'native_receipts': [deepcopy(case.saved) for _ in range(3)]},
+    }
     before = deepcopy(case.sdk.entries)
     with pytest.raises(ValueError, match='STAGE_MEASUREMENT_OPERATION_MISMATCH'):
         evidence.geometry(pattern, owner, after=0)
     assert case.sdk.entries == before
 
 
-@pytest.mark.parametrize('changed,reason', [
-    ('target', 'STAGE_MEASUREMENT_OPERATION_MISMATCH'),
-    ('document', 'STAGE_MEASUREMENT_DOCUMENT_GENERATION_MISMATCH'),
-    ('generation', 'STAGE_MEASUREMENT_DOCUMENT_GENERATION_MISMATCH'),
-    ('before_boundary', 'STAGE_MEASUREMENT_ORDER_OR_ENTRY_INVALID'),
-    ('read_order', 'STAGE_GEOMETRY_CONFIRMATION_CHANGED'),
-])
+@pytest.mark.parametrize(
+    'changed,reason',
+    [
+        ('target', 'STAGE_MEASUREMENT_OPERATION_MISMATCH'),
+        ('document', 'STAGE_MEASUREMENT_DOCUMENT_GENERATION_MISMATCH'),
+        ('generation', 'STAGE_MEASUREMENT_DOCUMENT_GENERATION_MISMATCH'),
+        ('before_boundary', 'STAGE_MEASUREMENT_ORDER_OR_ENTRY_INVALID'),
+        ('read_order', 'STAGE_GEOMETRY_CONFIRMATION_CHANGED'),
+    ],
+)
 def test_geometry_rejects_wrong_target_scope_or_order(tmp_path, changed, reason):
     case = prepared_save(tmp_path)
     results, entered = read_receipts(case)
@@ -78,8 +106,9 @@ def test_geometry_rejects_wrong_target_scope_or_order(tmp_path, changed, reason)
     owner = owner_for(case, results)
     first = results[0]['request_id']
     # Isolate the negative: authentic reader, target and owner are admissible first.
-    observed, _, sequence = evidence.bound(first, owner=owner,
-        capability='api.pattern_api.GetPatternInputInformation', args=[0])
+    observed, _, sequence = evidence.bound(
+        first, owner=owner, capability='api.pattern_api.GetPatternInputInformation', args=[0]
+    )
     assert observed['request_id'] == first and observed['effect_state'] == 'none'
     pattern = {'index': 0, 'name': 'Left', 'dimensions': {'native_receipts': deepcopy(results)}}
     after = 0

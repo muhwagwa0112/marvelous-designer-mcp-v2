@@ -1,4 +1,5 @@
 """Thin CLI over the broker control plane (never starts MD work by itself)."""
+
 from __future__ import annotations
 
 import argparse
@@ -26,19 +27,22 @@ def main(argv: list[str] | None = None) -> int:
     worker.add_argument("--once", action="store_true", help="process at most one job and exit")
     worker.add_argument("--max-jobs", type=int, default=None)
     worker.add_argument("--poll-seconds", type=float, default=0.5)
-    broker_serve = sub.add_parser("broker-serve",
-                                  help="run the resident broker (pipe + sequential worker)")
+    broker_serve = sub.add_parser(
+        "broker-serve", help="run the resident broker (pipe + sequential worker)"
+    )
     broker_serve.add_argument("--poll-seconds", type=float, default=0.25)
     sub.add_parser("broker-status", help="report the live broker for this state root, if any")
     sub.add_parser("broker-stop", help="ask the live broker to stop")
     args = parser.parse_args(argv)
     root = args.root
     from pathlib import Path
+
     root_path = Path(root) if root else None
     try:
         if args.command == "submit":
-            result = control.submit(args.kind, json.loads(args.request), job_id=args.job_id,
-                                    root=root_path)
+            result = control.submit(
+                args.kind, json.loads(args.request), job_id=args.job_id, root=root_path
+            )
         elif args.command == "status":
             result = control.status(args.job_id, root=root_path)
         elif args.command == "events":
@@ -46,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "worker":
             from .broker.store import JobStore
             from .broker.worker import JobWorker
+
             job_worker = JobWorker(JobStore(root_path))
             if args.once:
                 settled = job_worker.run_once()
@@ -55,23 +60,35 @@ def main(argv: list[str] | None = None) -> int:
                 result = {"status": "stopped"}
         elif args.command == "broker-serve":
             from .broker.service import BrokerService
+
             service = BrokerService(root_path, poll_seconds=args.poll_seconds)
             try:
                 result = service.serve_forever()
             except TimeoutError:
-                result = {"status": "already_running", "reason_code": "broker_already_running",
-                          "root": str(service.root)}
+                result = {
+                    "status": "already_running",
+                    "reason_code": "broker_already_running",
+                    "root": str(service.root),
+                }
         elif args.command == "broker-status":
             from .broker.client import BrokerClient
+
             client = BrokerClient(root_path)
             live = client.live()
-            result = {"status": "ok", **live} if live else {"status": "not_running",
-                                                           "root": str(client.root)}
+            result = (
+                {"status": "ok", **live}
+                if live
+                else {"status": "not_running", "root": str(client.root)}
+            )
         elif args.command == "broker-stop":
             from .broker.client import BrokerClient
+
             client = BrokerClient(root_path)
-            result = client.shutdown() if client.live() else {"status": "not_running",
-                                                              "root": str(client.root)}
+            result = (
+                client.shutdown()
+                if client.live()
+                else {"status": "not_running", "root": str(client.root)}
+            )
         else:
             result = control.cancel(args.job_id, root=root_path)
     except (ValueError, LookupError) as error:

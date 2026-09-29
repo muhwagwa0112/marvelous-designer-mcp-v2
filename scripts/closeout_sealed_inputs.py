@@ -1,4 +1,5 @@
 """Exact sealed input selection; a live broker directory is never an input glob."""
+
 import json
 from pathlib import Path
 
@@ -10,7 +11,7 @@ def is_fixture_control(path):
     parts = [part.casefold() for part in Path(path).parts]
     if "fixture-authority" not in parts:
         return False
-    tail = parts[parts.index("fixture-authority") + 1:]
+    tail = parts[parts.index("fixture-authority") + 1 :]
     return not tail or tail[0] != "outputs"
 
 
@@ -22,7 +23,9 @@ def require_public_fixture_sources(sources):
 
 def sealed_input_sources(root):
     root = Path(root)
-    manifest = json.loads(contained_file(root, "EXECUTION_INPUT_MANIFEST.json").read_text(encoding="utf-8"))
+    manifest = json.loads(
+        contained_file(root, "EXECUTION_INPUT_MANIFEST.json").read_text(encoding="utf-8")
+    )
     rows = manifest["files"]
     if not isinstance(rows, list) or content_digest(rows) != manifest.get("content_sha256"):
         raise ValueError("SEALED_EXPORT_MANIFEST_DIGEST_MISMATCH")
@@ -34,8 +37,9 @@ def sealed_input_sources(root):
         seen.add(name.casefold())
         if not name.startswith(("execution-inputs/", "surface-inventory/")):
             continue
-        if is_fixture_control(name) or ("fixture-authority" in Path(name).parts
-                                       and "staging" in Path(name).parts):
+        if is_fixture_control(name) or (
+            "fixture-authority" in Path(name).parts and "staging" in Path(name).parts
+        ):
             raise ValueError("MUTABLE_FIXTURE_AUTHORITY_CANNOT_BE_SEALED")
         path = contained_file(root, name)
         if file_reference(path, root) != ref:

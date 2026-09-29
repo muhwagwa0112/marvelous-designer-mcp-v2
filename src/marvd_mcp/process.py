@@ -52,7 +52,9 @@ _CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00
 _CREATE_BREAKAWAY_FROM_JOB = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
 
 
-def spawn_detached(argv: list[str], *, cwd: str | Path | None = None) -> tuple[subprocess.Popen, dict]:
+def spawn_detached(
+    argv: list[str], *, cwd: str | Path | None = None
+) -> tuple[subprocess.Popen, dict]:
     """Start a long-lived host process whose lifetime is not tied to the launching console.
 
     A Ctrl+C in the observer's console, or the observer shell's job object closing, must not
@@ -62,23 +64,39 @@ def spawn_detached(argv: list[str], *, cwd: str | Path | None = None) -> tuple[s
     OS actually granted instead of assuming independence.
     """
     if os.name != "nt":
-        process = subprocess.Popen(argv, cwd=None if cwd is None else str(cwd), close_fds=True,
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, start_new_session=True)
+        process = subprocess.Popen(
+            argv,
+            cwd=None if cwd is None else str(cwd),
+            close_fds=True,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
         return process, {"creation_flags": "new_session", "flags": 0, "job_breakaway": False}
     base = _DETACHED_PROCESS | _CREATE_NEW_PROCESS_GROUP
     attempts = (("breakaway", base | _CREATE_BREAKAWAY_FROM_JOB, True), ("detached", base, False))
     last: OSError | None = None
     for label, flags, breakaway in attempts:
         try:
-            process = subprocess.Popen(argv, cwd=None if cwd is None else str(cwd), close_fds=True,
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                       stderr=subprocess.DEVNULL, creationflags=flags)
+            process = subprocess.Popen(
+                argv,
+                cwd=None if cwd is None else str(cwd),
+                close_fds=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=flags,
+            )
         except OSError as error:  # a job without JOB_OBJECT_LIMIT_BREAKAWAY_OK refuses breakaway
             last = error
             continue
-        return process, {"creation_flags": label, "flags": flags, "job_breakaway": breakaway,
-                         "breakaway_refused": None if breakaway else repr(last)}
+        return process, {
+            "creation_flags": label,
+            "flags": flags,
+            "job_breakaway": breakaway,
+            "breakaway_refused": None if breakaway else repr(last),
+        }
     raise OSError(f"DETACHED_SPAWN_FAILED:{last}")
 
 

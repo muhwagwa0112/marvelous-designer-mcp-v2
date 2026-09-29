@@ -3,12 +3,13 @@
 This checks document references and rendered execution facts. It does not grant
 execution authority, certify native observations, or decide product readiness.
 """
+
 from __future__ import annotations
 
-from collections import Counter
 import os
-from pathlib import Path
 import re
+from collections import Counter
+from pathlib import Path
 
 from marvd_mcp.qualification.source_identity import file_reference
 from scripts.closeout_common import command, read, write
@@ -70,18 +71,32 @@ def inspect_source_documents(repo, source, install_text):
         first = re.search(r"\[LATEST_DELIVERY\]\(([^)]+)\)", text[:2500])
         if first is None or (path.parent / first.group(1)).resolve() != (repo / POINTER).resolve():
             raise ValueError("CURRENT_DOCUMENT_POINTER_MISMATCH:" + name)
-        documents.append({"source_path": name, "size": ref["size"], "sha256": ref["sha256"], "content": text})
+        documents.append(
+            {"source_path": name, "size": ref["size"], "sha256": ref["sha256"], "content": text}
+        )
     if "과거 기록은 현재 후보의 검증 판정이 아닙니다" not in documents[0]["content"]:
         raise ValueError("DOCUMENT_HISTORY_SCOPE_MISSING")
     authority = documents[1]["content"].split("## 0.", 1)[0]
-    if not all(token in authority for token in (
-        "실행 권한을 확대하지", "F00~F09", "RW60", "FC64", "전체 필수 surface",
-        "원격 push/main merge/default cutover",
-    )):
+    if not all(
+        token in authority
+        for token in (
+            "실행 권한을 확대하지",
+            "F00~F09",
+            "RW60",
+            "FC64",
+            "전체 필수 surface",
+            "원격 push/main merge/default cutover",
+        )
+    ):
         raise ValueError("DOCUMENT_AUTHORITY_SCOPE_CHANGED")
-    if not all(token in install_text for token in (
-        "--destination", "Rollback:", "No MD launch, plugin registration, default change or native call",
-    )):
+    if not all(
+        token in install_text
+        for token in (
+            "--destination",
+            "Rollback:",
+            "No MD launch, plugin registration, default change or native call",
+        )
+    ):
         raise ValueError("INSTALL_DOCUMENT_CONTRACT_MISSING")
     return documents
 
@@ -98,12 +113,22 @@ def prepare_documentation(repo: Path, root: Path, report):
     if installer.read_bytes() != source_installer.read_bytes():
         raise ValueError("DOCUMENT_INSTALLER_SOURCE_MISMATCH")
     import sys
-    help_result = command(root, "documentation-installer-help", [sys.executable, "-I", str(installer), "--help"], timeout=15)
+
+    help_result = command(
+        root,
+        "documentation-installer-help",
+        [sys.executable, "-I", str(installer), "--help"],
+        timeout=15,
+    )
     help_text = (root / help_result["stdout"]["path"]).read_text(encoding="utf-8")
     if help_result["returncode"] != 0 or "--destination" not in help_text:
         raise ValueError("DOCUMENT_INSTALLER_HELP_FAILED")
-    facts = document_facts(report, runtime, read(root / "lock-stress/summary.json"),
-                           read(root / "installation/relocated-reinstall.json"))
+    facts = document_facts(
+        report,
+        runtime,
+        read(root / "lock-stress/summary.json"),
+        read(root / "installation/relocated-reinstall.json"),
+    )
     prefix = Path(os.path.relpath(root, (repo / POINTER).parent)).as_posix() + "/"
     pointer = render_pointer(facts, prefix)
     snapshot = root / "LATEST_DELIVERY.md"
@@ -111,22 +136,36 @@ def prepare_documentation(repo: Path, root: Path, report):
     if snapshot.read_text(encoding="utf-8") != pointer:
         raise ValueError("DOCUMENT_POINTER_READBACK_FAILED")
     proof = root / "DOCUMENTATION_READBACK.json"
-    write(proof, {
-        "case_id": "FC-061", "source_commit": source["source_commit"],
-        "facts": facts, "documents": documents,
-        "pointer": file_reference(snapshot, root), "install": file_reference(install, root),
-        "installer_help": help_result, "native_executed_now": False,
-        "authority_expanded": False, "independent_review_claimed": False,
-        "scope": "Current document references, pinned source content, execution fact rendering and actual installer --help; not native qualification",
-    })
+    write(
+        proof,
+        {
+            "case_id": "FC-061",
+            "source_commit": source["source_commit"],
+            "facts": facts,
+            "documents": documents,
+            "pointer": file_reference(snapshot, root),
+            "install": file_reference(install, root),
+            "installer_help": help_result,
+            "native_executed_now": False,
+            "authority_expanded": False,
+            "independent_review_claimed": False,
+            "scope": (
+                "Current document references, pinned source content, execution fact rendering and "
+                "actual installer --help; not native qualification"
+            ),
+        },
+    )
     return [proof, snapshot]
 
 
 def publish_documentation(repo: Path, root: Path, report):
     proof = read(root / "DOCUMENTATION_READBACK.json")
-    facts = document_facts(read(root / "FINAL_REPORT.json"), read(root / "RUNTIME_MANIFEST.json"),
-                           read(root / "lock-stress/summary.json"),
-                           read(root / "installation/relocated-reinstall.json"))
+    facts = document_facts(
+        read(root / "FINAL_REPORT.json"),
+        read(root / "RUNTIME_MANIFEST.json"),
+        read(root / "lock-stress/summary.json"),
+        read(root / "installation/relocated-reinstall.json"),
+    )
     if facts != proof["facts"]:
         raise ValueError("FINAL_DOCUMENT_FACTS_CHANGED")
     for name in ("FINAL_REPORT.json", "FINAL_REPORT.md", "RUNTIME_MANIFEST.json", "INSTALL.md"):

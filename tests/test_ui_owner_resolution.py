@@ -3,6 +3,7 @@
 Extracted from the production owner-resolution statements of `_windows_action`; the fake clock and
 window set replace the live process, and no Windows import or input is involved.
 """
+
 import ast
 import inspect
 from types import SimpleNamespace
@@ -17,10 +18,15 @@ def owner_phase():
     body = function.body
     start = end = None
     for index, node in enumerate(body):
-        if (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
-                and isinstance(node.value.func, ast.Name) and node.value.func.id == '_diagnostic_stage'
-                and node.value.args and isinstance(node.value.args[0], ast.Constant)
-                and node.value.args[0].value == 'owner_resolution'):
+        if (
+            isinstance(node, ast.Expr)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == '_diagnostic_stage'
+            and node.value.args
+            and isinstance(node.value.args[0], ast.Constant)
+            and node.value.args[0].value == 'owner_resolution'
+        ):
             start = index + 1
         elif start is not None and isinstance(node, ast.If) and 'IsWindow' in ast.dump(node.test):
             end = index
@@ -62,21 +68,28 @@ def run_phase(steps, *, hosts_by_step, budget=60.0):
         clock.sleep(delay)
         state['step'] += 1
 
-    namespace = {'Any': worker.Any, 'UIWorkerError': worker.UIWorkerError,
-                 'OWNER_HOST_WAIT_SECONDS': worker.OWNER_HOST_WAIT_SECONDS,
-                 'OWNER_HOST_POLL_SECONDS': worker.OWNER_HOST_POLL_SECONDS,
-                 'payload': {'owner_hwnd': None}, 'windows': windows,
-                 'menu_bar_host': menu_bar_host, 'deadline': clock.now + budget,
-                 'user32': SimpleNamespace(GetWindow=lambda hwnd, index: 0),
-                 'time': SimpleNamespace(monotonic=clock.monotonic, sleep=sleep),
-                 'identity': {'pid': 7}, 'pid_of': lambda hwnd: 7}
+    namespace = {
+        'Any': worker.Any,
+        'UIWorkerError': worker.UIWorkerError,
+        'OWNER_HOST_WAIT_SECONDS': worker.OWNER_HOST_WAIT_SECONDS,
+        'OWNER_HOST_POLL_SECONDS': worker.OWNER_HOST_POLL_SECONDS,
+        'payload': {'owner_hwnd': None},
+        'windows': windows,
+        'menu_bar_host': menu_bar_host,
+        'deadline': clock.now + budget,
+        'user32': SimpleNamespace(GetWindow=lambda hwnd, index: 0),
+        'time': SimpleNamespace(monotonic=clock.monotonic, sleep=sleep),
+        'identity': {'pid': 7},
+        'pid_of': lambda hwnd: 7,
+    }
     exec(owner_phase(), namespace)
     return namespace, clock, state
 
 
 def test_startup_window_is_waited_out_for_the_menu_host():
-    namespace, clock, state = run_phase([[11], [11, 22], [11, 22]],
-                                        hosts_by_step=[set(), {22}, {22}])
+    namespace, clock, state = run_phase(
+        [[11], [11, 22], [11, 22]], hosts_by_step=[set(), {22}, {22}]
+    )
     owner, evidence = namespace['run']()
     assert owner == 22
     assert evidence['selection'] == 'unique_menu_bar_host'

@@ -6,8 +6,10 @@ kernel flag, the peer's user SID and logon session are checked against our own b
 is parsed, and every frame is length-prefixed so an oversized payload is rejected before it is
 read. Isolation from hostile code running as the same user is *not* claimed.
 """
+
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import struct
@@ -95,7 +97,8 @@ def current_identity() -> PeerIdentity:
 
     token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.TOKEN_QUERY)
     sid = win32security.ConvertSidToStringSid(
-        win32security.GetTokenInformation(token, win32security.TokenUser)[0])
+        win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+    )
     session = int(win32security.GetTokenInformation(token, win32security.TokenSessionId))
     return PeerIdentity(pid=os.getpid(), sid=sid, session_id=session)
 
@@ -108,7 +111,8 @@ def _token_identity(pid: int) -> PeerIdentity:
     process = win32api.OpenProcess(win32con.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     token = win32security.OpenProcessToken(process, win32con.TOKEN_QUERY)
     sid = win32security.ConvertSidToStringSid(
-        win32security.GetTokenInformation(token, win32security.TokenUser)[0])
+        win32security.GetTokenInformation(token, win32security.TokenUser)[0]
+    )
     session = int(win32security.GetTokenInformation(token, win32security.TokenSessionId))
     return PeerIdentity(pid=pid, sid=sid, session_id=session)
 
@@ -140,8 +144,12 @@ def open_mode() -> int:
 def pipe_mode() -> int:
     import win32pipe
 
-    return (win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_READMODE_BYTE | win32pipe.PIPE_WAIT
-            | win32pipe.PIPE_REJECT_REMOTE_CLIENTS)
+    return (
+        win32pipe.PIPE_TYPE_BYTE
+        | win32pipe.PIPE_READMODE_BYTE
+        | win32pipe.PIPE_WAIT
+        | win32pipe.PIPE_REJECT_REMOTE_CLIENTS
+    )
 
 
 def security_attributes(sid: str | None = None):
@@ -182,8 +190,9 @@ def read_exact(handle, count: int) -> bytes:
 
 def read_frame(handle, *, max_bytes: int = MAX_FRAME_BYTES) -> dict[str, Any]:
     header = read_exact(handle, _LENGTH.size)
-    return decode_frame(read_exact(handle, declared_length(header, max_bytes=max_bytes)),
-                        max_bytes=max_bytes)
+    return decode_frame(
+        read_exact(handle, declared_length(header, max_bytes=max_bytes)), max_bytes=max_bytes
+    )
 
 
 def write_frame(handle, payload: dict[str, Any], *, max_bytes: int = MAX_FRAME_BYTES) -> None:
@@ -207,16 +216,28 @@ def connect(name: str, *, wait_ms: int = _CLIENT_WAIT_MS):
     while True:
         try:
             win32pipe.WaitNamedPipe(name, wait_ms)
-            return win32file.CreateFile(name, win32file.GENERIC_READ | win32file.GENERIC_WRITE,
-                                        0, None, win32file.OPEN_EXISTING, 0, None)
+            return win32file.CreateFile(
+                name,
+                win32file.GENERIC_READ | win32file.GENERIC_WRITE,
+                0,
+                None,
+                win32file.OPEN_EXISTING,
+                0,
+                None,
+            )
         except pywintypes.error as error:
             if error.winerror not in (2, ERROR_PIPE_BUSY) or time.monotonic() >= deadline:
                 raise BrokerUnavailable(f"pipe_unavailable:{error.winerror}") from None
             time.sleep(0.02)
 
 
-def call(name: str, payload: dict[str, Any], *, wait_ms: int = _CLIENT_WAIT_MS,
-         max_bytes: int = MAX_FRAME_BYTES) -> dict[str, Any]:
+def call(
+    name: str,
+    payload: dict[str, Any],
+    *,
+    wait_ms: int = _CLIENT_WAIT_MS,
+    max_bytes: int = MAX_FRAME_BYTES,
+) -> dict[str, Any]:
     """One request/response round trip. Frame failures come back as reason codes."""
     import win32file
 
@@ -237,8 +258,9 @@ def call(name: str, payload: dict[str, Any], *, wait_ms: int = _CLIENT_WAIT_MS,
 class PipeServer:
     """Single-instance request loop for one broker. One peer at a time, by construction."""
 
-    def __init__(self, name: str, handler, *, max_bytes: int = MAX_FRAME_BYTES,
-                 on_event=None) -> None:
+    def __init__(
+        self, name: str, handler, *, max_bytes: int = MAX_FRAME_BYTES, on_event=None
+    ) -> None:
         self.name = name
         self.handler = handler
         self.max_bytes = max_bytes
@@ -249,8 +271,15 @@ class PipeServer:
         import win32pipe
 
         return win32pipe.CreateNamedPipe(
-            self.name, open_mode(), pipe_mode(), 1, _BUFFER_BYTES, _BUFFER_BYTES,
-            _CLIENT_WAIT_MS, security_attributes(self.expected.sid))
+            self.name,
+            open_mode(),
+            pipe_mode(),
+            1,
+            _BUFFER_BYTES,
+            _BUFFER_BYTES,
+            _CLIENT_WAIT_MS,
+            security_attributes(self.expected.sid),
+        )
 
     def _accept(self, handle) -> None:
         """Block until a peer connects (or the pipe was already connected / closed)."""
@@ -268,15 +297,14 @@ class PipeServer:
         import win32file
 
         try:
-            write_frame(handle, {"status": "rejected", "reason_code": reason_code},
-                        max_bytes=self.max_bytes)
+            write_frame(
+                handle, {"status": "rejected", "reason_code": reason_code}, max_bytes=self.max_bytes
+            )
         except Exception:  # noqa: BLE001 - a refused peer may be gone already
             pass
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 win32file.FlushFileBuffers(handle)
-            except Exception:  # noqa: BLE001
-                pass
 
     def serve_once(self) -> bool:
         """Accept and answer one request. Returns False when the peer never showed up."""
@@ -306,8 +334,9 @@ class PipeServer:
                 header = read_exact(handle, _LENGTH.size)
                 length = declared_length(header, max_bytes=self.max_bytes)
             except FrameRejected as error:
-                self.on_event("frame_refused", {"reason_code": error.reason_code,
-                                                "peer_pid": peer.pid})
+                self.on_event(
+                    "frame_refused", {"reason_code": error.reason_code, "peer_pid": peer.pid}
+                )
                 self._refuse(handle, error.reason_code)
                 return True
             except BrokerUnavailable:
@@ -323,23 +352,27 @@ class PipeServer:
                 if not isinstance(response, dict):
                     raise TypeError("HANDLER_RESPONSE_INVALID")
             except Exception as error:  # noqa: BLE001 - the pipe stays up and reports the failure
-                response = {"status": "error", "reason_code": "handler_failed",
-                            "error": type(error).__name__, "message": str(error)[:400]}
+                response = {
+                    "status": "error",
+                    "reason_code": "handler_failed",
+                    "error": type(error).__name__,
+                    "message": str(error)[:400],
+                }
             try:
                 write_frame(handle, response, max_bytes=self.max_bytes)
             except FrameRejected:
-                write_frame(handle, {"status": "rejected", "reason_code": "response_too_large"},
-                            max_bytes=self.max_bytes)
-            try:
+                write_frame(
+                    handle,
+                    {"status": "rejected", "reason_code": "response_too_large"},
+                    max_bytes=self.max_bytes,
+                )
+            # A peer that left without reading is not an error.
+            with contextlib.suppress(Exception):
                 win32file.FlushFileBuffers(handle)
-            except Exception:  # noqa: BLE001 - a peer that left without reading is not an error
-                pass
             return True
         finally:
-            try:
+            with contextlib.suppress(Exception):
                 win32pipe.DisconnectNamedPipe(handle)
-            except Exception:  # noqa: BLE001
-                pass
             win32file.CloseHandle(handle)
 
     def wake(self) -> None:

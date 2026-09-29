@@ -4,55 +4,95 @@ Structure copied from the live probe journey
 ``artifacts/host-fixtures/sewing-probe-7e042c5e-4c0e-40c2-a10a-f16be7128b49`` where
 ``AddSeamlinePairGroup(0, 1, 1, 3, True, False)`` produced exactly this pair entry.
 """
-import pytest
+
 import json
 from pathlib import Path
+
+import pytest
 
 from marvd_mcp.geometry import GeometryError
 from marvd_mcp.geometry.seam_json import parse_seams, parse_shapes, shape_by_id
 
-LIVE_SEWING_PAYLOAD = (Path(__file__).resolve().parent / "fixtures/host-evidence"
-                       / "sewing-probe-7e042c5e-4c0e-40c2-a10a-f16be7128b49/patterns-after.json")
+LIVE_SEWING_PAYLOAD = (
+    Path(__file__).resolve().parent
+    / "fixtures/host-evidence"
+    / "sewing-probe-7e042c5e-4c0e-40c2-a10a-f16be7128b49/patterns-after.json"
+)
 
 
 def _line(identifier, points, kind="Straight"):
-    return {"ID": identifier,
-            "PointList": [{"PointType": kind, "Position": {"x": x, "y": y}} for x, y in points]}
+    return {
+        "ID": identifier,
+        "PointList": [{"PointType": kind, "Position": {"x": x, "y": y}} for x, y in points],
+    }
 
 
 def _payload(seams=(), point_type="Straight"):
     return {
         "PatternList": [
-            {"ID": "g2n60d", "Name": "MCP_SEW_A",
-             "ShapeInfo": {"LineList": [
-                 _line("xJTdC0", [(0.0, 0.0), (100.0, 0.0)], point_type),
-                 _line("DSixzQ", [(100.0, 0.0), (100.0, 150.0)], point_type),
-                 _line("LBiIsH", [(100.0, 150.0), (0.0, 150.0)], point_type),
-                 _line("4Lf9ES", [(0.0, 150.0), (0.0, 0.0)], point_type)]},
-             "InternalLineList": [{"ID": "2xEBJK", "LineList": [
-                 _line("AA5lHT", [(0.0, 0.0), (100.0, 0.0)], point_type)]}]},
-            {"ID": "KisNIB", "Name": "MCP_SEW_B",
-             "ShapeInfo": {"LineList": [
-                 _line("gLn2Ix", [(200.0, 0.0), (300.0, 0.0)], point_type),
-                 _line("d12Zeh", [(300.0, 0.0), (300.0, 150.0)], point_type),
-                 _line("xKYgV9", [(300.0, 150.0), (200.0, 150.0)], point_type),
-                 _line("yeGNIg", [(200.0, 150.0), (200.0, 0.0)], point_type)]},
-             "InternalLineList": [{"ID": "6DBkBp", "LineList": [
-                 _line("ym7Xwa", [(200.0, 0.0), (300.0, 0.0)], point_type)]}]},
+            {
+                "ID": "g2n60d",
+                "Name": "MCP_SEW_A",
+                "ShapeInfo": {
+                    "LineList": [
+                        _line("xJTdC0", [(0.0, 0.0), (100.0, 0.0)], point_type),
+                        _line("DSixzQ", [(100.0, 0.0), (100.0, 150.0)], point_type),
+                        _line("LBiIsH", [(100.0, 150.0), (0.0, 150.0)], point_type),
+                        _line("4Lf9ES", [(0.0, 150.0), (0.0, 0.0)], point_type),
+                    ]
+                },
+                "InternalLineList": [
+                    {
+                        "ID": "2xEBJK",
+                        "LineList": [_line("AA5lHT", [(0.0, 0.0), (100.0, 0.0)], point_type)],
+                    }
+                ],
+            },
+            {
+                "ID": "KisNIB",
+                "Name": "MCP_SEW_B",
+                "ShapeInfo": {
+                    "LineList": [
+                        _line("gLn2Ix", [(200.0, 0.0), (300.0, 0.0)], point_type),
+                        _line("d12Zeh", [(300.0, 0.0), (300.0, 150.0)], point_type),
+                        _line("xKYgV9", [(300.0, 150.0), (200.0, 150.0)], point_type),
+                        _line("yeGNIg", [(200.0, 150.0), (200.0, 0.0)], point_type),
+                    ]
+                },
+                "InternalLineList": [
+                    {
+                        "ID": "6DBkBp",
+                        "LineList": [_line("ym7Xwa", [(200.0, 0.0), (300.0, 0.0)], point_type)],
+                    }
+                ],
+            },
         ],
         "SeamLinePairGroupList": list(seams),
     }
 
 
 def _seam():
-    return {"FoldData": {"iAngle": 180, "iStrength": 5}, "Name": "Sewing_324382",
-            "PairList": [{"First": {"Direction": True,
-                                  "LengthParam": {"fEnd": 0.5, "fStart": 0.2},
-                                  "LineID": "DSixzQ", "ShapeID": "g2n60d"},
-                            "Second": {"Direction": False,
-                                  "LengthParam": {"fEnd": 0.69999999, "fStart": 1.0},
-                                  "LineID": "yeGNIg", "ShapeID": "KisNIB"}}],
-            "bIsTurned": False}
+    return {
+        "FoldData": {"iAngle": 180, "iStrength": 5},
+        "Name": "Sewing_324382",
+        "PairList": [
+            {
+                "First": {
+                    "Direction": True,
+                    "LengthParam": {"fEnd": 0.5, "fStart": 0.2},
+                    "LineID": "DSixzQ",
+                    "ShapeID": "g2n60d",
+                },
+                "Second": {
+                    "Direction": False,
+                    "LengthParam": {"fEnd": 0.69999999, "fStart": 1.0},
+                    "LineID": "yeGNIg",
+                    "ShapeID": "KisNIB",
+                },
+            }
+        ],
+        "bIsTurned": False,
+    }
 
 
 def test_ac040_observed_export_maps_seam_endpoints_and_direction():

@@ -5,19 +5,20 @@ v4 parsing/signatures/receipts, document registry and fixture comparisons are re
 An interrupted producer is represented by stopping at a durable operation boundary;
 this is deliberately not evidence of an actual submitter process exit.
 """
+
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-
-from test_no_entry_settlement import RefusalHarness
 from test_ipc_v4 import SECRET, scripted_result
+from test_no_entry_settlement import RefusalHarness
+
 from marvd_mcp.atomic import atomic_write_json, sha256_file
 from marvd_mcp.broker.checkpoint_authority import persist_envelope
 from marvd_mcp.bundle import compute_server_bundle_digest
-from marvd_mcp.fabric_checkpoint import FabricCatalogCheckpoint, REQUIRED_BINDINGS, operation
+from marvd_mcp.fabric_checkpoint import REQUIRED_BINDINGS, FabricCatalogCheckpoint, operation
 from marvd_mcp.native_runtime import NativeSession
 from marvd_mcp.shared.bootstrap import CANDIDATE_PROFILE_VERSION
 from marvd_mcp.shared.codec import NativeCodec, digest, loads
@@ -26,14 +27,16 @@ from marvd_mcp.shared.protocol import signed
 from marvd_mcp.workflows.fixture import FixtureRunner
 from marvd_mcp.workflows.fixture_stages import FixtureStages
 
-
 RECIPE = {
     'patterns': [
         {'id': 'left', 'name': 'Left', 'width_mm': 100, 'height_mm': 150, 'fabric_index': 0},
         {'id': 'right', 'name': 'Right', 'width_mm': 100, 'height_mm': 150, 'fabric_index': 1},
     ],
-    'fabrics': [{'index': 0, 'name': 'Cotton'}, {'index': 1, 'name': 'Silk'},
-                {'index': 2, 'name': 'Unused'}],
+    'fabrics': [
+        {'index': 0, 'name': 'Cotton'},
+        {'index': 1, 'name': 'Silk'},
+        {'index': 2, 'name': 'Unused'},
+    ],
     'native_unit': 'mm',
 }
 
@@ -50,34 +53,55 @@ class SDKPort:
 
     def trigger(self, request_id, budget):
         with self.h.port.claim(request_id) as claimed:
-            parsed = parse_command(loads(bytes(self.h.execution.command(request_id)['raw_bytes'])),
-                                   SECRET, authority_root=self.h.authority)
+            parsed = parse_command(
+                loads(bytes(self.h.execution.command(request_id)['raw_bytes'])),
+                SECRET,
+                authority_root=self.h.authority,
+            )
             op = dict(parsed.request_view['operation'])
             self.entries.append((request_id, op))
             if op['capability_id'] == self.pending:
                 return  # Entered, but no terminal receipt: never infer no effect.
             value, artifacts = self.reply(op)
             native_value = value if op['kind'] == 'workflow' else {'native_return': value}
-            result = {**scripted_result(request_id),
-                      'result': NativeCodec().encode(native_value), 'artifacts': artifacts}
-            if op['capability_id'] in {'workflow.scene_info', 'workflow.list_fabrics',
-                                       'api.fabric_api.GetFabricInfo'}:
+            result = {
+                **scripted_result(request_id),
+                'result': NativeCodec().encode(native_value),
+                'artifacts': artifacts,
+            }
+            if op['capability_id'] in {
+                'workflow.scene_info',
+                'workflow.list_fabrics',
+                'api.fabric_api.GetFabricInfo',
+            }:
                 result.update(effect_state='none', postcondition_state='not_applicable')
             self.h.port.write_receipt(claimed, result)
 
     def call(self, session, op, **options):
-        request = signed({**self.h.request(), 'operation': op,
-                          'document_id': session.document_id}, SECRET)
+        request = signed(
+            {**self.h.request(), 'operation': op, 'document_id': session.document_id}, SECRET
+        )
         anchor = getattr(session, '_fixture_request_anchor', None)
         if anchor is not None:
             anchor(request)
-        fields = {**self.h.fence_fields(request), 'job_id': self.h.job_id,
-                  'document_generation': session.document_generation}
-        return self.h.client.publish(request, fence_fields=fields, policy_hash='e' * 64,
-            document_id=session.document_id, document_generation=session.document_generation,
+        fields = {
+            **self.h.fence_fields(request),
+            'job_id': self.h.job_id,
+            'document_generation': session.document_generation,
+        }
+        return self.h.client.publish(
+            request,
+            fence_fields=fields,
+            policy_hash='e' * 64,
+            document_id=session.document_id,
+            document_generation=session.document_generation,
             instance_process_key=session.instance.key,
-            plugin_nonce=str(session.instance.plugin_session_nonce), job_id=fields['job_id'],
-            step_id=fields['step_id'], permit_id=fields['permit_id'], timeout=0.1)
+            plugin_nonce=str(session.instance.plugin_session_nonce),
+            job_id=fields['job_id'],
+            step_id=fields['step_id'],
+            permit_id=fields['permit_id'],
+            timeout=0.1,
+        )
 
 
 def observer(case):
@@ -96,14 +120,27 @@ def observer(case):
 def prepared_save(tmp_path, *, empty_creation=False):
     h = RefusalHarness(tmp_path)
     bundle = compute_server_bundle_digest()
-    bridge = SimpleNamespace(root=tmp_path, secret=SECRET, database=h.database,
-        authority_root=Path(h.authority), verify_authority_root=lambda: Path(h.authority),
+    bridge = SimpleNamespace(
+        root=tmp_path,
+        secret=SECRET,
+        database=h.database,
+        authority_root=Path(h.authority),
+        verify_authority_root=lambda: Path(h.authority),
         profile_version=CANDIDATE_PROFILE_VERSION,
-        job_context={'job_id': h.job_id, 'broker_instance_id': h.broker_id, 'broker_epoch': 1,
-                     'policy_grant': {'allowed_output_roots': [str(tmp_path)]}},
-        server_bundle_sha256=bundle, config={'server_bundle_sha256': bundle},
-        config_sha256='c' * 64, deployment={'bundle_id': 'b' * 64}, manifest={},
-        bindings={name: {} for name in REQUIRED_BINDINGS}, output_roots=[tmp_path])
+        job_context={
+            'job_id': h.job_id,
+            'broker_instance_id': h.broker_id,
+            'broker_epoch': 1,
+            'policy_grant': {'allowed_output_roots': [str(tmp_path)]},
+        },
+        server_bundle_sha256=bundle,
+        config={'server_bundle_sha256': bundle},
+        config_sha256='c' * 64,
+        deployment={'bundle_id': 'b' * 64},
+        manifest={},
+        bindings={name: {} for name in REQUIRED_BINDINGS},
+        output_roots=[tmp_path],
+    )
     case = SimpleNamespace(h=h, bridge=bridge, sdk=SDKPort(h), execution_id=str(uuid4()))
     case.session = observer(case)
     target = tmp_path / 'original.zprj'
@@ -113,24 +150,40 @@ def prepared_save(tmp_path, *, empty_creation=False):
     checkpoint = tmp_path / 'before.zprj'
     checkpoint.write_bytes(b'pre-mutation checkpoint')
     cp = {'path': str(checkpoint), 'sha256': sha256_file(checkpoint)}
-    registration = persist_envelope(Path(h.authority) / 'fixture-checkpoints',
+    registration = persist_envelope(
+        Path(h.authority) / 'fixture-checkpoints',
         'fixture_checkpoint_registered_before_mutation',
-        {'checkpoint': cp, 'instance': h.identity.to_dict()}, SECRET)
+        {'checkpoint': cp, 'instance': h.identity.to_dict()},
+        SECRET,
+    )
     directory = tmp_path / 'catalog'
     directory.mkdir()
     catalog = {'schema_version': 1, 'complete': True, 'entries': [], 'directory': str(directory)}
     atomic_write_json(directory / 'capture.json', catalog)
-    case.record = {'target': str(target), 'checkpoint': cp,
-        'checkpoint_registration': registration, 'fabric_assets': [], 'fabric_checkpoint': catalog}
-    case.payload = {'action': 'create', 'staging_root': str(tmp_path), 'filename': target.name,
-                    'fabric_assets': [], 'fixture_ref': 'interrupted-producer-input'}
+    case.record = {
+        'target': str(target),
+        'checkpoint': cp,
+        'checkpoint_registration': registration,
+        'fabric_assets': [],
+        'fabric_checkpoint': catalog,
+    }
+    case.payload = {
+        'action': 'create',
+        'staging_root': str(tmp_path),
+        'filename': target.name,
+        'fabric_assets': [],
+        'fixture_ref': 'interrupted-producer-input',
+    }
     case.stages.substep('creation_started', {'payload_sha256': digest(case.payload)})
     # Real signed calls supply creation history, with independent declared data.
     # This is a recovery seed, not a replacement for FixtureRunner.create coverage.
     runner = FixtureRunner(case.session, RECIPE)
     runner.stages = case.stages
-    case.record['declared'] = {'patterns': deepcopy(RECIPE['patterns']),
-        'fabrics': deepcopy(RECIPE['fabrics']), 'native_unit': 'mm'}
+    case.record['declared'] = {
+        'patterns': deepcopy(RECIPE['patterns']),
+        'fabrics': deepcopy(RECIPE['fabrics']),
+        'native_unit': 'mm',
+    }
     case.record['patterns'], case.record['fabrics'] = [], []
     if empty_creation:
         # Negative control: a successful read is not fixture creation provenance.
@@ -140,12 +193,16 @@ def prepared_save(tmp_path, *, empty_creation=False):
         for index, declared in enumerate(RECIPE['patterns']):
             case.sdk.reply = lambda op, index=index: (index, [])
             created = runner._call(runner._creation_operation(declared))
-            runner._call(runner._api('pattern_api', 'SetPatternPieceName', [created, declared['name']]))
+            runner._call(
+                runner._api('pattern_api', 'SetPatternPieceName', [created, declared['name']])
+            )
             case.record['patterns'].append({**declared, 'native_index': created})
         for index, declared in enumerate(RECIPE['fabrics']):
             source = tmp_path / ('source-' + str(index) + '.zfab')
             source.write_bytes(('source material ' + str(index)).encode())
-            case.record['fabric_assets'].append({'path': str(source), 'sha256': sha256_file(source)})
+            case.record['fabric_assets'].append(
+                {'path': str(source), 'sha256': sha256_file(source)}
+            )
             case.sdk.reply = lambda op, index=index: (index, [])
             if index == 0:
                 runner._call(runner._api('fabric_api', 'ReplaceFabric', [0, str(source)]))
@@ -153,41 +210,57 @@ def prepared_save(tmp_path, *, empty_creation=False):
             else:
                 added = runner._call(operation('AddFabric', [str(source)]))
             runner._call(operation('SetFabricNameW', [added, declared['name']]))
-            case.record['fabrics'].append({'declared_index': index, 'native_index': added,
-                                           'name': declared['name']})
+            case.record['fabrics'].append(
+                {'declared_index': index, 'native_index': added, 'name': declared['name']}
+            )
         case.sdk.reply = lambda op: (True, [])
         for pattern in case.record['patterns']:
-            runner._call(operation('AssignFabricToPattern',
-                                  [pattern['fabric_index'], pattern['native_index'], 1]))
+            runner._call(
+                operation(
+                    'AssignFabricToPattern', [pattern['fabric_index'], pattern['native_index'], 1]
+                )
+            )
 
         def capture(op):
             if op['capability_id'] == 'workflow.list_fabrics':
                 return deepcopy(RECIPE['fabrics']), []
             if op['function'] == 'GetFabricInfo':
-                return {'styleChipList': [{'materialFront': {'roughness': 0.2 + op['args'][0] / 10}}]}, []
+                return {
+                    'styleChipList': [{'materialFront': {'roughness': 0.2 + op['args'][0] / 10}}]
+                }, []
             assert op['function'] == 'ExportZFabW'
             path = Path(op['args'][0])
             path.write_bytes(('exported material ' + str(op['args'][1])).encode())
-            return str(path), [{'path': str(path), 'sha256': sha256_file(path),
-                                'verification_level': 'presence'}]
+            return str(path), [
+                {'path': str(path), 'sha256': sha256_file(path), 'verification_level': 'presence'}
+            ]
 
         case.sdk.reply = capture
         case.record['fabric_checkpoint'] = FabricCatalogCheckpoint(case.session).capture(
-            {'fabrics': deepcopy(RECIPE['fabrics'])}, case.session.new_id(), stages=case.stages)
+            {'fabrics': deepcopy(RECIPE['fabrics'])}, case.session.new_id(), stages=case.stages
+        )
     case.stages.substep('save_prepared', {'record': case.record, 'operations': runner.operations})
 
     def save(op):
         assert op == NativeSession.operation('save_project', {'path': str(target)})
         target.write_bytes(b'original SDK Save bytes')
-        return str(target), [{'path': str(target), 'sha256': sha256_file(target),
-                              'verification_level': 'presence'}]
+        return str(target), [
+            {'path': str(target), 'sha256': sha256_file(target), 'verification_level': 'presence'}
+        ]
 
     case.sdk.reply = save
-    case.saved = case.stages.call((case.execution_id, 'SAVED', 'save'),
-                                 NativeSession.operation('save_project', {'path': str(target)}))
-    case.record.update(artifact={'path': str(target), 'sha256': sha256_file(target),
-                                 'size': target.stat().st_size},
-                       save_result={'valid': True, 'result': case.saved})
+    case.saved = case.stages.call(
+        (case.execution_id, 'SAVED', 'save'),
+        NativeSession.operation('save_project', {'path': str(target)}),
+    )
+    case.record.update(
+        artifact={
+            'path': str(target),
+            'sha256': sha256_file(target),
+            'size': target.stat().st_size,
+        },
+        save_result={'valid': True, 'result': case.saved},
+    )
     return case
 
 
@@ -196,16 +269,24 @@ def test_original_save_receipt_recovers_boundary_without_read_or_resave(tmp_path
     assert c.stages.existing('SAVED') is None
     receipt = deepcopy(c.h.execution.receipt(c.saved['request_id']))
     entries = deepcopy(c.sdk.entries)
-    resumed = FixtureRunner(observer(c), RECIPE).run_stage({
-        'action': 'run_stage', 'stage': 'create_and_save', 'fixture_execution_id': c.execution_id,
-        'previous_stage_ref': None, 'create_payload': c.payload})
+    resumed = FixtureRunner(observer(c), RECIPE).run_stage(
+        {
+            'action': 'run_stage',
+            'stage': 'create_and_save',
+            'fixture_execution_id': c.execution_id,
+            'previous_stage_ref': None,
+            'create_payload': c.payload,
+        }
+    )
     boundary = FixtureStages(observer(c), RECIPE, c.execution_id).load(resumed['next_stage_ref'])
     assert boundary['record']['save_result']['result']['request_id'] == c.saved['request_id']
     assert boundary['record']['artifact'] == c.record['artifact']
     # Recover the producer binding; do not stamp the fresh observer's random id
     # onto SAVED merely because the signed Save receipt still exists.
     assert (boundary['document_id'], boundary['document_generation']) == (
-        c.session.document_id, c.session.document_generation)
+        c.session.document_id,
+        c.session.document_generation,
+    )
     assert sha256_file(Path(c.record['artifact']['path'])) == c.record['artifact']['sha256']
     assert c.h.execution.receipt(c.saved['request_id']) == receipt
     assert c.sdk.entries == entries  # No SDK read, create or Save at this boundary.
@@ -219,25 +300,37 @@ def test_fresh_observer_binds_from_live_path_not_ephemeral_identity(tmp_path, mo
     ephemeral = fresh.document_id
     before = deepcopy(c.sdk.entries)
     c.sdk.reply = lambda op: ({'project_path': c.record['artifact']['path']}, [])
-    monkeypatch.setattr('marvd_mcp.shared.bootstrap.observe_process_identity',
-                        lambda pid: c.h.identity.to_dict())
+    monkeypatch.setattr(
+        'marvd_mcp.shared.bootstrap.observe_process_identity', lambda pid: c.h.identity.to_dict()
+    )
     resumed = FixtureStages(fresh, RECIPE, c.execution_id)
     resumed.admit(resumed.load(ref))
     assert fresh.document_bound and fresh.document_id != ephemeral
     assert (fresh.document_id, fresh.document_generation) == (
-        c.session.document_id, c.session.document_generation)
-    assert c.sdk.entries[:len(before)] == before
-    assert [op['capability_id'] for _, op in c.sdk.entries[len(before):]] == ['workflow.scene_info']
+        c.session.document_id,
+        c.session.document_generation,
+    )
+    assert c.sdk.entries[: len(before)] == before
+    assert [op['capability_id'] for _, op in c.sdk.entries[len(before) :]] == [
+        'workflow.scene_info'
+    ]
 
 
 @pytest.mark.parametrize('kind', ['import', 'add'])
 def test_applied_original_primitive_reused_without_second_entry(tmp_path, kind):
     from marvd_mcp.adapters.project import compile_open_project
+
     c = prepared_save(tmp_path)
-    op = (compile_open_project(c.record['artifact']['path']) if kind == 'import'
-          else operation('AddFabric', ['unused.zfab']))
-    key = ((c.execution_id, 'RAW_OBSERVED', 'import') if kind == 'import'
-           else (c.execution_id, 'RESTORED', 'a' * 64, 'AddFabric', 0))
+    op = (
+        compile_open_project(c.record['artifact']['path'])
+        if kind == 'import'
+        else operation('AddFabric', ['unused.zfab'])
+    )
+    key = (
+        (c.execution_id, 'RAW_OBSERVED', 'import')
+        if kind == 'import'
+        else (c.execution_id, 'RESTORED', 'a' * 64, 'AddFabric', 0)
+    )
     c.sdk.reply = lambda op: (2, [])
     original = c.stages.call(key, op)
     before = deepcopy(c.sdk.entries)
@@ -267,8 +360,15 @@ def test_add_receipt_before_rename_restores_by_observed_index_without_duplicate(
     asset = Path(catalog['directory']) / 'unused.zfab'
     asset.write_bytes(b'exported material')
     info = {'styleChipList': [{'materialFront': {'roughness': 0.37}}]}
-    catalog['entries'] = [{'index': 2, 'name': 'Unused', 'path': str(asset),
-                           'sha256': sha256_file(asset), 'properties': info}]
+    catalog['entries'] = [
+        {
+            'index': 2,
+            'name': 'Unused',
+            'path': str(asset),
+            'sha256': sha256_file(asset),
+            'properties': info,
+        }
+    ]
     atomic_write_json(Path(catalog['directory']) / 'capture.json', catalog)
     rows = []
 
@@ -290,26 +390,49 @@ def test_add_receipt_before_rename_restores_by_observed_index_without_duplicate(
     before = len(c.sdk.entries)
     added = c.stages.call(key, operation('AddFabric', [str(asset)]))
     fresh = observer(c)
-    restored = FabricCatalogCheckpoint(fresh).restore_missing(catalog,
-        stages=FixtureStages(fresh, RECIPE, c.execution_id))
+    restored = FabricCatalogCheckpoint(fresh).restore_missing(
+        catalog, stages=FixtureStages(fresh, RECIPE, c.execution_id)
+    )
     assert restored['index_map'] == {'2': 7}
     assert rows == [{'index': 7, 'name': 'Unused'}]
-    assert [rid for rid, op in c.sdk.entries[before:] if op['function'] == 'AddFabric'] == [added['request_id']]
+    assert [rid for rid, op in c.sdk.entries[before:] if op['function'] == 'AddFabric'] == [
+        added['request_id']
+    ]
     assert sha256_file(asset) == catalog['entries'][0]['sha256']
 
 
 def observed_record():
-    patterns = [{'name': name, 'area': 15000, 'fabric_index': index,
-                 'dimensions': {'width_mm': 100, 'height_mm': 150, 'native_receipts': []}}
-                for name, index in [('Left', 0), ('Right', 1)]]
-    raw = {'document_id': 'live-document', 'instance': {'pid': 4242}, 'patterns': patterns,
-           'fabrics': deepcopy(RECIPE['fabrics'][:2]), 'fabric_count': 2,
-           'unassigned_fabric_indices': []}
-    restored = {**deepcopy(raw), 'fabrics': deepcopy(RECIPE['fabrics']), 'fabric_count': 3,
-                'unassigned_fabric_indices': [2]}
-    return {'artifact': {'sha256': 'a' * 64}, 'source_sha256_after_reopen': 'a' * 64,
-            'raw_reopen_observation': raw, 'restored_reopen_observation': restored,
-            'readback': restored, 'supplemented_fabrics': {'receipts': []}}
+    patterns = [
+        {
+            'name': name,
+            'area': 15000,
+            'fabric_index': index,
+            'dimensions': {'width_mm': 100, 'height_mm': 150, 'native_receipts': []},
+        }
+        for name, index in [('Left', 0), ('Right', 1)]
+    ]
+    raw = {
+        'document_id': 'live-document',
+        'instance': {'pid': 4242},
+        'patterns': patterns,
+        'fabrics': deepcopy(RECIPE['fabrics'][:2]),
+        'fabric_count': 2,
+        'unassigned_fabric_indices': [],
+    }
+    restored = {
+        **deepcopy(raw),
+        'fabrics': deepcopy(RECIPE['fabrics']),
+        'fabric_count': 3,
+        'unassigned_fabric_indices': [2],
+    }
+    return {
+        'artifact': {'sha256': 'a' * 64},
+        'source_sha256_after_reopen': 'a' * 64,
+        'raw_reopen_observation': raw,
+        'restored_reopen_observation': restored,
+        'readback': restored,
+        'supplemented_fabrics': {'receipts': []},
+    }
 
 
 def test_runner_keeps_raw_loss_and_restored_catalog_separate():
@@ -326,9 +449,13 @@ def test_runner_keeps_raw_loss_and_restored_catalog_separate():
     assert result.get('goal_status') != 'COMPLETE'
 
 
-@pytest.mark.parametrize('corruption,failed_check', [
-    ('same_area', 'declared_pattern_dimensions'), ('hash', 'source_unchanged')])
-def test_runner_rejects_equal_area_wrong_dimensions_and_original_hash_change(corruption, failed_check):
+@pytest.mark.parametrize(
+    'corruption,failed_check',
+    [('same_area', 'declared_pattern_dimensions'), ('hash', 'source_unchanged')],
+)
+def test_runner_rejects_equal_area_wrong_dimensions_and_original_hash_change(
+    corruption, failed_check
+):
     record = observed_record()
     if corruption == 'same_area':
         record['readback']['patterns'][0]['dimensions'].update(width_mm=75, height_mm=200)

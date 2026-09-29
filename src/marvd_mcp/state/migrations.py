@@ -5,6 +5,7 @@ the execution tables the v4 wire needs, records itself in ``schema_migrations`` 
 ``PRAGMA user_version``. A backup copy of the database file is taken before the first migration of
 an existing file so the previous revision can be inspected later.
 """
+
 from __future__ import annotations
 
 import shutil
@@ -44,9 +45,11 @@ V4_TABLES: dict[str, str] = {
         decision_id TEXT PRIMARY KEY, kind TEXT NOT NULL, request_id TEXT, at REAL NOT NULL,
         detail_json TEXT NOT NULL)""",
 }
-V4_INDEXES = ("CREATE INDEX IF NOT EXISTS commands_v4_state ON commands_v4(state)",
-              "CREATE INDEX IF NOT EXISTS execution_events_v4_request "
-              "ON execution_events_v4(request_id, seq)")
+V4_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS commands_v4_state ON commands_v4(state)",
+    "CREATE INDEX IF NOT EXISTS execution_events_v4_request "
+    "ON execution_events_v4(request_id, seq)",
+)
 MIGRATIONS_TABLE = """CREATE TABLE IF NOT EXISTS schema_migrations (
     version INTEGER PRIMARY KEY, applied_at REAL NOT NULL, note TEXT NOT NULL)"""
 
@@ -63,8 +66,13 @@ def backup_database(path: Path, *, from_version: int) -> Path | None:
     return target
 
 
-def migration_4(db, *, now: float, note: str = "v4 execution tables (commands/permits/receipts)",
-                record: bool = True) -> None:
+def migration_4(
+    db,
+    *,
+    now: float,
+    note: str = "v4 execution tables (commands/permits/receipts)",
+    record: bool = True,
+) -> None:
     """Create the v4 tables and record the migration inside the caller's transaction."""
     for statement in V4_TABLES.values():
         db.execute(statement)
@@ -72,11 +80,15 @@ def migration_4(db, *, now: float, note: str = "v4 execution tables (commands/pe
         db.execute(statement)
     db.execute(MIGRATIONS_TABLE)
     if record:
-        db.execute("INSERT OR IGNORE INTO schema_migrations(version, applied_at, note) "
-                   "VALUES(?,?,?)", (TARGET_VERSION, now, note))
+        db.execute(
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at, note) VALUES(?,?,?)",
+            (TARGET_VERSION, now, note),
+        )
 
 
 def applied_migrations(db) -> dict[int, str]:
     db.execute(MIGRATIONS_TABLE)
-    return {int(row[0]): str(row[1]) for row in
-            db.execute("SELECT version, note FROM schema_migrations")}
+    return {
+        int(row[0]): str(row[1])
+        for row in db.execute("SELECT version, note FROM schema_migrations")
+    }

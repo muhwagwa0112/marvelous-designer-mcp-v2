@@ -8,6 +8,7 @@ kind. This workflow is that missing consumer. It observes the empty-avatar preco
 before the checkpoint, requires the settled receipt the plugin only issues when its own readback
 matched, and then re-reads the inventory in a second, independent read.
 """
+
 from dataclasses import dataclass
 
 from .adapters.simulation import settled_result
@@ -21,6 +22,7 @@ AVATAR_NAMES = 'api.export_api.GetAvatarNameList'
 @dataclass(frozen=True)
 class ImportedAvatarObservation:
     """Code-owned native observation; never accepted from a tool payload."""
+
     source: object
     avatar_count: int
     names: tuple
@@ -30,11 +32,18 @@ class ImportedAvatarObservation:
 
 def avatar_load_profile(runtime, *, profile_id):
     from .avatar_import_profile import avatar_import_binding
+
     binding, options = avatar_import_binding(runtime, profile_id=profile_id)
-    return {'bindings': {CAPABILITY: binding},
-            'profile': {'kind': 'avatar_import', 'capability_id': CAPABILITY,
-                        'options': options, 'timeout': 120,
-                        'runtime_fingerprint': binding['runtime_fingerprint']}}
+    return {
+        'bindings': {CAPABILITY: binding},
+        'profile': {
+            'kind': 'avatar_import',
+            'capability_id': CAPABILITY,
+            'options': options,
+            'timeout': 120,
+            'runtime_fingerprint': binding['runtime_fingerprint'],
+        },
+    }
 
 
 def _inventory(session, capability, *, timeout):
@@ -50,15 +59,24 @@ def _inventory(session, capability, *, timeout):
     unsupported = [label for label in required if label != 'scene_observed']
     if unsupported:
         raise ValueError('AVATAR_INVENTORY_PRECONDITION_UNSUPPORTED:' + ','.join(unsupported))
-    operation = {'kind': 'api', 'capability_id': capability, 'module': 'export_api',
-                 'function': capability.rsplit('.', 1)[-1], 'workflow': None,
-                 'args': [], 'kwargs': {}}
+    operation = {
+        'kind': 'api',
+        'capability_id': capability,
+        'module': 'export_api',
+        'function': capability.rsplit('.', 1)[-1],
+        'workflow': None,
+        'args': [],
+        'kwargs': {},
+    }
     with session.writer():
         if 'scene_observed' in required:
             session.inspect()
         receipt = session.call(operation, timeout=timeout, observed_preconditions=required)
-    if (receipt.get('transport_state') != 'responded' or receipt.get('api_outcome') != 'success'
-            or receipt.get('native_started') is not True):
+    if (
+        receipt.get('transport_state') != 'responded'
+        or receipt.get('api_outcome') != 'success'
+        or receipt.get('native_started') is not True
+    ):
         raise ValueError('AVATAR_INVENTORY_READ_UNCONFIRMED:' + capability)
     return returned(receipt), receipt
 
@@ -80,10 +98,12 @@ def load_avatar(session, config, avatar, *, cancel=lambda: False):
         runtime = session.read('runtime_manifest')
         expected = avatar_load_profile(runtime, profile_id='avatar-live')['profile']
         binding = session.bridge.bindings.get(CAPABILITY, {})
-        if (runtime_fingerprint(runtime) != config['runtime_fingerprint']
-                or binding.get('runtime_fingerprint') != config['runtime_fingerprint']
-                or binding.get('signature') != SIGNATURE
-                or not _same_option_schema(config['options'], expected['options'])):
+        if (
+            runtime_fingerprint(runtime) != config['runtime_fingerprint']
+            or binding.get('runtime_fingerprint') != config['runtime_fingerprint']
+            or binding.get('signature') != SIGNATURE
+            or not _same_option_schema(config['options'], expected['options'])
+        ):
             raise ValueError('AVATAR_IMPORT_RUNTIME_OR_OPTIONS_CHANGED')
         grant = (session.bridge.job_context or {}).get('policy_grant') or {}
         if grant.get('mutation') is not True or not grant.get('fixture_ref'):
@@ -93,20 +113,40 @@ def load_avatar(session, config, avatar, *, cancel=lambda: False):
             raise ValueError('AVATAR_IMPORT_REQUIRES_EMPTY_AVATAR_SCENE')
         checkpoint = session.checkpoint({'purpose': 'avatar_import'})
         if checkpoint.get('valid') is not True:
-            return {'status': 'blocked', 'reason_code': 'AVATAR_CHECKPOINT_INVALID',
-                    'checkpoint': checkpoint, 'effect_state': 'none', 'imported_verified': False}
+            return {
+                'status': 'blocked',
+                'reason_code': 'AVATAR_CHECKPOINT_INVALID',
+                'checkpoint': checkpoint,
+                'effect_state': 'none',
+                'imported_verified': False,
+            }
         validate_source_files(avatar)
-        operation = {'kind': 'api', 'capability_id': CAPABILITY, 'module': 'import_api',
-                     'function': 'ImportAvatar', 'workflow': None,
-                     'args': [avatar.path, config['options']], 'kwargs': {}}
-        result = session.call(operation, timeout=timeout,
-                              observed_preconditions=('checkpoint_valid', 'empty_avatar_scene_observed'))
-        report = {'status': 'recovery_required', 'reason_code': 'AVATAR_IMPORT_UNSETTLED',
-                  'checkpoint': checkpoint, 'result': result, 'imported_verified': False,
-                  'effect_state': result.get('effect_state', 'unknown'),
-                  'source_sha256': avatar.source_sha256, 'native_started': result.get('native_started'),
-                  'avatar_count_before': before,
-                  'avatar_count_before_request_id': before_receipt.get('request_id')}
+        operation = {
+            'kind': 'api',
+            'capability_id': CAPABILITY,
+            'module': 'import_api',
+            'function': 'ImportAvatar',
+            'workflow': None,
+            'args': [avatar.path, config['options']],
+            'kwargs': {},
+        }
+        result = session.call(
+            operation,
+            timeout=timeout,
+            observed_preconditions=('checkpoint_valid', 'empty_avatar_scene_observed'),
+        )
+        report = {
+            'status': 'recovery_required',
+            'reason_code': 'AVATAR_IMPORT_UNSETTLED',
+            'checkpoint': checkpoint,
+            'result': result,
+            'imported_verified': False,
+            'effect_state': result.get('effect_state', 'unknown'),
+            'source_sha256': avatar.source_sha256,
+            'native_started': result.get('native_started'),
+            'avatar_count_before': before,
+            'avatar_count_before_request_id': before_receipt.get('request_id'),
+        }
         if not settled_result(result):
             return report
         if returned(result) is not True:
@@ -119,14 +159,27 @@ def load_avatar(session, config, avatar, *, cancel=lambda: False):
             report['avatar_count_after'] = after
             report['avatar_names_after'] = names
             return report
-        observed = ImportedAvatarObservation(source=session, avatar_count=after, names=tuple(names),
-                                             import_request_id=str(result.get('request_id')),
-                                             source_sha256=avatar.source_sha256)
-        if observed.source is not session or observed.avatar_count != 1 or not observed.import_request_id:
+        observed = ImportedAvatarObservation(
+            source=session,
+            avatar_count=after,
+            names=tuple(names),
+            import_request_id=str(result.get('request_id')),
+            source_sha256=avatar.source_sha256,
+        )
+        if (
+            observed.source is not session
+            or observed.avatar_count != 1
+            or not observed.import_request_id
+        ):
             raise ValueError('AVATAR_IMPORT_OBSERVATION_MISMATCH')
-        report.update(status='imported', reason_code=None, imported_verified=True,
-                      avatar_count_after=after, avatar_names_after=list(names),
-                      avatar_count_request_id=after_receipt.get('request_id'),
-                      avatar_names_request_id=names_receipt.get('request_id'),
-                      document_transition=session.record_document_transition('import_confirmed'))
+        report.update(
+            status='imported',
+            reason_code=None,
+            imported_verified=True,
+            avatar_count_after=after,
+            avatar_names_after=list(names),
+            avatar_count_request_id=after_receipt.get('request_id'),
+            avatar_names_request_id=names_receipt.get('request_id'),
+            document_transition=session.record_document_transition('import_confirmed'),
+        )
         return report

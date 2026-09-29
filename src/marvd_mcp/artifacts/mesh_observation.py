@@ -12,6 +12,7 @@ and welded vertices may join patterns. Coincident positions are not welded.
 Unreferenced vertices are reported as zero-face components. UVs, normals and
 materials are syntax-checked by inspect_obj, but do not define connectivity.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -53,17 +54,25 @@ def _identity(path: Path, limits: InspectionLimits) -> tuple:
     info = path.stat()
     if not stat.S_ISREG(info.st_mode):
         raise ExportError("ARTIFACT_NOT_REGULAR_FILE")
-    if info.st_size > min(limits.max_file_bytes, limits.max_text_bytes,
-                          limits.max_total_bytes):
+    if info.st_size > min(limits.max_file_bytes, limits.max_text_bytes, limits.max_total_bytes):
         raise ExportError("ARTIFACT_SIZE_LIMIT")
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def _read(path: Path, limits: InspectionLimits, max_vertices: int,
-          max_faces: int, max_face_corners: int) -> _Mesh:
-    for value in (max_vertices, max_faces, max_face_corners,
-                  limits.max_file_bytes, limits.max_text_bytes, limits.max_total_bytes,
-                  limits.max_files, limits.max_records, limits.max_line_bytes):
+def _read(
+    path: Path, limits: InspectionLimits, max_vertices: int, max_faces: int, max_face_corners: int
+) -> _Mesh:
+    for value in (
+        max_vertices,
+        max_faces,
+        max_face_corners,
+        limits.max_file_bytes,
+        limits.max_text_bytes,
+        limits.max_total_bytes,
+        limits.max_files,
+        limits.max_records,
+        limits.max_line_bytes,
+    ):
         _positive_limit(value)
     before = _identity(path, limits)
     vertices, faces = [], []
@@ -71,8 +80,7 @@ def _read(path: Path, limits: InspectionLimits, max_vertices: int,
     # Enforce geometry caps before the more general format inspection pass.
     for line in text_lines(path, limits):
         text_bytes += len(line.encode("utf-8"))
-        if text_bytes > min(limits.max_file_bytes, limits.max_text_bytes,
-                            limits.max_total_bytes):
+        if text_bytes > min(limits.max_file_bytes, limits.max_text_bytes, limits.max_total_bytes):
             raise ExportError("ARTIFACT_TEXT_LIMIT")
         parts = _tokens(line)
         if not parts:
@@ -173,16 +181,22 @@ def _components(mesh: _Mesh) -> list[dict]:
     for group in groups.values():
         indices = group["vertex_indices"]
         axes = [[mesh.vertices[index][axis] for index in indices] for axis in range(3)]
-        components.append({
-            **group,
-            "vertex_count": len(indices),
-            "face_count": len(group["face_indices"]),
-            "connectivity_sha256": _hash(mesh, group["face_indices"], len(indices)),
-            "bounds": {"min": [min(axis) for axis in axes],
-                       "max": [max(axis) for axis in axes]},
-            "centroid": {"definition": "mean_vertex_position",
-                         "position": [_mean(axis) for axis in axes]},
-        })
+        components.append(
+            {
+                **group,
+                "vertex_count": len(indices),
+                "face_count": len(group["face_indices"]),
+                "connectivity_sha256": _hash(mesh, group["face_indices"], len(indices)),
+                "bounds": {
+                    "min": [min(axis) for axis in axes],
+                    "max": [max(axis) for axis in axes],
+                },
+                "centroid": {
+                    "definition": "mean_vertex_position",
+                    "position": [_mean(axis) for axis in axes],
+                },
+            }
+        )
     return components
 
 
@@ -190,25 +204,34 @@ def _separation(components: list[dict], max_pairs: int) -> dict:
     # Only components with polygon faces participate in mesh separation claims.
     indices = [i for i, component in enumerate(components) if component["face_count"]]
     pair_count = len(indices) * (len(indices) - 1) // 2
-    result = {"method": "strict_aabb_separation_sufficient_only",
-              "required_pair_count": pair_count, "pairs": [],
-              "all_mesh_pairs_sufficiently_separated": None}
+    result = {
+        "method": "strict_aabb_separation_sufficient_only",
+        "required_pair_count": pair_count,
+        "pairs": [],
+        "all_mesh_pairs_sufficiently_separated": None,
+    }
     if pair_count > max_pairs:
         return {**result, "status": "unverified_pair_limit"}
     if not pair_count:
         return {**result, "status": "not_applicable"}
     for offset, left in enumerate(indices):
-        for right in indices[offset + 1:]:
+        for right in indices[offset + 1 :]:
             a, b = components[left]["bounds"], components[right]["bounds"]
-            axes = [axis for axis in range(3)
-                    if a["max"][axis] < b["min"][axis]
-                    or b["max"][axis] < a["min"][axis]]
-            result["pairs"].append({
-                "component_indices": [left, right], "strictly_separating_axes": axes,
-                "status": "sufficiently_separated" if axes else "separation_unverified",
-            })
+            axes = [
+                axis
+                for axis in range(3)
+                if a["max"][axis] < b["min"][axis] or b["max"][axis] < a["min"][axis]
+            ]
+            result["pairs"].append(
+                {
+                    "component_indices": [left, right],
+                    "strictly_separating_axes": axes,
+                    "status": "sufficiently_separated" if axes else "separation_unverified",
+                }
+            )
     result["all_mesh_pairs_sufficiently_separated"] = all(
-        pair["status"] == "sufficiently_separated" for pair in result["pairs"])
+        pair["status"] == "sufficiently_separated" for pair in result["pairs"]
+    )
     result["status"] = "observed"
     return result
 
@@ -216,21 +239,30 @@ def _separation(components: list[dict], max_pairs: int) -> dict:
 def _report(mesh: _Mesh, max_component_pairs: int) -> dict:
     components = _components(mesh)
     return {
-        "vertex_count": len(mesh.vertices), "face_count": len(mesh.faces),
+        "vertex_count": len(mesh.vertices),
+        "face_count": len(mesh.faces),
         "connectivity_sha256": _hash(mesh, list(range(len(mesh.faces))), len(mesh.vertices)),
-        "connectivity_hash_definition": "SHA256 of ordered resolved vertex-index faces and vertex count",
+        "connectivity_hash_definition": (
+            "SHA256 of ordered resolved vertex-index faces and vertex count"
+        ),
         "index_convention": "zero_based_source_indices_and_report_component_indices_not_object_ids",
         "coordinate_space": "native_export_units_and_basis_uninterpreted",
-        "component_count": len(components), "components": components,
+        "component_count": len(components),
+        "components": components,
         "aabb_separation": _separation(components, max_component_pairs),
         "limitations": list(_LIMITATIONS),
     }
 
 
-def observe_obj(path: str | Path, *, limits: InspectionLimits | None = None,
-                max_vertices: int = 250_000, max_faces: int = 500_000,
-                max_face_corners: int = 2_000_000,
-                max_component_pairs: int = 10_000) -> dict:
+def observe_obj(
+    path: str | Path,
+    *,
+    limits: InspectionLimits | None = None,
+    max_vertices: int = 250_000,
+    max_faces: int = 500_000,
+    max_face_corners: int = 2_000_000,
+    max_component_pairs: int = 10_000,
+) -> dict:
     """Observe a stable OBJ. Pair-cap exhaustion returns explicitly unverified separation.
 
     Parsing caps raise ExportError; no partial mesh is passed off as complete.
@@ -239,16 +271,22 @@ def observe_obj(path: str | Path, *, limits: InspectionLimits | None = None,
     negative indices resolve relative to declarations at the face's location.
     """
     _positive_limit(max_component_pairs)
-    mesh = _read(Path(path), limits or InspectionLimits(), max_vertices,
-                 max_faces, max_face_corners)
+    mesh = _read(
+        Path(path), limits or InspectionLimits(), max_vertices, max_faces, max_face_corners
+    )
     return _report(mesh, max_component_pairs)
 
 
-def compare_obj(before: str | Path, after: str | Path, *,
-                limits: InspectionLimits | None = None,
-                max_vertices: int = 250_000, max_faces: int = 500_000,
-                max_face_corners: int = 2_000_000,
-                max_component_pairs: int = 10_000) -> dict:
+def compare_obj(
+    before: str | Path,
+    after: str | Path,
+    *,
+    limits: InspectionLimits | None = None,
+    max_vertices: int = 250_000,
+    max_faces: int = 500_000,
+    max_face_corners: int = 2_000_000,
+    max_component_pairs: int = 10_000,
+) -> dict:
     """Compare source-index geometry only when ordered vertex topology is identical.
 
     Equality checks actual face tuples, not just hashes. UV/normal/material order
@@ -268,10 +306,12 @@ def compare_obj(before: str | Path, after: str | Path, *,
     if identities != [_identity(path, limits) for path in paths]:
         raise ExportError("ARTIFACT_CHANGED_DURING_INSPECTION")
     reports = [_report(mesh, max_component_pairs) for mesh in meshes]
-    matched = (len(meshes[0].vertices) == len(meshes[1].vertices)
-               and meshes[0].faces == meshes[1].faces)
+    matched = (
+        len(meshes[0].vertices) == len(meshes[1].vertices) and meshes[0].faces == meshes[1].faces
+    )
     result = {
-        "before": reports[0], "after": reports[1],
+        "before": reports[0],
+        "after": reports[1],
         "correspondence": {
             "status": "verified_source_index_topology" if matched else "unverified",
             "criterion": "equal_vertex_count_and_exact_ordered_resolved_face_vertex_indices",
@@ -284,67 +324,108 @@ def compare_obj(before: str | Path, after: str | Path, *,
     }
     if not matched:
         return result
-    for index, (a, b) in enumerate(zip(reports[0]["components"], reports[1]["components"])):
-        delta = [_finite(b["centroid"]["position"][axis] - a["centroid"]["position"][axis])
-                 for axis in range(3)]
-        result["component_changes"].append({
-            "component_index": index,
-            "mean_vertex_position_delta": delta,
-            "bounds_delta": {
-                side: [_finite(b["bounds"][side][axis] - a["bounds"][side][axis])
-                       for axis in range(3)] for side in ("min", "max")
-            },
-            "changed_vertex_count": sum(meshes[0].vertices[v] != meshes[1].vertices[v]
-                                        for v in a["vertex_indices"]),
-        })
+    for index, (a, b) in enumerate(
+        zip(reports[0]["components"], reports[1]["components"], strict=False)
+    ):
+        delta = [
+            _finite(b["centroid"]["position"][axis] - a["centroid"]["position"][axis])
+            for axis in range(3)
+        ]
+        result["component_changes"].append(
+            {
+                "component_index": index,
+                "mean_vertex_position_delta": delta,
+                "bounds_delta": {
+                    side: [
+                        _finite(b["bounds"][side][axis] - a["bounds"][side][axis])
+                        for axis in range(3)
+                    ]
+                    for side in ("min", "max")
+                },
+                "changed_vertex_count": sum(
+                    meshes[0].vertices[v] != meshes[1].vertices[v] for v in a["vertex_indices"]
+                ),
+            }
+        )
     return result
 
 
-def read_obj_geometry(path: str | Path, *, limits: InspectionLimits | None = None,
-                      max_vertices: int = 250_000, max_faces: int = 500_000,
-                      max_face_corners: int = 2_000_000, max_texcoords: int = 500_000,
-                      max_normals: int = 500_000, require_uv: bool = False) -> dict:
+def read_obj_geometry(
+    path: str | Path,
+    *,
+    limits: InspectionLimits | None = None,
+    max_vertices: int = 250_000,
+    max_faces: int = 500_000,
+    max_face_corners: int = 2_000_000,
+    max_texcoords: int = 500_000,
+    max_normals: int = 500_000,
+    require_uv: bool = False,
+) -> dict:
     """Complete bounded source-index geometry; no physical correspondence or units.
 
     No sampling/decimation. Connectivity equality does not establish physical
     vertex identity across exports. File authorization belongs to the caller.
     """
     from .paths import file_record
+
     source, limits = Path(path), limits or InspectionLimits()
-    for value in (limits.max_file_bytes, limits.max_text_bytes, limits.max_total_bytes,
-                  limits.max_files, limits.max_records, limits.max_line_bytes):
+    for value in (
+        limits.max_file_bytes,
+        limits.max_text_bytes,
+        limits.max_total_bytes,
+        limits.max_files,
+        limits.max_records,
+        limits.max_line_bytes,
+    ):
         _positive_limit(value)
     before = file_record(source, limits)
     _identity(source, limits)  # Preserve total/text/file limits before retention.
     if type(require_uv) is not bool:
         raise ExportError("OBJ_UV_REQUIREMENT_INVALID")
-    parsed = inspect_obj(source, limits, retain_geometry=True, max_vertices=max_vertices,
-        max_faces=max_faces, max_face_corners=max_face_corners, max_texcoords=max_texcoords,
-        max_normals=max_normals)
+    parsed = inspect_obj(
+        source,
+        limits,
+        retain_geometry=True,
+        max_vertices=max_vertices,
+        max_faces=max_faces,
+        max_face_corners=max_face_corners,
+        max_texcoords=max_texcoords,
+        max_normals=max_normals,
+    )
     raw = parsed.details["raw_geometry"]
     if require_uv and not parsed.details["all_faces_have_uv"]:
         raise ExportError("OBJ_REQUIRED_UV_MISSING")
     mesh = _Mesh(raw["vertices"], raw["faces"])
     if not mesh.vertices or not mesh.faces:
         raise ExportError("MESH_GEOMETRY_EMPTY")
-    axes = list(zip(*mesh.vertices))
+    axes = list(zip(*mesh.vertices, strict=False))
     minimum = [min(axis) for axis in axes]
     maximum = [max(axis) for axis in axes]
-    result = {"artifact": before, "vertices": [list(v) for v in mesh.vertices],
-        "faces": [list(f) for f in mesh.faces], "vertex_count": len(mesh.vertices),
-        "face_count": len(mesh.faces), "finite": True,
+    result = {
+        "artifact": before,
+        "vertices": [list(v) for v in mesh.vertices],
+        "faces": [list(f) for f in mesh.faces],
+        "vertex_count": len(mesh.vertices),
+        "face_count": len(mesh.faces),
+        "finite": True,
         "topology_sha256": _hash(mesh, list(range(len(mesh.faces))), len(mesh.vertices)),
-        "aabb_min": minimum, "aabb_max": maximum,
-        "extents": [_finite(b-a) for a,b in zip(minimum, maximum)],
+        "aabb_min": minimum,
+        "aabb_max": maximum,
+        "extents": [_finite(b - a) for a, b in zip(minimum, maximum, strict=False)],
         "coordinate_space": "native_export_units_and_basis_uninterpreted",
         "index_scope": "zero_based_OBJ_source_indices_not_physical_vertex_ids",
-        "texture_coordinates": raw["texture_coordinates"], "normals": raw["normals"],
-        "face_corners": raw["face_corners"], "face_scopes": raw["face_scopes"],
-        "scope_records": raw["scope_records"], "material_libraries": list(parsed.references),
+        "texture_coordinates": raw["texture_coordinates"],
+        "normals": raw["normals"],
+        "face_corners": raw["face_corners"],
+        "face_scopes": raw["face_scopes"],
+        "scope_records": raw["scope_records"],
+        "material_libraries": list(parsed.references),
         "all_faces_have_uv": parsed.details["all_faces_have_uv"],
         "corner_index_scope": "zero_based_v_vt_vn_resolved_at_face_record_null_when_absent",
-        "uv_semantics_qualified": False, "native_pattern_binding_verified": False,
-        "label_scope": "raw_OBJ_object_group_material_labels_not_native_IDs"}
+        "uv_semantics_qualified": False,
+        "native_pattern_binding_verified": False,
+        "label_scope": "raw_OBJ_object_group_material_labels_not_native_IDs",
+    }
     if file_record(source, limits) != before:
         raise ExportError("ARTIFACT_CHANGED_DURING_INSPECTION")
     return result

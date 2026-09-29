@@ -1,4 +1,5 @@
 """Prepare an owned final candidate policy; never register, retire or invoke MD."""
+
 from __future__ import annotations
 
 import argparse
@@ -31,9 +32,18 @@ def _write(path, value):
 
 def _consumers():
     from marvd_mcp.qualification.consumers import DiscoveryBudget, discover_consumers
-    result = discover_consumers(path_entries=[Path(sys.executable).parent], budgets=DiscoveryBudget(
-        max_directories=128, max_files=2048, max_depth=3, max_bytes=2 * 1024**3,
-        max_probes=2, probe_timeout_seconds=10.0))
+
+    result = discover_consumers(
+        path_entries=[Path(sys.executable).parent],
+        budgets=DiscoveryBudget(
+            max_directories=128,
+            max_files=2048,
+            max_depth=3,
+            max_bytes=2 * 1024**3,
+            max_probes=2,
+            probe_timeout_seconds=10.0,
+        ),
+    )
     for receipt in result["consumers"].values():
         for field in ("executable", "module_path"):
             value = receipt.get(field)
@@ -44,6 +54,7 @@ def _consumers():
         addon = _blender_addon(blender["executable"])
         if addon is not None:
             from marvd_mcp.artifacts.blender_fbx import addon_digest
+
             blender.update(addon_path=str(addon), addon_sha256=addon_digest(addon))
     return result
 
@@ -58,9 +69,12 @@ def _blender_addon(executable):
 def _public_documents():
     if os.name == "nt":
         import winreg
+
         try:
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
-                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders") as key:
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders",
+            ) as key:
                 return Path(os.path.expandvars(winreg.QueryValueEx(key, "Common Documents")[0]))
         except OSError:
             pass
@@ -75,21 +89,37 @@ def discover_fixture_assets(*, repo=REPO, md_executables=None, public_documents=
     download, SDK call or write. Hash identity establishes bytes, not native qualification.
     """
     from scripts.run_native_host_cases import fabric_asset_candidates
+
     if md_executables is None:
         md_executables = []
         for name in ("ProgramFiles", "ProgramFiles(x86)"):
             if os.environ.get(name):
                 for edition in ("Personal", "Enterprise"):
-                    md_executables.append(Path(os.environ[name]) / f"Marvelous Designer {edition}" /
-                                          f"MarvelousDesigner_{edition}.exe")
+                    md_executables.append(
+                        Path(os.environ[name])
+                        / f"Marvelous Designer {edition}"
+                        / f"MarvelousDesigner_{edition}.exe"
+                    )
     if public_documents is None:
         public_documents = _public_documents()
     library = Path(repo) / "artifacts/host-fixtures/checkpoint-fabrics"
-    roots = [{"id": "approved-checkpoint-fabrics", "path": str(library.resolve()),
-              "expected_source": "approved_owned_fixture_asset_lineage", "read_only": True}]
+    roots = [
+        {
+            "id": "approved-checkpoint-fabrics",
+            "path": str(library.resolve()),
+            "expected_source": "approved_owned_fixture_asset_lineage",
+            "read_only": True,
+        }
+    ]
     observations, installations, candidates = [], [], []
-    observations.append({"path": str(library), "kind": "approved_fixture_library",
-                         "status": "found" if library.is_dir() else "missing", "child_limit": 256})
+    observations.append(
+        {
+            "path": str(library),
+            "kind": "approved_fixture_library",
+            "status": "found" if library.is_dir() else "missing",
+            "child_limit": 256,
+        }
+    )
     for index, executable in enumerate(dict.fromkeys(map(Path, md_executables))):
         row = {"path": str(executable), "kind": "installed_md_executable"}
         try:
@@ -98,19 +128,31 @@ def discover_fixture_assets(*, repo=REPO, md_executables=None, public_documents=
             else:
                 row.update(status="found", size=executable.stat().st_size, sha256=_hash(executable))
                 root_id = f"md-installation-{index}"
-                roots.append({"id": root_id, "path": str(executable.parent.resolve()),
-                              "expected_source": "installed_md_builtin_preset", "read_only": True,
-                              "executable": dict(row)})
+                roots.append(
+                    {
+                        "id": root_id,
+                        "path": str(executable.parent.resolve()),
+                        "expected_source": "installed_md_builtin_preset",
+                        "read_only": True,
+                        "executable": dict(row),
+                    }
+                )
                 installations.append(dict(row))
-                candidates.append((executable.parent / "Preset/Fold3D/folding fabric.zfab", root_id))
+                candidates.append(
+                    (executable.parent / "Preset/Fold3D/folding fabric.zfab", root_id)
+                )
         except OSError as error:
             row.update(status="unreadable", reason_code=str(error))
         observations.append(row)
     try:
-        candidates.extend((path, "approved-checkpoint-fabrics") for path in
-                          fabric_asset_candidates(preset=None, library=library))
+        candidates.extend(
+            (path, "approved-checkpoint-fabrics")
+            for path in fabric_asset_candidates(preset=None, library=library)
+        )
     except OSError as error:
-        observations.append({"path": str(library), "status": "unreadable", "reason_code": str(error)})
+        observations.append(
+            {"path": str(library), "status": "unreadable", "reason_code": str(error)}
+        )
     root_index = {row["id"]: row for row in roots}
 
     def observe(path, root_id, role):
@@ -125,10 +167,16 @@ def discover_fixture_assets(*, repo=REPO, md_executables=None, public_documents=
                 raise ValueError("ASSET_ROOT_ESCAPE")
             if path.stat().st_size == 0:
                 raise ValueError("ASSET_EMPTY")
-            result = {"path": str(resolved), "source_path": str(resolved), "size": path.stat().st_size,
-                      "sha256": _hash(path), "asset_root_id": root_id,
-                      "source_relative_path": resolved.relative_to(anchor.resolve()).as_posix(),
-                      "expected_source": root_index[root_id]["expected_source"], "native_verified": False}
+            result = {
+                "path": str(resolved),
+                "source_path": str(resolved),
+                "size": path.stat().st_size,
+                "sha256": _hash(path),
+                "asset_root_id": root_id,
+                "source_relative_path": resolved.relative_to(anchor.resolve()).as_posix(),
+                "expected_source": root_index[root_id]["expected_source"],
+                "native_verified": False,
+            }
             observed.update(status="found", sha256=result["sha256"], size=result["size"])
             return result
         except (OSError, ValueError) as error:
@@ -151,24 +199,55 @@ def discover_fixture_assets(*, repo=REPO, md_executables=None, public_documents=
             break
     avatar = None
     if public_documents is not None:
-        roots.append({"id": "public-builtin-avatars", "path": str(Path(public_documents).resolve()),
-                      "expected_source": "installed_md_builtin_avatar_allowlist", "read_only": True})
+        roots.append(
+            {
+                "id": "public-builtin-avatars",
+                "path": str(Path(public_documents).resolve()),
+                "expected_source": "installed_md_builtin_avatar_allowlist",
+                "read_only": True,
+            }
+        )
         root_index["public-builtin-avatars"] = roots[-1]
         for relative in BUILTIN_AVATARS:
-            avatar = observe(Path(public_documents) / relative, "public-builtin-avatars", "avatar_source")
+            avatar = observe(
+                Path(public_documents) / relative, "public-builtin-avatars", "avatar_source"
+            )
             if avatar is not None:
                 break
-    dependencies = [{"asset_root_id": row["asset_root_id"], "path": row["source_relative_path"],
-                     "size": row["size"], "sha256": row["sha256"], "expected_source": row["expected_source"]}
-                    for row in fabrics + ([avatar] if avatar else [])]
-    return {"fabric_assets": {"status": "resolved" if len(fabrics) == 3 else "unresolved",
-                "reason_code": None if len(fabrics) == 3 else "THREE_DISTINCT_APPROVED_ZFAB_ASSETS_NOT_FOUND",
-                "distinct_count": len(fabrics), "entries": fabrics},
-            "avatar_asset": {"status": "resolved", "reason_code": None, **avatar} if avatar else {
-                "status": "unresolved", "reason_code": "BUILTIN_AVATAR_NOT_FOUND" if public_documents
-                    is not None else "PUBLIC_DOCUMENTS_NOT_DISCOVERED"},
-            "asset_roots": roots, "asset_dependencies": dependencies, "installations": installations,
-            "observations": observations, "library_child_limit": 256, "native_executed_now": False}
+    dependencies = [
+        {
+            "asset_root_id": row["asset_root_id"],
+            "path": row["source_relative_path"],
+            "size": row["size"],
+            "sha256": row["sha256"],
+            "expected_source": row["expected_source"],
+        }
+        for row in fabrics + ([avatar] if avatar else [])
+    ]
+    return {
+        "fabric_assets": {
+            "status": "resolved" if len(fabrics) == 3 else "unresolved",
+            "reason_code": None
+            if len(fabrics) == 3
+            else "THREE_DISTINCT_APPROVED_ZFAB_ASSETS_NOT_FOUND",
+            "distinct_count": len(fabrics),
+            "entries": fabrics,
+        },
+        "avatar_asset": {"status": "resolved", "reason_code": None, **avatar}
+        if avatar
+        else {
+            "status": "unresolved",
+            "reason_code": "BUILTIN_AVATAR_NOT_FOUND"
+            if public_documents is not None
+            else "PUBLIC_DOCUMENTS_NOT_DISCOVERED",
+        },
+        "asset_roots": roots,
+        "asset_dependencies": dependencies,
+        "installations": installations,
+        "observations": observations,
+        "library_child_limit": 256,
+        "native_executed_now": False,
+    }
 
 
 def _materialize_assets(discovery, fixture_root):
@@ -196,9 +275,11 @@ def _materialize_assets(discovery, fixture_root):
             expected['asset_path'] = str(destination)
             expected['target_name'] = destination.stem
             from marvd_mcp.shared.fabric_readback import PATH_STEM_NAME_BASIS
+
             expected['target_name_basis'] = PATH_STEM_NAME_BASIS
             expected['capture_ref']['path'] = str(target)
             from marvd_mcp.shared.fabric_readback import validate_source_expectation
+
             validate_source_expectation(expected, destination)
     return result
 
@@ -207,18 +288,36 @@ def _merge_reviewed_frame_getter(capability, existing, incoming):
     """Only the three identical zero-argument getters have this reviewed composition."""
     from marvd_mcp.animation_bindings import FRAME_VALUE_NORMALIZER
     from marvd_mcp.shared.codec import digest
-    allowed = {"api.utility_api." + name for name in
-               ("GetStartAnimationFrame", "GetEndAnimationFrame", "GetCurrentAnimationFrame")}
-    metadata = {"profile_id", "scope", "source", "contract_sha256", "preconditions", "value_normalizer"}
-    if (capability not in allowed or existing.get("effects") != ["scene_read"]
-            or existing.get("preconditions") != ["scene_observed"] or incoming.get("preconditions") != []
-            or existing.get("value_normalizer") is not None
-            or incoming.get("value_normalizer") != FRAME_VALUE_NORMALIZER
-            or {k: v for k, v in existing.items() if k not in metadata}
-            != {k: v for k, v in incoming.items() if k not in metadata}):
+
+    allowed = {
+        "api.utility_api." + name
+        for name in ("GetStartAnimationFrame", "GetEndAnimationFrame", "GetCurrentAnimationFrame")
+    }
+    metadata = {
+        "profile_id",
+        "scope",
+        "source",
+        "contract_sha256",
+        "preconditions",
+        "value_normalizer",
+    }
+    if (
+        capability not in allowed
+        or existing.get("effects") != ["scene_read"]
+        or existing.get("preconditions") != ["scene_observed"]
+        or incoming.get("preconditions") != []
+        or existing.get("value_normalizer") is not None
+        or incoming.get("value_normalizer") != FRAME_VALUE_NORMALIZER
+        or {k: v for k, v in existing.items() if k not in metadata}
+        != {k: v for k, v in incoming.items() if k not in metadata}
+    ):
         raise ValueError("BINDING_CONFLICT:" + capability)
-    merged = {**incoming, "profile_id": "final", "preconditions": ["scene_observed"],
-              "scope": "scene-observed frame getter; invalid frame sentinel remains explicitly tagged"}
+    merged = {
+        **incoming,
+        "profile_id": "final",
+        "preconditions": ["scene_observed"],
+        "scope": "scene-observed frame getter; invalid frame sentinel remains explicitly tagged",
+    }
     merged["contract_sha256"] = digest({k: v for k, v in merged.items() if k != "contract_sha256"})
     return merged
 
@@ -229,15 +328,17 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
     Existing export builders rehash local consumer executable/addon bytes to prevent
     stale identities; consumers is the explicit discovery result prepared by the caller.
     """
-    from scripts import register_candidate as builders
-    from scripts.run_native_host_cases import fixture_profile
     from marvd_mcp.config import OFFICIAL_MANIFEST_PATH
     from marvd_mcp.contracts import runtime_fingerprint
     from marvd_mcp.evidence import PROFILE_CASES
     from marvd_mcp.profiles.manifest import ProfileManifest
     from marvd_mcp.shared.codec import loads
+    from scripts import register_candidate as builders
+    from scripts.run_native_host_cases import fixture_profile
+
     root = Path(output_root).resolve()
     from marvd_mcp.qualification.fixture_layout import final_fixture_layout
+
     outputs = Path(final_fixture_layout(root)["artifact_root"])
     fingerprint = runtime_fingerprint(runtime)
     if fingerprint is None:
@@ -248,163 +349,345 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
     results = {}
 
     def attempt(name, domain, builder, *, shape="bindings", capabilities=(), profile_id="final"):
-        row = {"id": name, "domain": domain, "required": True, "builder_requested": name,
-               "profile_id": profile_id, "capabilities": list(capabilities),
-               "status": "unresolved", "native_verified": False}
+        row = {
+            "id": name,
+            "domain": domain,
+            "required": True,
+            "builder_requested": name,
+            "profile_id": profile_id,
+            "capabilities": list(capabilities),
+            "status": "unresolved",
+            "native_verified": False,
+        }
         try:
             value = builder()
             if not value:
                 raise ValueError("REQUESTED_BUILDER_RETURNED_NO_CONTRACTS")
-            additions = value if shape == "bindings" else value.get("bindings", {}) if shape == "simulation" else {}
+            additions = (
+                value
+                if shape == "bindings"
+                else value.get("bindings", {})
+                if shape == "simulation"
+                else {}
+            )
             additions = dict(additions)
             # Keep builder namespace/hash/scope provenance outside installed bindings.
             row["builder_bindings"] = {key: dict(binding) for key, binding in additions.items()}
             merged = []
             for key in additions:
                 if key in bindings and bindings[key] != additions[key]:
-                    additions[key] = _merge_reviewed_frame_getter(key, bindings[key], additions[key])
+                    additions[key] = _merge_reviewed_frame_getter(
+                        key, bindings[key], additions[key]
+                    )
                     merged.append(key)
             bindings.update(additions)
             results[name] = value
-            row.update(status="resolved", binding_ids=sorted(additions), reason_code=None,
-                       reviewed_merges=merged)
+            row.update(
+                status="resolved",
+                binding_ids=sorted(additions),
+                reason_code=None,
+                reviewed_merges=merged,
+            )
         except (ValueError, KeyError, TypeError, OSError) as error:
             row.update(reason_code=str(error), error_type=type(error).__name__)
         inventory.append(row)
         return results.get(name)
 
-    attempt("build_profile_bindings", "core_readonly", lambda:
-        builders.build_profile_bindings(official, runtime, profile_id="final"))
-    for name, domain in (("fixture_bindings", "qualification"),
-                         ("geometry_probe_bindings", "recipe"),
-                         ("geometry_schema_bindings", "recipe"),
-                         ("internal_shape_bindings", "internal_geometry"),
-                         ("simulation_observation_bindings", "simulation")):
-        attempt(name, domain, lambda name=name: getattr(builders, name)(runtime, profile_id="final"))
+    attempt(
+        "build_profile_bindings",
+        "core_readonly",
+        lambda: builders.build_profile_bindings(official, runtime, profile_id="final"),
+    )
+    for name, domain in (
+        ("fixture_bindings", "qualification"),
+        ("geometry_probe_bindings", "recipe"),
+        ("geometry_schema_bindings", "recipe"),
+        ("internal_shape_bindings", "internal_geometry"),
+        ("simulation_observation_bindings", "simulation"),
+    ):
+        attempt(
+            name, domain, lambda name=name: getattr(builders, name)(runtime, profile_id="final")
+        )
     from marvd_mcp.mesh_inspection import mesh_inspection_bindings
-    mesh = attempt("mesh_inspection_bindings", "inspection", lambda:
-        mesh_inspection_bindings(runtime, profile_id="final"))
-    inventory.append({"id":"mesh_counts_inspection", "domain":"inspection", "required":True,
-        "task":"F06", "purpose":"readonly_acquisition_not_retopology_application",
-        "status":"resolved" if mesh else "unresolved", "native_verified":False,
-        "reason_code":None if mesh else "MESH_INSPECTION_BINDING_UNAVAILABLE",
-        "dispatch":{"job_kind":"domain.read", "tool":"md_mesh_counts_inspect",
-                    "payload":{"inspection":"mesh_counts", "pattern_ref":"fresh_snapshot_ref"}}})
-    # Explicit request semantics: animation is selected here, not inferred from a generic profile name.
-    attempt("animation_bindings", "animation", lambda: builders.animation_bindings(
-        runtime, profile_id="animation-final"), profile_id="animation-final",
-        capabilities=("animation",))
+
+    mesh = attempt(
+        "mesh_inspection_bindings",
+        "inspection",
+        lambda: mesh_inspection_bindings(runtime, profile_id="final"),
+    )
+    inventory.append(
+        {
+            "id": "mesh_counts_inspection",
+            "domain": "inspection",
+            "required": True,
+            "task": "F06",
+            "purpose": "readonly_acquisition_not_retopology_application",
+            "status": "resolved" if mesh else "unresolved",
+            "native_verified": False,
+            "reason_code": None if mesh else "MESH_INSPECTION_BINDING_UNAVAILABLE",
+            "dispatch": {
+                "job_kind": "domain.read",
+                "tool": "md_mesh_counts_inspect",
+                "payload": {"inspection": "mesh_counts", "pattern_ref": "fresh_snapshot_ref"},
+            },
+        }
+    )
+    # Explicit request semantics: animation is selected here, not inferred from a generic
+    # profile name.
+    attempt(
+        "animation_bindings",
+        "animation",
+        lambda: builders.animation_bindings(runtime, profile_id="animation-final"),
+        profile_id="animation-final",
+        capabilities=("animation",),
+    )
     from marvd_mcp.animation_motion import MOTION_OBSERVER, motion_load_profile
-    motion_load = attempt('animation_motion_load', 'animation', lambda:
-        motion_load_profile(runtime, profile_id='animation-final',
-                            motion_observer=MOTION_OBSERVER), shape='simulation',
-        profile_id='animation-final', capabilities=('animation',))
+
+    motion_load = attempt(
+        'animation_motion_load',
+        'animation',
+        lambda: motion_load_profile(
+            runtime, profile_id='animation-final', motion_observer=MOTION_OBSERVER
+        ),
+        shape='simulation',
+        profile_id='animation-final',
+        capabilities=('animation',),
+    )
     if motion_load:
         profiles['animation']['motion_load'] = motion_load['profile']
-    attempt("sewing_bindings", "pattern_sewing", lambda: builders.sewing_bindings(
-        runtime, profile_id="final", capabilities=frozenset({"pattern_sewing"})),
-        capabilities=("pattern_sewing",))
+    attempt(
+        "sewing_bindings",
+        "pattern_sewing",
+        lambda: builders.sewing_bindings(
+            runtime, profile_id="final", capabilities=frozenset({"pattern_sewing"})
+        ),
+        capabilities=("pattern_sewing",),
+    )
     from marvd_mcp.advanced_primitive_profiles import advanced_primitive_bindings
+
     for family in ("graphic", "stitch", "trim"):
-        attempt("advanced_primitive_bindings." + family, "advanced",
-                lambda family=family: advanced_primitive_bindings(
-                    official, runtime, profile_id="final", family=family),
-                capabilities=(family,))
+        attempt(
+            "advanced_primitive_bindings." + family,
+            "advanced",
+            lambda family=family: advanced_primitive_bindings(
+                official, runtime, profile_id="final", family=family
+            ),
+            capabilities=(family,),
+        )
     for function, signature in (("ExportOBJW", None), ("ExportFBXW", builders.FBX_SIGNATURE)):
-        attempt(function, "export", lambda function=function, signature=signature: {
-            "api.export_api." + function: builders.build_calibration_binding(runtime, profile_id="final",
-                **({"function": function, "signature": signature} if signature else {}))})
+        attempt(
+            function,
+            "export",
+            lambda function=function, signature=signature: {
+                "api.export_api." + function: builders.build_calibration_binding(
+                    runtime,
+                    profile_id="final",
+                    **({"function": function, "signature": signature} if signature else {}),
+                )
+            },
+        )
     # Alembic carries animation samples, so the motion observation can ask the host for frames
     # rather than one pose. The signature is resolved from this runtime's own manifest.
-    alembic_entries = [row for row in runtime.get("modules", {}).get("export_api", {}).get("functions", [])
-                       if row.get("name") == "ExportAlembicW"]
-    alembic_signatures = (alembic_entries[0].get("signatures") if len(alembic_entries) == 1 else None) or []
+    alembic_entries = [
+        row
+        for row in runtime.get("modules", {}).get("export_api", {}).get("functions", [])
+        if row.get("name") == "ExportAlembicW"
+    ]
+    alembic_signatures = (
+        alembic_entries[0].get("signatures") if len(alembic_entries) == 1 else None
+    ) or []
     if len(alembic_entries) == 1 and len(alembic_signatures) == 1:
-        attempt("ExportAlembicW", "export", lambda: {"api.export_api.ExportAlembicW":
-            builders.build_calibration_binding(runtime, profile_id="final", function="ExportAlembicW",
-                                               signature=alembic_signatures[0])})
+        attempt(
+            "ExportAlembicW",
+            "export",
+            lambda: {
+                "api.export_api.ExportAlembicW": builders.build_calibration_binding(
+                    runtime,
+                    profile_id="final",
+                    function="ExportAlembicW",
+                    signature=alembic_signatures[0],
+                )
+            },
+        )
     else:
-        inventory.append({"id": "ExportAlembicW", "domain": "export", "required": False,
-                          "status": "unresolved", "reason_code": "ALEMBIC_SIGNATURE_UNOBSERVED",
-                          "native_verified": False})
-    attempt("ExportUSDW", "export", lambda: {"api.export_api.ExportUSDW":
-        builders.build_usd_calibration_binding(runtime, profile_id="final")})
-    for name, domain, capability in (("garment_import_binding", "garment_import", "api.import_api.ImportZpac"),
-                                      ("avatar_import_binding", "avatar", "api.import_api.ImportAvatar")):
-        attempt(name, domain, lambda name=name, capability=capability: {
-            capability: getattr(builders, name)(runtime, profile_id="final")[0]})
+        inventory.append(
+            {
+                "id": "ExportAlembicW",
+                "domain": "export",
+                "required": False,
+                "status": "unresolved",
+                "reason_code": "ALEMBIC_SIGNATURE_UNOBSERVED",
+                "native_verified": False,
+            }
+        )
+    attempt(
+        "ExportUSDW",
+        "export",
+        lambda: {
+            "api.export_api.ExportUSDW": builders.build_usd_calibration_binding(
+                runtime, profile_id="final"
+            )
+        },
+    )
+    for name, domain, capability in (
+        ("garment_import_binding", "garment_import", "api.import_api.ImportZpac"),
+        ("avatar_import_binding", "avatar", "api.import_api.ImportAvatar"),
+    ):
+        attempt(
+            name,
+            domain,
+            lambda name=name, capability=capability: {
+                capability: getattr(builders, name)(runtime, profile_id="final")[0]
+            },
+        )
     # The reviewed ImportAvatar binding needs a job path: the avatar workflow observes the empty
     # inventory itself, requires the plugin's own settled readback and re-reads the inventory.
     from marvd_mcp.avatar_import import avatar_load_profile
-    avatar_load = attempt("avatar_import_profile", "avatar",
-                          lambda: avatar_load_profile(runtime, profile_id="final"),
-                          shape="simulation", profile_id="final", capabilities=("avatar",))
+
+    avatar_load = attempt(
+        "avatar_import_profile",
+        "avatar",
+        lambda: avatar_load_profile(runtime, profile_id="final"),
+        shape="simulation",
+        profile_id="final",
+        capabilities=("avatar",),
+    )
     if avatar_load:
         profiles["avatar"]["import"] = avatar_load["profile"]
-    attempt("arrangement_binding", "arrangement", lambda: {"api.pattern_api.SetArrangement":
-        builders.arrangement_binding(runtime, profile_id="final")})
+    attempt(
+        "arrangement_binding",
+        "arrangement",
+        lambda: {
+            "api.pattern_api.SetArrangement": builders.arrangement_binding(
+                runtime, profile_id="final"
+            )
+        },
+    )
     from marvd_mcp.pattern_dimension import pattern_dimension_bindings
-    attempt("pattern_dimension_bindings", "pattern", lambda:
-        pattern_dimension_bindings(official, runtime, profile_id="final"))
-    simulation = attempt("bounded_simulation_binding", "simulation", lambda:
-        builders.bounded_simulation_binding(official, runtime, profile_id="final", max_call_steps=16),
-        shape="simulation")
+
+    attempt(
+        "pattern_dimension_bindings",
+        "pattern",
+        lambda: pattern_dimension_bindings(official, runtime, profile_id="final"),
+    )
+    simulation = attempt(
+        "bounded_simulation_binding",
+        "simulation",
+        lambda: builders.bounded_simulation_binding(
+            official, runtime, profile_id="final", max_call_steps=16
+        ),
+        shape="simulation",
+    )
 
     if "fixture_bindings" in results and "build_profile_bindings" in results:
         profiles["qualification"]["candidate"] = fixture_profile()
         entries = (fixture_assets or {}).get('fabric_assets', {}).get('entries', [])
-        profiles['qualification']['candidate'].update(require_declared_fabric_source=True,
-            first_fabric_source=entries[0].get('expected_input') if entries else None)
+        profiles['qualification']['candidate'].update(
+            require_declared_fabric_source=True,
+            first_fabric_source=entries[0].get('expected_input') if entries else None,
+        )
     if "workflow.save_project" in bindings:
-        profiles["export"]["project_archive"] = {"kind": "project_zprj", "output_root": str(outputs),
-            "filename": "project.zprj", "required_level": "structure"}
+        profiles["export"]["project_archive"] = {
+            "kind": "project_zprj",
+            "output_root": str(outputs),
+            "filename": "project.zprj",
+            "required_level": "structure",
+        }
     blender = consumers["consumers"]["blender"]
     addon = Path(blender["addon_path"]) if blender.get("addon_path") else None
     if blender.get("state") == "found" and addon is not None:
-        general = attempt("general_mesh_profiles", "export", lambda: builders._general_mesh_profiles(
-            runtime, Path(blender["executable"]), addon, outputs), shape="profiles")
+        general = attempt(
+            "general_mesh_profiles",
+            "export",
+            lambda: builders._general_mesh_profiles(
+                runtime, Path(blender["executable"]), addon, outputs
+            ),
+            shape="profiles",
+        )
         if general:
-            for name, capability in (("obj_export", "api.export_api.ExportOBJW"),
-                                      ("fbx_export", "api.export_api.ExportFBXW")):
+            for name, capability in (
+                ("obj_export", "api.export_api.ExportOBJW"),
+                ("fbx_export", "api.export_api.ExportFBXW"),
+            ):
                 if capability in bindings:
                     profiles["export"][name] = general[name]
             # The Alembic cache is also an export in its own right: the P04 cache observation
             # exports the fixture garment with ExportAlembicW and re-imports that file, so the
             # profile belongs to the export domain as well as to the motion observation.
-            if "api.export_api.ExportAlembicW" in bindings and isinstance(general.get("alembic_export"), dict):
+            if "api.export_api.ExportAlembicW" in bindings and isinstance(
+                general.get("alembic_export"), dict
+            ):
                 profiles["export"]["alembic_export"] = general["alembic_export"]
             motion_export = general.get("motion_export")
             motion_options = ((motion_export or {}).get("profile") or {}).get("options")
-            if ("animation" in profiles and "motion_load" in profiles["animation"]
-                    and isinstance(motion_export, dict) and isinstance(motion_options, dict)
-                    and motion_options.get("bExportAvatar") is True):
+            if (
+                "animation" in profiles
+                and "motion_load" in profiles["animation"]
+                and isinstance(motion_export, dict)
+                and isinstance(motion_options, dict)
+                and motion_options.get("bExportAvatar") is True
+            ):
                 # The loaded-motion observation reads the host's own exported avatar pose, so the
                 # whole avatar export profile (options, coordinates, binding) travels with the
                 # motion profile it belongs to.
                 profiles["animation"]["motion_load"]["export_profile"] = motion_export
             alembic_export = general.get("alembic_export")
-            if ("animation" in profiles and "motion_load" in profiles["animation"]
-                    and isinstance(alembic_export, dict)):
+            if (
+                "animation" in profiles
+                and "motion_load" in profiles["animation"]
+                and isinstance(alembic_export, dict)
+            ):
                 profiles["animation"]["motion_load"]["alembic_export_profile"] = alembic_export
     else:
-        inventory.append({"id": "general_mesh_profiles", "domain": "export", "required": True,
-                          "status": "unresolved", "reason_code": "BLENDER_OR_FBX_INSPECTOR_UNAVAILABLE",
-                          "required_profiles": ["obj_export", "fbx_export"], "native_verified": False})
+        inventory.append(
+            {
+                "id": "general_mesh_profiles",
+                "domain": "export",
+                "required": True,
+                "status": "unresolved",
+                "reason_code": "BLENDER_OR_FBX_INSPECTOR_UNAVAILABLE",
+                "required_profiles": ["obj_export", "fbx_export"],
+                "native_verified": False,
+            }
+        )
     if "api.export_api.ExportUSDW" in bindings:
-        usd = attempt("usd_export_profile", "export", lambda:
-            builders._usd_calibration_profile(runtime, outputs), shape="profiles")
+        usd = attempt(
+            "usd_export_profile",
+            "export",
+            lambda: builders._usd_calibration_profile(runtime, outputs),
+            shape="profiles",
+        )
         if usd:
             profiles["export"]["usd_export"] = usd
             if consumers["consumers"]["openusd"].get("state") != "found":
-                inventory.append({"id": "usd_export_consumer", "domain": "export", "required": True,
-                    "status": "unresolved", "reason_code": "OPENUSD_CONSUMER_UNAVAILABLE"})
-    if all(name in results for name in ("geometry_probe_bindings", "geometry_schema_bindings", "sewing_bindings")):
-        profiles["recipe"]["outline_recipe"] = {"native_unit": "mm",
+                inventory.append(
+                    {
+                        "id": "usd_export_consumer",
+                        "domain": "export",
+                        "required": True,
+                        "status": "unresolved",
+                        "reason_code": "OPENUSD_CONSUMER_UNAVAILABLE",
+                    }
+                )
+    if all(
+        name in results
+        for name in ("geometry_probe_bindings", "geometry_schema_bindings", "sewing_bindings")
+    ):
+        profiles["recipe"]["outline_recipe"] = {
+            "native_unit": "mm",
             "unit_evidence_id": "md2026-pattern-length-mm-ui-cm-20260922",
-            "pattern_observer": "straight_paths_v1", "seam_observer": "seam_inventory_v1",
-            "mapping_tolerance_mm": 0.1, "tolerance": {}}
+            "pattern_observer": "straight_paths_v1",
+            "seam_observer": "seam_inventory_v1",
+            "mapping_tolerance_mm": 0.1,
+            "tolerance": {},
+        }
     if runtime.get("md_build") == "2026.1.149.58486" and runtime.get("python_abi") == "cpython-311":
-        advanced = attempt("advanced_profiles", "advanced", lambda: builders._advanced_profiles(runtime), shape="profiles")
+        advanced = attempt(
+            "advanced_profiles",
+            "advanced",
+            lambda: builders._advanced_profiles(runtime),
+            shape="profiles",
+        )
         if advanced:
             profiles["advanced"].update(advanced)
         # Installer-captured reviewed UI routes (menu -> form -> confirm); a route kind without a
@@ -412,68 +695,154 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
         captures = (fixture_assets or {}).get("route_captures")
         if captures is not None:
             from marvd_mcp.reviewed_route import route_profiles
+
             try:
                 routed, blocked = route_profiles(runtime_fingerprint(runtime), captures)
             except (ValueError, KeyError, TypeError) as error:
                 routed, blocked = {}, {"captures": str(error)}
             profiles["advanced"].update(routed)
             for name in sorted(routed):
-                inventory.append({"id": "reviewed_route." + name, "domain": "advanced", "required": True,
-                                  "status": "resolved", "native_verified": False, "reason_code": None})
+                inventory.append(
+                    {
+                        "id": "reviewed_route." + name,
+                        "domain": "advanced",
+                        "required": True,
+                        "status": "resolved",
+                        "native_verified": False,
+                        "reason_code": None,
+                    }
+                )
             for name, reason in sorted(blocked.items()):
-                inventory.append({"id": "reviewed_route." + name, "domain": "advanced", "required": True,
-                                  "status": "unresolved", "reason_code": reason})
+                inventory.append(
+                    {
+                        "id": "reviewed_route." + name,
+                        "domain": "advanced",
+                        "required": True,
+                        "status": "unresolved",
+                        "reason_code": reason,
+                    }
+                )
     else:
-        inventory.append({"id": "advanced_profiles", "domain": "advanced", "required": True,
-            "status": "unresolved", "reason_code": "ADVANCED_UI_BUILD_UNQUALIFIED"})
+        inventory.append(
+            {
+                "id": "advanced_profiles",
+                "domain": "advanced",
+                "required": True,
+                "status": "unresolved",
+                "reason_code": "ADVANCED_UI_BUILD_UNQUALIFIED",
+            }
+        )
     # R02: the host timeline rate is admitted only as the value sealed from a positive control.
     timebase = (fixture_assets or {}).get("host_timebase")
     if "animation" in profiles and "motion_load" in profiles["animation"]:
         if isinstance(timebase, dict):
             profiles["animation"]["motion_load"]["host_timebase"] = dict(timebase)
         else:
-            inventory.append({"id": "motion_host_timebase", "domain": "animation", "required": True,
-                              "status": "unresolved", "reason_code": "HOST_TIMEBASE_CONTROL_REQUIRED"})
+            inventory.append(
+                {
+                    "id": "motion_host_timebase",
+                    "domain": "animation",
+                    "required": True,
+                    "status": "unresolved",
+                    "reason_code": "HOST_TIMEBASE_CONTROL_REQUIRED",
+                }
+            )
     from marvd_mcp.workflows.final_scenarios import FINAL_SCENARIOS
-    bounded_ready = bool(simulation and "final.simulation" in FINAL_SCENARIOS
-                         and "outline_recipe" in profiles["recipe"]
-                         and "simulation_observation_bindings" in results and "arrangement_binding" in results)
-    inventory.append({"id": "simulation_workflow_profile", "domain": "simulation", "required": True,
-        "status": "resolved" if bounded_ready else "unresolved", "native_verified": False,
-        "reason_code": None if bounded_ready else "FINAL_BOUNDED_SIMULATION_BINDINGS_INCOMPLETE",
-        "dispatch": {"domain": "recipe", "profile_id": "final.simulation", "recipe_profile": "outline_recipe",
-                     "native_profile_id": "bounded_native", "payload_schema": {"steps": "integer 1..max_call_steps"}},
-        "scope": "existing synchronous bounded Simulate branch; settling and recording not inferred"})
-    for domain, reason in (("simulation", "PHYSICAL_SETTLING_OBSERVER_UNQUALIFIED"),
-                           ("animation", "LOADED_MOTION_RECORDING_AND_CACHE_OBSERVERS_UNAVAILABLE")):
-        inventory.append({"id": domain + "_full_lifecycle_profile", "domain": domain, "required": True,
-            "status": "unresolved", "reason_code": reason, "native_verified": False})
 
-    for name, domain, key in (("owned_fabric_assets", "qualification", "fabric_assets"),
-                              ("owned_avatar_asset", "avatar", "avatar_asset")):
+    bounded_ready = bool(
+        simulation
+        and "final.simulation" in FINAL_SCENARIOS
+        and "outline_recipe" in profiles["recipe"]
+        and "simulation_observation_bindings" in results
+        and "arrangement_binding" in results
+    )
+    inventory.append(
+        {
+            "id": "simulation_workflow_profile",
+            "domain": "simulation",
+            "required": True,
+            "status": "resolved" if bounded_ready else "unresolved",
+            "native_verified": False,
+            "reason_code": None
+            if bounded_ready
+            else "FINAL_BOUNDED_SIMULATION_BINDINGS_INCOMPLETE",
+            "dispatch": {
+                "domain": "recipe",
+                "profile_id": "final.simulation",
+                "recipe_profile": "outline_recipe",
+                "native_profile_id": "bounded_native",
+                "payload_schema": {"steps": "integer 1..max_call_steps"},
+            },
+            "scope": (
+                "existing synchronous bounded Simulate branch; settling and recording not inferred"
+            ),
+        }
+    )
+    for domain, reason in (
+        ("simulation", "PHYSICAL_SETTLING_OBSERVER_UNQUALIFIED"),
+        ("animation", "LOADED_MOTION_RECORDING_AND_CACHE_OBSERVERS_UNAVAILABLE"),
+    ):
+        inventory.append(
+            {
+                "id": domain + "_full_lifecycle_profile",
+                "domain": domain,
+                "required": True,
+                "status": "unresolved",
+                "reason_code": reason,
+                "native_verified": False,
+            }
+        )
+
+    for name, domain, key in (
+        ("owned_fabric_assets", "qualification", "fabric_assets"),
+        ("owned_avatar_asset", "avatar", "avatar_asset"),
+    ):
         asset = (fixture_assets or {}).get(key, {})
-        inventory.append({"id": name, "domain": domain, "required": True,
-                          "status": asset.get("status", "unresolved"),
-                          "reason_code": asset.get("reason_code") if asset else "ASSET_DISCOVERY_NOT_PROVIDED",
-                          "native_verified": False})
+        inventory.append(
+            {
+                "id": name,
+                "domain": domain,
+                "required": True,
+                "status": asset.get("status", "unresolved"),
+                "reason_code": asset.get("reason_code")
+                if asset
+                else "ASSET_DISCOVERY_NOT_PROVIDED",
+                "native_verified": False,
+            }
+        )
 
-    manifest = ProfileManifest("animation-final", "Final explicit capability union",
-        capabilities=frozenset(set(PROFILE_CASES) | {"pattern_sewing", "animation", "avatar", "arrangement"}),
-        trust_level="probe").to_dict()
-    inventory_doc = {"schema_version": 1, "runtime_fingerprint": fingerprint,
-        "runtime_origin": "provided_manifest_requires_fresh_native_match", "native_executed_now": False,
-        "profile_manifest": manifest, "registered_profiles": {k: sorted(v) for k, v in PROFILE_CASES.items()},
-        "required_domains": list(DOMAINS), "rows": inventory,
+    manifest = ProfileManifest(
+        "animation-final",
+        "Final explicit capability union",
+        capabilities=frozenset(
+            set(PROFILE_CASES) | {"pattern_sewing", "animation", "avatar", "arrangement"}
+        ),
+        trust_level="probe",
+    ).to_dict()
+    inventory_doc = {
+        "schema_version": 1,
+        "runtime_fingerprint": fingerprint,
+        "runtime_origin": "provided_manifest_requires_fresh_native_match",
+        "native_executed_now": False,
+        "profile_manifest": manifest,
+        "registered_profiles": {k: sorted(v) for k, v in PROFILE_CASES.items()},
+        "required_domains": list(DOMAINS),
+        "rows": inventory,
         "domain_profiles": {domain: sorted(value) for domain, value in profiles.items()},
-        "bounded_simulation": simulation, "artifact_roots": [str(outputs)],
-        "unresolved": [row for row in inventory if row["status"] == "unresolved"]}
+        "bounded_simulation": simulation,
+        "artifact_roots": [str(outputs)],
+        "unresolved": [row for row in inventory if row["status"] == "unresolved"],
+    }
     # Compile the final union only after builder-specific selection and reviewed merges.
     # Both host requests and plugin admission consume these exact sealed binding hashes.
     from marvd_mcp.shared.codec import digest
+
     compiled = {}
     for capability, binding in bindings.items():
         value = {**binding, "profile_id": FINAL_BINDING_PROFILE}
-        value["contract_sha256"] = digest({k: v for k, v in value.items() if k != "contract_sha256"})
+        value["contract_sha256"] = digest(
+            {k: v for k, v in value.items() if k != "contract_sha256"}
+        )
         compiled[capability] = value
     inventory_doc["compiled_binding_profile_id"] = FINAL_BINDING_PROFILE
     return {"bindings": compiled, "domain_profiles": profiles, "inventory": inventory_doc}
@@ -489,11 +858,11 @@ def prepare_policy(runtime_path, output_root, *, route_captures=None, timebase_c
     {"export_evidence", "reader_result"} from a positive-control Alembic export. Both are copied
     into the fixture declaration, so the sealed policy recomputes from exactly these values.
     """
-    from scripts.run_native_host_cases import fixture_profile
     from marvd_mcp.contracts import runtime_fingerprint
     from marvd_mcp.qualification.fixtures import generate_owned_fixture_set
     from marvd_mcp.qualification.source_identity import file_reference
     from marvd_mcp.shared.codec import loads
+    from scripts.run_native_host_cases import fixture_profile
 
     runtime_path = Path(runtime_path).resolve(strict=True)
     runtime_bytes = runtime_path.read_bytes()
@@ -504,14 +873,17 @@ def prepare_policy(runtime_path, output_root, *, route_captures=None, timebase_c
     root = Path(output_root).resolve()
     root.mkdir(parents=True, exist_ok=False)
     from marvd_mcp.qualification.fixture_layout import final_fixture_layout
+
     layout = final_fixture_layout(root)
     outputs = Path(layout["artifact_root"])
     outputs.mkdir(parents=True)
     fixtures_root = outputs / "fixtures"
     fixture_manifest = generate_owned_fixture_set(fixtures_root, overwrite=False)
     from marvd_mcp.advanced_primitive_profiles import generate_advanced_fixtures
+
     advanced_assets = generate_advanced_fixtures(fixtures_root / "advanced-primitives")
     from marvd_mcp.qualification.fabric_inputs import select_declared_fabrics
+
     asset_discovery = select_declared_fabrics(discover_fixture_assets())
     fixture_assets = _materialize_assets(asset_discovery, fixtures_root)
     host_inputs = {}
@@ -519,46 +891,80 @@ def prepare_policy(runtime_path, output_root, *, route_captures=None, timebase_c
         host_inputs["route_captures"] = loads(Path(route_captures).read_bytes())
     if timebase_control is not None:
         from marvd_mcp.motion_observation import seal_host_timebase
+
         control = loads(Path(timebase_control).read_bytes())
-        host_inputs["host_timebase"] = seal_host_timebase(control["export_evidence"], control["reader_result"])
+        host_inputs["host_timebase"] = seal_host_timebase(
+            control["export_evidence"], control["reader_result"]
+        )
     fixture_assets = {**fixture_assets, **host_inputs}
     consumers = _consumers()
     compiled = build_policy(runtime, root, consumers, fixture_assets)
-    bindings, profiles, inventory_doc = (compiled["bindings"], compiled["domain_profiles"], compiled["inventory"])
-    declaration = {"profile": fixture_profile(), "generated_fixture_manifest": fixture_manifest,
-                   "fixture_layout": layout,
-                   "fabric_selection": fixture_assets['fabric_selection'],
-                   "fixture_root": str(fixtures_root), "motion_path": str(fixtures_root / "motion.bvh"),
-                   "artifact_roots": [str(outputs)], "native_fixture_created": False,
-                   "advanced_assets": advanced_assets,
-                   "fabric_assets": fixture_assets["fabric_assets"], "avatar_asset": fixture_assets["avatar_asset"],
-                   "asset_roots": fixture_assets["asset_roots"], "asset_dependencies": fixture_assets["asset_dependencies"],
-                   **host_inputs}
-    paths = {"runtime": root / "runtime.json", "bindings": root / "bindings.json",
-             "domain_profiles": root / "domain-profiles.json", "fixture_declaration": root / "fixture-declaration.json",
-             "consumer_identities": root / "consumer-identities.json", "policy_inventory": root / "policy-inventory.json",
-             "asset_discovery": root / "asset-discovery.json"}
+    bindings, profiles, inventory_doc = (
+        compiled["bindings"],
+        compiled["domain_profiles"],
+        compiled["inventory"],
+    )
+    declaration = {
+        "profile": fixture_profile(),
+        "generated_fixture_manifest": fixture_manifest,
+        "fixture_layout": layout,
+        "fabric_selection": fixture_assets['fabric_selection'],
+        "fixture_root": str(fixtures_root),
+        "motion_path": str(fixtures_root / "motion.bvh"),
+        "artifact_roots": [str(outputs)],
+        "native_fixture_created": False,
+        "advanced_assets": advanced_assets,
+        "fabric_assets": fixture_assets["fabric_assets"],
+        "avatar_asset": fixture_assets["avatar_asset"],
+        "asset_roots": fixture_assets["asset_roots"],
+        "asset_dependencies": fixture_assets["asset_dependencies"],
+        **host_inputs,
+    }
+    paths = {
+        "runtime": root / "runtime.json",
+        "bindings": root / "bindings.json",
+        "domain_profiles": root / "domain-profiles.json",
+        "fixture_declaration": root / "fixture-declaration.json",
+        "consumer_identities": root / "consumer-identities.json",
+        "policy_inventory": root / "policy-inventory.json",
+        "asset_discovery": root / "asset-discovery.json",
+    }
     with paths["runtime"].open("xb") as stream:
         stream.write(runtime_bytes)
-    for name, value in (("bindings", bindings), ("domain_profiles", profiles),
-                        ("fixture_declaration", declaration), ("consumer_identities", consumers),
-                        ("policy_inventory", inventory_doc), ("asset_discovery", asset_discovery)):
+    for name, value in (
+        ("bindings", bindings),
+        ("domain_profiles", profiles),
+        ("fixture_declaration", declaration),
+        ("consumer_identities", consumers),
+        ("policy_inventory", inventory_doc),
+        ("asset_discovery", asset_discovery),
+    ):
         _write(paths[name], value)
-    external_inputs = [file_reference(path, root) for path in sorted(root.rglob("*")) if path.is_file()]
-    return {"status": "prepared_with_unresolved" if inventory_doc["unresolved"] else "prepared",
-            "output_root": str(root), "paths": {key: str(path) for key, path in paths.items()},
-            "external_inputs": external_inputs, "artifact_roots": [str(outputs)],
-            "asset_dependencies": fixture_assets["asset_dependencies"],
-            "runtime_fingerprint": fingerprint, "unresolved": inventory_doc["unresolved"],
-            "native_executed_now": False, "registration_performed": False}
+    external_inputs = [
+        file_reference(path, root) for path in sorted(root.rglob("*")) if path.is_file()
+    ]
+    return {
+        "status": "prepared_with_unresolved" if inventory_doc["unresolved"] else "prepared",
+        "output_root": str(root),
+        "paths": {key: str(path) for key, path in paths.items()},
+        "external_inputs": external_inputs,
+        "artifact_roots": [str(outputs)],
+        "asset_dependencies": fixture_assets["asset_dependencies"],
+        "runtime_fingerprint": fingerprint,
+        "unresolved": inventory_doc["unresolved"],
+        "native_executed_now": False,
+        "registration_performed": False,
+    }
 
 
 def load_sealed_policy(inputs_root, build, runtime, private_root, *, required_binding_ids=()):
     """Admit the expanded policy without dropping entries or guessing new authority."""
     root = Path(inputs_root)
     documents = {}
-    for key, name in (("bindings_sha256", "bindings.json"),
-                      ("domain_profiles_sha256", "domain-profiles.json")):
+    for key, name in (
+        ("bindings_sha256", "bindings.json"),
+        ("domain_profiles_sha256", "domain-profiles.json"),
+    ):
         path = root / name
         if key not in build or _hash(path) != build[key]:
             raise ValueError("SEALED_AUTHORITY_INPUT_MISSING_OR_CHANGED:" + name)
@@ -568,6 +974,7 @@ def load_sealed_policy(inputs_root, build, runtime, private_root, *, required_bi
         raise ValueError("SEALED_RUNTIME_INPUT_CHANGED")
     declaration = json.loads((root / "fixture-declaration.json").read_text(encoding="utf-8"))
     from marvd_mcp.qualification.fixture_layout import admit_fixture_layout
+
     layout, source_files = admit_fixture_layout(root.absolute(), declaration, private_root)
     roots = [Path(layout["artifact_root"])]
     private = Path(private_root).resolve()
@@ -575,20 +982,30 @@ def load_sealed_policy(inputs_root, build, runtime, private_root, *, required_bi
         raise ValueError("ARTIFACT_PRIVATE_ROOT_OVERLAP")
     assets = declaration["fabric_assets"].get("entries", [])
     if declaration["fabric_assets"]["status"] == "resolved" and (
-            len(assets) != 3 or len({entry["sha256"] for entry in assets}) != 3):
+        len(assets) != 3 or len({entry["sha256"] for entry in assets}) != 3
+    ):
         raise ValueError("SEALED_FABRIC_ASSETS_NOT_DISTINCT")
     if declaration["avatar_asset"]["status"] == "resolved":
         assets = [*assets, declaration["avatar_asset"]]
     for asset in assets:
         path = Path(asset["path"])
-        if (not path.resolve().is_relative_to(roots[0]) or path.is_symlink()
-                or path.stat().st_size != asset["size"] or _hash(path) != asset["sha256"]):
+        if (
+            not path.resolve().is_relative_to(roots[0])
+            or path.is_symlink()
+            or path.stat().st_size != asset["size"]
+            or _hash(path) != asset["sha256"]
+        ):
             raise ValueError("SEALED_FIXTURE_ASSET_CHANGED")
     for asset in declaration.get("advanced_assets", {}).values():
         path = Path(asset["path"])
-        if not path.resolve().is_relative_to(roots[0]) or path.is_symlink() or _hash(path) != asset["sha256"]:
+        if (
+            not path.resolve().is_relative_to(roots[0])
+            or path.is_symlink()
+            or _hash(path) != asset["sha256"]
+        ):
             raise ValueError("SEALED_ADVANCED_ASSET_CHANGED")
     from marvd_mcp.qualification.fabric_inputs import verify_declared_fabrics
+
     verify_declared_fabrics(declaration, roots[0])
     consumers = json.loads((root / "consumer-identities.json").read_text(encoding="utf-8"))
     expected = build_policy(runtime, root.resolve(), consumers, declaration)
@@ -597,9 +1014,14 @@ def load_sealed_policy(inputs_root, build, runtime, private_root, *, required_bi
         raise ValueError("SEALED_AUTHORITY_INPUT_SEMANTICS_CHANGED")
     if not set(required_binding_ids) <= set(bindings):
         raise ValueError("FINAL_POLICY_BASELINE_BINDINGS_MISSING")
-    return {"bindings": bindings, "domain_profiles": profiles, "artifact_roots": roots,
-            "fixture_layout": layout, "fixture_source_files": source_files,
-            "fabric_assets": declaration['fabric_assets']}
+    return {
+        "bindings": bindings,
+        "domain_profiles": profiles,
+        "artifact_roots": roots,
+        "fixture_layout": layout,
+        "fixture_source_files": source_files,
+        "fabric_assets": declaration['fabric_assets'],
+    }
 
 
 if __name__ == "__main__":
@@ -609,5 +1031,14 @@ if __name__ == "__main__":
     parser.add_argument("--route-captures", type=Path, default=None)
     parser.add_argument("--timebase-control", type=Path, default=None)
     args = parser.parse_args()
-    print(json.dumps(prepare_policy(args.runtime, args.output_root, route_captures=args.route_captures,
-                                    timebase_control=args.timebase_control), ensure_ascii=False))
+    print(
+        json.dumps(
+            prepare_policy(
+                args.runtime,
+                args.output_root,
+                route_captures=args.route_captures,
+                timebase_control=args.timebase_control,
+            ),
+            ensure_ascii=False,
+        )
+    )

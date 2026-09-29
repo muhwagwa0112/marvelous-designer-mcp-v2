@@ -1,4 +1,5 @@
 """Alembic container inspection: measured magic, refusals and bundle levels."""
+
 from uuid import uuid4
 
 import pytest
@@ -43,10 +44,20 @@ def test_an_exported_abc_bundle_reaches_dependency_closure(tmp_path):
     target = area.path / "motion.abc"
     target.write_bytes(OGAWA + b"payload")
     inspector = AlembicContainerInspector()
-    report = verify_bundle(area, [str(target)], format="alembic", expected_files=("motion.abc",),
-        required_level="dependency_closure", inspectors={"alembic": inspector, "abc": inspector})
-    assert report["levels"] == {"presence": "passed", "structure": "passed",
-                                "dependency_closure": "passed", "consumer": "not_tested"}
+    report = verify_bundle(
+        area,
+        [str(target)],
+        format="alembic",
+        expected_files=("motion.abc",),
+        required_level="dependency_closure",
+        inspectors={"alembic": inspector, "abc": inspector},
+    )
+    assert report["levels"] == {
+        "presence": "passed",
+        "structure": "passed",
+        "dependency_closure": "passed",
+        "consumer": "not_tested",
+    }
     assert report["complete"] is True
     assert report["format_details"][str(target)]["details"]["container"] == "ogawa"
 
@@ -55,6 +66,11 @@ def test_without_the_inspector_the_same_bundle_is_incomplete(tmp_path):
     area = create_staging_dir(tmp_path, str(uuid4()), profile_digest="a" * 64)
     target = area.path / "motion.abc"
     target.write_bytes(OGAWA + b"payload")
-    report = verify_bundle(area, [str(target)], format="alembic", expected_files=("motion.abc",),
-        required_level="dependency_closure")
+    report = verify_bundle(
+        area,
+        [str(target)],
+        format="alembic",
+        expected_files=("motion.abc",),
+        required_level="dependency_closure",
+    )
     assert report["levels"]["structure"] == "unavailable" and report["complete"] is False

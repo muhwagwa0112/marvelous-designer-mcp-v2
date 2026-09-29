@@ -6,6 +6,7 @@ as a scope outcome instead of a request to a person. Ownership is only ever prov
 receipt that matches the observed process (M06 D19): a row that merely claims owned=True is
 reported as an unverified claim.
 """
+
 from __future__ import annotations
 
 import json
@@ -28,41 +29,85 @@ from scripts.qualify_cdwo_candidate import (  # noqa: E402
 
 
 def test_cd070_an_unowned_running_md_is_never_touched():
-    observed = [{"pid": 16860, "owned": False, "creation_time": "2026-09-21T10:00:00",
-                 "exe_sha256": "a" * 64},
-                {"pid": 16861, "owned": False, "creation_time": "2026-09-21T10:05:00",
-                 "exe_sha256": "a" * 64}]
+    observed = [
+        {
+            "pid": 16860,
+            "owned": False,
+            "creation_time": "2026-09-21T10:00:00",
+            "exe_sha256": "a" * 64,
+        },
+        {
+            "pid": 16861,
+            "owned": False,
+            "creation_time": "2026-09-21T10:05:00",
+            "exe_sha256": "a" * 64,
+        },
+    ]
     outcome = select_owned_host(observed)
     assert outcome["status"] == "NOT_RUN_PROTECTED_STATE"
     assert outcome["reason_code"] == "UNOWNED_RUNNING_MD"
     assert outcome["mutations_allowed"] is False and outcome["user_instances_touched"] == 0
     # A claim without a launch receipt is not ownership (RW-043).
-    claimed = select_owned_host([{"pid": 19001, "owned": True,
-                                  "creation_time": "2026-09-21T11:00:00",
-                                  "exe_sha256": "b" * 64}])
+    claimed = select_owned_host(
+        [
+            {
+                "pid": 19001,
+                "owned": True,
+                "creation_time": "2026-09-21T11:00:00",
+                "exe_sha256": "b" * 64,
+            }
+        ]
+    )
     assert claimed["status"] == "NOT_RUN_PROTECTED_STATE"
     assert claimed["reason_code"] == "OWNERSHIP_CLAIM_UNVERIFIED"
-    receipt = {"receipt_id": "launch-1", "pid": 19001, "creation_time": "2026-09-21T11:00:00",
-               "exe_sha256": "b" * 64, "candidate_id": "md-mcp-remaining-20260923-r1"}
+    receipt = {
+        "receipt_id": "launch-1",
+        "pid": 19001,
+        "creation_time": "2026-09-21T11:00:00",
+        "exe_sha256": "b" * 64,
+        "candidate_id": "md-mcp-remaining-20260923-r1",
+    }
     owned = select_owned_host(
-        [{"pid": 16860, "owned": False, "creation_time": "x", "exe_sha256": "a" * 64},
-         {"pid": 19001, "owned": False, "creation_time": "2026-09-21T11:00:00",
-          "exe_sha256": "b" * 64}], [receipt])
+        [
+            {"pid": 16860, "owned": False, "creation_time": "x", "exe_sha256": "a" * 64},
+            {
+                "pid": 19001,
+                "owned": False,
+                "creation_time": "2026-09-21T11:00:00",
+                "exe_sha256": "b" * 64,
+            },
+        ],
+        [receipt],
+    )
     assert owned["status"] == "owned" and owned["pid"] == 19001
     assert owned["proof"]["receipt_id"] == "launch-1"
     # A re-used pid with a different creation time is a different process.
-    assert select_owned_host(
-        [{"pid": 19001, "owned": False, "creation_time": "2026-09-21T12:00:00",
-          "exe_sha256": "b" * 64}], [receipt])["reason_code"] == "UNOWNED_RUNNING_MD"
+    assert (
+        select_owned_host(
+            [
+                {
+                    "pid": 19001,
+                    "owned": False,
+                    "creation_time": "2026-09-21T12:00:00",
+                    "exe_sha256": "b" * 64,
+                }
+            ],
+            [receipt],
+        )["reason_code"]
+        == "UNOWNED_RUNNING_MD"
+    )
     assert select_owned_host([])["reason_code"] == "MD_NOT_RUNNING"
 
 
 def test_cd073_an_absent_host_still_runs_the_code_and_offline_gates(tmp_path):
     verification = tmp_path / "verification.json"
-    ladder = qualify_candidate(verification_path=verification, instances=[],
-                               offline_command=[sys.executable, "-c", "print('offline ok')"],
-                               run=True,
-                               options={"native_run_path": str(tmp_path / "absent-native.json")})
+    ladder = qualify_candidate(
+        verification_path=verification,
+        instances=[],
+        offline_command=[sys.executable, "-c", "print('offline ok')"],
+        run=True,
+        options={"native_run_path": str(tmp_path / "absent-native.json")},
+    )
     # The code/offline gates really ran. The host layer now measures its protections against two
     # real observations and keeps the native cases unclaimed with the exact reason; there is no
     # aggregate phrase that would let an unrun native case read as a pass.
@@ -82,12 +127,17 @@ def test_cd073_an_absent_host_still_runs_the_code_and_offline_gates(tmp_path):
     assert consumer["assertion_count"] >= 1
     payload = json.loads(verification.read_text(encoding="utf-8"))
     assert sorted(payload["gates"]) == ["code", "consumer", "host", "offline"]
-    assert payload["summary"]["passed_count"] > 0            # the guard cases really ran
-    assert payload["summary"]["not_run_count"] > 0           # and the native cases stay unclaimed
+    assert payload["summary"]["passed_count"] > 0  # the guard cases really ran
+    assert payload["summary"]["not_run_count"] > 0  # and the native cases stay unclaimed
     assert payload["summary"]["qualification_complete"] is False
     text = json.dumps(payload, ensure_ascii=False).lower()
-    for forbidden in ("waiting for", "await approval", "please confirm", "user_input_required",
-                      "prepared to proceed"):
+    for forbidden in (
+        "waiting for",
+        "await approval",
+        "please confirm",
+        "user_input_required",
+        "prepared to proceed",
+    ):
         assert forbidden not in text
 
 
@@ -95,13 +145,22 @@ def test_cd075_the_third_attempt_at_the_same_failure_does_not_run_native(tmp_pat
     from marvd_mcp.broker.bootstrap_state import BootstrapAuthority, ensure_candidate_ready
     from marvd_mcp.broker.store import JobStore
 
-    authority = BootstrapAuthority(JobStore(tmp_path / "broker"), max_attempts=2,
-                                   max_attempts_per_instance=4)
+    authority = BootstrapAuthority(
+        JobStore(tmp_path / "broker"), max_attempts=2, max_attempts_per_instance=4
+    )
     fingerprint = "c" * 64
-    first = ensure_candidate_ready(authority, instance_key="md:7", fingerprint=fingerprint,
-                                   outcome={"reason_code": "BOOTSTRAP_NO_RECEIPT"})
-    second = ensure_candidate_ready(authority, instance_key="md:7", fingerprint=fingerprint,
-                                    outcome={"reason_code": "BOOTSTRAP_NO_RECEIPT"})
+    first = ensure_candidate_ready(
+        authority,
+        instance_key="md:7",
+        fingerprint=fingerprint,
+        outcome={"reason_code": "BOOTSTRAP_NO_RECEIPT"},
+    )
+    second = ensure_candidate_ready(
+        authority,
+        instance_key="md:7",
+        fingerprint=fingerprint,
+        outcome={"reason_code": "BOOTSTRAP_NO_RECEIPT"},
+    )
     third = ensure_candidate_ready(authority, instance_key="md:7", fingerprint=fingerprint)
     assert first["action"] == "trigger_bootstrap"
     assert second["state"] == "retry_exhausted" and second["action"] == "stop"
@@ -111,15 +170,25 @@ def test_cd075_the_third_attempt_at_the_same_failure_does_not_run_native(tmp_pat
 
 def test_scoped_verification_ledger_keeps_gate_statuses_separate(tmp_path):
     path = tmp_path / "verification.json"
-    record_scoped_verification(path=path, gate="offline", case_ids=["CD-050"],
-                               status="passed", run_id="run-1",
-                               evidence={"suite": "unit",
-                                         "assertions": [{"name": "unit_suite",
-                                                         "passed": True,
-                                                         "case_id": "CD-050"}]})
-    record_scoped_verification(path=path, gate="host", case_ids=["CD-074"],
-                               status="NOT_RUN_PROTECTED_STATE",
-                               reason_code="UNOWNED_RUNNING_MD", run_id="run-1")
+    record_scoped_verification(
+        path=path,
+        gate="offline",
+        case_ids=["CD-050"],
+        status="passed",
+        run_id="run-1",
+        evidence={
+            "suite": "unit",
+            "assertions": [{"name": "unit_suite", "passed": True, "case_id": "CD-050"}],
+        },
+    )
+    record_scoped_verification(
+        path=path,
+        gate="host",
+        case_ids=["CD-074"],
+        status="NOT_RUN_PROTECTED_STATE",
+        reason_code="UNOWNED_RUNNING_MD",
+        run_id="run-1",
+    )
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["gates"]["offline"]["status"] == "passed"
     assert payload["gates"]["offline"]["executed"] is True
@@ -130,12 +199,21 @@ def test_scoped_verification_ledger_keeps_gate_statuses_separate(tmp_path):
     with pytest.raises(ValueError):
         record_scoped_verification(path=path, gate="unknown-gate", case_ids=[], status="passed")
     with pytest.raises(ValueError, match="PASSED_REQUIRES_MEASURED_ASSERTIONS"):
-        record_scoped_verification(path=path, gate="offline", case_ids=["CD-051"],
-                                   status="passed", evidence={"suite": "unit"})
-    record_scoped_verification(path=path, gate="offline", case_ids=["CD-051"], status="passed",
-                               run_id="run-1",
-                               evidence={"assertions": [{"name": "unit_suite_2", "passed": True,
-                                                         "case_id": "CD-051"}]})
+        record_scoped_verification(
+            path=path,
+            gate="offline",
+            case_ids=["CD-051"],
+            status="passed",
+            evidence={"suite": "unit"},
+        )
+    record_scoped_verification(
+        path=path,
+        gate="offline",
+        case_ids=["CD-051"],
+        status="passed",
+        run_id="run-1",
+        evidence={"assertions": [{"name": "unit_suite_2", "passed": True, "case_id": "CD-051"}]},
+    )
     payload = json.loads(path.read_text(encoding="utf-8"))
     # The newest record of a gate inside one run replaces the projection view: the ledger never
     # unions an older case set with new evidence and then stamps the new status over it. Callers
@@ -154,18 +232,32 @@ def installable(tmp_path, monkeypatch):
     from marvd_mcp import install_v3
 
     settings = tmp_path / "pluginSettings.json"
-    settings.write_text(json.dumps({"version": 2, "plugins": [
-        {"m_PlugInTitle": "md_startup_listener", "m_SourceType": "script",
-         "m_SourcePath": "C:/legacy/listener.py", "m_BaseMenuTreeByObjectName": "Plugins"}]}),
-        encoding="utf-8")
+    settings.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "plugins": [
+                    {
+                        "m_PlugInTitle": "md_startup_listener",
+                        "m_SourceType": "script",
+                        "m_SourcePath": "C:/legacy/listener.py",
+                        "m_BaseMenuTreeByObjectName": "Plugins",
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
     config = tmp_path / "config.toml"
     config.write_text("[mcp_servers.other]\ncommand = \"other\"\n", encoding="utf-8")
     monkeypatch.setattr(install_v3, "_protect_state", lambda path: True)
     monkeypatch.setattr(install_module, "CODEX_CONFIG", config)
     digest = compute_server_bundle_digest(REPO)
-    monkeypatch.setattr(install_v3.subprocess, "run",
-                        lambda *args, **kwargs: SimpleNamespace(stdout=digest + "\n",
-                                                                returncode=0))
+    monkeypatch.setattr(
+        install_v3.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(stdout=digest + "\n", returncode=0),
+    )
     commands: list[tuple[str, ...]] = []
 
     def fake_codex(*args, check=True):
@@ -181,46 +273,62 @@ def installable(tmp_path, monkeypatch):
 def test_cd071_registration_is_add_only_and_backed_up(tmp_path, installable):
     module = installable["module"]
     original = installable["settings"].read_bytes()
-    record = module.shadow_install(destination=tmp_path / "install",
-                                   artifact_root=tmp_path / "artifacts",
-                                   source_root=REPO, register=True,
-                                   plugin_settings=installable["settings"],
-                                   allow_local_edits=False)
+    record = module.shadow_install(
+        destination=tmp_path / "install",
+        artifact_root=tmp_path / "artifacts",
+        source_root=REPO,
+        register=True,
+        plugin_settings=installable["settings"],
+        allow_local_edits=False,
+    )
     assert record["registration_performed"] is True
     settings = json.loads(installable["settings"].read_text(encoding="utf-8"))
     titles = [entry["m_PlugInTitle"] for entry in settings["plugins"]]
-    assert titles[0] == "md_startup_listener"          # the existing entry is untouched
+    assert titles[0] == "md_startup_listener"  # the existing entry is untouched
     assert titles.count("MarvD MCP Dispatcher v3") == 1
     receipt = json.loads(Path(record["backup_path"]).read_text(encoding="utf-8"))
     targets = {Path(item["path"]).name: item for item in receipt["targets"]}
     assert targets["pluginSettings.json"]["pre_sha256"] is not None
     assert Path(targets["pluginSettings.json"]["backup"]).read_bytes() == original
     assert any(command[:2] == ("mcp", "add") for command in installable["commands"])
-    assert not any(command[:3] == ("mcp", "remove", "--all") or command[:2] == ("mcp", "remove")
-                   for command in installable["commands"])
+    assert not any(
+        command[:3] == ("mcp", "remove", "--all") or command[:2] == ("mcp", "remove")
+        for command in installable["commands"]
+    )
 
 
 def test_cd072_a_third_party_change_is_never_overwritten(tmp_path, installable):
     module = installable["module"]
-    record = module.shadow_install(destination=tmp_path / "install",
-                                   artifact_root=tmp_path / "artifacts",
-                                   source_root=REPO, register=True,
-                                   plugin_settings=installable["settings"])
+    record = module.shadow_install(
+        destination=tmp_path / "install",
+        artifact_root=tmp_path / "artifacts",
+        source_root=REPO,
+        register=True,
+        plugin_settings=installable["settings"],
+    )
     third_party = json.loads(installable["settings"].read_text(encoding="utf-8"))
     third_party["third_party_edit"] = True
     installable["settings"].write_text(json.dumps(third_party), encoding="utf-8")
     changed = installable["settings"].read_bytes()
     with pytest.raises(ValueError, match="CONFIG_CHANGED_SINCE_INSTALL"):
         module.rollback_shadow(Path(record["backup_path"]))
-    assert installable["settings"].read_bytes() == changed       # nothing was restored over it
+    assert installable["settings"].read_bytes() == changed  # nothing was restored over it
 
 
 def test_cd071_a_second_shadow_install_does_not_replace_the_first(tmp_path, installable):
     module = installable["module"]
-    module.shadow_install(destination=tmp_path / "install", artifact_root=tmp_path / "artifacts",
-                          source_root=REPO, register=True,
-                          plugin_settings=installable["settings"])
+    module.shadow_install(
+        destination=tmp_path / "install",
+        artifact_root=tmp_path / "artifacts",
+        source_root=REPO,
+        register=True,
+        plugin_settings=installable["settings"],
+    )
     with pytest.raises(ValueError, match="already registered"):
-        module.shadow_install(destination=tmp_path / "install2",
-                              artifact_root=tmp_path / "artifacts", source_root=REPO,
-                              register=True, plugin_settings=installable["settings"])
+        module.shadow_install(
+            destination=tmp_path / "install2",
+            artifact_root=tmp_path / "artifacts",
+            source_root=REPO,
+            register=True,
+            plugin_settings=installable["settings"],
+        )

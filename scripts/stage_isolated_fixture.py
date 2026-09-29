@@ -5,6 +5,7 @@ original document. This copies an *owned* fixture into a staging directory, veri
 against the source, and writes a manifest that records exactly what was copied and that the source
 was not touched. Nothing here opens Marvelous Designer.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -19,8 +20,13 @@ sys.path.insert(0, str(REPO / "src"))
 
 from marvd_mcp.atomic import sha256_file  # noqa: E402
 
-DEFAULT_SOURCE = (REPO / "artifacts" / "host-fixtures"
-                  / "fa-7b20db97-b365-492c-a96f-a996b9f66555" / "fixture.zprj")
+DEFAULT_SOURCE = (
+    REPO
+    / "artifacts"
+    / "host-fixtures"
+    / "fa-7b20db97-b365-492c-a96f-a996b9f66555"
+    / "fixture.zprj"
+)
 DEFAULT_AVATAR = REPO / "artifacts" / "host-fixtures" / "stock-mannequin-avatar.avt"
 
 
@@ -34,20 +40,29 @@ def stage_copy(source: Path, destination: Path) -> dict:
         raise ValueError("FIXTURE_COPY_MISMATCH")
     if before == sha256_file(source) and sha256_file(source) != before:
         raise ValueError("FIXTURE_SOURCE_CHANGED")
-    return {"source": str(source), "source_sha256": before, "copy": str(destination),
-            "copy_sha256": after, "bytes": destination.stat().st_size}
+    return {
+        "source": str(source),
+        "source_sha256": before,
+        "copy": str(destination),
+        "copy_sha256": after,
+        "bytes": destination.stat().st_size,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, default=DEFAULT_SOURCE)
     parser.add_argument("--avatar", type=Path, default=DEFAULT_AVATAR)
-    parser.add_argument("--stage", type=Path,
-                        default=REPO / "artifacts" / "fixture-isolated-2026-09-22")
+    parser.add_argument(
+        "--stage", type=Path, default=REPO / "artifacts" / "fixture-isolated-2026-09-22"
+    )
     args = parser.parse_args(argv)
     fixture = stage_copy(args.source.resolve(), args.stage / "fixture.zprj")
-    avatar = stage_copy(args.avatar.resolve(), args.stage / "avatar.avt") if args.avatar.is_file() \
+    avatar = (
+        stage_copy(args.avatar.resolve(), args.stage / "avatar.avt")
+        if args.avatar.is_file()
         else None
+    )
     manifest = {
         "schema_version": 1,
         "created_at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -57,13 +72,24 @@ def main(argv: list[str] | None = None) -> int:
         "fixture": fixture,
         "avatar": avatar,
         "bindings": "artifacts/host-fixtures/first-edit-fixture-bindings.json",
-        "note": ("copies only; the source fixtures stay untouched and the copy is the only document "
-                 "the plan may edit"),
+        "note": (
+            "copies only; the source fixtures stay untouched and the copy is the only document "
+            "the plan may edit"
+        ),
     }
     path = args.stage / "manifest.json"
     path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
-    print(json.dumps({"manifest": str(path), "fixture_sha256": fixture["copy_sha256"][:16],
-                      "avatar": bool(avatar)}, indent=2, sort_keys=True))
+    print(
+        json.dumps(
+            {
+                "manifest": str(path),
+                "fixture_sha256": fixture["copy_sha256"][:16],
+                "avatar": bool(avatar),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
     return 0
 
 

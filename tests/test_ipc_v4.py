@@ -4,6 +4,7 @@ The trigger performs the kernel side in-process (claim under the guard, scripted
 signed receipt), so the whole path runs against real files and the real state DB with
 ``evidence_origin=scripted`` - no MD, no native API.
 """
+
 import hashlib
 import json
 import sys
@@ -39,15 +40,25 @@ SECRET = b"v4-transport-test-secret"
 def scripted_result(request_id: str, *, value: int = 7) -> dict:
     # The embedded operation result keeps the unchanged v3 result contract (04.A); only the
     # receipt that wraps it is a v4 envelope.
-    return {"protocol_version": 3, "request_id": request_id, "transport_state": "responded",
-            "api_outcome": "success", "postcondition_state": "passed", "effect_state": "applied",
-            "native_started": True, "reason_code": None, "result": {"value": value},
-            "evidence_origin": "scripted", "artifacts": []}
+    return {
+        "protocol_version": 3,
+        "request_id": request_id,
+        "transport_state": "responded",
+        "api_outcome": "success",
+        "postcondition_state": "passed",
+        "effect_state": "applied",
+        "native_started": True,
+        "reason_code": None,
+        "result": {"value": value},
+        "evidence_origin": "scripted",
+        "artifacts": [],
+    }
 
 
 class Harness:
-    def __init__(self, tmp_path, *, authority: str | None = None,
-                 port_authority: str | None = None):
+    def __init__(
+        self, tmp_path, *, authority: str | None = None, port_authority: str | None = None
+    ):
         self.clock = time.time
         self.database = StateDatabase(tmp_path / "state-v3.sqlite3", clock=self.clock)
         self.execution = ExecutionStore(self.database, clock=self.clock)
@@ -57,46 +68,88 @@ class Harness:
         self.broker_id = str(uuid4())
         self.native_calls: list[str] = []
         self.trigger_calls: list[str] = []
-        self.port = DispatcherPortV4(self.paths, self.execution, secret=SECRET,
-                                     authority_root=port_authority or self.authority,
-                                     config_sha256="c" * 64, contract_sha256="d" * 64,
-                                     instance_process_key=self.identity.key, clock=self.clock)
-        self.client = DispatcherClientV4(self.paths, self.execution, secret=SECRET,
-                                         broker_id=self.broker_id, authority_root=self.authority,
-                                         epoch=1, trigger=self._trigger, clock=self.clock,
-                                         monotonic=time.monotonic, sleep=time.sleep)
+        self.port = DispatcherPortV4(
+            self.paths,
+            self.execution,
+            secret=SECRET,
+            authority_root=port_authority or self.authority,
+            config_sha256="c" * 64,
+            contract_sha256="d" * 64,
+            instance_process_key=self.identity.key,
+            clock=self.clock,
+        )
+        self.client = DispatcherClientV4(
+            self.paths,
+            self.execution,
+            secret=SECRET,
+            broker_id=self.broker_id,
+            authority_root=self.authority,
+            epoch=1,
+            trigger=self._trigger,
+            clock=self.clock,
+            monotonic=time.monotonic,
+            sleep=time.sleep,
+        )
 
     def _trigger(self, request_id: str, budget: float) -> None:
         self.trigger_calls.append(request_id)
         with self.port.claim(request_id) as claimed:
-            self.native_calls.append(request_id)              # the one scripted native call
+            self.native_calls.append(request_id)  # the one scripted native call
             result = scripted_result(request_id)
             self.port.write_receipt(claimed, result)
 
     def request(self, *, request_id: str | None = None) -> dict:
         request_id = request_id or str(uuid4())
-        return signed({"protocol_version": 3, "request_id": request_id, "session_id": str(uuid4()),
-                       "instance": self.identity.to_dict(), "document_id": "fixture-document",
-                       "transaction_id": str(uuid4()), "prepared_action_id": str(uuid4()),
-                       "plan_sha256": "b" * 64, "config_sha256": "c" * 64,
-                       "contract_sha256": "d" * 64, "deadline_at": iso_time(self.clock() + 600),
-                       "operation": {"kind": "api",
-                                     "capability_id": "api.pattern_api.SetPatternName",
-                                     "module": "pattern_api", "function": "SetPatternPieceName",
-                                     "workflow": None, "args": [0, "x"], "kwargs": {}}}, SECRET)
+        return signed(
+            {
+                "protocol_version": 3,
+                "request_id": request_id,
+                "session_id": str(uuid4()),
+                "instance": self.identity.to_dict(),
+                "document_id": "fixture-document",
+                "transaction_id": str(uuid4()),
+                "prepared_action_id": str(uuid4()),
+                "plan_sha256": "b" * 64,
+                "config_sha256": "c" * 64,
+                "contract_sha256": "d" * 64,
+                "deadline_at": iso_time(self.clock() + 600),
+                "operation": {
+                    "kind": "api",
+                    "capability_id": "api.pattern_api.SetPatternName",
+                    "module": "pattern_api",
+                    "function": "SetPatternPieceName",
+                    "workflow": None,
+                    "args": [0, "x"],
+                    "kwargs": {},
+                },
+            },
+            SECRET,
+        )
 
     def fence_fields(self, request: dict, *, permit_id: str | None = None) -> dict:
-        return {"job_id": str(uuid4()), "step_id": "api.pattern_api.SetPatternName",
-                "permit_id": permit_id or str(uuid4()), "document_generation": 3}
+        return {
+            "job_id": str(uuid4()),
+            "step_id": "api.pattern_api.SetPatternName",
+            "permit_id": permit_id or str(uuid4()),
+            "document_generation": 3,
+        }
 
     def publish(self, request: dict, *, timeout: float = 5.0, **overrides):
         fields = {**self.fence_fields(request), **overrides.pop("fence_fields", {})}
         return self.client.publish(
-            request, fence_fields=fields, policy_hash="e" * 64, document_id="fixture-document",
+            request,
+            fence_fields=fields,
+            policy_hash="e" * 64,
+            document_id="fixture-document",
             document_generation=fields["document_generation"],
             instance_process_key=self.identity.key,
-            plugin_nonce=str(self.identity.plugin_session_nonce), job_id=fields["job_id"],
-            step_id=fields["step_id"], permit_id=fields["permit_id"], timeout=timeout, **overrides)
+            plugin_nonce=str(self.identity.plugin_session_nonce),
+            job_id=fields["job_id"],
+            step_id=fields["step_id"],
+            permit_id=fields["permit_id"],
+            timeout=timeout,
+            **overrides,
+        )
 
 
 @pytest.fixture
@@ -116,23 +169,31 @@ def test_cd014_round_trip_correlates_one_command_hash(harness):
     # The signed receipt is referenced, not nested: whichever copy was read, it is the one the
     # store already holds.
     assert outcome["receipt_ref"]["stored"] in {"db", "file"}
-    assert outcome["receipt_ref"]["receipt_hash"] == \
-        harness.execution.receipt(request_id)["receipt_hash"]
+    assert (
+        outcome["receipt_ref"]["receipt_hash"]
+        == harness.execution.receipt(request_id)["receipt_hash"]
+    )
     assert outcome["transport_meta"]["physical_instance_key"] == harness.identity.key
     assert outcome["command_state"] == "receipted"
     assert "operation_result" not in outcome
     assert outcome["native_entry_state"] == "returned"
     published = harness.paths.file("commands", request_id).read_bytes()
-    parsed = parse_command(json.loads(published), SECRET, instance=harness.identity,
-                           authority_root=harness.authority)
-    expected = hashlib.sha256(canonical_bytes(
-        {key: value for key, value in json.loads(published).items()
-         if key != "signature"})).hexdigest()
+    parsed = parse_command(
+        json.loads(published), SECRET, instance=harness.identity, authority_root=harness.authority
+    )
+    expected = hashlib.sha256(
+        canonical_bytes(
+            {key: value for key, value in json.loads(published).items() if key != "signature"}
+        )
+    ).hexdigest()
     assert parsed.command_sha256 == expected
     assert harness.execution.command(request_id)["command_sha256"] == expected
     assert harness.execution.receipt(request_id)["command_sha256"] == expected
-    assert [row["kind"] for row in harness.execution.events(request_id)] == \
-        ["issued", "entered", "receipt"]
+    assert [row["kind"] for row in harness.execution.events(request_id)] == [
+        "issued",
+        "entered",
+        "receipt",
+    ]
     assert harness.native_calls == [request_id]
 
 
@@ -154,14 +215,20 @@ def test_cd017_a_foreign_authority_signature_is_refused(tmp_path):
     harness.publish(request)
     harness.paths.ensure()
     request_id = request["request_id"]
-    foreign = DispatcherPortV4(harness.paths, harness.execution, secret=SECRET,
-                               authority_root=str(tmp_path / "other-root"),
-                               config_sha256="c" * 64, contract_sha256="d" * 64,
-                               instance_process_key=harness.identity.key, clock=time.time)
+    foreign = DispatcherPortV4(
+        harness.paths,
+        harness.execution,
+        secret=SECRET,
+        authority_root=str(tmp_path / "other-root"),
+        config_sha256="c" * 64,
+        contract_sha256="d" * 64,
+        instance_process_key=harness.identity.key,
+        clock=time.time,
+    )
     with pytest.raises(ExecutionRefused) as refusal, foreign.claim(request_id):
         harness.native_calls.append(request_id)
     assert refusal.value.reason_code == "FENCE_AUTHORITY_MISMATCH"
-    assert harness.native_calls == [request_id]        # only the successful first run
+    assert harness.native_calls == [request_id]  # only the successful first run
     assert harness.execution.receipt(request_id) is not None
 
 
@@ -172,7 +239,7 @@ def test_cd018_a_receipt_for_another_command_is_quarantined(tmp_path):
     # Obtain a genuine receipt, then place it under a different request's receipt path.
     receipt = harness.execution.receipt(first["request_id"])["receipt"]
     second = harness.request()
-    harness.client.trigger = lambda request_id, budget: None      # publish only, never enter
+    harness.client.trigger = lambda request_id, budget: None  # publish only, never enter
     assert harness.publish(second, timeout=0.2)["transport_state"] == "uncertain"
     foreign_path = harness.paths.file("receipts", second["request_id"])
     foreign_path.write_bytes(canonical_bytes(receipt))
@@ -188,28 +255,43 @@ def test_cd020_republishing_identical_bytes_runs_native_once(harness):
     request = harness.request()
     fields = harness.fence_fields(request)
     first = harness.client.publish(
-        request, fence_fields=fields, policy_hash="e" * 64, document_id="fixture-document",
+        request,
+        fence_fields=fields,
+        policy_hash="e" * 64,
+        document_id="fixture-document",
         document_generation=fields["document_generation"],
         instance_process_key=harness.identity.key,
-        plugin_nonce=str(harness.identity.plugin_session_nonce), job_id=fields["job_id"],
-        step_id=fields["step_id"], permit_id=fields["permit_id"], timeout=5.0)
+        plugin_nonce=str(harness.identity.plugin_session_nonce),
+        job_id=fields["job_id"],
+        step_id=fields["step_id"],
+        permit_id=fields["permit_id"],
+        timeout=5.0,
+    )
     second = harness.client.publish(
-        request, fence_fields=fields, policy_hash="e" * 64, document_id="fixture-document",
+        request,
+        fence_fields=fields,
+        policy_hash="e" * 64,
+        document_id="fixture-document",
         document_generation=fields["document_generation"],
         instance_process_key=harness.identity.key,
-        plugin_nonce=str(harness.identity.plugin_session_nonce), job_id=fields["job_id"],
-        step_id=fields["step_id"], permit_id=fields["permit_id"], timeout=5.0)
+        plugin_nonce=str(harness.identity.plugin_session_nonce),
+        job_id=fields["job_id"],
+        step_id=fields["step_id"],
+        permit_id=fields["permit_id"],
+        timeout=5.0,
+    )
     assert first["transport_state"] == second["transport_state"] == "responded"
     assert harness.native_calls == [request["request_id"]]
     assert harness.trigger_calls == [request["request_id"]]
-    entered = [row for row in harness.execution.events(request["request_id"])
-               if row["kind"] == "entered"]
+    entered = [
+        row for row in harness.execution.events(request["request_id"]) if row["kind"] == "entered"
+    ]
     assert len(entered) == 1
 
 
 def test_cancel_before_native_revokes_the_permit(harness):
     request = harness.request()
-    harness.client.trigger = lambda request_id, budget: None      # never wakes the kernel
+    harness.client.trigger = lambda request_id, budget: None  # never wakes the kernel
     outcome = harness.publish(request, timeout=0.2)
     assert outcome["transport_state"] == "uncertain"
     cancelled = harness.client.cancel_queued(request["request_id"])
@@ -223,10 +305,12 @@ def test_cancel_before_native_revokes_the_permit(harness):
 
 def test_execution_guard_identity_is_nonce_independent():
     key = "sid+session+pid+created+digest"
-    assert execution_guard_name(sid="S-1-5-21-1", process_key=key) == \
-        execution_guard_name(sid="S-1-5-21-1", process_key=key)
-    assert execution_guard_name(sid="S-1-5-21-1", process_key=key) != \
-        execution_guard_name(sid="S-1-5-21-1", process_key=key + "x")
+    assert execution_guard_name(sid="S-1-5-21-1", process_key=key) == execution_guard_name(
+        sid="S-1-5-21-1", process_key=key
+    )
+    assert execution_guard_name(sid="S-1-5-21-1", process_key=key) != execution_guard_name(
+        sid="S-1-5-21-1", process_key=key + "x"
+    )
     name = execution_guard_name(sid="S-1-5-21-1", process_key=key)
     guard = InstanceGuard(name, timeout_ms=0)
     assert guard.acquire().acquired

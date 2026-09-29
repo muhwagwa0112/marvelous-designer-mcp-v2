@@ -1,4 +1,5 @@
 """Offline generated-wrapper regression; no MD, native API, install or subprocesses."""
+
 import hashlib
 import json
 import os
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from marvd_mcp.bundle import _source_files, _wrapper_source
-from marvd_mcp.shared.bootstrap import observe_process_identity, bootstrap_probe
+from marvd_mcp.shared.bootstrap import bootstrap_probe, observe_process_identity
 from marvd_mcp.shared.codec import canonical_bytes, digest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -28,9 +29,12 @@ def make_wrapper(tmp_path):
         files["native_bindings.json"] = canonical_bytes({})
         if entry is not None:
             files["marvd_mcp_v3.py"] = entry.encode()
-        manifest = {"schema_version": 1, "protocol_version": 3,
-                    "server_bundle_sha256": server_hash,
-                    "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()}}
+        manifest = {
+            "schema_version": 1,
+            "protocol_version": 3,
+            "server_bundle_sha256": server_hash,
+            "files": {name: hashlib.sha256(raw).hexdigest() for name, raw in files.items()},
+        }
         bundle_id = digest(manifest)
         root = tmp_path / bundle_id
         root.mkdir()
@@ -64,8 +68,15 @@ def record(sidecar, bundle_id):
     assert value["authoritative"] is False
     assert "signature" not in value
     assert value["pid"] == os.getpid()
-    assert set(value) == {"schema_version", "kind", "authoritative", "bundle_id", "pid",
-                          "process", "events"}
+    assert set(value) == {
+        "schema_version",
+        "kind",
+        "authoritative",
+        "bundle_id",
+        "pid",
+        "process",
+        "events",
+    }
     for event in value["events"]:
         assert set(event) <= {"stage", "time_ns", "exception_type"}
     assert not list(path.parent.glob("*.tmp"))
@@ -88,10 +99,16 @@ def test_main_once_return_bounded_snapshot_and_actual_process(make_wrapper):
     assert sys.modules[name + ".marvd_mcp_v3"].CALLS == 1
     value = record(sidecar, bid)
     assert [e["stage"] for e in value["events"]] == [
-        "wrapper_entry", "bundle_verified", "entry_imported", "main_start", "main_return"]
+        "wrapper_entry",
+        "bundle_verified",
+        "entry_imported",
+        "main_start",
+        "main_return",
+    ]
     actual = observe_process_identity(os.getpid())
-    assert value["process"] == {k: actual[k] for k in
-                                ("pid", "process_created_at", "executable_identity")}
+    assert value["process"] == {
+        k: actual[k] for k in ("pid", "process_created_at", "executable_identity")
+    }
     runpy.run_path(str(wrapper))
     assert sys.modules[name + ".marvd_mcp_v3"].CALLS == 2  # once per invocation
     assert len(record(sidecar, bid)["events"]) == 5  # replace, never append forever
@@ -112,8 +129,10 @@ def test_main_exception_object_and_traceback_preserved(make_wrapper):
     assert tb.tb_frame.f_code.co_name == "main"
     assert Path(tb.tb_frame.f_code.co_filename) == wrapper.parent / "marvd_mcp_v3.py"
     assert record(sidecar, bid)["events"][-1] == {
-        "stage": "main_start", "exception_type": "ValueError",
-        "time_ns": record(sidecar, bid)["events"][-1]["time_ns"]}
+        "stage": "main_start",
+        "exception_type": "ValueError",
+        "time_ns": record(sidecar, bid)["events"][-1]["time_ns"],
+    }
 
 
 def test_entry_import_error_records_actual_stage(make_wrapper):
@@ -130,7 +149,9 @@ def test_entry_import_error_records_actual_stage(make_wrapper):
 def test_rejected_bundle_not_imported(make_wrapper, corrupt):
     wrapper, sidecar, bid, name = make_wrapper(ENTRY.format(operation="return None"))
     path = wrapper.parent / ("manifest.json" if corrupt == "manifest" else "marvd_mcp_v3.py")
-    path.write_bytes(b"{}" if corrupt == "manifest" else b"raise AssertionError('must not execute')")
+    path.write_bytes(
+        b"{}" if corrupt == "manifest" else b"raise AssertionError('must not execute')"
+    )
     with pytest.raises(RuntimeError, match="Bundle .* mismatch"):
         runpy.run_path(str(wrapper))
     assert name not in sys.modules
@@ -162,7 +183,12 @@ def test_actual_plugin_pre_receipt_config_failure_is_recorded(make_wrapper):
         runpy.run_path(str(wrapper))
     events = record(sidecar, bid)["events"]
     assert [e["stage"] for e in events] == [
-        "wrapper_entry", "bundle_verified", "entry_imported", "main_start", "main_start"]
+        "wrapper_entry",
+        "bundle_verified",
+        "entry_imported",
+        "main_start",
+        "main_start",
+    ]
     assert events[-1]["exception_type"] == "FileNotFoundError"
     assert not (sidecar.parent / "bridge-v3.json.bootstrap").exists()
     # Diagnostic presence never provides a native bootstrap receipt.
@@ -172,8 +198,10 @@ def test_actual_plugin_pre_receipt_config_failure_is_recorded(make_wrapper):
 
 def test_atomic_logging_failure_never_masks_base_exception(make_wrapper, monkeypatch):
     wrapper, sidecar, bid, name = make_wrapper(ENTRY.format(operation="raise ERROR"))
+
     def refuse_replace(*args, **kwargs):
         raise KeyboardInterrupt(SENSITIVE)
+
     monkeypatch.setattr(os, "replace", refuse_replace)
     with pytest.raises(ValueError) as caught:
         runpy.run_path(str(wrapper))

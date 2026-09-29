@@ -25,6 +25,7 @@ Only those three point types are accepted; an unresolved layout fails closed ins
 approximated. This module reports geometry, it never claims MD's sampling, arc length or
 topology equivalence - MD's internal line remains the authority for those.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -94,24 +95,45 @@ def segments(points: tuple[TypedPoint, ...]) -> tuple:
                 run.append(points[index])
                 index += 1
             after = points[index] if index < len(points) else None
-            if (after is None or after.kind != STRAIGHT or len(run) % 2 or len(run) < 2
-                    or (current.kind != STRAIGHT and current.kind != POLYLINE)):
+            if (
+                after is None
+                or after.kind != STRAIGHT
+                or len(run) % 2
+                or len(run) < 2
+                or (current.kind != STRAIGHT and current.kind != POLYLINE)
+            ):
                 raise GeometryError("CURVE_LAYOUT_UNVERIFIED")
             if len(run) == 2:
-                compiled.append({"kind": "cubic", "from": _pair(current.position),
-                                 "control1": _pair(run[0].position),
-                                 "control2": _pair(run[1].position), "to": _pair(after.position)})
+                compiled.append(
+                    {
+                        "kind": "cubic",
+                        "from": _pair(current.position),
+                        "control1": _pair(run[0].position),
+                        "control2": _pair(run[1].position),
+                        "to": _pair(after.position),
+                    }
+                )
             else:
-                compiled.append({"kind": "bezier_run", "from": _pair(current.position),
-                                 "to": _pair(after.position),
-                                 "controls": [_pair(item.position) for item in run],
-                                 "cubic_count": len(run) // 2,
-                                 "note": ("MD stores one point per typed vertex; the intermediate "
-                                          "anchor geometry is defined by MD's own sampling")})
+                compiled.append(
+                    {
+                        "kind": "bezier_run",
+                        "from": _pair(current.position),
+                        "to": _pair(after.position),
+                        "controls": [_pair(item.position) for item in run],
+                        "cubic_count": len(run) // 2,
+                        "note": (
+                            "MD stores one point per typed vertex; the intermediate "
+                            "anchor geometry is defined by MD's own sampling"
+                        ),
+                    }
+                )
             position = index
             continue
-        segment = {"kind": "line" if following.kind == STRAIGHT else "polyline_through",
-                   "from": _pair(current.position), "to": _pair(following.position)}
+        segment = {
+            "kind": "line" if following.kind == STRAIGHT else "polyline_through",
+            "from": _pair(current.position),
+            "to": _pair(following.position),
+        }
         if following.kind != STRAIGHT:
             segment["sampling"] = "host_sampled"
         compiled.append(segment)
@@ -121,13 +143,24 @@ def segments(points: tuple[TypedPoint, ...]) -> tuple:
 
 def cubic_point(segment: Any, t: float) -> list:
     """Evaluate a compiled cubic at t in [0, 1]; evaluation is ours, not MD's sampling."""
-    if (not isinstance(segment, dict) or segment.get("kind") != "cubic"
-            or type(t) not in (int, float) or not 0.0 <= t <= 1.0):
+    if (
+        not isinstance(segment, dict)
+        or segment.get("kind") != "cubic"
+        or type(t) not in (int, float)
+        or not 0.0 <= t <= 1.0
+    ):
         raise GeometryError("CURVE_CUBIC_ARGUMENT_INVALID")
-    start, control1, control2, end = (segment[key] for key in ("from", "control1", "control2", "to"))
+    start, control1, control2, end = (
+        segment[key] for key in ("from", "control1", "control2", "to")
+    )
     inverse = 1.0 - t
-    return [inverse ** 3 * start[axis] + 3 * inverse ** 2 * t * control1[axis]
-            + 3 * inverse * t ** 2 * control2[axis] + t ** 3 * end[axis] for axis in (0, 1)]
+    return [
+        inverse**3 * start[axis]
+        + 3 * inverse**2 * t * control1[axis]
+        + 3 * inverse * t**2 * control2[axis]
+        + t**3 * end[axis]
+        for axis in (0, 1)
+    ]
 
 
 def sampler_available() -> bool:

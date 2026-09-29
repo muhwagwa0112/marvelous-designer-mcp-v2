@@ -5,6 +5,7 @@ each requested profile through the public MCP surface, which resolves the review
 through the prepared-action journal and observes the resulting host state. Nothing here
 confirms a dialog, edits the document or places a click outside the reviewed control identity.
 """
+
 import argparse
 import asyncio
 import json
@@ -29,14 +30,23 @@ def close_panel(pid: int) -> dict:
     if not state["present"]:
         return {"action": "none", "panel_present_before": False}
     controls = UIAutomation(pid).catalog(include_menus=False)
-    target = next((row for row in controls
-                   if (row.get("automation_id") or "").endswith("CloseBtn")
-                   and "Animation Editor" in (row.get("automation_id") or "")), None)
+    target = next(
+        (
+            row
+            for row in controls
+            if (row.get("automation_id") or "").endswith("CloseBtn")
+            and "Animation Editor" in (row.get("automation_id") or "")
+        ),
+        None,
+    )
     if target is None:
         return {"action": "close_button_missing", "panel_present_before": True}
     UIAutomation(pid)._find(auto_id=target["automation_id"], control_type="Button").click_input()
-    return {"action": "clicked_close", "panel_present_before": True,
-            "automation_id": target["automation_id"]}
+    return {
+        "action": "clicked_close",
+        "panel_present_before": True,
+        "automation_id": target["automation_id"],
+    }
 
 
 def host_state(pid: int) -> dict:
@@ -65,15 +75,24 @@ async def run(args):
         record["panel_after_cleanup"] = host_state(args.pid)
         persist("cleanup")
         async with create_connected_server_and_client_session(
-                server, read_timeout_seconds=timedelta(minutes=5)) as client:
+            server, read_timeout_seconds=timedelta(minutes=5)
+        ) as client:
             runs = []
             for profile in profiles:
                 before = host_state(args.pid)
-                response = await client.call_tool("md_domain_run", {
-                    "domain": "advanced", "profile_id": profile, "payload": {}, "pid": args.pid})
+                response = await client.call_tool(
+                    "md_domain_run",
+                    {"domain": "advanced", "profile_id": profile, "payload": {}, "pid": args.pid},
+                )
                 payload = json.loads(response.content[0].text)
-                runs.append({"profile": profile, "before": before, "after": host_state(args.pid),
-                             "response": payload})
+                runs.append(
+                    {
+                        "profile": profile,
+                        "before": before,
+                        "after": host_state(args.pid),
+                        "response": payload,
+                    }
+                )
                 persist("profile:" + profile)
             record["runs"] = runs
         record["status"] = "completed"
@@ -93,13 +112,27 @@ async def run(args):
         context.close()
     for entry in record.get("runs") or []:
         response = entry["response"]
-        print(json.dumps({"profile": entry["profile"], "api_outcome": response.get("api_outcome"),
-                          "postcondition_state": response.get("postcondition_state"),
-                          "effect_state": response.get("effect_state"),
-                          "record_state": (entry["after"].get("record_toggle") or {}).get("toggle_state"),
-                          "panel_present": entry["after"].get("present")}))
-    print(json.dumps({"status": record["status"], "root": str(root),
-                      "panel_final": (record.get("panel_final") or {}).get("present")}))
+        print(
+            json.dumps(
+                {
+                    "profile": entry["profile"],
+                    "api_outcome": response.get("api_outcome"),
+                    "postcondition_state": response.get("postcondition_state"),
+                    "effect_state": response.get("effect_state"),
+                    "record_state": (entry["after"].get("record_toggle") or {}).get("toggle_state"),
+                    "panel_present": entry["after"].get("present"),
+                }
+            )
+        )
+    print(
+        json.dumps(
+            {
+                "status": record["status"],
+                "root": str(root),
+                "panel_final": (record.get("panel_final") or {}).get("present"),
+            }
+        )
+    )
 
 
 if __name__ == "__main__":

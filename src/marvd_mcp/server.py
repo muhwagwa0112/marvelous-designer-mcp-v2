@@ -5,21 +5,21 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
 from .atomic import read_json
-from .config import CALLBACKS_DIR, EVIDENCE_DIR, SERVER_NAME, STATE_ROOT
 from .callbacks import CallbackSubmissionStore, submit_callback
-from .planning import compile_edit_plan
+from .config import SERVER_NAME
 from .engine import Engine
 from .manifest import infer_domain, infer_risk
 from .marshalling import audit_marshalling_contract
 from .models import Capability, CapabilityState, Risk, Route
+from .planning import compile_edit_plan
 from .runtime_context import RuntimeContext
 from .security import load_or_create_secret, verify_mapping
 from .verification import CapabilityVerificationStore
@@ -87,6 +87,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     """Create an isolated MCP registration with explicit resource lifetime."""
     if context is None:
         from .bootstrap import create_offline_runtime
+
         context = create_offline_runtime()
     engine = Engine(context)
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="marvd-job")
@@ -116,25 +117,24 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         """Return running MD instances, dispatcher registration, dependencies, and coverage."""
         return engine.status()
 
-
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_app(action: Literal["status", "launch"] = "status") -> dict[str, Any]:
         """Inspect or explicitly launch the installed Marvelous Designer application."""
         return engine.app(action)
-
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_dependency_status() -> dict[str, Any]:
         """Report local MD, ZBrush/GoZ, Blender, scanner, and cloud dependency availability."""
         return engine.context.dependencies()
 
-
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_capability_search(
         query: str = "",
         domain: str | None = None,
         route: Literal["python_api", "ui_automation", "workflow", "local"] | None = None,
-        state: Literal["present", "adapted", "version_changed", "conditional", "unavailable_dependency"]
+        state: Literal[
+            "present", "adapted", "version_changed", "conditional", "unavailable_dependency"
+        ]
         | None = None,
         limit: int = 100,
     ) -> dict[str, Any]:
@@ -151,7 +151,6 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             "capabilities": [item.model_dump(mode="json") for item in results],
         }
 
-
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_capability_describe(capability_id: str) -> dict[str, Any]:
         """Return the route, risk, signatures, selectors, and availability of one capability."""
@@ -164,7 +163,6 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                 "error": str(error),
             }
 
-
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_coverage_report() -> dict[str, Any]:
         """Return classification counts and the strict no-unclassified coverage gate."""
@@ -172,7 +170,6 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             **engine.registry.coverage(),
             "marshalling": audit_marshalling_contract(),
         }
-
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
     def md_api_invoke(
@@ -199,7 +196,6 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             checkpoint=checkpoint,
         )
 
-
     @mcp.tool(annotations=GUARDED, structured_output=True)
     def md_ui_invoke(
         capability_id: str,
@@ -219,7 +215,6 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             confirmation_token=confirmation_token,
         )
 
-
     @mcp.tool(annotations=GUARDED, structured_output=True)
     def md_pattern_from_image(
         action: PatternImageAction,
@@ -230,23 +225,41 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         owned_fixture_ref: str | None = None,
     ) -> dict[str, Any]:
         """Analyze an image into PatternDraftV1, preview it, then commit real MD patterns."""
-        if action == "commit" and context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4:
+        if (
+            action == "commit"
+            and context.bridge is not None
+            and getattr(context.bridge, "profile_version", None) == 4
+        ):
             from .domain_services import deployment_anchor, submit_domain_job
+
             value = dict(payload or {})
             if set(value) != {"draft_id", "recipe_profile", "length_policy"}:
-                return {"status":"precondition_failed", "reason_code":"CANDIDATE_IMAGE_COMMIT_FIELDS_INVALID"}
+                return {
+                    "status": "precondition_failed",
+                    "reason_code": "CANDIDATE_IMAGE_COMMIT_FIELDS_INVALID",
+                }
             engine.pattern_drafts.load_scaled(value["draft_id"])
-            value["scaled_sha256"] = engine.pattern_drafts.record(value["draft_id"])["scaled_sha256"]
-            return submit_domain_job(kind="domain.recipe", request={"deployment":deployment_anchor(context),
-                "domain":"recipe", "profile_id":"final.image", "payload":value, "pid":pid,
-                "execution_policy_id":execution_policy_id, "owned_fixture_ref":owned_fixture_ref})
+            value["scaled_sha256"] = engine.pattern_drafts.record(value["draft_id"])[
+                "scaled_sha256"
+            ]
+            return submit_domain_job(
+                kind="domain.recipe",
+                request={
+                    "deployment": deployment_anchor(context),
+                    "domain": "recipe",
+                    "profile_id": "final.image",
+                    "payload": value,
+                    "pid": pid,
+                    "execution_policy_id": execution_policy_id,
+                    "owned_fixture_ref": owned_fixture_ref,
+                },
+            )
         return engine.pattern_from_image(
             action,
             payload,
             pid=pid,
             confirmation_token=confirmation_token,
         )
-
 
     def _run_job(
         job_id: str,
@@ -260,14 +273,19 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             return
         try:
             result = engine.workflow(
-                workflow, arguments, pid=pid,
-                confirmation_token=confirmation_token, timeout=timeout,
+                workflow,
+                arguments,
+                pid=pid,
+                confirmation_token=confirmation_token,
+                timeout=timeout,
             )
         except Exception as error:
-            result = {"status": "unknown_outcome", "effect_state": "unknown",
-                      "error": f"Workflow interrupted: {type(error).__name__}"}
+            result = {
+                "status": "unknown_outcome",
+                "effect_state": "unknown",
+                "error": f"Workflow interrupted: {type(error).__name__}",
+            }
         engine.jobs.complete(job_id, result)
-
 
     def _monitor_callback(job_id: str, callback_id: str, timeout: float) -> None:
         path = CALLBACKS_DIR / f"{callback_id}.json"
@@ -278,30 +296,44 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                 job = engine.jobs.get(job_id)
                 value = read_json(path)
                 if value is not None:
-                    if (not isinstance(value, dict) or not verify_mapping(value, secret)
-                            or value.get("callback_id") != callback_id):
+                    if (
+                        not isinstance(value, dict)
+                        or not verify_mapping(value, secret)
+                        or value.get("callback_id") != callback_id
+                    ):
                         raise ValueError("Callback signature or identity rejected")
                     if value.get("status") != "working":
                         value.pop("signature", None)
                         engine.jobs.complete(job_id, value)
                         return
                 if job.cancel_requested:
-                    engine.jobs.complete(job_id, {
-                        "status": "unknown_outcome", "callback_id": callback_id,
-                        "error": "Observation cancelled; remote request was NOT cancelled",
-                    })
+                    engine.jobs.complete(
+                        job_id,
+                        {
+                            "status": "unknown_outcome",
+                            "callback_id": callback_id,
+                            "error": "Observation cancelled; remote request was NOT cancelled",
+                        },
+                    )
                     return
                 time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
-            engine.jobs.complete(job_id, {
-                "status": "unknown_outcome", "callback_id": callback_id,
-                "error": "REST callback did not complete before its deadline",
-            })
+            engine.jobs.complete(
+                job_id,
+                {
+                    "status": "unknown_outcome",
+                    "callback_id": callback_id,
+                    "error": "REST callback did not complete before its deadline",
+                },
+            )
         except Exception as error:
-            engine.jobs.complete(job_id, {
-                "status": "unknown_outcome", "callback_id": callback_id,
-                "error": f"Callback observation failed: {type(error).__name__}",
-            })
-
+            engine.jobs.complete(
+                job_id,
+                {
+                    "status": "unknown_outcome",
+                    "callback_id": callback_id,
+                    "error": f"Callback observation failed: {type(error).__name__}",
+                },
+            )
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
     def md_workflow_execute(
@@ -336,20 +368,36 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             if context.bridge is not None:
                 # v3 never writes the legacy callback DB or treats token echo as consent.
                 service = context.bridge.external_service(pid)
-                operation = {"kind": "workflow", "capability_id": "workflow." + workflow,
-                             "workflow": workflow, "module": None, "function": None,
-                             "args": [], "kwargs": arguments}
+                operation = {
+                    "kind": "workflow",
+                    "capability_id": "workflow." + workflow,
+                    "workflow": workflow,
+                    "module": None,
+                    "function": None,
+                    "args": [],
+                    "kwargs": arguments,
+                }
                 prepared = service.prepare_action(operation, action_id=prepared_action_id)
                 if prepared_action_id is None:
-                    return {"status": "input_required", "reason_code": "OPERATOR_GRANT_REQUIRED", **prepared}
+                    return {
+                        "status": "input_required",
+                        "reason_code": "OPERATOR_GRANT_REQUIRED",
+                        **prepared,
+                    }
                 service.authorize_action(prepared_action_id)
                 return service.submit(prepared_action_id, timeout=timeout)
             return submit_callback(
                 engine=engine,
                 store=CallbackSubmissionStore(STATE_ROOT / "prepared-callbacks.sqlite3"),
-                workflow=workflow, arguments=arguments, pid=pid, timeout=timeout,
-                confirmation_token=confirmation_token, prepared_action_id=prepared_action_id,
-                executor=executor, monitor=_monitor_callback, external_risk=Risk.EXTERNAL,
+                workflow=workflow,
+                arguments=arguments,
+                pid=pid,
+                timeout=timeout,
+                confirmation_token=confirmation_token,
+                prepared_action_id=prepared_action_id,
+                executor=executor,
+                monitor=_monitor_callback,
+                external_risk=Risk.EXTERNAL,
             )
         if prepared_action_id is not None:
             return {"status": "precondition_failed", "error": "prepared_action_id is REST-only"}
@@ -373,7 +421,6 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         )
         return {"status": "working", "job": job.model_dump(mode="json")}
 
-
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_edit_plan(
         snapshot: dict[str, Any],
@@ -386,14 +433,14 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         except (TypeError, ValueError) as error:
             return {"status": "precondition_failed", "error": str(error)}
 
-
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_ui_catalog(
         pid: int | None = None,
         persist: bool = False,
         include_menus: bool = False,
     ) -> dict[str, Any]:
-        """Enumerate visible UIA controls; optionally merge them into the runtime capability catalog."""
+        """Enumerate visible UIA controls; optionally merge them into the runtime capability \
+catalog."""
         controls = engine.context.ui_factory(pid).catalog(include_menus=include_menus)
         capabilities: list[dict[str, Any]] = []
         seen: set[str] = set()
@@ -428,7 +475,9 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         if persist:
             engine.registry.save_runtime_ui(capabilities, controls)
             evidence_path = str(engine.registry.runtime_ui_path)
-            verification = CapabilityVerificationStore(context.state_root / "capability-verification.json")
+            verification = CapabilityVerificationStore(
+                context.state_root / "capability-verification.json"
+            )
             verified: dict[str, dict[str, Any]] = {
                 item["id"]: {
                     "status": "selector_verified",
@@ -442,9 +491,9 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                     continue
                 selector = capability.selector
                 for control in controls:
-                    title_matches = not selector.get("title") or control.get("title") == selector.get(
+                    title_matches = not selector.get("title") or control.get(
                         "title"
-                    )
+                    ) == selector.get("title")
                     auto_id = str(control.get("automation_id", ""))
                     selector_auto_id = selector.get("automation_id")
                     auto_matches = (
@@ -465,18 +514,15 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             verification.mark_many(verified)
         return {"controls": controls, "capabilities": capabilities, "persisted": persist}
 
-
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_transaction_begin(pid: int | None = None) -> dict[str, Any]:
         """Create one guarded project checkpoint and begin a multi-step edit transaction."""
         return engine.transaction_begin(pid)
 
-
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_transaction_commit(transaction_id: str) -> dict[str, Any]:
         """Commit an active transaction while retaining its checkpoint as recovery evidence."""
         return engine.transaction_commit(transaction_id)
-
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
     def md_transaction_rollback(
@@ -491,13 +537,13 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             confirmation_token=confirmation_token,
         )
 
-
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_job_get(job_id: str) -> dict[str, Any]:
         """Return durable state and result for a long-running local job."""
         try:
             if context.bridge is not None:
                 from .prepared_jobs import PreparedJobObserver
+
                 try:
                     return PreparedJobObserver(context.state_root / "state-v3.sqlite3").get(job_id)
                 except LookupError:
@@ -506,21 +552,22 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         except Exception as error:
             return {"status": "precondition_failed", "job_id": job_id, "error": str(error)}
 
-
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_job_cancel(job_id: str) -> dict[str, Any]:
         """Request cooperative cancellation; an in-flight MD call is never force-terminated."""
         try:
             if context.bridge is not None:
                 from .prepared_jobs import PreparedJobObserver
+
                 try:
-                    return PreparedJobObserver(context.state_root / "state-v3.sqlite3").cancel_observation(job_id)
+                    return PreparedJobObserver(
+                        context.state_root / "state-v3.sqlite3"
+                    ).cancel_observation(job_id)
                 except LookupError:
                     pass
             return engine.jobs.cancel(job_id).model_dump(mode="json")
         except Exception as error:
             return {"status": "precondition_failed", "job_id": job_id, "error": str(error)}
-
 
     def _make_domain_tool(domain: str):
         def domain_tool(
@@ -539,11 +586,11 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
 
         domain_tool.__name__ = f"md_{domain}"
         domain_tool.__doc__ = (
-            f"Search or execute {domain} capabilities. Use action=search before unfamiliar actions; "
+            f"Search or execute {domain} capabilities. "
+            "Use action=search before unfamiliar actions; "
             "action=execute requires payload.capability_id."
         )
         return domain_tool
-
 
     for _domain in (
         "project",
@@ -566,21 +613,17 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             _make_domain_tool(_domain)
         )
 
-
     @mcp.resource("md://status", mime_type="application/json")
     def status_resource() -> str:
         return json.dumps(engine.status(), ensure_ascii=False, default=str)
-
 
     @mcp.resource("md://coverage", mime_type="application/json")
     def coverage_resource() -> str:
         return json.dumps(md_coverage_report(), ensure_ascii=False, default=str)
 
-
     @mcp.resource("md://scene", mime_type="application/json")
     def scene_resource() -> str:
         return json.dumps(engine.workflow("scene_info"), ensure_ascii=False, default=str)
-
 
     @mcp.resource("md://capabilities/{capability_id}", mime_type="application/json")
     def capability_resource(capability_id: str) -> str:
@@ -590,11 +633,9 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             default=str,
         )
 
-
     @mcp.resource("md://jobs/{job_id}", mime_type="application/json")
     def job_resource(job_id: str) -> str:
         return json.dumps(md_job_get(job_id), default=str)
-
 
     @mcp.resource("md://pattern-drafts/{draft_id}", mime_type="application/json")
     def pattern_draft_resource(draft_id: str) -> str:
@@ -603,7 +644,6 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         except Exception as error:
             value = {"status": "precondition_failed", "error": str(error)}
         return json.dumps(value, ensure_ascii=False, default=str)
-
 
     @mcp.resource("md://evidence/{evidence_id}", mime_type="application/octet-stream")
     def evidence_resource(evidence_id: str) -> bytes:
@@ -614,18 +654,23 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             raise FileNotFoundError(path)
         return path.read_bytes()
 
-
     def candidate_inspection(inspection: str, pid, **parameters):
         """Candidate reads are durable jobs; no bootstrap/session on the client."""
         if context.bridge is None or getattr(context.bridge, "profile_version", None) != 4:
             return None
         from .domain_services import deployment_anchor, submit_domain_job
+
         deployment = deployment_anchor(context)
         if deployment is None:
             return {"status": "precondition_failed", "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED"}
-        return submit_domain_job(kind="domain.read", request={
-            "deployment": deployment, "pid": pid,
-            "payload": {"inspection": inspection, **parameters}})
+        return submit_domain_job(
+            kind="domain.read",
+            request={
+                "deployment": deployment,
+                "pid": pid,
+                "payload": {"inspection": inspection, **parameters},
+            },
+        )
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_scene_inspect(pid: int | None = None) -> dict[str, Any]:
@@ -646,6 +691,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         if submitted is not None:
             return submitted
         from .geometry_inspection import inspect_pattern_geometry
+
         return inspect_pattern_geometry(context.bridge.session(pid), pattern_ref)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
@@ -657,6 +703,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         if submitted is not None:
             return submitted
         from .mesh_inspection import inspect_mesh_counts
+
         return inspect_mesh_counts(context.bridge.session(pid), pattern_ref)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
@@ -668,6 +715,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         if submitted is not None:
             return submitted
         from .simulation_inspection import inspect_simulation_inputs
+
         return inspect_simulation_inputs(context.bridge.session(pid))
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
@@ -679,29 +727,34 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         if submitted is not None:
             return submitted
         from .internal_records_inspection import inspect_internal_records
+
         return inspect_internal_records(context.bridge.session(pid), pattern_ref)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_plan_intent(snapshot: dict[str, Any], edits: list[dict[str, Any]],
-                       output_path: str | None = None) -> dict[str, Any]:
+    def md_plan_intent(
+        snapshot: dict[str, Any], edits: list[dict[str, Any]], output_path: str | None = None
+    ) -> dict[str, Any]:
         """Compile rename, assign_fabric, or resize intent; snapshots never authorize native work.
 
         Resize uses width_mm/height_mm on a pattern_ref. Native sealing observes
         and correlates the supported straight four-point outline before execution.
         """
         from .workflows.planner import compile_edit_plan_v2
+
         return compile_edit_plan_v2(snapshot, edits, output_path=output_path)
 
     def workflow_runner(pid):
         if context.bridge is None:
             raise ValueError("V3_BRIDGE_REQUIRED")
         from .workflows.runner import WorkflowRunner
+
         session = context.bridge.session(pid)
         return WorkflowRunner(session, context.state_root / "sealed-plans", context.bridge.secret)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_plan_seal(edits: list[dict[str, Any]], output_path: str | None = None,
-                     pid: int | None = None) -> dict[str, Any]:
+    def md_plan_seal(
+        edits: list[dict[str, Any]], output_path: str | None = None, pid: int | None = None
+    ) -> dict[str, Any]:
         """Seal edits using a fresh native snapshot and the server's reviewed contracts."""
         submitted = candidate_inspection("seal", pid, edits=edits, output_path=output_path)
         if submitted is not None:
@@ -709,22 +762,34 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         return workflow_runner(pid).seal_plan(edits, output_path=output_path)
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
-    def md_plan_apply(plan_id: str, approval_sha256: str, pid: int | None = None,
-                      execution_policy_id: str | None = None,
-                      owned_fixture_ref: str | None = None) -> dict[str, Any]:
+    def md_plan_apply(
+        plan_id: str,
+        approval_sha256: str,
+        pid: int | None = None,
+        execution_policy_id: str | None = None,
+        owned_fixture_ref: str | None = None,
+    ) -> dict[str, Any]:
         """Apply an immutable server plan through the broker's single workflow path (N08).
 
         A digest echo is not trusted policy approval: the broker job carries the plan reference and
         the grant, and the broker-owned policy decides whether it may run.
         """
         from .domain_services import deployment_anchor, submit_domain_job
+
         deployment = deployment_anchor(context)
         if deployment is None:
-            return {"status": "precondition_failed",
-                    "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED",
-                    "requires": "an installed deployment runtime"}
-        request: dict[str, Any] = {"deployment": deployment, "domain": "plan", "plan_id": plan_id,
-                                   "approval_sha256": approval_sha256, "pid": pid}
+            return {
+                "status": "precondition_failed",
+                "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED",
+                "requires": "an installed deployment runtime",
+            }
+        request: dict[str, Any] = {
+            "deployment": deployment,
+            "domain": "plan",
+            "plan_id": plan_id,
+            "approval_sha256": approval_sha256,
+            "pid": pid,
+        }
         if execution_policy_id is not None:
             request["execution_policy_id"] = execution_policy_id
         if owned_fixture_ref is not None:
@@ -734,39 +799,62 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_plan_status(plan_id: str, pid: int | None = None) -> dict[str, Any]:
         """Observe a plan without replaying native calls."""
-        if context.bridge is not None and getattr(context.bridge,"profile_version",None) == 4:
+        if context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4:
             from .workflows.runner import WorkflowRunner
-            return WorkflowRunner(None,Path(context.bridge.root)/"plans",context.bridge.secret).get(plan_id)
+
+            return WorkflowRunner(
+                None, Path(context.bridge.root) / "plans", context.bridge.secret
+            ).get(plan_id)
         return workflow_runner(pid).get(plan_id)
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_plan_cancel(plan_id: str, pid: int | None = None) -> dict[str, Any]:
         """Request cancellation between native operations; cannot force-stop MD."""
-        if context.bridge is not None and getattr(context.bridge,"profile_version",None) == 4:
+        if context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4:
             from .workflows.runner import WorkflowRunner
-            return WorkflowRunner(None,Path(context.bridge.root)/"plans",context.bridge.secret).request_cancel(plan_id)
+
+            return WorkflowRunner(
+                None, Path(context.bridge.root) / "plans", context.bridge.secret
+            ).request_cancel(plan_id)
         return workflow_runner(pid).request_cancel(plan_id)
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
-    def md_plan_restore(plan_id: str, pid: int | None = None,
-                        execution_policy_id: str | None = None, owned_fixture_ref: str | None = None) -> dict[str, Any]:
+    def md_plan_restore(
+        plan_id: str,
+        pid: int | None = None,
+        execution_policy_id: str | None = None,
+        owned_fixture_ref: str | None = None,
+    ) -> dict[str, Any]:
         """Restore only with trusted approval and no intervening manual changes."""
-        if context.bridge is not None and getattr(context.bridge,"profile_version",None) == 4:
+        if context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4:
             from .domain_services import deployment_anchor, submit_domain_job
-            return submit_domain_job(kind="domain.plan",request={"deployment":deployment_anchor(context),
-                "domain":"plan","rollback_plan_id":plan_id,"pid":pid,
-                "execution_policy_id":execution_policy_id,"owned_fixture_ref":owned_fixture_ref})
+
+            return submit_domain_job(
+                kind="domain.plan",
+                request={
+                    "deployment": deployment_anchor(context),
+                    "domain": "plan",
+                    "rollback_plan_id": plan_id,
+                    "pid": pid,
+                    "execution_policy_id": execution_policy_id,
+                    "owned_fixture_ref": owned_fixture_ref,
+                },
+            )
         return workflow_runner(pid).request_rollback(plan_id)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_recovery_inspect(request_id: str | None = None,
-                            pid: int | None = None) -> dict[str, Any]:
-        """Authenticate stored recovery evidence without bootstrap, native calls or state changes."""
+    def md_recovery_inspect(
+        request_id: str | None = None, pid: int | None = None
+    ) -> dict[str, Any]:
+        """Authenticate stored recovery evidence without bootstrap, native calls or state \
+changes."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
         from .recovery_report import inspect_recovery
-        return inspect_recovery(context.state_root, context.bridge.secret,
-                                request_id=request_id, pid=pid)
+
+        return inspect_recovery(
+            context.state_root, context.bridge.secret, request_id=request_id, pid=pid
+        )
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_profile_status(profile: str, current_key: dict[str, Any]) -> dict[str, Any]:
@@ -774,6 +862,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
         from .evidence import EvidenceStore, evaluate_profile_gate
+
         store = EvidenceStore(context.state_root / "profile-evidence", context.bridge.secret)
         return evaluate_profile_gate(profile, store.records(), current_key=current_key)
 
@@ -781,6 +870,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     def md_contract_describe(capability_id: str) -> dict[str, Any]:
         """Separate documentation, runtime presence, reviewed binding and verification state."""
         from .contracts import ContractRegistry
+
         official = read_json(engine.registry.official_path, {}) or {}
         runtime = read_json(engine.registry.runtime_path, None)
         registry = ContractRegistry(official, runtime)
@@ -792,35 +882,60 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         return value
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_recipe_compile(recipe: dict[str, Any], native_unit: str,
-                          approximation_tolerance_mm: float | None = None) -> dict[str, Any]:
+    def md_recipe_compile(
+        recipe: dict[str, Any], native_unit: str, approximation_tolerance_mm: float | None = None
+    ) -> dict[str, Any]:
         """Validate unit-bearing contour/curve intent. Never guesses MD edge order."""
         from .domain_services import compile_recipe
-        return compile_recipe(recipe, native_unit=native_unit,
-                              approximation_tolerance_mm=approximation_tolerance_mm)
+
+        return compile_recipe(
+            recipe, native_unit=native_unit, approximation_tolerance_mm=approximation_tolerance_mm
+        )
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
-    def md_domain_run(domain: Literal["recipe", "export", "simulation", "animation", "advanced"],
-                      profile_id: str, payload: dict[str, Any], pid: int | None = None,
-                      as_job: bool = False,
-                      execution_policy_id: str | None = None,
-                      owned_fixture_ref: str | None = None) -> dict[str, Any]:
+    def md_domain_run(
+        domain: Literal["recipe", "export", "simulation", "animation", "advanced"],
+        profile_id: str,
+        payload: dict[str, Any],
+        pid: int | None = None,
+        as_job: bool = False,
+        execution_policy_id: str | None = None,
+        owned_fixture_ref: str | None = None,
+    ) -> dict[str, Any]:
         """Run a typed domain workflow; every mutation domain is one durable broker job (N08).
 
         The in-process thread path is gone: the broker owns the runtime, the policy grant and the
         ticket-free wakeup, and a client-side flag can never create authority. A runtime without an
         installed deployment anchor refuses instead of executing directly.
         """
-        from .domain_services import (MUTATION_DOMAINS, deployment_anchor, run_domain,
-                                      submit_domain_job)
-        if as_job or domain in MUTATION_DOMAINS or (context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4):
+        from .domain_services import (
+            MUTATION_DOMAINS,
+            deployment_anchor,
+            run_domain,
+            submit_domain_job,
+        )
+
+        if (
+            as_job
+            or domain in MUTATION_DOMAINS
+            or (
+                context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4
+            )
+        ):
             deployment = deployment_anchor(context)
             if deployment is None:
-                return {"status": "precondition_failed",
-                        "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED",
-                        "requires": "an installed deployment runtime"}
-            request: dict[str, Any] = {"deployment": deployment, "domain": domain,
-                                       "profile_id": profile_id, "payload": payload, "pid": pid}
+                return {
+                    "status": "precondition_failed",
+                    "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED",
+                    "requires": "an installed deployment runtime",
+                }
+            request: dict[str, Any] = {
+                "deployment": deployment,
+                "domain": domain,
+                "profile_id": profile_id,
+                "payload": payload,
+                "pid": pid,
+            }
             if execution_policy_id is not None:
                 request["execution_policy_id"] = execution_policy_id
             if owned_fixture_ref is not None:
@@ -829,6 +944,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         return run_domain(context, domain, profile_id, payload, pid)
 
     mcp.marvd_engine = engine
+
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_broker_submit(kind: str, request: dict[str, Any]) -> dict[str, Any]:
         """Queue one durable broker job. The broker, not this client, owns execution.
@@ -839,14 +955,21 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         from .broker.client import BrokerClient
         from .broker.named_pipe import BrokerUnavailable
         from .broker.store import DuplicateJob
+
         try:
             return BrokerClient().submit(kind, request)
         except DuplicateJob as error:
-            return {"status": "rejected", "reason_code": "request_identity_reused",
-                    "detail": str(error)}
+            return {
+                "status": "rejected",
+                "reason_code": "request_identity_reused",
+                "detail": str(error),
+            }
         except BrokerUnavailable as error:
-            return {"status": "precondition_failed", "reason_code": "broker_unavailable",
-                    "detail": str(error)}
+            return {
+                "status": "precondition_failed",
+                "reason_code": "broker_unavailable",
+                "detail": str(error),
+            }
         except (TypeError, ValueError) as error:
             return {"status": "precondition_failed", "reason_code": str(error)}
 
@@ -854,6 +977,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     def md_broker_status(job_id: str) -> dict[str, Any]:
         """Durable job state; answers without MD, bootstrap or a writer claim."""
         from .broker.client import BrokerClient
+
         try:
             return BrokerClient().control("status", job_id=job_id)
         except (LookupError, ValueError) as error:
@@ -863,6 +987,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     def md_broker_events(job_id: str, after: int = 0) -> dict[str, Any]:
         """Append-only broker events since a sequence number (no native call)."""
         from .broker.client import BrokerClient
+
         try:
             return BrokerClient().control("events", job_id=job_id, after=after)
         except (LookupError, ValueError) as error:
@@ -872,13 +997,19 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     def md_broker_cancel(job_id: str) -> dict[str, Any]:
         """Request cancellation of a queued job; finished work is observed, not rewritten."""
         from .broker.client import BrokerClient
+
         try:
             return BrokerClient().control("cancel", job_id=job_id)
         except (LookupError, ValueError) as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
 
-    mcp.marvd_exports = SimpleNamespace(**{name: value for name, value in locals().items()
-                                          if name.startswith("md_") or name in {"engine", "executor"}})
+    mcp.marvd_exports = SimpleNamespace(
+        **{
+            name: value
+            for name, value in locals().items()
+            if name.startswith("md_") or name in {"engine", "executor"}
+        }
+    )
     mcp.close = close
     return mcp
 
@@ -898,20 +1029,41 @@ def __getattr__(name: str):
 
 def main() -> None:
     import argparse
-    from .bootstrap import create_offline_runtime, create_windows_runtime, create_v3_runtime
+
+    from .bootstrap import create_offline_runtime, create_v3_runtime, create_windows_runtime
+
     parser = argparse.ArgumentParser(description="Marvelous Designer MCP stdio server")
-    parser.add_argument("--offline", action="store_true", help="planning/search only; no fake native backend")
+    parser.add_argument(
+        "--offline", action="store_true", help="planning/search only; no fake native backend"
+    )
     parser.add_argument("--state-root", type=Path)
     parser.add_argument("--deployment", type=Path, help="installed v3 deployment receipt")
-    parser.add_argument("--allow-local-edits", action="store_true", help="explicit local edits policy within configured roots; no external/destructive authority")
-    parser.add_argument("--allow-local-restore", action="store_true", help="allow restoring owned checkpoints only when no manual edit intervened")
+    parser.add_argument(
+        "--allow-local-edits",
+        action="store_true",
+        help=(
+            "explicit local edits policy within configured roots; no external/destructive authority"
+        ),
+    )
+    parser.add_argument(
+        "--allow-local-restore",
+        action="store_true",
+        help="allow restoring owned checkpoints only when no manual edit intervened",
+    )
     args = parser.parse_args()
     if args.offline and args.deployment:
         parser.error("--offline and --deployment are mutually exclusive")
-    context = (create_v3_runtime(args.deployment, allow_local_edits=args.allow_local_edits,
-                                allow_local_restore=args.allow_local_restore) if args.deployment
-               else create_offline_runtime(args.state_root) if args.offline
-               else create_windows_runtime(args.state_root))
+    context = (
+        create_v3_runtime(
+            args.deployment,
+            allow_local_edits=args.allow_local_edits,
+            allow_local_restore=args.allow_local_restore,
+        )
+        if args.deployment
+        else create_offline_runtime(args.state_root)
+        if args.offline
+        else create_windows_runtime(args.state_root)
+    )
     server = create_server(context)
     try:
         server.run(transport="stdio")

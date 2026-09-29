@@ -1,4 +1,5 @@
 """Versioned bridge session: all live calls share policy, preparation and ownership."""
+
 from __future__ import annotations
 
 import sqlite3
@@ -47,13 +48,19 @@ V4_DATABASE_BUSY_TIMEOUT_SECONDS = 5.0
 
 
 class NativeBridge:
-    def __init__(self, deployment_path: Path, *, allow_local_edits: bool = False,
-                 allow_local_restore: bool = False,
-                 restore_grant: Mapping[str, Any] | None = None):
+    def __init__(
+        self,
+        deployment_path: Path,
+        *,
+        allow_local_edits: bool = False,
+        allow_local_restore: bool = False,
+        restore_grant: Mapping[str, Any] | None = None,
+    ):
         self.deployment_path = Path(deployment_path).resolve()
         self.deployment = loads(self.deployment_path.read_bytes())
         self.config = load_bridge_config(self.deployment["sidecar_path"])
         from .bundle import compute_server_bundle_digest
+
         server_digest = compute_server_bundle_digest()
         self.server_bundle_sha256 = server_digest
         self.server_bundle_drift = server_digest != self.config["server_bundle_sha256"]
@@ -73,8 +80,11 @@ class NativeBridge:
             from .config import PACKAGE_ROOT
             from .shared.kernel_abi import compare_kernel_sources
 
-            report = compare_kernel_sources(bundle_root=self.bundle_root, package_root=PACKAGE_ROOT,
-                                            bundle_files=set(self.manifest.get("files") or {}))
+            report = compare_kernel_sources(
+                bundle_root=self.bundle_root,
+                package_root=PACKAGE_ROOT,
+                bundle_files=set(self.manifest.get("files") or {}),
+            )
             if not report["compatible"]:
                 raise ValueError("KERNEL_WIRE_ABI_DRIFT:" + ",".join(report["wire_drift"]))
             self.kernel_logic_drift = tuple(report["logic_drift"])
@@ -93,6 +103,7 @@ class NativeBridge:
         self._owner = ContextVar("marvd_v3_writer_" + self.session_id, default=None)
         self._sessions: dict[int, NativeSession] = {}
         from .transactions_v3 import NativeTransactions
+
         self.transactions = NativeTransactions(self)
         # Trusted native observation adapters are registered in process by versioned
         # integration code. Caller JSON cannot declare itself an observed adapter.
@@ -100,10 +111,11 @@ class NativeBridge:
         # Code-owned trusted host adapters. Version-qualified bindings are still
         # required at call time; registering here never grants native authority.
         from .geometry.outline_observer import OutlinePatternObserver
+
         self.observation_adapters.setdefault('straight_paths_v1', OutlinePatternObserver())
         from .geometry.seam_inventory import SeamInventoryObserver
-        self.observation_adapters.setdefault('seam_inventory_v1',
-            SeamInventoryObserver())
+
+        self.observation_adapters.setdefault('seam_inventory_v1', SeamInventoryObserver())
         # Reviewed advanced UI semantic observers (WP14). They read host UIA state only;
         # they never click, confirm a dialog or submit a nested native request.
         from .advanced_observers import (
@@ -112,39 +124,53 @@ class NativeBridge:
             animation_record_observed,
             animation_record_preconditions,
         )
+
         self.observation_adapters.setdefault('animation_editor_v1', animation_editor_observed)
-        self.observation_adapters.setdefault('animation_editor_v1_preconditions',
-                                             animation_editor_preconditions)
+        self.observation_adapters.setdefault(
+            'animation_editor_v1_preconditions', animation_editor_preconditions
+        )
         self.observation_adapters.setdefault('animation_record_v1', animation_record_observed)
-        self.observation_adapters.setdefault('animation_record_v1_preconditions',
-                                             animation_record_preconditions)
+        self.observation_adapters.setdefault(
+            'animation_record_v1_preconditions', animation_record_preconditions
+        )
         # P03: the semantic observer a motion load requires. Registering the callable grants no
         # authority - resolve_motion_observer still refuses a run whose capabilities are unbound.
         from .motion_observation import MOTION_OBSERVER, observe_loaded_motion
+
         self.observation_adapters.setdefault(MOTION_OBSERVER, observe_loaded_motion)
         # R03: a reviewed UI route that exports a cache is judged by the file's time samples.
-        from .route_observers import (CACHE_EXPORT_OBSERVER, CACHE_EXPORT_PRECONDITIONS,
-                                      cache_export_observed, cache_export_preconditions)
+        from .route_observers import (
+            CACHE_EXPORT_OBSERVER,
+            CACHE_EXPORT_PRECONDITIONS,
+            cache_export_observed,
+            cache_export_preconditions,
+        )
+
         self.observation_adapters.setdefault(CACHE_EXPORT_OBSERVER, cache_export_observed)
         self.observation_adapters.setdefault(CACHE_EXPORT_PRECONDITIONS, cache_export_preconditions)
         # A sewing contract is exposed only for profiles that also declare the seam
         # observer, and only when the installed bindings carry the resolved runtime
         # overloads with the live-probe return rule (never from documentation alone).
         from .adapters.sewing import observed_sewing_contract
+
         contract = observed_sewing_contract(self.bindings)
-        self.sewing_contracts = {profile_id: contract
+        self.sewing_contracts = {
+            profile_id: contract
             for profile_id, entry in (self.domain_profiles.get('recipe') or {}).items()
-            if contract is not None and isinstance(entry, dict) and entry.get('seam_observer')}
+            if contract is not None and isinstance(entry, dict) and entry.get('seam_observer')
+        }
         # Alembic carries the animation samples, so the export pipeline needs a container
         # inspector keyed by the profile format and by the suffix bundle verification uses when
         # it discovers staged .abc artifacts.
         from .artifacts.alembic_format import AlembicContainerInspector
+
         alembic_inspector = AlembicContainerInspector()
         self.format_inspectors = {"alembic": alembic_inspector, "abc": alembic_inspector}
         self._external_services = {}
 
     def external_service(self, pid: int | None):
         from .external_runtime import create_external_service
+
         session = self.session(pid)
         key = (session.instance.key, session.document_id)
         if key not in self._external_services:
@@ -161,30 +187,43 @@ class NativeBridge:
             # legacy v3 transport keeps fail-fast SQLite for its own outer budget, which ipc_v3
             # enforces on the database it is handed.
             self._database = StateDatabase(
-                self.root / "state-v3.sqlite3", clock=time.time,
-                busy_timeout=(V4_DATABASE_BUSY_TIMEOUT_SECONDS
-                              if self.profile_version == CANDIDATE_PROFILE_VERSION else 0.0))
+                self.root / "state-v3.sqlite3",
+                clock=time.time,
+                busy_timeout=(
+                    V4_DATABASE_BUSY_TIMEOUT_SECONDS
+                    if self.profile_version == CANDIDATE_PROFILE_VERSION
+                    else 0.0
+                ),
+            )
         return self._database
 
     def session(self, pid: int | None) -> NativeSession:
         from .process import select_instance
+
         selected = select_instance(pid)
         pid = selected["pid"]
         control_path = self.verify_authority_root() / 'incident-context.json'
         if control_path.exists():
             from .shared.codec import verify
+
             control = loads(control_path.read_bytes())
-            if (not verify(control, self.secret)
-                    or control.get('incident_id') != 'MD-MCP-INCIDENT-20260927-r1'
-                    or control.get('config_sha256') != self.config_sha256
-                    or control.get('server_bundle_sha256') != self.server_bundle_sha256
-                    or control.get('instance', {}).get('pid') != pid):
+            if (
+                not verify(control, self.secret)
+                or control.get('incident_id') != 'MD-MCP-INCIDENT-20260927-r1'
+                or control.get('config_sha256') != self.config_sha256
+                or control.get('server_bundle_sha256') != self.server_bundle_sha256
+                or control.get('instance', {}).get('pid') != pid
+            ):
                 raise ValueError('INCIDENT_CONTEXT_INVALID')
             self._incident_context = control
         try:
-            receipt = bootstrap_probe(self.deployment["sidecar_path"], pid=pid,
-                wrapper_path=self.deployment["wrapper_path"], bundle_id=self.deployment["bundle_id"],
-                expected_wrapper_sha256=self.deployment["wrapper_sha256"])
+            receipt = bootstrap_probe(
+                self.deployment["sidecar_path"],
+                pid=pid,
+                wrapper_path=self.deployment["wrapper_path"],
+                bundle_id=self.deployment["bundle_id"],
+                expected_wrapper_sha256=self.deployment["wrapper_sha256"],
+            )
         except (FileNotFoundError, BootstrapMismatch) as error:
             if self._incident_context is not None:
                 raise ValueError('INCIDENT_SETUP_REQUIRED_NO_IMPLICIT_BOOTSTRAP') from error
@@ -195,8 +234,12 @@ class NativeBridge:
                 if any(owner["identity"]["pid"] == pid for owner in owners):
                     raise ValueError("BOOTSTRAP_REFRESH_BLOCKED_BY_WRITER") from error
             from .config import PUBLIC_PLUGIN_SETTINGS
-            bootstrap_ui = UIWorkerClient(pid, plugin_title=plugin_title_for_profile(
-                self.profile.get("title")), timeout=BOOTSTRAP_UI_TIMEOUT_SECONDS)
+
+            bootstrap_ui = UIWorkerClient(
+                pid,
+                plugin_title=plugin_title_for_profile(self.profile.get("title")),
+                timeout=BOOTSTRAP_UI_TIMEOUT_SECONDS,
+            )
             triggered: dict[str, Any] = {}
             for attempt in range(1, BOOTSTRAP_DELIVERY_ATTEMPTS + 1):
                 # A live signed intent this deployment already published is re-delivered rather
@@ -206,7 +249,9 @@ class NativeBridge:
                     wrapper_path=self.deployment["wrapper_path"],
                     bundle_id=self.deployment["bundle_id"],
                     expected_wrapper_sha256=self.deployment["wrapper_sha256"],
-                    registration_path=PUBLIC_PLUGIN_SETTINGS, reuse_pending=True)
+                    registration_path=PUBLIC_PLUGIN_SETTINGS,
+                    reuse_pending=True,
+                )
                 reason = triggered.get("reason_code")
                 if not reason or triggered.get("trigger_attempted"):
                     break
@@ -218,27 +263,35 @@ class NativeBridge:
             if reason:
                 # Nothing possibly landed (or the caller has no budget left to re-deliver), so the
                 # refusal is reported with its own code instead of a generic uncertainty.
-                raise BootstrapMismatch(reason)
+                raise BootstrapMismatch(reason) from error
             # UI delivery returns before the MD script necessarily finishes imports.
             # Observe this one challenge; never submit another trigger on timeout.
             deadline = time.monotonic() + BOOTSTRAP_RECEIPT_WAIT_SECONDS
             while True:
                 try:
-                    receipt = bootstrap_probe(self.deployment["sidecar_path"], pid=pid,
-                        wrapper_path=self.deployment["wrapper_path"], bundle_id=self.deployment["bundle_id"],
+                    receipt = bootstrap_probe(
+                        self.deployment["sidecar_path"],
+                        pid=pid,
+                        wrapper_path=self.deployment["wrapper_path"],
+                        bundle_id=self.deployment["bundle_id"],
                         expected_wrapper_sha256=self.deployment["wrapper_sha256"],
-                        expected_challenge=triggered["bootstrap_challenge"])
+                        expected_challenge=triggered["bootstrap_challenge"],
+                    )
                     break
                 except (FileNotFoundError, BootstrapMismatch) as pending:
                     if isinstance(pending, BootstrapMismatch) and pending.reason_code not in {
-                        "BOOTSTRAP_STALE", "BOOTSTRAP_CHALLENGE_MISMATCH"
+                        "BOOTSTRAP_STALE",
+                        "BOOTSTRAP_CHALLENGE_MISMATCH",
                     }:
                         raise
                     if time.monotonic() >= deadline:
                         raise BootstrapMismatch("BOOTSTRAP_RESPONSE_UNCERTAIN") from pending
                     time.sleep(min(0.05, deadline - time.monotonic()))
         identity = InstanceIdentity.from_mapping(receipt["instance"])
-        if self._incident_context is not None and identity.to_dict() != self._incident_context['instance']:
+        if (
+            self._incident_context is not None
+            and identity.to_dict() != self._incident_context['instance']
+        ):
             raise ValueError('INCIDENT_INSTANCE_CHANGED')
         existing = self._sessions.get(pid)
         if existing is None or existing.instance != identity:
@@ -283,13 +336,19 @@ class NativeBridge:
         if internal_checkpoint:
             candidate = Path(path).resolve()
             directory = self.root / "checkpoints"
-            if candidate.parent != directory or candidate.suffix.lower() != ".zprj" or candidate.exists():
+            if (
+                candidate.parent != directory
+                or candidate.suffix.lower() != ".zprj"
+                or candidate.exists()
+            ):
                 raise ValueError("CHECKPOINT_PATH_INVALID")
             uuid.UUID(candidate.stem)
             return {"path": str(candidate), "host_state": "observed", "exists": False}
-        return validate_output_path(path, output_roots=self.output_roots,
-                                    reserved_roots=(self.root, self.bundle_root,
-                                                    self.deployment_path.parent))
+        return validate_output_path(
+            path,
+            output_roots=self.output_roots,
+            reserved_roots=(self.root, self.bundle_root, self.deployment_path.parent),
+        )
 
 
 def _retriggering_client_class():
@@ -302,6 +361,7 @@ def _retriggering_client_class():
         RETRIGGER_AFTER_SECONDS when the command is still 'issued', if the session's decision
         callback admits it.
         """
+
         retrigger = None
 
         def _wait(self, request_id, budget):
@@ -312,13 +372,15 @@ def _retriggering_client_class():
                 observed = self.observe(request_id)
                 if observed["transport_state"] == "responded":
                     return observed
-                if (not retried and self.monotonic() >= retry_at
-                        and str((self.execution.command(request_id) or {}).get("state")) == "issued"):
+                if (
+                    not retried
+                    and self.monotonic() >= retry_at
+                    and str((self.execution.command(request_id) or {}).get("state")) == "issued"
+                ):
                     retried = True
-                    try:
+                    # The receipt decides, not the trigger.
+                    with suppress(Exception):
                         self.retrigger(request_id, max(0.0, deadline - self.monotonic()))
-                    except Exception:  # noqa: BLE001 - the receipt decides, not the trigger
-                        pass
                     continue
                 self.sleep(min(0.01, max(0.0, deadline - self.monotonic())))
             return super()._wait(request_id, 0.0)
@@ -353,8 +415,10 @@ class NativeSession:
         self._runtime_snapshot = None
         # The reviewed menu entry this session may click is the one its own verified profile
         # declares, so a candidate session clicks the candidate title and nothing else (04.A).
-        self.ui = UIWorkerClient(instance=instance.to_dict(), plugin_title=plugin_title_for_profile(
-            bridge.profile.get("title")))
+        self.ui = UIWorkerClient(
+            instance=instance.to_dict(),
+            plugin_title=plugin_title_for_profile(bridge.profile.get("title")),
+        )
 
     def _document_registry(self):
         """Broker-issued document sessions exist for the candidate profile only (N07)."""
@@ -365,7 +429,8 @@ class NativeSession:
             from .broker.store import JobStore
 
             self._document_registry_cache = DocumentSessionRegistry(
-                JobStore(self.bridge.authority_root))
+                JobStore(self.bridge.authority_root)
+            )
         return self._document_registry_cache
 
     def bind_document_path(self, path: str) -> dict[str, Any]:
@@ -387,12 +452,18 @@ class NativeSession:
                 generation = self.document_generation + 1
         else:
             session = registry.identify(
-                instance_process_key=physical_instance_key(self.instance), artifact=artifact,
-                path=path, plugin_nonce=self.instance.plugin_session_nonce,
-                session_confirmed=True)
+                instance_process_key=physical_instance_key(self.instance),
+                artifact=artifact,
+                path=path,
+                plugin_nonce=self.instance.plugin_session_nonce,
+                session_confirmed=True,
+            )
             self.document_session = session
-            stable, generation, state = (str(session["document_id"]), int(session["generation"]),
-                                         str(session["state"]))
+            stable, generation, state = (
+                str(session["document_id"]),
+                int(session["generation"]),
+                str(session["state"]),
+            )
         changed_path = self._path_observed and path != self._active_path
         if not self.document_bound or stable != self.document_id:
             self.document_id = stable
@@ -404,9 +475,13 @@ class NativeSession:
             self.original_path = path
         elif generation > previous_generation:
             self.document_generation = generation
-        return {"document_id": self.document_id, "artifact_id": artifact,
-                "document_generation": self.document_generation, "state": state,
-                "changed_path": changed_path}
+        return {
+            "document_id": self.document_id,
+            "artifact_id": artifact,
+            "document_generation": self.document_generation,
+            "state": state,
+            "changed_path": changed_path,
+        }
 
     @staticmethod
     def new_id() -> str:
@@ -433,7 +508,9 @@ class NativeSession:
             finally:
                 self.bridge._owner.reset(token)
             return
-        owner = self.coordinator.claim_instance(self.instance, self.bridge.session_id, lease_seconds=3600)
+        owner = self.coordinator.claim_instance(
+            self.instance, self.bridge.session_id, lease_seconds=3600
+        )
         token = self.bridge._owner.set((self.instance, owner))
         try:
             yield owner
@@ -449,7 +526,10 @@ class NativeSession:
                     self.recovery_required = True
                     break
                 except sqlite3.OperationalError as error:
-                    retryable = getattr(error, "sqlite_errorcode", None) in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+                    retryable = getattr(error, "sqlite_errorcode", None) in {
+                        sqlite3.SQLITE_BUSY,
+                        sqlite3.SQLITE_LOCKED,
+                    }
                     if not retryable or time.monotonic() >= release_deadline:
                         # Keep the durable owner and the observed native result.
                         # A failed release is recovery work, not native failure.
@@ -459,27 +539,44 @@ class NativeSession:
 
     def binding(self, operation: dict[str, Any]) -> dict[str, Any]:
         binding = self.bridge.bindings.get(operation["capability_id"])
-        if not binding or any(binding.get(key) != operation.get(key)
-                              for key in ("kind", "module", "function", "workflow")):
+        if not binding or any(
+            binding.get(key) != operation.get(key)
+            for key in ("kind", "module", "function", "workflow")
+        ):
             raise ValueError("CONTRACT_UNRESOLVED")
         return binding
 
-    def call_recipe_operation(self, operation: dict[str, Any], *, checkpoint: dict, timeout: float,
-                              expected_input_sha256: str | None = None):
+    def call_recipe_operation(
+        self,
+        operation: dict[str, Any],
+        *,
+        checkpoint: dict,
+        timeout: float,
+        expected_input_sha256: str | None = None,
+    ):
         """Attach production checkpoint/target evidence to supported recipe mutations."""
         from .atomic import sha256_file
         from .fabric_checkpoint import returned
         from .shared.call_binding import normalize_call
+
         operation = normalize_call(operation, self.binding(operation))
         function = operation.get('function')
-        if (operation.get('module') != 'pattern_api' or function not in {
-                'CreatePatternWithPoints', 'SetPatternPieceName', 'CreateInternalShapeWithPoints',
-                'AddSeamlinePairGroup', 'MovePatternPoint'}):
+        if operation.get('module') != 'pattern_api' or function not in {
+            'CreatePatternWithPoints',
+            'SetPatternPieceName',
+            'CreateInternalShapeWithPoints',
+            'AddSeamlinePairGroup',
+            'MovePatternPoint',
+        }:
             raise ValueError('RECIPE_NATIVE_OPERATION_UNQUALIFIED')
         path = Path(checkpoint.get('path', '')).resolve()
-        if (checkpoint.get('valid') is not True or checkpoint.get('instance') != self.instance.to_dict()
-                or not path.is_relative_to((self.bridge.root / 'checkpoints').resolve())
-                or not path.is_file() or sha256_file(path) != checkpoint.get('sha256')):
+        if (
+            checkpoint.get('valid') is not True
+            or checkpoint.get('instance') != self.instance.to_dict()
+            or not path.is_relative_to((self.bridge.root / 'checkpoints').resolve())
+            or not path.is_file()
+            or sha256_file(path) != checkpoint.get('sha256')
+        ):
             raise ValueError('RECIPE_CHECKPOINT_STALE')
         if function == 'MovePatternPoint' and checkpoint.get('document_id') != self.document_id:
             raise ValueError('DIMENSION_CHECKPOINT_DOCUMENT_MISMATCH')
@@ -490,21 +587,44 @@ class NativeSession:
             elif function != 'CreatePatternWithPoints':
                 snapshot = self.inspect().value
                 index = operation['args'][0]
-                rows = [row for row in snapshot['patterns'] if type(index) is int and row['index'] == index]
+                rows = [
+                    row
+                    for row in snapshot['patterns']
+                    if type(index) is int and row['index'] == index
+                ]
                 if len(rows) != 1:
                     raise ValueError('RECIPE_TARGET_UNRESOLVED')
                 guard = self.target_guard(rows[0], snapshot)
                 if function in {'CreateInternalShapeWithPoints', 'MovePatternPoint'}:
-                    receipt = self.call({'kind': 'api', 'capability_id': 'api.pattern_api.GetPatternInputInformation',
-                        'module': 'pattern_api', 'function': 'GetPatternInputInformation', 'workflow': None,
-                        'args': [index], 'kwargs': {}}, timeout=timeout,
-                        observed_preconditions=('target_resolved',))
+                    receipt = self.call(
+                        {
+                            'kind': 'api',
+                            'capability_id': 'api.pattern_api.GetPatternInputInformation',
+                            'module': 'pattern_api',
+                            'function': 'GetPatternInputInformation',
+                            'workflow': None,
+                            'args': [index],
+                            'kwargs': {},
+                        },
+                        timeout=timeout,
+                        observed_preconditions=('target_resolved',),
+                    )
                     guard['pattern_input_sha256'] = digest(returned(receipt))
-                    if (expected_input_sha256 is not None
-                            and guard['pattern_input_sha256'] != expected_input_sha256):
+                    if (
+                        expected_input_sha256 is not None
+                        and guard['pattern_input_sha256'] != expected_input_sha256
+                    ):
                         raise ValueError('DIMENSION_GEOMETRY_STALE')
-            return self.call(operation, timeout=timeout, target_preconditions=guard,
-                observed_preconditions=('owned_fixture_checkpoint', 'checkpoint_valid', 'target_resolved'))
+            return self.call(
+                operation,
+                timeout=timeout,
+                target_preconditions=guard,
+                observed_preconditions=(
+                    'owned_fixture_checkpoint',
+                    'checkpoint_valid',
+                    'target_resolved',
+                ),
+            )
 
     # One capability per documented overload; the arity decides the argument layout.
     SEWING_CAPABILITY_LAYOUT = {
@@ -543,24 +663,39 @@ class NativeSession:
             raise ValueError('RECIPE_SELF_SEWING_TARGET')
         guarded = []
         for row in rows:
-            receipt = self.call({'kind': 'api',
-                'capability_id': 'api.pattern_api.GetPatternInputInformation',
-                'module': 'pattern_api', 'function': 'GetPatternInputInformation',
-                'workflow': None, 'args': [row['index']], 'kwargs': {}}, timeout=timeout,
-                observed_preconditions=('target_resolved',))
+            receipt = self.call(
+                {
+                    'kind': 'api',
+                    'capability_id': 'api.pattern_api.GetPatternInputInformation',
+                    'module': 'pattern_api',
+                    'function': 'GetPatternInputInformation',
+                    'workflow': None,
+                    'args': [row['index']],
+                    'kwargs': {},
+                },
+                timeout=timeout,
+                observed_preconditions=('target_resolved',),
+            )
             entry = self.target_guard(row, snapshot)['pattern']
             entry['information_sha256'] = digest(returned(receipt))
             guarded.append(entry)
         seam_lines = []
-        for position, line_position, child_position in zip(positions, lines, children):
+        for position, line_position, child_position in zip(
+            positions, lines, children, strict=False
+        ):
             line_index = args[line_position] if line_position < len(args) else None
             child_index = args[child_position] if child_position is not None else None
             if type(line_index) is not int or line_index < 0:
                 raise ValueError('RECIPE_SEWING_LINE_INVALID')
             if child_index is not None and (type(child_index) is not int or child_index < 0):
                 raise ValueError('RECIPE_SEWING_CHILD_INVALID')
-            seam_lines.append({'pattern_index': args[position], 'line_index': line_index,
-                               'child_index': child_index})
+            seam_lines.append(
+                {
+                    'pattern_index': args[position],
+                    'line_index': line_index,
+                    'child_index': child_index,
+                }
+            )
         return {'patterns': guarded, 'seam_lines': seam_lines}
 
     def reconcile(self, request_id: str) -> dict[str, Any]:
@@ -574,54 +709,81 @@ class NativeSession:
             context = self.bridge.job_context or {}
             client = DispatcherClientV4(
                 CommandPaths(self.bridge.root / "queue", self.instance),
-                ExecutionStore(self.bridge.database), secret=self.bridge.secret,
+                ExecutionStore(self.bridge.database),
+                secret=self.bridge.secret,
                 broker_id=str(context.get("broker_instance_id") or "reconcile-observation"),
                 authority_root=str(self.bridge.verify_authority_root()),
                 epoch=int(context.get("broker_epoch") or 0),
-                trigger=lambda *_: (_ for _ in ()).throw(
-                    RuntimeError("RECOVERY_MUST_NOT_TRIGGER")),
-                clock=time.time, monotonic=time.monotonic, sleep=time.sleep,
-                accepted_versions=self.bridge.accepted_command_versions)
+                trigger=lambda *_: (_ for _ in ()).throw(RuntimeError("RECOVERY_MUST_NOT_TRIGGER")),
+                clock=time.time,
+                monotonic=time.monotonic,
+                sleep=time.sleep,
+                accepted_versions=self.bridge.accepted_command_versions,
+            )
             return client.observe(request_id)
-        client = DispatcherClientV3(QueuePaths(self.bridge.root / "queue", self.instance),
-            self.coordinator, secret=self.bridge.secret,
+        client = DispatcherClientV3(
+            QueuePaths(self.bridge.root / "queue", self.instance),
+            self.coordinator,
+            secret=self.bridge.secret,
             trigger=lambda *_: (_ for _ in ()).throw(RuntimeError("RECOVERY_MUST_NOT_TRIGGER")),
-            clock=time.time, monotonic=time.monotonic, sleep=time.sleep)
+            clock=time.time,
+            monotonic=time.monotonic,
+            sleep=time.sleep,
+        )
         return client.reconcile_request(request_id)
 
-    def call(self, operation: dict[str, Any], *, timeout: float = 120,
-             internal_checkpoint: bool = False, internal_restore: bool = False,
-             observed_preconditions: tuple[str, ...] = (),
-             target_preconditions: dict[str, Any] | None = None,
-             job_context: Mapping[str, Any] | None = None,
-             step_id: str | None = None) -> dict[str, Any]:
+    def call(
+        self,
+        operation: dict[str, Any],
+        *,
+        timeout: float = 120,
+        internal_checkpoint: bool = False,
+        internal_restore: bool = False,
+        observed_preconditions: tuple[str, ...] = (),
+        target_preconditions: dict[str, Any] | None = None,
+        job_context: Mapping[str, Any] | None = None,
+        step_id: str | None = None,
+    ) -> dict[str, Any]:
         from .policy import OperationContext, evaluate_effects
+
         operation = loads(canonical_bytes(operation))
         if "__marvd_guard_v3" in operation["kwargs"]:
             raise ValueError("CALLER_GUARD_FORBIDDEN")
         binding = self.binding(operation)
         from .shared.call_binding import normalize_call
+
         operation = normalize_call(operation, binding)
         effects = frozenset(binding["effects"])
         if effects - {"scene_read"}:
             from .contracts import runtime_fingerprint
+
             if self._runtime_snapshot is None:
                 self.read("runtime_manifest")
-            if not binding.get("runtime_fingerprint") or binding["runtime_fingerprint"] != runtime_fingerprint(self._runtime_snapshot):
+            if not binding.get("runtime_fingerprint") or binding[
+                "runtime_fingerprint"
+            ] != runtime_fingerprint(self._runtime_snapshot):
                 raise ValueError("CONTRACT_RUNTIME_FINGERPRINT_MISMATCH")
-        context = OperationContext(operation["capability_id"], effects,
-                                   instance=self.instance.to_dict(), document_id=self.document_id,
-                                   contract_sha256=binding["contract_sha256"],
-                                   config_sha256=self.bridge.config_sha256,
-                                   required_preconditions=tuple(binding.get("preconditions", [])),
-                                   observed_preconditions=frozenset(observed_preconditions))
+        context = OperationContext(
+            operation["capability_id"],
+            effects,
+            instance=self.instance.to_dict(),
+            document_id=self.document_id,
+            contract_sha256=binding["contract_sha256"],
+            config_sha256=self.bridge.config_sha256,
+            required_preconditions=tuple(binding.get("preconditions", [])),
+            observed_preconditions=frozenset(observed_preconditions),
+        )
         # An internal restore may proceed on the legacy boolean or on a verified broker grant; the
         # capability and effect checks stay in both cases.
-        restore_authorized = (internal_restore
-                              and (self.bridge.allow_local_restore
-                                   or getattr(self, "_restore_authorized", None) is not None)
-                              and operation["capability_id"] == "api.import_api.ImportZprjW"
-                              and "external" not in effects)
+        restore_authorized = (
+            internal_restore
+            and (
+                self.bridge.allow_local_restore
+                or getattr(self, "_restore_authorized", None) is not None
+            )
+            and operation["capability_id"] == "api.import_api.ImportZprjW"
+            and "external" not in effects
+        )
         decision = evaluate_effects(context, approved_scope=restore_authorized)
         if not decision.permitted:
             raise ValueError(decision.reason_code)
@@ -631,46 +793,89 @@ class NativeSession:
         outputs = []
         for spec in binding.get("paths", []):
             position = spec.get("position")
-            value = (operation["args"][position] if position is not None and position < len(operation["args"])
-                     else operation["kwargs"].get(spec["name"]))
+            value = (
+                operation["args"][position]
+                if position is not None and position < len(operation["args"])
+                else operation["kwargs"].get(spec["name"])
+            )
             lexical_path(value)
             if spec["direction"] == "output":
-                outputs.append(self.bridge.validate_path(value, internal_checkpoint=internal_checkpoint))
+                outputs.append(
+                    self.bridge.validate_path(value, internal_checkpoint=internal_checkpoint)
+                )
             elif not Path(value).is_file():
                 raise ValueError("PATH_INPUT_MISSING")
         if self.bridge.profile_version == CANDIDATE_PROFILE_VERSION:
-            return self._call_v4(operation, binding=binding, outputs=outputs, effects=effects,
-                                 timeout=timeout, target_preconditions=target_preconditions,
-                                 job_context=dict(job_context or self.bridge.job_context or {}),
-                                 step_id=step_id)
+            return self._call_v4(
+                operation,
+                binding=binding,
+                outputs=outputs,
+                effects=effects,
+                timeout=timeout,
+                target_preconditions=target_preconditions,
+                job_context=dict(job_context or self.bridge.job_context or {}),
+                step_id=step_id,
+            )
         with self.writer() as owner:
             if effects - {"scene_read"}:
                 scene = self.read("scene_info")
-                expected_path = self._active_path if self._path_observed else scene.get("project_path")
+                expected_path = (
+                    self._active_path if self._path_observed else scene.get("project_path")
+                )
                 if expected_path is None or scene.get("project_path") != expected_path:
                     raise ValueError("DOCUMENT_TARGET_STALE")
                 operation["kwargs"]["__marvd_guard_v3"] = {
-                    "project_path": expected_path, **(target_preconditions or {})}
+                    "project_path": expected_path,
+                    **(target_preconditions or {}),
+                }
             store = PreparedActionStore(self.bridge.database)
-            action = store.prepare_action(instance=self.instance, document_id=self.document_id,
-                session_id=self.bridge.session_id, transaction_id=self.new_id(), operation=operation,
-                outputs=outputs, destination=None, plan_sha256=digest(operation),
-                config_sha256=self.bridge.config_sha256, contract_sha256=binding["contract_sha256"],
-                ttl=timeout + 5)
+            action = store.prepare_action(
+                instance=self.instance,
+                document_id=self.document_id,
+                session_id=self.bridge.session_id,
+                transaction_id=self.new_id(),
+                operation=operation,
+                outputs=outputs,
+                destination=None,
+                plan_sha256=digest(operation),
+                config_sha256=self.bridge.config_sha256,
+                contract_sha256=binding["contract_sha256"],
+                ttl=timeout + 5,
+            )
             approval_id = self.new_id()
-            store.authorize_action(action.id, action_hash=action.action_hash, instance=self.instance,
-                                   document_id=self.document_id, approval_id=approval_id,
-                                   approval_basis="local_policy")
-            if not store.claim_action(action.id, action_hash=action.action_hash, approval_id=approval_id,
-                                      instance=self.instance, document_id=self.document_id):
+            store.authorize_action(
+                action.id,
+                action_hash=action.action_hash,
+                instance=self.instance,
+                document_id=self.document_id,
+                approval_id=approval_id,
+                approval_basis="local_policy",
+            )
+            if not store.claim_action(
+                action.id,
+                action_hash=action.action_hash,
+                approval_id=approval_id,
+                instance=self.instance,
+                document_id=self.document_id,
+            ):
                 raise ValueError("ACTION_ALREADY_CLAIMED")
-            request = action.request(deadline_at=iso_time(time.time() + timeout), secret=self.bridge.secret)
+            request = action.request(
+                deadline_at=iso_time(time.time() + timeout), secret=self.bridge.secret
+            )
+
             def trigger(request_id, budget):
                 self.ui.timeout = min(8.0, budget)
                 self.ui.invoke_dispatcher(request_id)
-            client = DispatcherClientV3(QueuePaths(self.bridge.root / "queue", self.instance),
-                self.coordinator, secret=self.bridge.secret, trigger=trigger,
-                clock=time.time, monotonic=time.monotonic, sleep=time.sleep)
+
+            client = DispatcherClientV3(
+                QueuePaths(self.bridge.root / "queue", self.instance),
+                self.coordinator,
+                secret=self.bridge.secret,
+                trigger=trigger,
+                clock=time.time,
+                monotonic=time.monotonic,
+                sleep=time.sleep,
+            )
             try:
                 result = client.submit_v3(request, owner, timeout=timeout)
             except Exception:
@@ -680,13 +885,24 @@ class NativeSession:
                 except LookupError:
                     submitted = False
                 if submitted:
-                    self.coordinator.mark_unknown(request["request_id"], reason_code="V3_SUBMISSION_INTERRUPTED")
-                result = client._outcome(request["request_id"], submitted=submitted,
-                                         reason="V3_SUBMISSION_INTERRUPTED")
+                    self.coordinator.mark_unknown(
+                        request["request_id"], reason_code="V3_SUBMISSION_INTERRUPTED"
+                    )
+                result = client._outcome(
+                    request["request_id"], submitted=submitted, reason="V3_SUBMISSION_INTERRUPTED"
+                )
             try:
-                store.finish_action(action.id, state=("submitted" if result["transport_state"] == "responded"
-                                                    else "unknown" if result["transport_state"] == "uncertain"
-                                                    else "rejected"), result=result)
+                store.finish_action(
+                    action.id,
+                    state=(
+                        "submitted"
+                        if result["transport_state"] == "responded"
+                        else "unknown"
+                        if result["transport_state"] == "uncertain"
+                        else "rejected"
+                    ),
+                    result=result,
+                )
             except Exception:
                 # Preserve native receipt axes even if the secondary action-store write fails.
                 # The request journal remains the authority; never replay the action.
@@ -695,11 +911,18 @@ class NativeSession:
             self._advance_topology_epoch(binding, result)
             return result
 
-    def _call_v4(self, operation: dict[str, Any], *, binding: dict[str, Any],
-                 outputs: list[dict[str, Any]], effects: frozenset[str], timeout: float,
-                 target_preconditions: dict[str, Any] | None,
-                 job_context: Mapping[str, Any],
-                 step_id: str | None = None) -> dict[str, Any]:
+    def _call_v4(
+        self,
+        operation: dict[str, Any],
+        *,
+        binding: dict[str, Any],
+        outputs: list[dict[str, Any]],
+        effects: frozenset[str],
+        timeout: float,
+        target_preconditions: dict[str, Any] | None,
+        job_context: Mapping[str, Any],
+        step_id: str | None = None,
+    ) -> dict[str, Any]:
         """Candidate wire (04.F): one broker-owned grant, one v4 command, one signed receipt.
 
         The broker fixes the request/permit/job identity, records the immutable command and its
@@ -709,7 +932,7 @@ class NativeSession:
         """
         from .broker.ownership import OwnershipStore, validate_policy_grant
         from .broker.store import JobStore
-        from .ipc_v4 import CommandPaths, DispatcherClientV4
+        from .ipc_v4 import CommandPaths
         from .state.execution import ExecutionStore
 
         job_id = job_context.get("job_id")
@@ -724,9 +947,12 @@ class NativeSession:
         authority_root = self.bridge.verify_authority_root()
         job_store = JobStore(authority_root)
         ownership = OwnershipStore(job_store)
-        recorded = self.ensure_leadership(ownership=ownership, job_store=job_store,
-                                          job_context=job_context,
-                                          fallback_broker_id=self.new_id())
+        recorded = self.ensure_leadership(
+            ownership=ownership,
+            job_store=job_store,
+            job_context=job_context,
+            fallback_broker_id=self.new_id(),
+        )
         permit_id = self.new_id()
         # A step is identified by where it sits in the workflow, not by the capability it calls:
         # two calls of the same capability in one workflow would otherwise share one identity
@@ -738,42 +964,72 @@ class NativeSession:
             guarded = dict(operation)
             if effects - {"scene_read"}:
                 scene = self.read("scene_info")
-                expected_path = self._active_path if self._path_observed else scene.get("project_path")
+                expected_path = (
+                    self._active_path if self._path_observed else scene.get("project_path")
+                )
                 if expected_path is None or scene.get("project_path") != expected_path:
                     raise ValueError("DOCUMENT_TARGET_STALE")
-                guarded["kwargs"] = {**guarded["kwargs"],
-                                     "__marvd_guard_v3": {"project_path": expected_path,
-                                                          **(target_preconditions or {})}}
-            request = signed({
-                "protocol_version": 3, "request_id": self.new_id(),
-                "session_id": self.bridge.session_id,
-                "instance": self.instance.to_dict(), "document_id": self.document_id,
-                "transaction_id": self.new_id(), "prepared_action_id": self.new_id(),
-                "plan_sha256": digest(guarded), "config_sha256": self.bridge.config_sha256,
-                "contract_sha256": binding["contract_sha256"],
-                "deadline_at": iso_time(time.time() + timeout), "operation": guarded},
-                self.bridge.secret)
+                guarded["kwargs"] = {
+                    **guarded["kwargs"],
+                    "__marvd_guard_v3": {
+                        "project_path": expected_path,
+                        **(target_preconditions or {}),
+                    },
+                }
+            request = signed(
+                {
+                    "protocol_version": 3,
+                    "request_id": self.new_id(),
+                    "session_id": self.bridge.session_id,
+                    "instance": self.instance.to_dict(),
+                    "document_id": self.document_id,
+                    "transaction_id": self.new_id(),
+                    "prepared_action_id": self.new_id(),
+                    "plan_sha256": digest(guarded),
+                    "config_sha256": self.bridge.config_sha256,
+                    "contract_sha256": binding["contract_sha256"],
+                    "deadline_at": iso_time(time.time() + timeout),
+                    "operation": guarded,
+                },
+                self.bridge.secret,
+            )
             paths = CommandPaths(self.bridge.root / "queue", self.instance)
             client = _retriggering_client_class()(
-                paths, ExecutionStore(self.bridge.database), secret=self.bridge.secret,
-                broker_id=str(recorded["broker_instance_id"]), authority_root=str(authority_root),
-                epoch=int(recorded["leadership_epoch"]), trigger=self._v4_trigger,
-                clock=time.time, monotonic=time.monotonic, sleep=time.sleep,
-                accepted_versions=self.bridge.accepted_command_versions)
+                paths,
+                ExecutionStore(self.bridge.database),
+                secret=self.bridge.secret,
+                broker_id=str(recorded["broker_instance_id"]),
+                authority_root=str(authority_root),
+                epoch=int(recorded["leadership_epoch"]),
+                trigger=self._v4_trigger,
+                clock=time.time,
+                monotonic=time.monotonic,
+                sleep=time.sleep,
+                accepted_versions=self.bridge.accepted_command_versions,
+            )
             client.retrigger = self._v4_retrigger
             anchor = getattr(self, "_fixture_request_anchor", None)
             if anchor is not None:
                 anchor(request)
             published_at = time.time()
             result = client.publish(
-                request, fence_fields={"job_id": job_id, "step_id": step_id,
-                                       "permit_id": permit_id,
-                                       "document_generation": document_generation},
-                policy_hash=grant_hash, document_id=self.document_id,
+                request,
+                fence_fields={
+                    "job_id": job_id,
+                    "step_id": step_id,
+                    "permit_id": permit_id,
+                    "document_generation": document_generation,
+                },
+                policy_hash=grant_hash,
+                document_id=self.document_id,
                 document_generation=document_generation,
                 instance_process_key=self.instance.key,
-                plugin_nonce=self.instance.plugin_session_nonce, job_id=job_id, step_id=step_id,
-                permit_id=permit_id, timeout=timeout)
+                plugin_nonce=self.instance.plugin_session_nonce,
+                job_id=job_id,
+                step_id=step_id,
+                permit_id=permit_id,
+                timeout=timeout,
+            )
             if result.get("transport_state") != "responded":
                 # Why the wake did (or did not) reach MD, and what the kernel refused, are part of
                 # the transport evidence of a command that never answered: a swallowed refusal is
@@ -785,20 +1041,43 @@ class NativeSession:
                 if fault is not None:
                     evidence["kernel_fault"] = fault
                 if evidence:
-                    result = {**result, "transport_meta": {**(result.get("transport_meta") or {}),
-                                                           **evidence}}
+                    result = {
+                        **result,
+                        "transport_meta": {**(result.get("transport_meta") or {}), **evidence},
+                    }
                     # Kept beside the run's state for every unanswered command, whatever workflow
                     # later swallows the exception (r49-r51 lost the reason on three paths).
                     with suppress(Exception):
                         from .read_failure_diagnostics import read_failure_diagnostic
-                        target = self.bridge.root / "wake-evidence" / (str(request["request_id"]) + ".json")
+
+                        target = (
+                            self.bridge.root
+                            / "wake-evidence"
+                            / (str(request["request_id"]) + ".json")
+                        )
                         target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_bytes(canonical_bytes({
-                            "request_id": request["request_id"], "step_id": step_id, "job_id": job_id,
-                            "diagnostic": read_failure_diagnostic(result, evidence.get("wake")),
-                            "kernel_fault": evidence.get("kernel_fault")}))
-            self._reconcile_v4(ownership, request, result, job_id=job_id, step_id=step_id,
-                               permit_id=permit_id, dispatcher=client)
+                        target.write_bytes(
+                            canonical_bytes(
+                                {
+                                    "request_id": request["request_id"],
+                                    "step_id": step_id,
+                                    "job_id": job_id,
+                                    "diagnostic": read_failure_diagnostic(
+                                        result, evidence.get("wake")
+                                    ),
+                                    "kernel_fault": evidence.get("kernel_fault"),
+                                }
+                            )
+                        )
+            self._reconcile_v4(
+                ownership,
+                request,
+                result,
+                job_id=job_id,
+                step_id=step_id,
+                permit_id=permit_id,
+                dispatcher=client,
+            )
             self._advance_topology_epoch(binding, result)
             if result["transport_state"] != "responded":
                 self.recovery_required = True
@@ -818,10 +1097,13 @@ class NativeSession:
         # dispatches), so an expired one is archived first. A live one is never touched: it is a
         # pending delivery that this click may serve.
         from .shared.bootstrap import BootstrapMismatch, retire_expired_bootstrap_intent
+
         try:
             retired = retire_expired_bootstrap_intent(
-                self.bridge.deployment["sidecar_path"], pid=int(self.instance.pid),
-                secret=self.bridge.secret)
+                self.bridge.deployment["sidecar_path"],
+                pid=int(self.instance.pid),
+                secret=self.bridge.secret,
+            )
             if retired is not None:
                 evidence["archived_expired_intent"] = retired.get("archived_path")
         except BootstrapMismatch:
@@ -843,6 +1125,7 @@ class NativeSession:
                 break
             try:
                 from .read_failure_diagnostics import worker_reply
+
                 sanitized = worker_reply(reply, attempt)
                 evidence.setdefault("worker_replies", []).append(sanitized)
                 if "ui_worker_diagnostic" in sanitized:
@@ -867,8 +1150,7 @@ class NativeSession:
                 if not rewake["allowed"]:
                     break
             if attempt < attempts:
-                time.sleep(min(WAKE_RETRY_BACKOFF_SECONDS,
-                               max(0.0, deadline - time.monotonic())))
+                time.sleep(min(WAKE_RETRY_BACKOFF_SECONDS, max(0.0, deadline - time.monotonic())))
         self.wake_evidence = evidence
 
     def _v4_retrigger(self, request_id: str, budget: float) -> dict[str, Any]:
@@ -876,17 +1158,23 @@ class NativeSession:
 
         A command still 'issued' has not entered MD, and its permit CAS admits exactly one entry,
         so another wake cannot run it twice (r51: an ExportPatternJSON stayed issued). Admitted only
-        while it is the sole pending command of this instance. The decision is kept with the evidence.
+        while it is the sole pending command of this instance. The decision is kept with the
+        evidence.
         """
-        decision = {"request_id": request_id, "never_entered": NativeSession._never_entered(self, request_id),
-                    "read_only_step": NativeSession._read_only_step(self, request_id), "allowed": False}
+        decision = {
+            "request_id": request_id,
+            "never_entered": NativeSession._never_entered(self, request_id),
+            "read_only_step": NativeSession._read_only_step(self, request_id),
+            "allowed": False,
+        }
         if decision["never_entered"]:
             from .ipc_v4 import CommandPaths
+
             paths = CommandPaths(self.bridge.root / "queue", self.instance)
             try:
-                published = {p.name[:-len(".json")] for p in paths.commands.glob("*.json")}
-                answered = {p.name[:-len(".v4.json")] for p in paths.receipts.glob("*.v4.json")}
-                quarantined = {p.name[:-len(".json")] for p in paths.quarantine.glob("*.json")}
+                published = {p.name[: -len(".json")] for p in paths.commands.glob("*.json")}
+                answered = {p.name[: -len(".v4.json")] for p in paths.receipts.glob("*.v4.json")}
+                quarantined = {p.name[: -len(".json")] for p in paths.quarantine.glob("*.json")}
                 decision["pending_requests"] = sorted(published - answered - quarantined)[:8]
                 decision["allowed"] = decision["pending_requests"] == [request_id]
             except OSError:
@@ -899,9 +1187,12 @@ class NativeSession:
 
     def _never_entered(self, request_id: str) -> bool:
         try:
-            with sqlite3.connect("file:" + str(self.bridge.root / "state-v3.sqlite3") + "?mode=ro",
-                                 uri=True) as db:
-                row = db.execute("SELECT state FROM commands_v4 WHERE request_id=?", (request_id,)).fetchone()
+            with sqlite3.connect(
+                "file:" + str(self.bridge.root / "state-v3.sqlite3") + "?mode=ro", uri=True
+            ) as db:
+                row = db.execute(
+                    "SELECT state FROM commands_v4 WHERE request_id=?", (request_id,)
+                ).fetchone()
         except (sqlite3.Error, AttributeError, TypeError):
             return False
         return row is not None and row[0] == "issued"
@@ -909,10 +1200,12 @@ class NativeSession:
     def _read_only_step(self, request_id: str) -> bool:
         """Whether this published command's installed binding only reads the scene."""
         try:
-            with sqlite3.connect("file:" + str(self.bridge.root / "state-v3.sqlite3") + "?mode=ro",
-                                 uri=True) as db:
-                row = db.execute("SELECT step_id, state FROM commands_v4 WHERE request_id=?",
-                                 (request_id,)).fetchone()
+            with sqlite3.connect(
+                "file:" + str(self.bridge.root / "state-v3.sqlite3") + "?mode=ro", uri=True
+            ) as db:
+                row = db.execute(
+                    "SELECT step_id, state FROM commands_v4 WHERE request_id=?", (request_id,)
+                ).fetchone()
         except (sqlite3.Error, AttributeError, TypeError):
             return False
         if row is None or row[1] != "issued":
@@ -920,28 +1213,36 @@ class NativeSession:
         binding = (getattr(self.bridge, "bindings", None) or {}).get(row[0]) or {}
         return binding.get("effects") == ["scene_read"]
 
-    def _rewake_after_focus_refusal(self, reply: Mapping[str, Any], request_id: str) -> dict[str, Any]:
+    def _rewake_after_focus_refusal(
+        self, reply: Mapping[str, Any], request_id: str
+    ) -> dict[str, Any]:
         """Whether a delivered-but-refused wake may be repeated for the same request."""
-        trace = ((reply.get("ui_worker_diagnostic") or {}).get("transport_trace") or {})
-        decision = {"reason_code": reply.get("reason_code"),
-                    "dispatcher_entry_input_attempted": trace.get("dispatcher_entry_input_attempted"),
-                    "trace_request_id_matches": trace.get("request_id") == request_id,
-                    "read_only_step": NativeSession._read_only_step(self, request_id),
-                    "pending_requests": None, "allowed": False}
+        trace = (reply.get("ui_worker_diagnostic") or {}).get("transport_trace") or {}
+        decision = {
+            "reason_code": reply.get("reason_code"),
+            "dispatcher_entry_input_attempted": trace.get("dispatcher_entry_input_attempted"),
+            "trace_request_id_matches": trace.get("request_id") == request_id,
+            "read_only_step": NativeSession._read_only_step(self, request_id),
+            "pending_requests": None,
+            "allowed": False,
+        }
         # A focus refusal before the entry click delivered nothing; a read-only command has no
         # effect to repeat (r35/r39/r49: reads that were never delivered stranded their jobs).
         # Either way the permit CAS admits at most one entry.
-        focus_before_entry = (reply.get("reason_code") == "UI_FOCUS_MISMATCH"
-                              and trace.get("dispatcher_entry_input_attempted") is False
-                              and decision["trace_request_id_matches"])
+        focus_before_entry = (
+            reply.get("reason_code") == "UI_FOCUS_MISMATCH"
+            and trace.get("dispatcher_entry_input_attempted") is False
+            and decision["trace_request_id_matches"]
+        )
         if not (focus_before_entry or decision["read_only_step"]):
             return decision
         from .ipc_v4 import CommandPaths
+
         paths = CommandPaths(self.bridge.root / "queue", self.instance)
         try:
-            published = {p.name[:-len(".json")] for p in paths.commands.glob("*.json")}
-            answered = {p.name[:-len(".v4.json")] for p in paths.receipts.glob("*.v4.json")}
-            quarantined = {p.name[:-len(".json")] for p in paths.quarantine.glob("*.json")}
+            published = {p.name[: -len(".json")] for p in paths.commands.glob("*.json")}
+            answered = {p.name[: -len(".v4.json")] for p in paths.receipts.glob("*.v4.json")}
+            quarantined = {p.name[: -len(".json")] for p in paths.quarantine.glob("*.json")}
         except OSError:
             return decision
         pending = sorted(published - answered - quarantined)
@@ -964,8 +1265,9 @@ class NativeSession:
             return None
         return record if isinstance(record, dict) else None
 
-    def ensure_leadership(self, *, ownership, job_store, job_context: Mapping[str, Any],
-                          fallback_broker_id: str) -> dict[str, Any]:
+    def ensure_leadership(
+        self, *, ownership, job_store, job_context: Mapping[str, Any], fallback_broker_id: str
+    ) -> dict[str, Any]:
         """Establish this physical instance's broker leadership before the first command.
 
         A clean store has no leadership row and the kernel refuses a fence nobody issued, so the
@@ -973,22 +1275,35 @@ class NativeSession:
         promoted by this: a fresh row keeps record-unknown trust, which is all a first read needs
         (M03 step 2, RW-021).
         """
-        recorded = ownership.state(self.instance.key) if ownership.recorded(self.instance.key) \
-            else None
+        recorded = (
+            ownership.state(self.instance.key) if ownership.recorded(self.instance.key) else None
+        )
         context_broker = str(job_context.get("broker_instance_id") or "")
         context_epoch = job_context.get("broker_epoch")
-        if recorded is not None and (not context_broker
-                                     or context_broker == recorded["broker_instance_id"]):
+        if recorded is not None and (
+            not context_broker or context_broker == recorded["broker_instance_id"]
+        ):
             return recorded
         claimed = ownership.claim_leadership(
             self.instance.key,
-            broker_instance_id=(context_broker or fallback_broker_id) if recorded is None
+            broker_instance_id=(context_broker or fallback_broker_id)
+            if recorded is None
             else context_broker,
-            epoch=int(context_epoch if context_epoch is not None else job_store.claim_epoch()))
+            epoch=int(context_epoch if context_epoch is not None else job_store.claim_epoch()),
+        )
         return claimed
 
-    def _reconcile_v4(self, ownership, request: dict[str, Any], result: dict[str, Any],
-                      *, job_id: str, step_id: str, permit_id: str, dispatcher=None) -> None:
+    def _reconcile_v4(
+        self,
+        ownership,
+        request: dict[str, Any],
+        result: dict[str, Any],
+        *,
+        job_id: str,
+        step_id: str,
+        permit_id: str,
+        dispatcher=None,
+    ) -> None:
         """Record observed entry and return separately; a client timeout never claims either."""
         if result.get("api_outcome") == "not_called":
             # A dispatcher entry CAS can precede a policy refusal without entering the SDK.
@@ -999,17 +1314,27 @@ class NativeSession:
 
                 if dispatcher is None or result.get("request_id") != request.get("request_id"):
                     raise ValueError("CURRENT_DISPATCHER_RECEIPT_REQUIRED")
-                settle_live_no_entry(client=dispatcher, ownership=ownership, result=result,
-                                     job_id=job_id, step_id=step_id, permit_id=permit_id)
+                settle_live_no_entry(
+                    client=dispatcher,
+                    ownership=ownership,
+                    result=result,
+                    job_id=job_id,
+                    step_id=step_id,
+                    permit_id=permit_id,
+                )
             except Exception:  # Projection failure must not hide or replace the failed API result.
                 with suppress(Exception):
                     previous = ownership.state(self.instance.key)
                     if previous["native_state"] == "idle" or (
-                            previous["native_state"] == "executing"
-                            and previous["native_job_id"] == job_id and previous["native_step_id"] == step_id):
-                        ownership.mark_native_unknown(self.instance.key,
+                        previous["native_state"] == "executing"
+                        and previous["native_job_id"] == job_id
+                        and previous["native_step_id"] == step_id
+                    ):
+                        ownership.mark_native_unknown(
+                            self.instance.key,
                             reason_code="NO_SDK_ENTRY_PROOF_UNVERIFIED",
-                            evidence={"request_id": request["request_id"], "permit_id": permit_id})
+                            evidence={"request_id": request["request_id"], "permit_id": permit_id},
+                        )
             return
         command = None
         try:
@@ -1020,25 +1345,37 @@ class NativeSession:
             command = None
         state = str((command or {}).get("state") or "")
         if state in {"entering", "receipted", "unknown"}:
-            entry_evidence = ("execution_event_entered" if state in {"entering", "receipted"}
-                              else "entered_marker")
+            entry_evidence = (
+                "execution_event_entered"
+                if state in {"entering", "receipted"}
+                else "entered_marker"
+            )
             with suppress(Exception):
                 # Already-recorded entry is not a new failure; the receipt decides the outcome.
-                ownership.enter_native_v4(self.instance.key, permit_id=permit_id, job_id=job_id,
-                                          step_id=step_id,
-                                          command_sha256=str((command or {}).get("command_sha256")
-                                                             or "0" * 64),
-                                          entered_at=time.time(), evidence=entry_evidence)
+                ownership.enter_native_v4(
+                    self.instance.key,
+                    permit_id=permit_id,
+                    job_id=job_id,
+                    step_id=step_id,
+                    command_sha256=str((command or {}).get("command_sha256") or "0" * 64),
+                    entered_at=time.time(),
+                    evidence=entry_evidence,
+                )
         if result.get("transport_state") == "responded":
-            return_kind = str((result.get("transport_meta") or {}).get("return_kind")
-                              or "synchronous")
-            settled = (result.get("effect_state") in {"none", "applied"}
-                       and result.get("postcondition_state") in {"passed", "not_applicable"})
+            return_kind = str(
+                (result.get("transport_meta") or {}).get("return_kind") or "synchronous"
+            )
+            settled = result.get("effect_state") in {"none", "applied"} and result.get(
+                "postcondition_state"
+            ) in {"passed", "not_applicable"}
             binding = (getattr(self.bridge, "bindings", None) or {}).get(step_id) or {}
-            if (not settled and binding.get("effects") == ["scene_read"]
-                    and result.get("effect_state") == "none"
-                    and result.get("native_entry_state") == "returned"
-                    and result.get("api_outcome") in {"success", "failed"}):
+            if (
+                not settled
+                and binding.get("effects") == ["scene_read"]
+                and result.get("effect_state") == "none"
+                and result.get("native_entry_state") == "returned"
+                and result.get("api_outcome") in {"success", "failed"}
+            ):
                 # A read-only binding returned with no effect but its observation failed (r40: an
                 # empty cloth read). The call is over and changed nothing, so the document is not
                 # put into recovery; the job still fails on the refused observation.
@@ -1049,39 +1386,61 @@ class NativeSession:
                 # to a completion (M02 D-M02.7, RW-020).
                 with suppress(Exception):
                     ownership.mark_native_unknown(
-                        self.instance.key, reason_code="NATIVE_ASYNC_PENDING",
-                        evidence={"request_id": request["request_id"], "permit_id": permit_id,
-                                  "return_kind": return_kind,
-                                  "native_entry_state": result.get("native_entry_state")})
+                        self.instance.key,
+                        reason_code="NATIVE_ASYNC_PENDING",
+                        evidence={
+                            "request_id": request["request_id"],
+                            "permit_id": permit_id,
+                            "return_kind": return_kind,
+                            "native_entry_state": result.get("native_entry_state"),
+                        },
+                    )
                 return
             outcome = "completed" if settled else "unknown"
             with suppress(Exception):
                 # The signed receipt file stays authoritative if this projection cannot be written.
-                ownership.finish_native(self.instance.key, outcome=outcome,
-                                        evidence={"request_id": request["request_id"],
-                                                  "permit_id": permit_id,
-                                                  "effect_state": result.get("effect_state")})
+                ownership.finish_native(
+                    self.instance.key,
+                    outcome=outcome,
+                    evidence={
+                        "request_id": request["request_id"],
+                        "permit_id": permit_id,
+                        "effect_state": result.get("effect_state"),
+                    },
+                )
 
     def _advance_topology_epoch(self, binding: dict, result: dict) -> None:
         """Invalidate old refs on confirmed or uncertain structural native effects."""
-        if (binding.get('invalidates_topology') is True
-                and result.get('effect_state') != 'none'
-                and (result.get('native_started') is True or result.get('transport_state') == 'uncertain')):
+        if (
+            binding.get('invalidates_topology') is True
+            and result.get('effect_state') != 'none'
+            and (
+                result.get('native_started') is True or result.get('transport_state') == 'uncertain'
+            )
+        ):
             self.topology_epoch += 1
 
     @staticmethod
     def operation(workflow: str, kwargs: dict[str, Any] | None = None) -> dict[str, Any]:
-        return {"kind": "workflow", "capability_id": "workflow." + workflow,
-                "module": None, "function": None, "workflow": workflow,
-                "args": [], "kwargs": kwargs or {}}
+        return {
+            "kind": "workflow",
+            "capability_id": "workflow." + workflow,
+            "module": None,
+            "function": None,
+            "workflow": workflow,
+            "args": [],
+            "kwargs": kwargs or {},
+        }
 
     def read(self, workflow: str, kwargs: dict[str, Any] | None = None) -> Any:
         from .shared.codec import NativeCodec
+
         result = self.call(self.operation(workflow, kwargs))
         if result["api_outcome"] != "success":
             error = ValueError(result.get("reason_code") or "INSPECTION_FAILED")
             try:
                 from .read_failure_diagnostics import attach_read_failure
+
                 attach_read_failure(error, result, getattr(self, "wake_evidence", None))
             except Exception:
                 pass
@@ -1095,6 +1454,7 @@ class NativeSession:
     def inspect(self):
         from .contracts import runtime_fingerprint
         from .scene import collect_snapshot
+
         if self._runtime_snapshot is None:
             self._runtime_snapshot = self.read("runtime_manifest")
         fingerprint = runtime_fingerprint(self._runtime_snapshot)
@@ -1110,63 +1470,91 @@ class NativeSession:
             self.original_path = path
         if path is not None:
             self._active_path, self._path_observed = path, True
-        observed = collect_snapshot(document_id=self.document_id, instance=self.instance.to_dict(),
+        observed = collect_snapshot(
+            document_id=self.document_id,
+            instance=self.instance.to_dict(),
             runtime_fingerprint=fingerprint,
-            read=lambda workflow: self.read(workflow, {"details": True} if workflow == "list_patterns" else None),
-            observed_at=iso_time(time.time()), source=self,
-            topology_epoch=self.topology_epoch)
-        observed.value["document_observation"] = {"original_path": self.original_path,
-            "active_path": path, "dirty": None, "dirty_observed": False,
-            "document_id": self.document_id, "document_generation": self.document_generation,
+            read=lambda workflow: self.read(
+                workflow, {"details": True} if workflow == "list_patterns" else None
+            ),
+            observed_at=iso_time(time.time()),
+            source=self,
+            topology_epoch=self.topology_epoch,
+        )
+        observed.value["document_observation"] = {
+            "original_path": self.original_path,
+            "active_path": path,
+            "dirty": None,
+            "dirty_observed": False,
+            "document_id": self.document_id,
+            "document_generation": self.document_generation,
             "artifact_id": (self.document_session or {}).get("artifact_id"),
-            "identity_limitation": "managed session identity; same-path native reopen has no observed generation API",
-            "manual_reopen_detected": False, "guard_scope": "path+dirty-unobserved"}
+            "identity_limitation": (
+                "managed session identity; same-path native reopen has no observed generation API"
+            ),
+            "manual_reopen_detected": False,
+            "guard_scope": "path+dirty-unobserved",
+        }
         # Fabric epochs and refs settle before the seal is taken (M01 D-M01.3): a digest taken
         # before the refs were final would describe a scene that never existed.
         catalog = {row["index"]: row.get("name") for row in observed.value["fabrics"]}
         for index in self._fabric_catalog.keys() | catalog.keys():
-            if index in self._fabric_catalog and self._fabric_catalog.get(index) != catalog.get(index):
+            if index in self._fabric_catalog and self._fabric_catalog.get(index) != catalog.get(
+                index
+            ):
                 self._fabric_epochs[index] = self._fabric_epochs.get(index, 0) + 1
         for row in observed.value["fabrics"]:
             epoch = self._fabric_epochs.get(row["index"], 0)
             row["identity_epoch"] = epoch
-            row["ref"] = str(uuid.uuid5(uuid.UUID(self.document_id),
-                f"fabric:{self.topology_epoch}:{epoch}:{row['index']}"))
+            row["ref"] = str(
+                uuid.uuid5(
+                    uuid.UUID(self.document_id),
+                    f"fabric:{self.topology_epoch}:{epoch}:{row['index']}",
+                )
+            )
         self._fabric_catalog = catalog
         # A fresh snapshot is the new expected state for later guards (N07 step 5). The seal is the
         # semantic projection of that final observation, and expected_state is not an input to it
         # (M01 D-M01.2) - otherwise re-reading an unchanged scene would invalidate its own seal.
         from .scene.snapshots import comparison_scope, snapshot_hash
+
         scope = comparison_scope(observed.value)
-        self.expected_state = {"document_id": self.document_id,
+        self.expected_state = {
+            "document_id": self.document_id,
             "document_generation": self.document_generation,
             "topology_epoch": self.topology_epoch,
             "semantic_hash": snapshot_hash(observed.value),
             "semantic_schema_version": scope["semantic_schema_version"],
             "comparable_fields": scope["projected_fields"],
             "unobserved_fields": scope["unobserved_fields"],
-            "observed_at": observed.value.get("observed_at")}
+            "observed_at": observed.value.get("observed_at"),
+        }
         observed.value["expected_state"] = dict(self.expected_state)
         return observed
 
     def inspect_target(self, ref: str) -> dict[str, Any]:
         from .scene import resolve_ref
+
         return resolve_ref(self.inspect().value, ref)
 
     def observe_plan_geometry(self, edits, snapshot):
         from .dimension_plan import observe_plan_geometry
+
         return observe_plan_geometry(self, edits, snapshot)
 
     def inspect_dimension_target(self, ref):
         from .dimension_plan import observe_target
+
         return observe_target(self, ref)
 
     def execute_dimension_step(self, step, checkpoint, observed):
         from .dimension_plan import execute_move
+
         return execute_move(self, step, checkpoint, observed)
 
     def inspect_fabric(self, ref: str) -> dict[str, Any]:
         from .scene import resolve_ref
+
         return resolve_ref(self.inspect().value, ref, "fabrics")
 
     @staticmethod
@@ -1185,35 +1573,55 @@ class NativeSession:
             guard["pattern"] = row
         if fabric is not None:
             guard["fabric"] = {key: fabric[key] for key in ("index", "name")}
-            guard["fabric_catalog_sha256"] = digest([
-                {"index": item["index"], "name": item.get("name")} for item in snapshot["fabrics"]])
+            guard["fabric_catalog_sha256"] = digest(
+                [{"index": item["index"], "name": item.get("name")} for item in snapshot["fabrics"]]
+            )
         return guard
 
     def plan_blockers(self, intent: dict[str, Any]) -> list[str]:
         from .fabric_checkpoint import REQUIRED_BINDINGS
+
         required = {"workflow.checkpoint", "workflow.list_patterns", "workflow.list_fabrics"}
         required.update(REQUIRED_BINDINGS)
         for step in intent["steps"]:
             if step['action']['kind'] == 'move_dimension_point':
-                required.update({'api.pattern_api.MovePatternPoint', 'api.pattern_api.GetPatternInputInformation',
-                                 'api.pattern_api.GetPatternLineInfo'})
+                required.update(
+                    {
+                        'api.pattern_api.MovePatternPoint',
+                        'api.pattern_api.GetPatternInputInformation',
+                        'api.pattern_api.GetPatternLineInfo',
+                    }
+                )
                 continue
-            required.add("api.pattern_api.SetPatternPieceName" if step["action"]["kind"] == "rename"
-                         else "api.fabric_api.AssignFabricToPattern")
+            required.add(
+                "api.pattern_api.SetPatternPieceName"
+                if step["action"]["kind"] == "rename"
+                else "api.fabric_api.AssignFabricToPattern"
+            )
         if intent["output_path"]:
             self.bridge.validate_path(intent["output_path"])
             required.add("workflow.save_project")
-        blockers = ["CONTRACT_MISSING:" + name for name in sorted(required) if name not in self.bridge.bindings]
+        blockers = [
+            "CONTRACT_MISSING:" + name
+            for name in sorted(required)
+            if name not in self.bridge.bindings
+        ]
         if not self._path_observed:
             blockers.append("DOCUMENT_PATH_UNOBSERVED")
         return blockers
 
     def approval_scope(self, intent: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
         from .scene.snapshots import snapshot_hash
-        return {"plan_sha256": intent["plan_sha256"], "snapshot_sha256": snapshot_hash(snapshot),
-                "instance": self.instance.to_dict(), "document_id": self.document_id,
-                "config_sha256": self.bridge.config_sha256, "contracts_sha256": digest(self.bridge.bindings),
-                "output_path": intent["output_path"]}
+
+        return {
+            "plan_sha256": intent["plan_sha256"],
+            "snapshot_sha256": snapshot_hash(snapshot),
+            "instance": self.instance.to_dict(),
+            "document_id": self.document_id,
+            "config_sha256": self.bridge.config_sha256,
+            "contracts_sha256": digest(self.bridge.bindings),
+            "output_path": intent["output_path"],
+        }
 
     def authorize(self, scope: dict[str, Any]) -> None:
         if not self.bridge.allow_local_edits:
@@ -1227,15 +1635,24 @@ class NativeSession:
 
     def _checkpoint_owned(self, record: dict[str, Any], *, timeout: float) -> dict[str, Any]:
         from .fabric_checkpoint import FabricCatalogCheckpoint
+
         before = self.inspect().value
         path = self.bridge.root / "checkpoints" / (self.new_id() + ".zprj")
         catalog = FabricCatalogCheckpoint(self).capture(before, path.stem)
-        result = self.call(self.operation("checkpoint", {"path": str(path)}),
-                           internal_checkpoint=True, timeout=timeout)
+        result = self.call(
+            self.operation("checkpoint", {"path": str(path)}),
+            internal_checkpoint=True,
+            timeout=timeout,
+        )
         artifact_error = None
         try:
-            valid = (result["api_outcome"] == "success" and result["postcondition_state"] == "passed"
-                     and result["effect_state"] == "applied" and path.is_file() and path.stat().st_size > 0)
+            valid = (
+                result["api_outcome"] == "success"
+                and result["postcondition_state"] == "passed"
+                and result["effect_state"] == "applied"
+                and path.is_file()
+                and path.stat().st_size > 0
+            )
         except OSError as error:
             valid, artifact_error = False, type(error).__name__
         if valid:
@@ -1250,12 +1667,19 @@ class NativeSession:
                 self.record_document_transition("save_as", observed_path=accepted or str(path))
             except Exception:
                 valid = False
-        return {"valid": valid, "path": str(path), "result": result,
-                "artifact_observation_error": artifact_error,
-                "sha256": result["artifacts"][0]["sha256"] if valid and result["artifacts"] else None,
-                "fabric_catalog": catalog, "snapshot": before,
-                "instance": self.instance.to_dict(), "document_id": self.document_id,
-                "effect_state": result["effect_state"], "reopen_verified": False}
+        return {
+            "valid": valid,
+            "path": str(path),
+            "result": result,
+            "artifact_observation_error": artifact_error,
+            "sha256": result["artifacts"][0]["sha256"] if valid and result["artifacts"] else None,
+            "fabric_catalog": catalog,
+            "snapshot": before,
+            "instance": self.instance.to_dict(),
+            "document_id": self.document_id,
+            "effect_state": result["effect_state"],
+            "reopen_verified": False,
+        }
 
     def _accept_native_project_path(self, result: dict[str, Any]) -> str | None:
         """Only a correlated same-call observation can advance document path hints.
@@ -1265,8 +1689,12 @@ class NativeSession:
         path made the next call refuse with DOCUMENT_TARGET_STALE (measured 2026-09-24).
         """
         from .shared.codec import NativeCodec
-        if (result.get("transport_state") != "responded" or result.get("api_outcome") != "success"
-                or result.get("postcondition_state") != "passed"):
+
+        if (
+            result.get("transport_state") != "responded"
+            or result.get("api_outcome") != "success"
+            or result.get("postcondition_state") != "passed"
+        ):
             raise ValueError("PROJECT_PATH_READBACK_UNAVAILABLE")
         decoded = NativeCodec().decode(result["result"])
         observed = decoded.get("postcondition", {}) if isinstance(decoded, dict) else {}
@@ -1281,22 +1709,40 @@ class NativeSession:
 
     def execute_step(self, step: dict[str, Any], snapshot: dict[str, Any]) -> dict[str, Any]:
         from .scene import resolve_ref
+
         action = step["action"]
         pattern = resolve_ref(snapshot, action["pattern_ref"])
         fabric = None
         if action["kind"] == "rename":
-            module, function, args = "pattern_api", "SetPatternPieceName", [pattern["index"], action["name"]]
+            module, function, args = (
+                "pattern_api",
+                "SetPatternPieceName",
+                [pattern["index"], action["name"]],
+            )
         else:
             fabric = resolve_ref(snapshot, action["fabric_ref"], "fabrics")
             if action["scope"] != "current_colorway":
                 raise ValueError("COLORWAY_SCOPE_ADAPTER_REQUIRED")
-            module, function, args = "fabric_api", "AssignFabricToPattern", [fabric["index"], pattern["index"], 1]
+            module, function, args = (
+                "fabric_api",
+                "AssignFabricToPattern",
+                [fabric["index"], pattern["index"], 1],
+            )
         workflow_step = str(step.get("id") or "")
-        return self.call({"kind": "api", "capability_id": f"api.{module}.{function}",
-            "module": module, "function": function, "workflow": None, "args": args, "kwargs": {}},
+        return self.call(
+            {
+                "kind": "api",
+                "capability_id": f"api.{module}.{function}",
+                "module": module,
+                "function": function,
+                "workflow": None,
+                "args": args,
+                "kwargs": {},
+            },
             observed_preconditions=("target_resolved", "colorway_scope_resolved"),
             target_preconditions=self.target_guard(pattern, snapshot, fabric),
-            step_id=(f"{workflow_step}:{module}.{function}" if workflow_step else None))
+            step_id=(f"{workflow_step}:{module}.{function}" if workflow_step else None),
+        )
 
     def save_copy(self, path: str) -> dict[str, Any]:
         self.bridge.validate_path(path)
@@ -1307,12 +1753,21 @@ class NativeSession:
             # Save As is not a new document: the live session keeps its identity and gains a path
             # alias (M01 D-M01.4, CD-055).
             self.record_document_transition("save_as", observed_path=accepted or path)
-        return {"valid": result["api_outcome"] == "success" and result["postcondition_state"] == "passed"
-                         and result["effect_state"] == "applied" and file.is_file() and file.stat().st_size > 0,
-                "path": path, "result": result, "verification_level": "presence", "reopen_verified": False}
+        return {
+            "valid": result["api_outcome"] == "success"
+            and result["postcondition_state"] == "passed"
+            and result["effect_state"] == "applied"
+            and file.is_file()
+            and file.stat().st_size > 0,
+            "path": path,
+            "result": result,
+            "verification_level": "presence",
+            "reopen_verified": False,
+        }
 
-    def record_document_transition(self, kind: str, *, observed_path: str | None = None,
-                                   previous_path: str | None = None) -> dict[str, Any]:
+    def record_document_transition(
+        self, kind: str, *, observed_path: str | None = None, previous_path: str | None = None
+    ) -> dict[str, Any]:
         """Persist one managed document event and let the session identity follow it.
 
         save_as keeps the document and only records another path for it. import/reopen/restore
@@ -1324,9 +1779,12 @@ class NativeSession:
 
         registry = self._document_registry()
         transition = observe_document_transition(
-            document_id=self.document_id, generation=self.document_generation, kind=kind,
+            document_id=self.document_id,
+            generation=self.document_generation,
+            kind=kind,
             previous_path=previous_path if previous_path is not None else self._active_path,
-            observed_path=observed_path)
+            observed_path=observed_path,
+        )
         self.document_generation = int(transition["generation"])
         if transition["invalidates_refs"]:
             self.topology_epoch += 1
@@ -1334,8 +1792,9 @@ class NativeSession:
         if registry is not None:
             if kind == "save_as" and observed_path is not None:
                 registry.add_alias(self.document_id, observed_path)
-            registry.mark_transition(self.document_id, kind=kind,
-                                     generation=self.document_generation)
+            registry.mark_transition(
+                self.document_id, kind=kind, generation=self.document_generation
+            )
         if observed_path is not None:
             self._active_path, self._path_observed = observed_path, True
             if kind != "save_as":
@@ -1358,15 +1817,21 @@ class NativeSession:
             # RESTORE_GRANT_DOCUMENT_MISMATCH on the owned checkpoint of an applied plan).
             self.inspect()
         checkpoint = record["checkpoint"]
-        verified = verify_restore_grant(grant, secret=self.bridge.secret,
-                                        instance_key=self.instance.key,
-                                        document_id=self.document_id,
-                                        document_generation=int(self.document_generation),
-                                        checkpoint=checkpoint,
-                                        fixture_ref=checkpoint.get("fixture_ref"))
+        verified = verify_restore_grant(
+            grant,
+            secret=self.bridge.secret,
+            instance_key=self.instance.key,
+            document_id=self.document_id,
+            document_generation=int(self.document_generation),
+            checkpoint=checkpoint,
+            fixture_ref=checkpoint.get("fixture_ref"),
+        )
         self._restore_authorized = str(verified["grant_id"])
         self.authorize(record["approval_scope"])
-        if checkpoint["instance"] != self.instance.to_dict() or checkpoint["document_id"] != self.document_id:
+        if (
+            checkpoint["instance"] != self.instance.to_dict()
+            or checkpoint["document_id"] != self.document_id
+        ):
             raise ValueError("CHECKPOINT_OWNER_MISMATCH")
 
     def restore(self, checkpoint: dict[str, Any]) -> dict[str, Any]:
@@ -1381,19 +1846,32 @@ class NativeSession:
         from .adapters.project import compile_open_project
         from .atomic import sha256_file
         from .fabric_checkpoint import FabricCatalogCheckpoint
+
         path = Path(checkpoint["path"])
-        if (path.resolve().parent != self.bridge.root / "checkpoints" or not checkpoint.get("sha256")
-                or sha256_file(path) != checkpoint["sha256"]):
+        if (
+            path.resolve().parent != self.bridge.root / "checkpoints"
+            or not checkpoint.get("sha256")
+            or sha256_file(path) != checkpoint["sha256"]
+        ):
             raise ValueError("CHECKPOINT_INVALID")
         catalog = checkpoint.get('fabric_catalog')
         adapter = FabricCatalogCheckpoint(self)
         if catalog is not None:
             adapter.validate(catalog)  # Fail before importing if any asset is missing/changed.
-        result = self.call(compile_open_project(str(path)), internal_restore=True,
-                           observed_preconditions=("project_load_semantics_explicit", "checkpoint_valid",
-                                                   "import_zprj_codec_registered"))
-        restored = {"valid": result["api_outcome"] == "success" and result["postcondition_state"] == "passed",
-                    "result": result}
+        result = self.call(
+            compile_open_project(str(path)),
+            internal_restore=True,
+            observed_preconditions=(
+                "project_load_semantics_explicit",
+                "checkpoint_valid",
+                "import_zprj_codec_registered",
+            ),
+        )
+        restored = {
+            "valid": result["api_outcome"] == "success"
+            and result["postcondition_state"] == "passed",
+            "result": result,
+        }
         try:
             if result["api_outcome"] == "success":
                 self._accept_native_project_path(result)
@@ -1409,47 +1887,82 @@ class NativeSession:
 
 class V3Facade:
     """Preserve v2 tool arguments while using the common v3 execution route."""
+
     def __init__(self, session: NativeSession):
         self.session = session
 
     def submit(self, operation, risk, *, timeout=120, **options):
         from .results import OperationResult
         from .shared.protocol import positive_seconds
+
         deadline = time.monotonic() + positive_seconds(timeout)
         value = operation.model_dump(mode="json")
         if value["kind"] == "probe":
             value["kind"] = "workflow"
         binding = self.session.binding(value)
         from .shared.call_binding import normalize_call
+
         value = normalize_call(value, binding)
         effects = set(binding["effects"])
         if effects & {"destructive", "external"}:
-            return {"status": "input_required", "changed": False, "effect_state": "none",
-                    "transport_state": "not_submitted", "api_outcome": "not_called",
-                    "reason_code": "DEDICATED_APPROVAL_ROUTE_REQUIRED"}
+            return {
+                "status": "input_required",
+                "changed": False,
+                "effect_state": "none",
+                "transport_state": "not_submitted",
+                "api_outcome": "not_called",
+                "reason_code": "DEDICATED_APPROVAL_ROUTE_REQUIRED",
+            }
         if effects - {"scene_read"} and not self.session.bridge.allow_local_edits:
-            return {"status": "input_required", "changed": False, "effect_state": "none",
-                    "transport_state": "not_submitted", "api_outcome": "not_called",
-                    "reason_code": "LOCAL_EDIT_POLICY_REQUIRED"}
+            return {
+                "status": "input_required",
+                "changed": False,
+                "effect_state": "none",
+                "transport_state": "not_submitted",
+                "api_outcome": "not_called",
+                "reason_code": "LOCAL_EDIT_POLICY_REQUIRED",
+            }
         checkpoint = None
         target_guard = None
         observed_preconditions = ()
         with self.session.writer():
-            if value["capability_id"] in {"api.pattern_api.SetPatternPieceName", "api.fabric_api.AssignFabricToPattern", "api.pattern_api.SetArrangement"}:
+            if value["capability_id"] in {
+                "api.pattern_api.SetPatternPieceName",
+                "api.fabric_api.AssignFabricToPattern",
+                "api.pattern_api.SetArrangement",
+            }:
                 snapshot = self.session.inspect().value
                 assigning = value["function"] == "AssignFabricToPattern"
                 position = 1 if assigning else 0
-                index = value["args"][position] if len(value["args"]) > position else value["kwargs"].get("_patternIndex")
-                patterns = [row for row in snapshot["patterns"] if type(index) is int and row["index"] == index
-                            and row["resolution"] == "resolved"]
+                index = (
+                    value["args"][position]
+                    if len(value["args"]) > position
+                    else value["kwargs"].get("_patternIndex")
+                )
+                patterns = [
+                    row
+                    for row in snapshot["patterns"]
+                    if type(index) is int
+                    and row["index"] == index
+                    and row["resolution"] == "resolved"
+                ]
                 if len(patterns) != 1:
                     raise ValueError("TARGET_UNRESOLVED")
                 fabric = None
                 if assigning:
                     fi = value["args"][0] if value["args"] else value["kwargs"].get("_fabricIndex")
-                    scope = value["args"][2] if len(value["args"]) > 2 else value["kwargs"].get("_assignOption")
-                    fabrics = [row for row in snapshot["fabrics"] if type(fi) is int and row["index"] == fi
-                               and row["resolution"] == "resolved"]
+                    scope = (
+                        value["args"][2]
+                        if len(value["args"]) > 2
+                        else value["kwargs"].get("_assignOption")
+                    )
+                    fabrics = [
+                        row
+                        for row in snapshot["fabrics"]
+                        if type(fi) is int
+                        and row["index"] == fi
+                        and row["resolution"] == "resolved"
+                    ]
                     if len(fabrics) != 1 or type(scope) is not int or scope != 1:
                         raise ValueError("FABRIC_SCOPE_UNRESOLVED")
                     fabric = fabrics[0]
@@ -1457,37 +1970,65 @@ class V3Facade:
                 observed_preconditions = ("target_resolved", "colorway_scope_resolved")
                 if value['function'] == 'SetArrangement':
                     from .arrangement_profile import arrangement_guard
-                    target_guard = arrangement_guard(self.session, patterns[0], snapshot, value['args'][1])
+
+                    target_guard = arrangement_guard(
+                        self.session, patterns[0], snapshot, value['args'][1]
+                    )
                     observed_preconditions = ('target_resolved', 'arrangement_point_observed')
-            if (effects & {"scene_write", "destructive"}
-                    and self.session.bridge.transactions.owner(self.session.instance) is None):
+            if (
+                effects & {"scene_write", "destructive"}
+                and self.session.bridge.transactions.owner(self.session.instance) is None
+            ):
                 checkpoint = self.session.checkpoint({}, timeout=deadline - time.monotonic())
                 if not checkpoint["valid"]:
                     failed = OperationResult(**checkpoint["result"]).to_v2()
-                    return {**failed, "status": "unknown_outcome" if failed["changed"] is None else "error",
-                            "reason_code": "CHECKPOINT_INVALID", "requested_operation_state": "not_submitted",
-                            "requested_capability_id": value["capability_id"], "checkpoint": checkpoint}
-            result = self.session.call(value, timeout=deadline - time.monotonic(),
-                                       target_preconditions=target_guard,
-                                       observed_preconditions=observed_preconditions)
-            if (effects & {"scene_write", "destructive"} and result["api_outcome"] == "success"
-                    and result["postcondition_state"] == "passed"):
+                    return {
+                        **failed,
+                        "status": "unknown_outcome" if failed["changed"] is None else "error",
+                        "reason_code": "CHECKPOINT_INVALID",
+                        "requested_operation_state": "not_submitted",
+                        "requested_capability_id": value["capability_id"],
+                        "checkpoint": checkpoint,
+                    }
+            result = self.session.call(
+                value,
+                timeout=deadline - time.monotonic(),
+                target_preconditions=target_guard,
+                observed_preconditions=observed_preconditions,
+            )
+            if (
+                effects & {"scene_write", "destructive"}
+                and result["api_outcome"] == "success"
+                and result["postcondition_state"] == "passed"
+            ):
                 self.session.bridge.transactions.advance(self.session)
         mapped = OperationResult(**result).to_v2()
         if mapped["status"] == "unknown":
             mapped["status"] = "unknown_outcome"
-        mapped.update(request_id=result["request_id"], capability_id=value["capability_id"],
-                      route="python_api" if value["kind"] == "api" else "workflow",
-                      effect_state=result["effect_state"], artifacts=result["artifacts"])
+        mapped.update(
+            request_id=result["request_id"],
+            capability_id=value["capability_id"],
+            route="python_api" if value["kind"] == "api" else "workflow",
+            effect_state=result["effect_state"],
+            artifacts=result["artifacts"],
+        )
         from .shared.codec import CodecError, NativeCodec
+
         try:
             decoded = NativeCodec().decode(result["result"])
-            if (result["postcondition_state"] != "not_applicable" and isinstance(decoded, dict)
-                    and set(decoded) == {"native_return", "postcondition"}):
+            if (
+                result["postcondition_state"] != "not_applicable"
+                and isinstance(decoded, dict)
+                and set(decoded) == {"native_return", "postcondition"}
+            ):
                 mapped["postcondition_observation"] = decoded["postcondition"]
                 decoded = decoded["native_return"]
             if value["kind"] == "workflow" and value["workflow"] in {"checkpoint", "save_project"}:
-                decoded = {"path": decoded, "validation": "artifact_presence", "reopen_verified": False}
+                decoded = {
+                    "path": decoded,
+                    "validation": "artifact_presence",
+                    "reopen_verified": False,
+                }
             mapped["result"] = decoded
             mapped["result_encoding"] = "json_value"
         except CodecError:
@@ -1499,6 +2040,9 @@ class V3Facade:
             mapped["checkpoint"] = checkpoint
             if mapped["status"] != "ok":
                 unknown = result["effect_state"] == "unknown"
-                mapped.update(changed=None if unknown else True, effect_state="unknown" if unknown else "partial",
-                              effect_scope="checkpoint_applied_requested_operation_did_not_complete")
+                mapped.update(
+                    changed=None if unknown else True,
+                    effect_state="unknown" if unknown else "partial",
+                    effect_scope="checkpoint_applied_requested_operation_did_not_complete",
+                )
         return mapped

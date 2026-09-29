@@ -72,14 +72,14 @@ def test_external_ui_action_requires_confirmation_before_any_ui_call(tmp_path, m
 def test_goz_runtime_license_precondition_blocks_ui(monkeypatch):
     context = create_offline_runtime()
     context.dependencies = lambda: {
-            "zbrush_goz": {
-                "available": None,
-                "operational": False,
-                "status": "input_required",
-                "reason": "Active Maxon license required",
-                "required": "Select the license in Maxon App",
-            }
+        "zbrush_goz": {
+            "available": None,
+            "operational": False,
+            "status": "input_required",
+            "reason": "Active Maxon license required",
+            "required": "Select the license in Maxon App",
         }
+    }
     context.ui_factory = lambda pid: (_ for _ in ()).throw(AssertionError("UI must not be reached"))
     engine = Engine(context)
 

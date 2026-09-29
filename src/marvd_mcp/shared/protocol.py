@@ -3,13 +3,15 @@
 The package's OperationResult is the *body* of a signed correlated receipt;
 it is not by itself an authenticated transport response.
 """
+
 from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
-from datetime import datetime, timezone
-from typing import Any, Mapping
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from .codec import canonical_bytes, digest, sign, verify
@@ -38,9 +40,13 @@ def sha256(value: Any) -> str:
 
 
 def timestamp(value: Any) -> float:
-    if not isinstance(value, str) or re.fullmatch(
-        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})", value
-    ) is None:
+    if (
+        not isinstance(value, str)
+        or re.fullmatch(
+            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})", value
+        )
+        is None
+    ):
         raise ProtocolError("Expected an explicit timezone date-time")
     try:
         return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
@@ -49,7 +55,7 @@ def timestamp(value: Any) -> float:
 
 
 def iso_time(value: float) -> str:
-    return datetime.fromtimestamp(value, timezone.utc).isoformat()
+    return datetime.fromtimestamp(value, UTC).isoformat()
 
 
 def positive_seconds(value: Any) -> float:
@@ -111,7 +117,9 @@ def _authenticated(value: dict[str, Any], secret: bytes) -> None:
 
 
 def validate_operation(operation: Any) -> None:
-    _fields(operation, {"kind", "capability_id", "module", "function", "workflow", "args", "kwargs"})
+    _fields(
+        operation, {"kind", "capability_id", "module", "function", "workflow", "args", "kwargs"}
+    )
     _text(operation["capability_id"])
     if not isinstance(operation["args"], list) or not isinstance(operation["kwargs"], dict):
         raise ProtocolError("Invalid operation arguments")
@@ -132,12 +140,31 @@ def validate_operation(operation: Any) -> None:
     canonical_bytes(operation)
 
 
-def validate_request(value: Any, secret: bytes | None = None, *,
-                     instance: InstanceIdentity | None = None,
-                     now: float | None = None) -> dict[str, Any]:
-    _fields(value, {"protocol_version", "request_id", "session_id", "instance", "document_id",
-                    "transaction_id", "prepared_action_id", "plan_sha256", "config_sha256",
-                    "contract_sha256", "deadline_at", "operation", "signature"})
+def validate_request(
+    value: Any,
+    secret: bytes | None = None,
+    *,
+    instance: InstanceIdentity | None = None,
+    now: float | None = None,
+) -> dict[str, Any]:
+    _fields(
+        value,
+        {
+            "protocol_version",
+            "request_id",
+            "session_id",
+            "instance",
+            "document_id",
+            "transaction_id",
+            "prepared_action_id",
+            "plan_sha256",
+            "config_sha256",
+            "contract_sha256",
+            "deadline_at",
+            "operation",
+            "signature",
+        },
+    )
     if type(value["protocol_version"]) is not int or value["protocol_version"] != 3:
         raise ProtocolError("Only protocol v3 is accepted")
     for key in ("request_id", "session_id", "transaction_id", "prepared_action_id"):
@@ -160,16 +187,44 @@ def validate_request(value: Any, secret: bytes | None = None, *,
 
 
 def correlation(request: Mapping[str, Any]) -> dict[str, Any]:
-    return {**{key: request[key] for key in (
-        "protocol_version", "request_id", "session_id", "instance", "document_id",
-        "transaction_id", "prepared_action_id", "plan_sha256", "config_sha256", "contract_sha256"
-    )}, "capability_id": request["operation"]["capability_id"], "request_sha256": digest(request)}
+    return {
+        **{
+            key: request[key]
+            for key in (
+                "protocol_version",
+                "request_id",
+                "session_id",
+                "instance",
+                "document_id",
+                "transaction_id",
+                "prepared_action_id",
+                "plan_sha256",
+                "config_sha256",
+                "contract_sha256",
+            )
+        },
+        "capability_id": request["operation"]["capability_id"],
+        "request_sha256": digest(request),
+    }
 
 
 def validate_result(result: Any, request_id: str) -> None:
-    _fields(result, {"protocol_version", "request_id", "transport_state", "api_outcome",
-                     "postcondition_state", "effect_state", "native_started", "reason_code",
-                     "result", "evidence_origin", "artifacts"})
+    _fields(
+        result,
+        {
+            "protocol_version",
+            "request_id",
+            "transport_state",
+            "api_outcome",
+            "postcondition_state",
+            "effect_state",
+            "native_started",
+            "reason_code",
+            "result",
+            "evidence_origin",
+            "artifacts",
+        },
+    )
     if type(result["protocol_version"]) is not int or result["protocol_version"] != 3:
         raise ProtocolError("Invalid result version")
     if result["request_id"] != request_id:
@@ -197,7 +252,12 @@ def validate_result(result: Any, request_id: str) -> None:
     for artifact in result["artifacts"]:
         _fields(artifact, {"path", "verification_level", "sha256"})
         _text(artifact["path"])
-        if artifact["verification_level"] not in {"presence", "structure", "dependency_closure", "consumer"}:
+        if artifact["verification_level"] not in {
+            "presence",
+            "structure",
+            "dependency_closure",
+            "consumer",
+        }:
             raise ProtocolError("Invalid artifact verification level")
         if artifact["sha256"] is not None:
             sha256(artifact["sha256"])

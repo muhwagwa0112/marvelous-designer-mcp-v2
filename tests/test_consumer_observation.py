@@ -1,4 +1,5 @@
 """Consumer measurements on existing exports, with no MD involved (R6/R7 consumer path)."""
+
 from __future__ import annotations
 
 import sys
@@ -46,7 +47,7 @@ def test_installed_openusd_measures_an_export_in_metres(tmp_path):
     assert measurements["format"] == "usd" and measurements["mesh_count"] == 1
     assert measurements["scene_meters_per_unit"] == 0.01
     dimensions = measurements["meshes"][0]["dimensions"]
-    assert dimensions[0] == pytest.approx(1.0)      # 100 stage units * 0.01 m/unit
+    assert dimensions[0] == pytest.approx(1.0)  # 100 stage units * 0.01 m/unit
     assert dimensions[1] == pytest.approx(0.5)
     assert measurements["meshes"][0]["vertices"] == 4
     assert Path(result["evidence_path"]).is_file()
@@ -89,8 +90,9 @@ def test_cd067_a_missing_consumer_keeps_the_check_structural(tmp_path):
 def test_cd068_proxy_numbers_never_claim_solver_quality(tmp_path):
     usd = tmp_path / "cache.usda"
     generate_owned_fixture_set(tmp_path / "own")
-    usd.write_text((tmp_path / "own" / "cache-validator.usda").read_text(encoding="utf-8"),
-                   encoding="utf-8")
+    usd.write_text(
+        (tmp_path / "own" / "cache-validator.usda").read_text(encoding="utf-8"), encoding="utf-8"
+    )
     observed = observe_export_proxy(usd, consumer_available=False)
     assert observed["observation"]["time_samples"] == MOTION_FRAMES
     assert observed["format"] == "usda"
@@ -101,17 +103,31 @@ def test_cd068_proxy_numbers_never_claim_solver_quality(tmp_path):
 
 
 def test_cd066_a_user_input_condition_becomes_a_scope_outcome():
-    condition = Condition(source_id="U07", question="Which motion source is authoritative?",
-                          owner="user", resolve_with="user_supplied_motion",
-                          block_scope="animation", build="build", contract="contract",
-                          fixture="motion", requires_user_input=True)
+    condition = Condition(
+        source_id="U07",
+        question="Which motion source is authoritative?",
+        owner="user",
+        resolve_with="user_supplied_motion",
+        block_scope="animation",
+        build="build",
+        contract="contract",
+        fixture="motion",
+        requires_user_input=True,
+    )
     outcome = scoped_outcome(condition)
     assert outcome["status"] == "NOT_RUN_AUTH" and outcome["native_calls"] == 0
     assert "credentials" in outcome["note"]
-    native = Condition(source_id="U09", question="Does the solver fit the cloth?",
-                       owner="R6", resolve_with="native_host", block_scope="simulation",
-                       build="build", contract="contract", fixture="cloth",
-                       prerequisites=("owned_fixture_checkpoint",))
+    native = Condition(
+        source_id="U09",
+        question="Does the solver fit the cloth?",
+        owner="R6",
+        resolve_with="native_host",
+        block_scope="simulation",
+        build="build",
+        contract="contract",
+        fixture="cloth",
+        prerequisites=("owned_fixture_checkpoint",),
+    )
     assert scoped_outcome(native)["status"] == "NOT_RUN_ENVIRONMENT"
     resolved = proof_scope_outcome(native, {"verified": True, "native_calls": 1})
     assert resolved["status"] == "resolved" and resolved["native_calls"] == 1

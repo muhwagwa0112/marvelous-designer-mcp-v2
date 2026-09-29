@@ -6,6 +6,7 @@ cache is reopened with OpenUSD, discovery is measured against a declared budget,
 OBJ is never reported as a native pattern or a saved document. A case that cannot run is skipped
 with its exact reason instead of being counted as a pass.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -87,19 +88,25 @@ def independent_bvh_read(text: str) -> dict:
     while tokens[index] != "MOTION":
         token = tokens[index]
         if token in {"ROOT", "JOINT"}:
-            joints.append({"kind": token, "name": tokens[index + 1],
-                           "parent": owners[-1] if owners else None,
-                           "offset": None, "channels": []})
+            joints.append(
+                {
+                    "kind": token,
+                    "name": tokens[index + 1],
+                    "parent": owners[-1] if owners else None,
+                    "offset": None,
+                    "channels": [],
+                }
+            )
             pending = True
             index += 2
             continue
         if token == "CHANNELS":
             count = int(tokens[index + 1])
-            joints[-1]["channels"] = tokens[index + 2:index + 2 + count]
+            joints[-1]["channels"] = tokens[index + 2 : index + 2 + count]
             index += 2 + count
             continue
         if token == "OFFSET":
-            joints[-1]["offset"] = tuple(float(value) for value in tokens[index + 1:index + 4])
+            joints[-1]["offset"] = tuple(float(value) for value in tokens[index + 1 : index + 4])
             index += 4
             continue
         if token == "End":
@@ -138,9 +145,9 @@ def independent_bvh_read(text: str) -> dict:
     assert tokens[index + 2] == "Frame" and tokens[index + 3] == "Time:"
     frame_time = float(tokens[index + 4])
     width = sum(len(joint["channels"]) for joint in joints)
-    values = [float(token) for token in tokens[index + 5:]]
+    values = [float(token) for token in tokens[index + 5 :]]
     assert len(values) == frames * width, (len(values), frames, width)
-    rows = [values[start:start + width] for start in range(0, len(values), width)]
+    rows = [values[start : start + width] for start in range(0, len(values), width)]
     return {"joints": joints, "frames": frames, "frame_time": frame_time, "rows": rows}
 
 
@@ -149,10 +156,10 @@ def test_rw_035_bvh_channel_count_matches_declared_layout(fixture_set):
     text = (root / "motion.bvh").read_text(encoding="utf-8")
     hierarchy, motion = read_bvh_parts(text)
     declared = [int(size) for size in re.findall(r"^\s*CHANNELS (\d+)", hierarchy, re.M)]
-    assert declared == [6, 3, 3, 3]                      # root 1 + three child joints
+    assert declared == [6, 3, 3, 3]  # root 1 + three child joints
     total = sum(declared)
     assert total == 6 + 3 * (len(declared) - 1) == 15
-    rows = [line.split() for line in motion[2:]]         # skip Frames and Frame Time
+    rows = [line.split() for line in motion[2:]]  # skip Frames and Frame Time
     assert len(rows) == MOTION_FRAMES == 61
     assert sorted({len(row) for row in rows}) == [total]
     assert manifest["motion_layout"]["total_channels"] == total
@@ -160,8 +167,10 @@ def test_rw_035_bvh_channel_count_matches_declared_layout(fixture_set):
     assert sorted({len(row) for row in motion_frames()}) == [total]
     # the count is enforced, not decorative: one missing value on one frame is rejected
     lines = text.splitlines()
-    first_row = next(position for position, line in enumerate(lines)
-                     if line.startswith(BVH_ROW_BOUNDARY)) + 1
+    first_row = (
+        next(position for position, line in enumerate(lines) if line.startswith(BVH_ROW_BOUNDARY))
+        + 1
+    )
     lines[first_row + 7] = " ".join(lines[first_row + 7].split()[:-1])
     with pytest.raises(ValueError, match="BVH_CHANNEL_ROW_MISMATCH"):
         parse_bvh("\n".join(lines) + "\n")
@@ -197,17 +206,36 @@ def test_rw_036_the_same_bvh_reopens_in_blender_background(fixture_set, tmp_path
         pytest.skip(f"no verified Blender on this host: {receipt['reason_code']}")
     script = tmp_path / "m05_reopen_bvh.py"
     script.write_text(BLENDER_REOPEN_SCRIPT, encoding="utf-8", newline="\n")
-    command = [receipt["executable"], "--background", "--factory-startup", "--disable-autoexec",
-               "--python-exit-code", "23", "--python", str(script), "--",
-               str(root / "motion.bvh"), str(MOTION_FPS), "0"]
-    completed = subprocess.run(command, capture_output=True, timeout=BLENDER_TIMEOUT_SECONDS,
-                               check=False, stdin=subprocess.DEVNULL)
+    command = [
+        receipt["executable"],
+        "--background",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--python-exit-code",
+        "23",
+        "--python",
+        str(script),
+        "--",
+        str(root / "motion.bvh"),
+        str(MOTION_FPS),
+        "0",
+    ]
+    completed = subprocess.run(
+        command,
+        capture_output=True,
+        timeout=BLENDER_TIMEOUT_SECONDS,
+        check=False,
+        stdin=subprocess.DEVNULL,
+    )
     assert completed.returncode == 0, completed.stderr.decode("utf-8", "replace")[-800:]
     stdout = completed.stdout.decode("utf-8", "replace")
-    payload = json.loads(next(line[len("M05REOPEN"):] for line in stdout.splitlines()
-                              if line.startswith("M05REOPEN")))
+    payload = json.loads(
+        next(
+            line[len("M05REOPEN") :] for line in stdout.splitlines() if line.startswith("M05REOPEN")
+        )
+    )
     assert payload["bones"] == ["Hips", "Joint1", "Joint2", "Joint3"]
-    assert payload["fcurves"] == 15                     # the same 15 declared channels
+    assert payload["fcurves"] == 15  # the same 15 declared channels
     assert payload["location_curves"] == 3 and payload["rotation_curves"] == 12
     assert payload["keys_per_curve"] == [MOTION_FRAMES] == [61]
     # Blender's importer places the first sample at frame 1, so the span is the time axis.
@@ -263,8 +291,10 @@ def test_rw_038_time_axis_and_units_match_the_motion_fixture(fixture_set):
     assert (end - start) / rate == 2.0
     assert float(UsdGeom.GetStageMetersPerUnit(stage)) == pytest.approx(0.001)
     assert str(UsdGeom.GetStageUpAxis(stage)) == "Y"
-    samples = [float(code) for code in
-               stage.GetPrimAtPath("/Cloth/Proxy").GetAttribute("points").GetTimeSamples()]
+    samples = [
+        float(code)
+        for code in stage.GetPrimAtPath("/Cloth/Proxy").GetAttribute("points").GetTimeSamples()
+    ]
     seconds = [code / rate for code in samples]
     assert len(seconds) == 61 and seconds[0] == 0.0 and seconds[-1] == 2.0
     assert all(later > earlier for earlier, later in zip(seconds, seconds[1:], strict=False))
@@ -291,12 +321,13 @@ def test_rw_039_discovery_stops_at_the_declared_budget(tmp_path, monkeypatch):
     (buried / "blender.exe").write_bytes(b"not a portable executable")
     total_files = sum(1 for path in tree.rglob("*") if path.is_file())
     budget = consumers.DiscoveryBudget(max_directories=6, max_files=20000, max_depth=5)
-    report = consumers.discover_consumers(receipts=(), path_entries=[],
-                                          install_roots={"blender": [tree]}, budgets=budget)
+    report = consumers.discover_consumers(
+        receipts=(), path_entries=[], install_roots={"blender": [tree]}, budgets=budget
+    )
     walk = report["walk"]
     assert walk["stopped"] is True and walk["stop_reason"] == "directory_budget"
     assert walk["visited_directories"] == budget.max_directories == 6
-    assert walk["visited_files"] < total_files      # the tree was never materialised
+    assert walk["visited_files"] < total_files  # the tree was never materialised
     blender = report["consumers"]["blender"]
     assert blender["state"] == "missing" and blender["reason_code"] == "DISCOVERY_BUDGET_REACHED"
     # one unreadable directory is reported and excluded: the walk continues where it stopped
@@ -309,8 +340,9 @@ def test_rw_039_discovery_stops_at_the_declared_budget(tmp_path, monkeypatch):
 
     monkeypatch.setattr(consumers, "_scandir", guarded)
     wide = consumers.DiscoveryBudget(max_directories=64, max_files=20000, max_depth=5)
-    retry = consumers.discover_consumers(receipts=(), path_entries=[],
-                                         install_roots={"blender": [tree]}, budgets=wide)
+    retry = consumers.discover_consumers(
+        receipts=(), path_entries=[], install_roots={"blender": [tree]}, budgets=wide
+    )
     assert retry["walk"]["excluded_counts"].get("permission_denied") == 1
     assert retry["walk"]["visited_directories"] > budget.max_directories
     assert any(row["reason"] == "permission_denied" for row in retry["walk"]["excluded"])
@@ -321,12 +353,14 @@ def test_rw_039_discovery_stops_at_the_declared_budget(tmp_path, monkeypatch):
 def test_rw_040_installed_consumers_are_probed_with_real_receipts():
     pytest.importorskip("pxr")
     report = consumers.discover_consumers()
-    assert report["walk"]["visited_directories"] > 0      # a search ran; not a default missing
+    assert report["walk"]["visited_directories"] > 0  # a search ran; not a default missing
     blender = report["consumers"]["blender"]
     openusd = report["consumers"]["openusd"]
     if blender["state"] != "found" and openusd["state"] != "found":
-        pytest.skip(f"no consumer verifies here: blender={blender['reason_code']} "
-                    f"openusd={openusd['reason_code']}")
+        pytest.skip(
+            f"no consumer verifies here: blender={blender['reason_code']} "
+            f"openusd={openusd['reason_code']}"
+        )
     for receipt in (blender, openusd):
         if receipt["state"] != "found":
             continue
@@ -334,8 +368,13 @@ def test_rw_040_installed_consumers_are_probed_with_real_receipts():
         assert receipt["discovery_source"] in consumers.DISCOVERY_ORDER
         assert receipt["exit_code"] == 0 and re.fullmatch(r"\d+(\.\d+)+", receipt["version"])
         assert receipt["invoked_command"] and receipt["executable"] == receipt["invoked_command"][0]
-        repeat = subprocess.run(receipt["invoked_command"], capture_output=True, timeout=180,
-                                check=False, stdin=subprocess.DEVNULL)
+        repeat = subprocess.run(
+            receipt["invoked_command"],
+            capture_output=True,
+            timeout=180,
+            check=False,
+            stdin=subprocess.DEVNULL,
+        )
         assert repeat.returncode == 0
         assert receipt["version"] in repeat.stdout.decode("utf-8", "replace")
     if blender["state"] == "found":
@@ -355,12 +394,17 @@ def test_rw_041_a_generated_obj_is_never_a_native_pattern_success(fixture_set, t
     assert provenance["md_pattern_created"] is False
     assert provenance["fabric_assignment_created"] is False
     assert provenance["zprj_created"] is False
-    assert provenance["native_steps_remaining"] == ["pattern_creation", "fabric_assignment",
-                                                    "zprj_export"]
+    assert provenance["native_steps_remaining"] == [
+        "pattern_creation",
+        "fabric_assignment",
+        "zprj_export",
+    ]
     assert manifest["native_calls"] == 0
-    assert manifest["native_scope"] == {"solver_quality": "not_claimed",
-                                        "avatar_mapping": "NOT_RUN_ENVIRONMENT",
-                                        "bvh_mapping": "synthetic_only"}
+    assert manifest["native_scope"] == {
+        "solver_quality": "not_claimed",
+        "avatar_mapping": "NOT_RUN_ENVIRONMENT",
+        "bvh_mapping": "synthetic_only",
+    }
     assert not [path for path in root.rglob("*") if path.suffix.lower() in {".zprj", ".zpac"}]
     obj = observe_export_proxy(root / "patterns.obj")
     assert obj["quality_claim"] == "none" and obj["structure_only"] is True
@@ -406,7 +450,7 @@ def test_m05_fixture_publication_reuses_only_matching_bytes(tmp_path):
     assert blocked["status"] == "tampered"
     assert blocked["reason_code"] == "FIXTURE_CONTENT_HASH_MISMATCH"
     assert blocked["expected_sha256"] == first["files"]["motion.bvh"]
-    assert tampered.read_bytes() == b"not the generated motion"    # no silent repair
+    assert tampered.read_bytes() == b"not the generated motion"  # no silent repair
     repaired = publish_fixture_set(root, overwrite=True, probe_consumers=False)
     assert repaired["status"] == "written" and repaired["replaced"] == ["motion.bvh"]
     assert digest(tampered) == repaired["files"]["motion.bvh"]

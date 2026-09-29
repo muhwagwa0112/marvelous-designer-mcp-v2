@@ -1,4 +1,5 @@
 """Pure, conservative duplicate-material removal; not an MTL verifier."""
+
 from __future__ import annotations
 
 import hashlib
@@ -8,12 +9,13 @@ from ..presets.export_profiles import ExportError
 from .formats import _tokens
 from .paths import InspectionLimits
 
-
 _LIMITS = InspectionLimits()
 
 
 def normalize_identical_mtl(
-    data: bytes, *, max_bytes: int = _LIMITS.max_text_bytes,
+    data: bytes,
+    *,
+    max_bytes: int = _LIMITS.max_text_bytes,
 ) -> tuple[bytes, dict]:
     """Remove later definitions only when their ordered directive tokens match.
 
@@ -71,8 +73,7 @@ def normalize_identical_mtl(
             line = stream.readline(_LIMITS.max_line_bytes + 1)
             if not line:
                 break
-            if (index == _LIMITS.max_records or
-                    len(line.encode("utf-8")) > _LIMITS.max_line_bytes):
+            if index == _LIMITS.max_records or len(line.encode("utf-8")) > _LIMITS.max_line_bytes:
                 raise ExportError("ARTIFACT_RECORD_LIMIT")
             parts = _tokens(line)
             if parts and parts[0].lower() == "newmtl":

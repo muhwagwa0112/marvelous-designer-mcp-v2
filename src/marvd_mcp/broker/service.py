@@ -4,21 +4,23 @@ The broker owns execution. Clients (MCP transports, CLI, scripts) submit or insp
 session-scoped named pipe and may disconnect at any time; nothing in this module ties job
 lifetime to a client, and closing a client never cancels or joins a job (LR01).
 """
+
 from __future__ import annotations
 
+import contextlib
 import json
 import secrets
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from ..atomic import atomic_write_json, read_json
 from ..lock import InterProcessLock
 from . import control
-from .named_pipe import (BrokerUnavailable, MAX_FRAME_BYTES, PipeServer, current_identity,
-                         pipe_name)
+from .named_pipe import MAX_FRAME_BYTES, BrokerUnavailable, PipeServer, current_identity, pipe_name
 from .store import DuplicateJob, JobStore, broker_root
 from .worker import JobWorker
 
@@ -40,10 +42,8 @@ def read_descriptor(root: Path) -> dict | None:
 
 
 def clear_descriptor(root: Path) -> None:
-    try:
+    with contextlib.suppress(FileNotFoundError):
         descriptor_path(root).unlink()
-    except FileNotFoundError:
-        pass
 
 
 def pid_alive(pid: int) -> bool:
@@ -65,8 +65,14 @@ def pid_alive(pid: int) -> bool:
 
 
 class BrokerService:
-    def __init__(self, root: Path | None = None, *, runner: Callable[[dict], dict] | None = None,
-                 poll_seconds: float = 0.25, max_frame_bytes: int = MAX_FRAME_BYTES) -> None:
+    def __init__(
+        self,
+        root: Path | None = None,
+        *,
+        runner: Callable[[dict], dict] | None = None,
+        poll_seconds: float = 0.25,
+        max_frame_bytes: int = MAX_FRAME_BYTES,
+    ) -> None:
         self.root = Path(root) if root is not None else broker_root()
         self.root.mkdir(parents=True, exist_ok=True)
         self.store = JobStore(self.root)
@@ -89,20 +95,34 @@ class BrokerService:
             identity = current_identity()
             epoch = self.store.claim_epoch()
             self.descriptor = {
-                "schema_version": SCHEMA_VERSION, "pid": identity.pid, "sid": identity.sid,
-                "session_id": identity.session_id, "instance_id": str(uuid.uuid4()),
-                "nonce": secrets.token_urlsafe(24), "epoch": epoch, "root": str(self.root),
-                "pipe": pipe_name(self.root), "started_at": self._started_at,
+                "schema_version": SCHEMA_VERSION,
+                "pid": identity.pid,
+                "sid": identity.sid,
+                "session_id": identity.session_id,
+                "instance_id": str(uuid.uuid4()),
+                "nonce": secrets.token_urlsafe(24),
+                "epoch": epoch,
+                "root": str(self.root),
+                "pipe": pipe_name(self.root),
+                "started_at": self._started_at,
             }
             atomic_write_json(descriptor_path(self.root), self.descriptor)
             reconciled = self.store.reconcile_running()
             if reconciled:
                 self.log("reconciled_running", {"jobs": reconciled, "reason_code": "LEADER_LOST"})
-            self.pipe = PipeServer(self.descriptor["pipe"], self.handle,
-                                   max_bytes=self.max_frame_bytes, on_event=self.log)
+            self.pipe = PipeServer(
+                self.descriptor["pipe"],
+                self.handle,
+                max_bytes=self.max_frame_bytes,
+                on_event=self.log,
+            )
             self._threads = [
-                threading.Thread(target=self.pipe.serve_forever, args=(self._stop,),
-                                 name="marvd-broker-pipe", daemon=True),
+                threading.Thread(
+                    target=self.pipe.serve_forever,
+                    args=(self._stop,),
+                    name="marvd-broker-pipe",
+                    daemon=True,
+                ),
                 threading.Thread(target=self._worker_loop, name="marvd-broker-worker", daemon=True),
             ]
             for thread in self._threads:
@@ -123,10 +143,9 @@ class BrokerService:
             thread.join(max(0.0, deadline - time.monotonic()))
         clear_descriptor(self.root)
         self.log("stopped", None)
-        try:
+        # Stopping twice is allowed.
+        with contextlib.suppress(Exception):
             self._lock.__exit__(None, None, None)
-        except Exception:  # noqa: BLE001 - stopping twice is allowed
-            pass
         self._threads = []
         return {"status": "stopped", "root": str(self.root)}
 
@@ -142,9 +161,16 @@ class BrokerService:
 
     # -- internals ---------------------------------------------------------------
     def log(self, kind: str, detail: dict | None) -> None:
-        line = json.dumps({"at": time.time(), "pid": self.descriptor.get("pid", 0),
-                           "instance_id": self.descriptor.get("instance_id"), "kind": kind,
-                           "detail": detail}, sort_keys=True)
+        line = json.dumps(
+            {
+                "at": time.time(),
+                "pid": self.descriptor.get("pid", 0),
+                "instance_id": self.descriptor.get("instance_id"),
+                "kind": kind,
+                "detail": detail,
+            },
+            sort_keys=True,
+        )
         try:
             with self.log_path.open("a", encoding="utf-8") as handle:
                 handle.write(line + "\n")
@@ -161,8 +187,9 @@ class BrokerService:
             if settled is None:
                 self._stop.wait(max(0.05, self.poll_seconds))
             else:
-                self.log("job_settled", {"job_id": settled.get("job_id"),
-                                         "state": settled.get("state")})
+                self.log(
+                    "job_settled", {"job_id": settled.get("job_id"), "state": settled.get("state")}
+                )
 
     def _check_nonce(self, request: dict) -> str | None:
         if request.get("nonce") != self.descriptor.get("nonce"):
@@ -184,19 +211,29 @@ class BrokerService:
             return {"status": "rejected", "reason_code": "args_invalid"}
         try:
             if op == "submit":
-                return control.submit(args["kind"], args.get("request") or {},
-                                      job_id=args.get("job_id"), root=self.root)
+                return control.submit(
+                    args["kind"],
+                    args.get("request") or {},
+                    job_id=args.get("job_id"),
+                    root=self.root,
+                )
             if op == "status":
                 return control.status(args["job_id"], root=self.root)
             if op == "events":
-                return {"job_id": args["job_id"],
-                        "events": control.events(args["job_id"], after=int(args.get("after") or 0),
-                                                 root=self.root)}
+                return {
+                    "job_id": args["job_id"],
+                    "events": control.events(
+                        args["job_id"], after=int(args.get("after") or 0), root=self.root
+                    ),
+                }
             if op == "cancel":
                 return control.cancel(args["job_id"], root=self.root)
         except DuplicateJob as error:
-            return {"status": "rejected", "reason_code": "request_identity_reused",
-                    "detail": str(error)}
+            return {
+                "status": "rejected",
+                "reason_code": "request_identity_reused",
+                "detail": str(error),
+            }
         except KeyError as error:
             return {"status": "rejected", "reason_code": "args_missing", "detail": str(error)}
         except (TypeError, ValueError) as error:
@@ -208,11 +245,16 @@ class BrokerService:
         return {"status": "stopping", "root": str(self.root)}
 
     def broker_status(self) -> dict[str, Any]:
-        return {"status": "ok", "pid": self.descriptor.get("pid"),
-                "instance_id": self.descriptor.get("instance_id"),
-                "epoch": self.descriptor.get("epoch"), "pipe": self.descriptor.get("pipe"),
-                "root": str(self.root), "uptime_seconds": round(time.time() - self._started_at, 3),
-                "schema_version": SCHEMA_VERSION}
+        return {
+            "status": "ok",
+            "pid": self.descriptor.get("pid"),
+            "instance_id": self.descriptor.get("instance_id"),
+            "epoch": self.descriptor.get("epoch"),
+            "pipe": self.descriptor.get("pipe"),
+            "root": str(self.root),
+            "uptime_seconds": round(time.time() - self._started_at, 3),
+            "schema_version": SCHEMA_VERSION,
+        }
 
 
 def broker_ready(root: Path, *, wait_seconds: float = 0.0) -> dict | None:
@@ -227,8 +269,11 @@ def broker_ready(root: Path, *, wait_seconds: float = 0.0) -> dict | None:
                 answer = call(str(descriptor.get("pipe")), {"op": "ping"}, wait_ms=500)
             except BrokerUnavailable:
                 answer = None
-            if answer and answer.get("status") == "ok" \
-                    and answer.get("instance_id") == descriptor.get("instance_id"):
+            if (
+                answer
+                and answer.get("status") == "ok"
+                and answer.get("instance_id") == descriptor.get("instance_id")
+            ):
                 return descriptor
         if time.monotonic() >= deadline:
             return None

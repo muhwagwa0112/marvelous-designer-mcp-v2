@@ -1,4 +1,5 @@
 """v3 -> v4 migration: tables added, v3 data preserved, backup taken once (N02 / 04.B)."""
+
 import sqlite3
 import sys
 import time
@@ -19,8 +20,12 @@ V3_ONLY = (
 
 def tables(path: Path) -> set[str]:
     with sqlite3.connect(path) as connection:
-        return {row[0] for row in connection.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+        return {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+            )
+        }
 
 
 def user_version(path: Path) -> int:
@@ -47,7 +52,8 @@ def test_existing_v3_database_is_backed_up_and_preserved(tmp_path):
             connection.execute(statement)
         connection.execute(
             "INSERT INTO writers VALUES('instance-a', ?, 'owner', 'session', 1.0, 2.0, 1)",
-            (b"identity",))
+            (b"identity",),
+        )
         connection.execute("PRAGMA user_version=3")
     database = StateDatabase(path, clock=time.time)
     assert database.migration_backup is not None and database.migration_backup.is_file()
@@ -58,7 +64,7 @@ def test_existing_v3_database_is_backed_up_and_preserved(tmp_path):
     assert {"writers", "requests"} <= present and set(V4_TABLES) <= present
     with sqlite3.connect(path) as connection:
         row = connection.execute("SELECT instance_key, recovery_required FROM writers").fetchone()
-    assert row == ("instance-a", 1)          # the v3 row survives the migration unchanged
+    assert row == ("instance-a", 1)  # the v3 row survives the migration unchanged
 
 
 def test_reopening_a_v4_database_does_not_migrate_again(tmp_path):

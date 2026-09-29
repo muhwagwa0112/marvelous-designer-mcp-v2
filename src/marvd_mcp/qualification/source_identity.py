@@ -106,16 +106,24 @@ def is_execution_input(path: str) -> bool:
 
 
 def execution_input_files(manifest: dict[str, Any]) -> list[dict[str, Any]]:
-    return [entry for entry in manifest.get("files", ())
-            if is_execution_input(str(entry.get("path", "")))]
+    return [
+        entry
+        for entry in manifest.get("files", ())
+        if is_execution_input(str(entry.get("path", "")))
+    ]
 
 
 def documentation_files(manifest: dict[str, Any]) -> list[dict[str, Any]]:
-    return [entry for entry in manifest.get("files", ())
-            if not is_execution_input(str(entry.get("path", "")))]
+    return [
+        entry
+        for entry in manifest.get("files", ())
+        if not is_execution_input(str(entry.get("path", "")))
+    ]
 
 
-def require_same_execution_inputs(expected: dict[str, Any], actual: dict[str, Any]) -> dict[str, Any]:
+def require_same_execution_inputs(
+    expected: dict[str, Any], actual: dict[str, Any]
+) -> dict[str, Any]:
     """Admission for a running candidate: identical executable inputs, prose may differ."""
     for record in (expected, actual):
         if not record.get("files") or content_digest(record["files"]) != record.get(

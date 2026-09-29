@@ -1,4 +1,5 @@
 """Document identity is derived from the path, not minted per client (R5)."""
+
 import os
 from uuid import UUID, uuid5
 
@@ -16,10 +17,10 @@ def test_identity_is_stable_across_callers_and_spellings(tmp_path):
     assert first == document_identity(document.as_posix())
     assert first == document_identity(os.path.normcase(str(document)))
     assert first != document_identity(tmp_path / "other.zprj")
-    assert UUID(first).version == 5            # derived, not random
-    assert document_identity(document) == str(uuid5(DOCUMENT_NAMESPACE,
-                                                    "marvd-document:" + os.path.normcase(
-                                                        str(document.resolve()))))
+    assert UUID(first).version == 5  # derived, not random
+    assert document_identity(document) == str(
+        uuid5(DOCUMENT_NAMESPACE, "marvd-document:" + os.path.normcase(str(document.resolve())))
+    )
     with pytest.raises(ValueError):
         document_identity("")
 
@@ -47,8 +48,10 @@ def test_registry_refuses_a_rewritten_identity(tmp_path):
     document.write_bytes(b"zprj")
     record = registry.identify(document)
     with store.connect() as db:
-        db.execute("UPDATE documents SET document_id=? WHERE path=?",
-                   ("11111111-2222-3333-4444-555555555555", record["path"]))
+        db.execute(
+            "UPDATE documents SET document_id=? WHERE path=?",
+            ("11111111-2222-3333-4444-555555555555", record["path"]),
+        )
     with pytest.raises(ValueError, match="DOCUMENT_IDENTITY_CONFLICT"):
         registry.identify(document)
 
@@ -71,9 +74,11 @@ def test_the_live_document_session_is_not_the_path_artifact(tmp_path):
     artifact = DocumentRegistry(JobStore(tmp_path / "broker")).identify(document)["document_id"]
     assert artifact == artifact_id(document)
     registry = DocumentSessionRegistry(JobStore(tmp_path / "broker"))
-    first = registry.identify(instance_process_key="process-a", artifact=artifact, path=document,
-                              session_confirmed=True)
-    second = registry.identify(instance_process_key="process-b", artifact=artifact, path=document,
-                               session_confirmed=True)
+    first = registry.identify(
+        instance_process_key="process-a", artifact=artifact, path=document, session_confirmed=True
+    )
+    second = registry.identify(
+        instance_process_key="process-b", artifact=artifact, path=document, session_confirmed=True
+    )
     assert first["artifact_id"] == second["artifact_id"] == artifact
     assert first["document_id"] != second["document_id"]

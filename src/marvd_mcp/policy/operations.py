@@ -32,21 +32,36 @@ class PolicyDecision:
 
 def evaluate_effects(context: OperationContext, *, approved_scope: bool = False) -> PolicyDecision:
     effects = context.effects
-    if not effects or effects - {"scene_read", "scene_write", "file_write", "destructive", "external"}:
+    if not effects or effects - {
+        "scene_read",
+        "scene_write",
+        "file_write",
+        "destructive",
+        "external",
+    }:
         return PolicyDecision(False, "CONTRACT_UNRESOLVED")
     if set(context.required_preconditions) - context.observed_preconditions:
         return PolicyDecision(False, "PRECONDITION_UNOBSERVED")
     changing = bool(effects - {"scene_read"})
-    if changing and (not context.instance or not context.document_id or not context.contract_sha256
-                     or not context.config_sha256):
+    if changing and (
+        not context.instance
+        or not context.document_id
+        or not context.contract_sha256
+        or not context.config_sha256
+    ):
         return PolicyDecision(False, "INSTANCE_UNRESOLVED")
     approval = bool(effects & {"destructive", "external"}) and not approved_scope
-    return PolicyDecision(not approval, "APPROVAL_REQUIRED" if approval else None,
-                          approval, bool(effects & {"scene_write", "destructive"}))
+    return PolicyDecision(
+        not approval,
+        "APPROVAL_REQUIRED" if approval else None,
+        approval,
+        bool(effects & {"scene_write", "destructive"}),
+    )
 
 
-def validate_ui_binding(capability: Any, action: str, selector: dict[str, Any],
-                        arguments: dict[str, Any]) -> PolicyDecision:
+def validate_ui_binding(
+    capability: Any, action: str, selector: dict[str, Any], arguments: dict[str, Any]
+) -> PolicyDecision:
     expected = capability.selector or {}
     if capability.route.value != "ui_automation":
         return PolicyDecision(False, "UI_TARGET_MISMATCH")

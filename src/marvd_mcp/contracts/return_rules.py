@@ -19,17 +19,22 @@ def evaluate_api_return(value: Any, rule: str) -> ReturnEvaluation:
     if rule == "BooleanSuccess":
         if type(value) is not bool:
             return ReturnEvaluation("unknown", "RETURN_TYPE_MISMATCH")
-        return ReturnEvaluation("success" if value else "failed", None if value else "API_REPORTED_FAILURE")
+        return ReturnEvaluation(
+            "success" if value else "failed", None if value else "API_REPORTED_FAILURE"
+        )
     if rule == "NonNegativeIndex":
         if type(value) is not int:  # bool is deliberately excluded
             return ReturnEvaluation("unknown", "RETURN_TYPE_MISMATCH")
-        return ReturnEvaluation("success" if value >= 0 else "failed",
-                                None if value >= 0 else "INVALID_RETURN_INDEX")
+        return ReturnEvaluation(
+            "success" if value >= 0 else "failed", None if value >= 0 else "INVALID_RETURN_INDEX"
+        )
     if rule == "NonEmptyPath":
         if type(value) is not str:
             return ReturnEvaluation("unknown", "RETURN_TYPE_MISMATCH")
         valid = bool(value.strip()) and "\x00" not in value
-        return ReturnEvaluation("success" if valid else "failed", None if valid else "EMPTY_RETURN_PATH")
+        return ReturnEvaluation(
+            "success" if valid else "failed", None if valid else "EMPTY_RETURN_PATH"
+        )
     if rule == "ArtifactSet":
         if type(value) not in (list, tuple):
             return ReturnEvaluation("unknown", "RETURN_TYPE_MISMATCH")
@@ -51,7 +56,9 @@ def evaluate_api_return(value: Any, rule: str) -> ReturnEvaluation:
                 paths.append(child)
             else:
                 return ReturnEvaluation("failed", "INVALID_ARTIFACT_PATH")
-        return ReturnEvaluation("success" if paths else "failed", None if paths else "EMPTY_ARTIFACT_SET")
+        return ReturnEvaluation(
+            "success" if paths else "failed", None if paths else "EMPTY_ARTIFACT_SET"
+        )
     if rule == "VoidReadback":
         if value is not None:
             return ReturnEvaluation("unknown", "RETURN_TYPE_MISMATCH")

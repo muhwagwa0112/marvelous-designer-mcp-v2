@@ -1,4 +1,5 @@
 """Instance-bound checkpoint transactions; process restart never resumes a writer."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -37,10 +38,18 @@ class NativeTransactions:
         session = self.bridge.session(pid)
         if session.instance.key in self.active:
             raise ValueError("INSTANCE_TRANSACTION_ACTIVE")
-        owner = session.coordinator.claim_instance(session.instance, self.bridge.session_id, lease_seconds=3600)
-        record = {"id": session.new_id(), "status": "preparing", "instance": session.instance.to_dict(),
-                  "session_id": self.bridge.session_id, "document_id": session.document_id,
-                  "owner_token": owner, "checkpoint": None}
+        owner = session.coordinator.claim_instance(
+            session.instance, self.bridge.session_id, lease_seconds=3600
+        )
+        record = {
+            "id": session.new_id(),
+            "status": "preparing",
+            "instance": session.instance.to_dict(),
+            "session_id": self.bridge.session_id,
+            "document_id": session.document_id,
+            "owner_token": owner,
+            "checkpoint": None,
+        }
         self.active[session.instance.key] = record
         self._save(record)
         try:
@@ -52,7 +61,10 @@ class NativeTransactions:
                 raise ValueError("CHECKPOINT_INVALID")
             record["status"] = "active"
             self._save(record)
-            return {"status": "ok", "result": {key: value for key, value in record.items() if key != "owner_token"}}
+            return {
+                "status": "ok",
+                "result": {key: value for key, value in record.items() if key != "owner_token"},
+            }
         except Exception:
             record["status"] = "recovery_required"
             self._save(record)
@@ -72,7 +84,10 @@ class NativeTransactions:
         if record["status"] != "active" or record["session_id"] != self.bridge.session_id:
             raise ValueError("TRANSACTION_REQUIRES_RECOVERY")
         session = self.bridge.session(record["instance"]["pid"])
-        if session.instance.to_dict() != record["instance"] or session.document_id != record["document_id"]:
+        if (
+            session.instance.to_dict() != record["instance"]
+            or session.document_id != record["document_id"]
+        ):
             raise ValueError("TRANSACTION_OWNER_MISMATCH")
         if self.owner(session.instance) != record["owner_token"]:
             raise ValueError("TRANSACTION_REQUIRES_RECOVERY")
@@ -87,8 +102,12 @@ class NativeTransactions:
         self.active.pop(session.instance.key)
         record["status"] = "committed"
         self._save(record)
-        return {"status": "ok", "transaction_id": identifier, "checkpoint_retained": True,
-                "file_saved_by_commit": False}
+        return {
+            "status": "ok",
+            "transaction_id": identifier,
+            "checkpoint_retained": True,
+            "file_saved_by_commit": False,
+        }
 
     def rollback(self, identifier, pid: int | None = None):
         session, record = self._current(identifier)
@@ -100,11 +119,16 @@ class NativeTransactions:
         after = session.inspect().value
         if restored.get('fabric_catalog') is not None:
             from .scene.restoration import compare_restored_snapshot
+
             record['restore_comparison'] = compare_restored_snapshot(
-                record['snapshot'], after,
-                {int(key): value for key, value in restored['fabric_catalog']['index_map'].items()})
+                record['snapshot'],
+                after,
+                {int(key): value for key, value in restored['fabric_catalog']['index_map'].items()},
+            )
             record['restore_comparison']['pattern_index_map'] = {
-                str(key): value for key, value in record['restore_comparison']['pattern_index_map'].items()}
+                str(key): value
+                for key, value in record['restore_comparison']['pattern_index_map'].items()
+            }
             matched = record['restore_comparison']['matches']
         else:
             matched = snapshot_hash(after) == snapshot_hash(record['snapshot'])
@@ -119,5 +143,9 @@ class NativeTransactions:
         record["status"] = "rolled_back"
         record["restore"] = restored
         self._save(record)
-        return {"status": "ok", "transaction_id": identifier, "restored": True,
-                "external_effects_reverted": False}
+        return {
+            "status": "ok",
+            "transaction_id": identifier,
+            "restored": True,
+            "external_effects_reverted": False,
+        }

@@ -1,4 +1,5 @@
 """Owned two-pattern/avatar placement through MCP, before/after OBJ, original restore."""
+
 import argparse
 import asyncio
 import json
@@ -7,6 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from mcp.shared.memory import create_connected_server_and_client_session
+
 from marvd_mcp.adapters.project import compile_open_project
 from marvd_mcp.atomic import sha256_file
 from marvd_mcp.bootstrap import create_v3_runtime
@@ -27,47 +29,97 @@ async def run(args):
     context = create_v3_runtime(args.deployment, allow_local_edits=True, allow_local_restore=True)
     session = context.bridge.session(args.pid)
     server = create_server(context)
-    record = {'status': 'running', 'kind': 'actual_MCP_arrangement_selection', 'placements': [],
-              'transport': 'in_process_MCP_protocol', 'collision_verified': False, 'fit_verified': False}
+    record = {
+        'status': 'running',
+        'kind': 'actual_MCP_arrangement_selection',
+        'placements': [],
+        'transport': 'in_process_MCP_protocol',
+        'collision_verified': False,
+        'fit_verified': False,
+    }
+
     def persist(phase):
         record['phase'] = phase
         (root / 'journey.json').write_bytes(canonical_bytes(record))
         print(phase, str(root), flush=True)
+
     def read(module, function, values=()):
-        result = session.call({'kind': 'api', 'capability_id': 'api.' + module + '.' + function,
-            'module': module, 'function': function, 'workflow': None, 'args': list(values), 'kwargs': {}},
-            observed_preconditions=('scene_observed',))
+        result = session.call(
+            {
+                'kind': 'api',
+                'capability_id': 'api.' + module + '.' + function,
+                'module': module,
+                'function': function,
+                'workflow': None,
+                'args': list(values),
+                'kwargs': {},
+            },
+            observed_preconditions=('scene_observed',),
+        )
         record.setdefault('readbacks', []).append(result)
         return returned(result)
+
     def export_sample(label):
         snapshot = session.inspect().value
         binding = context.bridge.bindings['api.export_api.ExportOBJW']
         options = calibration_options(binding, scale=1.0, axes=(0, 1, 2))
-        runner = ExportRunner(session, output_root=args.output_root.resolve(), protected_paths=(original, args.fixture.resolve()))
-        result = runner.run_bundle(filename=label + '.obj', format='obj', expected_files=(label + '.obj',),
-            required_level='dependency_closure', require_uv=True, require_materials=True,
-            operation_factory=lambda path: {'kind': 'api', 'capability_id': 'api.export_api.ExportOBJW',
-                'module': 'export_api', 'function': 'ExportOBJW', 'workflow': None, 'args': [str(path), options], 'kwargs': {}},
-            metadata={'purpose': 'arrangement_geometry_observation', 'physical_units_verified': False},
-            observed_preconditions=('calibration_options_explicit', 'fresh_output_approved'))
+        runner = ExportRunner(
+            session,
+            output_root=args.output_root.resolve(),
+            protected_paths=(original, args.fixture.resolve()),
+        )
+        result = runner.run_bundle(
+            filename=label + '.obj',
+            format='obj',
+            expected_files=(label + '.obj',),
+            required_level='dependency_closure',
+            require_uv=True,
+            require_materials=True,
+            operation_factory=lambda path: {
+                'kind': 'api',
+                'capability_id': 'api.export_api.ExportOBJW',
+                'module': 'export_api',
+                'function': 'ExportOBJW',
+                'workflow': None,
+                'args': [str(path), options],
+                'kwargs': {},
+            },
+            metadata={
+                'purpose': 'arrangement_geometry_observation',
+                'physical_units_verified': False,
+            },
+            observed_preconditions=('calibration_options_explicit', 'fresh_output_approved'),
+        )
         record[label + '_export'] = result
         persist(label + '_export')
-        if not result['complete'] or snapshot_hash(session.inspect().value) != snapshot_hash(snapshot):
+        if not result['complete'] or snapshot_hash(session.inspect().value) != snapshot_hash(
+            snapshot
+        ):
             raise ValueError('Export incomplete or scene changed during observation')
+
     try:
         with session.writer():
             before = session.inspect().value
             if before['patterns'] or read('export_api', 'GetAvatarCount') != 0:
                 raise ValueError('Original must be pattern/avatar empty')
             original = Path(session.original_path)
-            record.update(before=before, original_path=str(original), original_sha256=sha256_file(original))
+            record.update(
+                before=before, original_path=str(original), original_sha256=sha256_file(original)
+            )
             checkpoint = session.checkpoint({'purpose': 'owned_arrangement_original'})
             record['checkpoint'] = checkpoint
             persist('checkpoint')
             if not checkpoint['valid']:
                 raise ValueError('Original checkpoint invalid')
-            imported = session.call(compile_open_project(str(args.fixture.resolve())), internal_restore=True,
-                observed_preconditions=('project_load_semantics_explicit', 'checkpoint_valid', 'import_zprj_codec_registered'))
+            imported = session.call(
+                compile_open_project(str(args.fixture.resolve())),
+                internal_restore=True,
+                observed_preconditions=(
+                    'project_load_semantics_explicit',
+                    'checkpoint_valid',
+                    'import_zprj_codec_registered',
+                ),
+            )
             record['fixture_import'] = imported
             returned(imported)
             session._accept_native_project_path(imported)
@@ -76,26 +128,47 @@ async def run(args):
                 raise ValueError('Expected two-pattern/single-avatar fixture')
             points = read('pattern_api', 'GetArrangementList')
             targets = []
-            for name, index, point_name in [('__MCP_FA_FRONT', 59, 'Body_Front_Center_1'),
-                                            ('__MCP_FA_BACK', 42, 'Body_Back_Center_1')]:
+            for name, index, point_name in [
+                ('__MCP_FA_FRONT', 59, 'Body_Front_Center_1'),
+                ('__MCP_FA_BACK', 42, 'Body_Back_Center_1'),
+            ]:
                 point = select_arrangement(points, index=index, name=point_name)
-                matches = [row for row in snapshot['patterns'] if row['name'] == name and row['resolution'] == 'resolved']
+                matches = [
+                    row
+                    for row in snapshot['patterns']
+                    if row['name'] == name and row['resolution'] == 'resolved'
+                ]
                 if len(matches) != 1:
                     raise ValueError('Fixture pattern identity mismatch')
                 targets.append((matches[0]['index'], point))
             export_sample('before')
-        async with create_connected_server_and_client_session(server, read_timeout_seconds=timedelta(minutes=5)) as client:
+        async with create_connected_server_and_client_session(
+            server, read_timeout_seconds=timedelta(minutes=5)
+        ) as client:
             for pattern_index, point in targets:
-                response = await client.call_tool('md_api_invoke', {'module': 'pattern_api',
-                    'function': 'SetArrangement', 'args': [pattern_index, int(point['ArrangementIndex'])],
-                    'pid': args.pid, 'timeout': 180.0})
+                response = await client.call_tool(
+                    'md_api_invoke',
+                    {
+                        'module': 'pattern_api',
+                        'function': 'SetArrangement',
+                        'args': [pattern_index, int(point['ArrangementIndex'])],
+                        'pid': args.pid,
+                        'timeout': 180.0,
+                    },
+                )
                 if response.isError:
                     record['failed_response'] = response.model_dump(mode='json')
                     raise ValueError('MCP arrangement invocation failed')
                 result = response.structuredContent or json.loads(response.content[0].text)
                 record['placements'].append(result)
                 persist('placement:' + str(pattern_index))
-                if result['status'] != 'ok' or result.get('postcondition_observation', {}).get('after', {}).get('ArrangementName') != point['ArrangementName']:
+                if (
+                    result['status'] != 'ok'
+                    or result.get('postcondition_observation', {})
+                    .get('after', {})
+                    .get('ArrangementName')
+                    != point['ArrangementName']
+                ):
                     raise ValueError('Native placement association not verified')
         with session.writer():
             export_sample('after')
@@ -105,12 +178,22 @@ async def run(args):
             record['restore'] = session.restore(checkpoint)
             record['final'] = session.inspect().value
             record['final_avatar_count'] = read('export_api', 'GetAvatarCount')
-            if not record['restore']['valid'] or record['final']['patterns'] or record['final_avatar_count'] != 0 or sha256_file(original) != record['original_sha256']:
+            if (
+                not record['restore']['valid']
+                or record['final']['patterns']
+                or record['final_avatar_count'] != 0
+                or sha256_file(original) != record['original_sha256']
+            ):
                 raise ValueError('Original restoration failed')
             record.update(status='observed_and_restored', original_file_preserved=True)
             persist('observed_and_restored')
     except BaseException as error:
-        record.update(status='incomplete', error=str(error), error_type=type(error).__name__, replay_allowed=False)
+        record.update(
+            status='incomplete',
+            error=str(error),
+            error_type=type(error).__name__,
+            replay_allowed=False,
+        )
         persist('stopped')
         raise
     finally:

@@ -60,15 +60,31 @@ def test_fc_030_changed_inputs_require_reseal(tmp_path):
 
 def committed_repo(tmp_path):
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    for name, body in (("docs/PROGRESS.md", "prose\n"), ("src/app.py", "print('v1')\n"),
-                       ("scripts/tool.py", "print('tool v1')\n"),
-                       ("pyproject.toml", "[project]\nname='x'\n")):
+    for name, body in (
+        ("docs/PROGRESS.md", "prose\n"),
+        ("src/app.py", "print('v1')\n"),
+        ("scripts/tool.py", "print('tool v1')\n"),
+        ("pyproject.toml", "[project]\nname='x'\n"),
+    ):
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body)
     subprocess.run(["git", "-C", str(tmp_path), "add", "-A"], check=True)
-    subprocess.run(["git", "-C", str(tmp_path), "-c", "user.name=Test",
-                    "-c", "user.email=test@example.invalid", "commit", "-qm", "baseline"], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tmp_path),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+        check=True,
+    )
     return source_manifest(tmp_path)
 
 

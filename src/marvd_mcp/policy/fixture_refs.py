@@ -6,6 +6,7 @@ never reach the filesystem. A resolved fixture is then checked by path *componen
 bytes of every expected file. Facts this host cannot observe (a Windows path inspected from a
 non-Windows host, a permission failure) are reported as not_observed and never as resolved.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -53,8 +54,7 @@ def validate_fixture_ref(ref: Any) -> str:
         raise ValueError("FIXTURE_REF_SEPARATOR")
     # Syntax only: a Windows ref is read with PureWindowsPath, never resolved as a host file.
     syntax = PureWindowsPath(ref)
-    if (syntax.drive or syntax.is_absolute() or len(syntax.parts) != 1
-            or syntax.parts[0] != ref):
+    if syntax.drive or syntax.is_absolute() or len(syntax.parts) != 1 or syntax.parts[0] != ref:
         raise ValueError("FIXTURE_REF_ABSOLUTE")
     if ref.endswith((" ", ".")):
         # Windows strips these, so two spellings would name one directory.
@@ -133,19 +133,33 @@ class _FixtureReport:
         else:
             status = RESOLVED
         observed = bool(self.verified or self.mismatched)
-        return {"status": status, "reason_codes": list(dict.fromkeys(self.reason_codes)),
-                "fixture_root": self.root_text,
-                "host_state": "observed" if observed else NOT_OBSERVED,
-                "checked": len(self.expected), "expected": dict(self.expected),
-                "verified": dict(self.verified),
-                "mismatched": {name: dict(values) for name, values in self.mismatched.items()},
-                "missing": list(self.missing), "outside_root": list(self.outside_root),
-                "not_observed": list(self.not_observed), "unusable": list(self.unusable),
-                "rejected": list(self.rejected), "unobserved_codes": list(self.unobserved_codes)}
+        return {
+            "status": status,
+            "reason_codes": list(dict.fromkeys(self.reason_codes)),
+            "fixture_root": self.root_text,
+            "host_state": "observed" if observed else NOT_OBSERVED,
+            "checked": len(self.expected),
+            "expected": dict(self.expected),
+            "verified": dict(self.verified),
+            "mismatched": {name: dict(values) for name, values in self.mismatched.items()},
+            "missing": list(self.missing),
+            "outside_root": list(self.outside_root),
+            "not_observed": list(self.not_observed),
+            "unusable": list(self.unusable),
+            "rejected": list(self.rejected),
+            "unobserved_codes": list(self.unobserved_codes),
+        }
 
 
-def _observe_file(report: _FixtureReport, name: str, candidate: str | None, expected_sha: Any, *,
-                  host_check: bool, outside_reason: str) -> None:
+def _observe_file(
+    report: _FixtureReport,
+    name: str,
+    candidate: str | None,
+    expected_sha: Any,
+    *,
+    host_check: bool,
+    outside_reason: str,
+) -> None:
     """Containment, then the actual bytes, of one expected file (04.4 / D13)."""
     if candidate is None:
         report.unobserved(name, "FIXTURE_PATH_UNUSABLE")
@@ -187,8 +201,9 @@ def _observe_file(report: _FixtureReport, name: str, candidate: str | None, expe
     report.verified[name] = observed
 
 
-def verify_fixture_files(fixture_root: Any, files: Any, *,
-                         host_check: bool = True) -> dict[str, Any]:
+def verify_fixture_files(
+    fixture_root: Any, files: Any, *, host_check: bool = True
+) -> dict[str, Any]:
     """Check a manifest file mapping: inside the fixture root, with its recorded digest.
 
     An empty mapping and a missing required file are refusals, not empty successes.
@@ -212,13 +227,25 @@ def verify_fixture_files(fixture_root: Any, files: Any, *,
             report.reject(text, "FIXTURE_FILE_NAME_INVALID:" + str(error))
             continue
         candidate = os.path.join(report.root_text, text)
-        _observe_file(report, text, candidate, files[name], host_check=host_check,
-                      outside_reason="FIXTURE_FILE_OUTSIDE_ROOT")
+        _observe_file(
+            report,
+            text,
+            candidate,
+            files[name],
+            host_check=host_check,
+            outside_reason="FIXTURE_FILE_OUTSIDE_ROOT",
+        )
     return report.as_dict()
 
 
-def verify_fixture_source(fixture_root: Any, *, canonical_path: Any = None, sha256: Any = None,
-                          files: Any = None, host_check: bool = True) -> dict[str, Any]:
+def verify_fixture_source(
+    fixture_root: Any,
+    *,
+    canonical_path: Any = None,
+    sha256: Any = None,
+    files: Any = None,
+    host_check: bool = True,
+) -> dict[str, Any]:
     """Verify the resolved fixture source: containment plus the actual expected file bytes.
 
     canonical_path is the recorded single source file and files the manifest file set (a manifest
@@ -231,8 +258,14 @@ def verify_fixture_source(fixture_root: Any, *, canonical_path: Any = None, sha2
         return report.as_dict()
     if canonical_path is not None:
         name = path_text(canonical_path) or "<canonical>"
-        _observe_file(report, name, path_text(canonical_path), sha256, host_check=host_check,
-                      outside_reason="FIXTURE_SOURCE_OUTSIDE_ROOT")
+        _observe_file(
+            report,
+            name,
+            path_text(canonical_path),
+            sha256,
+            host_check=host_check,
+            outside_reason="FIXTURE_SOURCE_OUTSIDE_ROOT",
+        )
     if files is not None:
         report.merge(verify_fixture_files(fixture_root, files, host_check=host_check))
     return report.as_dict()

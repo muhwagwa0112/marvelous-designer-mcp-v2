@@ -11,6 +11,7 @@ Closedness is decided from the row data, never assumed: a row with one line per
 point is a ring whose wrap-around edge must match the last line's length, while a row
 with one line fewer is an open polyline.
 """
+
 from __future__ import annotations
 
 from ..adapters.md2026_geometry import _index, _object, _rows
@@ -37,12 +38,19 @@ class OutlinePatternObserver:
         if getattr(snapshot, 'source', None) is not session:
             raise GeometryError('UNTRUSTED_TOPOLOGY_OBSERVATION_SOURCE')
         value = getattr(snapshot, 'value', None)
-        identity = session.instance.to_dict() if hasattr(session.instance, 'to_dict') else session.instance
+        identity = (
+            session.instance.to_dict() if hasattr(session.instance, 'to_dict') else session.instance
+        )
         if canonical_bytes(value.get('instance')) != canonical_bytes(identity):
             raise GeometryError('TOPOLOGY_IDENTITY_STALE')
         epoch, document_id = value.get('topology_epoch'), value.get('document_id')
-        if (type(epoch) is not int or epoch < 0 or epoch != getattr(session, 'topology_epoch', None)
-                or type(document_id) is not str or not document_id):
+        if (
+            type(epoch) is not int
+            or epoch < 0
+            or epoch != getattr(session, 'topology_epoch', None)
+            or type(document_id) is not str
+            or not document_id
+        ):
             raise GeometryError('TOPOLOGY_IDENTITY_STALE')
         return digest(identity), document_id, epoch
 
@@ -52,14 +60,26 @@ class OutlinePatternObserver:
             # GetLineLength is overloaded on this runtime; the installed bindings keep the
             # (pattern, shape, line) form as its own capability (r50: ARGUMENT_ARITY_MISMATCH).
             capability += '.internal'
-        response = session.call({'kind': 'api', 'capability_id': capability,
-            'module': 'pattern_api', 'function': function, 'workflow': None,
-            'args': list(args), 'kwargs': {}},
-            observed_preconditions=('scene_observed', 'target_resolved'))
-        if (not isinstance(response, dict) or response.get('transport_state') != 'responded'
-                or response.get('api_outcome') != 'success' or response.get('native_started') is not True
-                or response.get('effect_state') not in {None, 'none'}
-                or response.get('postcondition_state') in {'failed', 'unavailable'}):
+        response = session.call(
+            {
+                'kind': 'api',
+                'capability_id': capability,
+                'module': 'pattern_api',
+                'function': function,
+                'workflow': None,
+                'args': list(args),
+                'kwargs': {},
+            },
+            observed_preconditions=('scene_observed', 'target_resolved'),
+        )
+        if (
+            not isinstance(response, dict)
+            or response.get('transport_state') != 'responded'
+            or response.get('api_outcome') != 'success'
+            or response.get('native_started') is not True
+            or response.get('effect_state') not in {None, 'none'}
+            or response.get('postcondition_state') in {'failed', 'unavailable'}
+        ):
             raise GeometryError('OUTLINE_OBSERVATION_FAILED')
         raw = response.get('result')
         if isinstance(raw, dict) and '$codec' in raw:
@@ -68,8 +88,15 @@ class OutlinePatternObserver:
             raw = raw['native_return']
         return raw, strict_uuid(response.get('request_id'))
 
-    def _path(self, session, pattern_index: int, child_index: int | None, rows: dict, *,
-              native_index: int | None = None):
+    def _path(
+        self,
+        session,
+        pattern_index: int,
+        child_index: int | None,
+        rows: dict,
+        *,
+        native_index: int | None = None,
+    ):
         """One straight child path. The reported identity is not the native address."""
         points = _rows(rows.get('PointList'), 'Point count', 'Point index')
         lines = _rows(rows.get('LineList'), 'Line count', 'Line index')
@@ -91,19 +118,26 @@ class OutlinePatternObserver:
             if length <= 0 or abs(distance(start, end) - length) > self.tolerance_mm:
                 raise GeometryError('OUTLINE_LENGTH_POINT_MISMATCH')
             observed, _ = self._read(session, _LENGTH, [pattern_index, address, index])
-            if type(observed) not in (int, float) or abs(float(observed) - length) > self.tolerance_mm:
+            if (
+                type(observed) not in (int, float)
+                or abs(float(observed) - length) > self.tolerance_mm
+            ):
                 raise GeometryError('OUTLINE_NATIVE_LENGTH_UNVERIFIED')
             edges.append(NativeEdgeObservation(index, (start, end), length))
             area2 += start.x * end.y - end.x * start.y
         winding = None if not closed else ('ccw' if area2 > 0 else 'cw')
-        return NativePathObservation(child_index=child_index, closed=closed,
-                                     winding=winding, edges=tuple(edges))
+        return NativePathObservation(
+            child_index=child_index, closed=closed, winding=winding, edges=tuple(edges)
+        )
 
     def observe_pattern(self, session, snapshot, pattern_index: int) -> NativePatternObservation:
         valid_index(pattern_index)
         instance_key, document_id, epoch = self._context(session, snapshot)
-        targets = [row for row in snapshot.value.get('patterns', [])
-                   if row.get('index') == pattern_index and row.get('resolution') == 'resolved']
+        targets = [
+            row
+            for row in snapshot.value.get('patterns', [])
+            if row.get('index') == pattern_index and row.get('resolution') == 'resolved'
+        ]
         if len(targets) != 1 or type(targets[0].get('name')) is not str:
             raise GeometryError('PATTERN_OBSERVATION_TARGET_STALE')
         name = targets[0]['name']
@@ -116,8 +150,12 @@ class OutlinePatternObserver:
         if pattern.get('Pattern name') != name:
             raise GeometryError('CREATED_PATTERN_READBACK_MISMATCH')
         children = pattern.get('Children Information')
-        if (type(children) is not list or not children or type(children[0]) is not dict
-                or set(children[0]) != {'Children shape count'}):
+        if (
+            type(children) is not list
+            or not children
+            or type(children[0]) is not dict
+            or set(children[0]) != {'Children shape count'}
+        ):
             raise GeometryError('NATIVE_CHILD_SCHEMA_INVALID')
         rows = children[1:]
         if any(type(row) is not dict for row in rows):
@@ -127,8 +165,18 @@ class OutlinePatternObserver:
         # Unknown child types are never silently dropped.
         if len(base) != 1 or any(kind not in {'Base Line', 'InnerShape'} for kind in types):
             raise GeometryError('NATIVE_EDGE_MAP_UNOBSERVED')
-        paths, seen = [self._path(session, pattern_index, None, base[0],
-                                   native_index=_index(base[0].get('Shape index')))], set()
+        paths, seen = (
+            [
+                self._path(
+                    session,
+                    pattern_index,
+                    None,
+                    base[0],
+                    native_index=_index(base[0].get('Shape index')),
+                )
+            ],
+            set(),
+        )
         for row in rows:
             if row.get('Shape type') != 'InnerShape':
                 continue
@@ -140,7 +188,18 @@ class OutlinePatternObserver:
         confirmed, _ = self._read(session, _INPUT, [pattern_index])
         if digest(confirmed) != digest(raw):
             raise GeometryError('OUTLINE_GEOMETRY_CHANGED_DURING_OBSERVATION')
-        if digest(session.inspect().value.get('patterns')) != digest(snapshot.value.get('patterns')):
+        if digest(session.inspect().value.get('patterns')) != digest(
+            snapshot.value.get('patterns')
+        ):
             raise GeometryError('SCENE_CHANGED_DURING_OUTLINE_OBSERVATION')
-        return NativePatternObservation(session, request_id, instance_key, document_id, epoch,
-                                        pattern_index, name, tuple(paths), True)
+        return NativePatternObservation(
+            session,
+            request_id,
+            instance_key,
+            document_id,
+            epoch,
+            pattern_index,
+            name,
+            tuple(paths),
+            True,
+        )

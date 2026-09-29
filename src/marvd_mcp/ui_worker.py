@@ -4,10 +4,12 @@ UIWorkerClient(pid) is a ui_factory-compatible construction seam. Bind the full
 bootstrap identity before use. WP14B general actions deliberately require their
 own reviewed adapter; this worker cannot confirm authentication dialogs.
 """
+
 from __future__ import annotations
 
-import math
+import contextlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -16,17 +18,35 @@ import tempfile
 import time
 import uuid
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 PLUGIN_TITLE = "MarvD MCP Dispatcher v3"
 
 MAX_DIAGNOSTIC_STDERR_BYTES = 16384
 MAX_DIAGNOSTIC_FRAMES = 32
-_DIAGNOSTIC_STAGES = frozenset({"trace_armed", "trace_unavailable", "dependency_import",
-    "identity_verification", "owner_resolution", "owner_wrapper", "input_lock", "focus",
-    "menu_roots", "plugin_selector", "entry_selector", "nested_selector", "plugin_menu_input", "entry_input",
-    "menu_popup_open", "menu_popup_absent", "worker_return"})
+_DIAGNOSTIC_STAGES = frozenset(
+    {
+        "trace_armed",
+        "trace_unavailable",
+        "dependency_import",
+        "identity_verification",
+        "owner_resolution",
+        "owner_wrapper",
+        "input_lock",
+        "focus",
+        "menu_roots",
+        "plugin_selector",
+        "entry_selector",
+        "nested_selector",
+        "plugin_menu_input",
+        "entry_input",
+        "menu_popup_open",
+        "menu_popup_absent",
+        "worker_return",
+    }
+)
 _diagnostic_active = False
 _diagnostic_stage_count = 0
 _diagnostic_context = None
@@ -44,22 +64,33 @@ def sanitize_transport_trace(value):
     truncated = value.get('truncated') is True or len(value['events']) > 64
     for row in value['events'][:64]:
         keys = ('monotonic_ns', 'elapsed_ms', 'remaining_budget_ms')
-        if (type(row) is not dict or row.get('phase') not in _DIAGNOSTIC_STAGES
-                or type(row.get('sequence')) is not int or row['sequence'] != len(events)
-                or any(type(row.get(k)) is not int or not 0 <= row[k] < 2**63 for k in keys)):
+        if (
+            type(row) is not dict
+            or row.get('phase') not in _DIAGNOSTIC_STAGES
+            or type(row.get('sequence')) is not int
+            or row['sequence'] != len(events)
+            or any(type(row.get(k)) is not int or not 0 <= row[k] < 2**63 for k in keys)
+        ):
             truncated = True
             break
-        if events and (row['monotonic_ns'] < events[-1]['monotonic_ns']
-                       or row['remaining_budget_ms'] > events[-1]['remaining_budget_ms']):
+        if events and (
+            row['monotonic_ns'] < events[-1]['monotonic_ns']
+            or row['remaining_budget_ms'] > events[-1]['remaining_budget_ms']
+        ):
             truncated = True
             break
         events.append({k: row[k] for k in ('sequence', 'phase', *keys)})
-    return {'request_id': request_id, 'authoritative': False, 'events': events,
-            'truncated': truncated, 'sdk_entry': 'unknown',
-            'top_menu_input_attempted': any(e['phase'] == 'plugin_menu_input' for e in events),
-            'dispatcher_entry_input_attempted': any(e['phase'] == 'entry_input' for e in events),
-            'menu_popup_opened': any(e['phase'] == 'menu_popup_open' for e in events),
-            'menu_popup_absent': any(e['phase'] == 'menu_popup_absent' for e in events)}
+    return {
+        'request_id': request_id,
+        'authoritative': False,
+        'events': events,
+        'truncated': truncated,
+        'sdk_entry': 'unknown',
+        'top_menu_input_attempted': any(e['phase'] == 'plugin_menu_input' for e in events),
+        'dispatcher_entry_input_attempted': any(e['phase'] == 'entry_input' for e in events),
+        'menu_popup_opened': any(e['phase'] == 'menu_popup_open' for e in events),
+        'menu_popup_absent': any(e['phase'] == 'menu_popup_absent' for e in events),
+    }
 
 
 def _diagnostic_stage(stage: str) -> None:
@@ -70,13 +101,21 @@ def _diagnostic_stage(stage: str) -> None:
             sys.stderr.write("MARVD_UI_STAGE " + stage + "\n")
             if _diagnostic_context is not None:
                 now = time.monotonic_ns()
-                event = {'sequence': len(_diagnostic_context['events']), 'phase': stage,
-                         'monotonic_ns': now,
-                         'elapsed_ms': max(0, (now - _diagnostic_context['start_ns']) // 1000000),
-                         'remaining_budget_ms': max(0, (_diagnostic_context['deadline_ns'] - now) // 1000000)}
+                event = {
+                    'sequence': len(_diagnostic_context['events']),
+                    'phase': stage,
+                    'monotonic_ns': now,
+                    'elapsed_ms': max(0, (now - _diagnostic_context['start_ns']) // 1000000),
+                    'remaining_budget_ms': max(
+                        0, (_diagnostic_context['deadline_ns'] - now) // 1000000
+                    ),
+                }
                 _diagnostic_context['events'].append(event)
-                sys.stderr.write('MARVD_UI_EVENT ' + json.dumps(
-                    {'request_id': _diagnostic_context['request_id'], **event}) + '\n')
+                sys.stderr.write(
+                    'MARVD_UI_EVENT '
+                    + json.dumps({'request_id': _diagnostic_context['request_id'], **event})
+                    + '\n'
+                )
             sys.stderr.flush()
         elif _diagnostic_context is not None and _diagnostic_stage_count >= 32:
             _diagnostic_context['truncated'] = True
@@ -110,22 +149,47 @@ def _stderr_diagnostic(stderr: bytes | None) -> dict[str, Any]:
             in_dump = True
         if not in_dump or len(frames) >= MAX_DIAGNOSTIC_FRAMES:
             continue
-        match = re.fullmatch(r'  File "([^"\r\n]{1,1024})", line ([0-9]{1,9}) in '
-                             r'([A-Za-z_<>][A-Za-z0-9_.<>]{0,95})', line)
+        match = re.fullmatch(
+            r'  File "([^"\r\n]{1,1024})", line ([0-9]{1,9}) in '
+            r'([A-Za-z_<>][A-Za-z0-9_.<>]{0,95})',
+            line,
+        )
         if match:
             filename = match[1].replace("\\", "/").rsplit("/", 1)[-1]
             if re.fullmatch(r"[A-Za-z0-9_.-]{1,96}", filename):
                 frames.append({"file": filename, "line": int(match[2]), "function": match[3]})
-    return {"kind": "unsigned_ui_worker_diagnostic", "authoritative": False,
-            "stderr_available": available, "stderr_bytes": len(raw) if available else None,
-            "stderr_truncated": len(raw) > MAX_DIAGNOSTIC_STDERR_BYTES,
-            "stages": stages, "frames": frames, "stack_observed": bool(frames),
-            "input_delivery": "unknown", "transport_trace": sanitize_transport_trace({"request_id": trace_request, "events": events})}
+    return {
+        "kind": "unsigned_ui_worker_diagnostic",
+        "authoritative": False,
+        "stderr_available": available,
+        "stderr_bytes": len(raw) if available else None,
+        "stderr_truncated": len(raw) > MAX_DIAGNOSTIC_STDERR_BYTES,
+        "stages": stages,
+        "frames": frames,
+        "stack_observed": bool(frames),
+        "input_delivery": "unknown",
+        "transport_trace": sanitize_transport_trace(
+            {"request_id": trace_request, "events": events}
+        ),
+    }
 
 
-_SAFE_EXCEPTION_FILES = frozenset({"ui_worker.py", "uia_element_info.py", "uia_defines.py",
-    "uiawrapper.py", "uia_controls.py", "base_wrapper.py", "findwindows.py",
-    "application.py", "timings.py", "_comobject.py", "_memberspec.py", "_post_coinit.py"})
+_SAFE_EXCEPTION_FILES = frozenset(
+    {
+        "ui_worker.py",
+        "uia_element_info.py",
+        "uia_defines.py",
+        "uiawrapper.py",
+        "uia_controls.py",
+        "base_wrapper.py",
+        "findwindows.py",
+        "application.py",
+        "timings.py",
+        "_comobject.py",
+        "_memberspec.py",
+        "_post_coinit.py",
+    }
+)
 
 
 def sanitize_caught_exception(value):
@@ -140,7 +204,7 @@ def sanitize_caught_exception(value):
         kind = row.get("exception_type")
         if type(kind) is not str or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,95}", kind) is None:
             continue
-        safe = {"exception_type":kind, "frames":[]}
+        safe = {"exception_type": kind, "frames": []}
         hresult = row.get("hresult")
         if type(hresult) is int and -(2**31) <= hresult < 2**32:
             safe["hresult"] = hresult
@@ -152,25 +216,35 @@ def sanitize_caught_exception(value):
             if type(frame) is not dict:
                 continue
             file, line, function = frame.get("file"), frame.get("line"), frame.get("function")
-            if (type(file) is not str or file not in _SAFE_EXCEPTION_FILES
-                    or type(line) is not int or not 0 <= line <= 999999999
-                    or type(function) is not str
-                    or re.fullmatch(r"[A-Za-z_<>][A-Za-z0-9_.<>]{0,95}", function) is None):
+            if (
+                type(file) is not str
+                or file not in _SAFE_EXCEPTION_FILES
+                or type(line) is not int
+                or not 0 <= line <= 999999999
+                or type(function) is not str
+                or re.fullmatch(r"[A-Za-z_<>][A-Za-z0-9_.<>]{0,95}", function) is None
+            ):
                 continue
-            safe["frames"].append({"file":file,"line":line,"function":function})
+            safe["frames"].append({"file": file, "line": line, "function": function})
             frame_budget -= 1
         if type(frames) is list and len(frames) > MAX_DIAGNOSTIC_FRAMES:
             truncated = True
         rows.append(safe)
-    return {"kind":"unsigned_caught_ui_exception", "authoritative":False,
-            "exceptions":rows, "truncated":truncated, "input_delivery":"unknown", "sdk_entry":"unknown"}
+    return {
+        "kind": "unsigned_caught_ui_exception",
+        "authoritative": False,
+        "exceptions": rows,
+        "truncated": truncated,
+        "input_delivery": "unknown",
+        "sdk_entry": "unknown",
+    }
 
 
 def _caught_exception(error):
     rows, seen, truncated = [], set(), False
     while error is not None and id(error) not in seen and len(rows) < 4:
         seen.add(id(error))
-        row = {"exception_type":type(error).__name__, "frames":[]}
+        row = {"exception_type": type(error).__name__, "frames": []}
         try:
             value = getattr(error, "hresult", None)
             if type(value) is int:
@@ -183,20 +257,30 @@ def _caught_exception(error):
                 break
             code = trace.tb_frame.f_code
             filename = code.co_filename.replace("\\", "/").rsplit("/", 1)[-1]
-            row["frames"].append({"file":filename, "line":trace.tb_lineno, "function":code.co_name})
+            row["frames"].append(
+                {"file": filename, "line": trace.tb_lineno, "function": code.co_name}
+            )
             trace = trace.tb_next
         truncated = truncated or trace is not None
         rows.append(row)
         error = error.__cause__ or (None if error.__suppress_context__ else error.__context__)
-    return sanitize_caught_exception({"exceptions":rows, "truncated":truncated or error is not None})
+    return sanitize_caught_exception(
+        {"exceptions": rows, "truncated": truncated or error is not None}
+    )
 
 
 def _with_caught_exception(reply, error):
     try:
         caught = _caught_exception(error)
         if caught is not None:
-            reply.setdefault("ui_worker_diagnostic", {"kind":"unsigned_ui_worker_diagnostic",
-                "authoritative":False, "input_delivery":"unknown"})["caught_exception"] = caught
+            reply.setdefault(
+                "ui_worker_diagnostic",
+                {
+                    "kind": "unsigned_ui_worker_diagnostic",
+                    "authoritative": False,
+                    "input_delivery": "unknown",
+                },
+            )["caught_exception"] = caught
     except Exception:
         pass
     try:
@@ -219,7 +303,9 @@ def _with_diagnostic(reply: dict[str, Any], stderr: bytes | None) -> dict[str, A
         previous = reply.get("ui_worker_diagnostic")
         diagnostic = _stderr_diagnostic(stderr)
         if type(previous) is dict:
-            diagnostic["transport_trace"] = sanitize_transport_trace(previous.get("transport_trace")) or diagnostic.get("transport_trace")
+            diagnostic["transport_trace"] = sanitize_transport_trace(
+                previous.get("transport_trace")
+            ) or diagnostic.get("transport_trace")
             caught = sanitize_caught_exception(previous.get("caught_exception"))
             if caught is not None:
                 diagnostic["caught_exception"] = caught
@@ -232,9 +318,11 @@ def _with_diagnostic(reply: dict[str, Any], stderr: bytes | None) -> dict[str, A
 def _arm_timeout_trace(budget: float) -> bool:
     try:
         import faulthandler
+
         # One dump only. The parent's communicate timeout remains the authoritative limit.
-        faulthandler.dump_traceback_later(budget - min(1.0, budget / 2), repeat=False,
-                                        file=sys.stderr, exit=False)
+        faulthandler.dump_traceback_later(
+            budget - min(1.0, budget / 2), repeat=False, file=sys.stderr, exit=False
+        )
         _diagnostic_stage("trace_armed")
         return True
     except Exception:
@@ -245,6 +333,7 @@ def _arm_timeout_trace(budget: float) -> bool:
 def _cancel_timeout_trace() -> None:
     try:
         import faulthandler
+
         faulthandler.cancel_dump_traceback_later()
     except Exception:
         pass
@@ -285,6 +374,8 @@ def declared_entry_title(manifest: dict[str, Any], requested: str | None) -> str
     if requested != declared:
         raise UIWorkerError("UI_PLUGIN_TITLE_PROFILE_MISMATCH")
     return declared
+
+
 MAX_NODES = 256
 MAX_DEPTH = 6
 MAX_REPLY_BYTES = 128 * 1024
@@ -310,15 +401,18 @@ DESKTOP_INPUT_LOCK_TIMEOUT_SECONDS = 2.0
 def desktop_input_lock(timeout: float) -> Any:
     """Return the per-user input lock. The bounded action path must obtain it before clicking."""
     from .lock import InterProcessLock
-    return InterProcessLock(DESKTOP_INPUT_LOCK_NAME,
-                            timeout=min(DESKTOP_INPUT_LOCK_TIMEOUT_SECONDS, timeout),
-                            directory=DESKTOP_INPUT_LOCK_DIRECTORY)
+
+    return InterProcessLock(
+        DESKTOP_INPUT_LOCK_NAME,
+        timeout=min(DESKTOP_INPUT_LOCK_TIMEOUT_SECONDS, timeout),
+        directory=DESKTOP_INPUT_LOCK_DIRECTORY,
+    )
+
 
 POINTER_BUTTONS = ("left", "right", "middle")
 MAX_POINTER_DRAG_SECONDS = 2.0
 POINTER_CONDITION_FIELDS = ("viewport", "zoom", "tool_mode", "target")
-POINTER_ARGUMENTS = {"pointer_click": ("x", "y"),
-                     "pointer_drag": ("x", "y", "end_x", "end_y")}
+POINTER_ARGUMENTS = {"pointer_click": ("x", "y"), "pointer_drag": ("x", "y", "end_x", "end_y")}
 DIALOG_CONTROL_TYPES = ("Button", "CheckBox", "Hyperlink", "MenuItem")
 
 
@@ -331,32 +425,48 @@ def validate_reviewed_dialog(dialog: Any, confirm: Any) -> dict[str, Any]:
     if type(dialog) is not dict or set(dialog) != {"title", "control_type"}:
         raise ValueError("Invalid reviewed dialog identity")
     title = dialog["title"]
-    if (type(title) is not str or not title.strip() or len(title) > MAX_MENU_TITLE
-            or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in title)):
+    if (
+        type(title) is not str
+        or not title.strip()
+        or len(title) > MAX_MENU_TITLE
+        or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in title)
+    ):
         raise ValueError("Invalid reviewed dialog title")
     if dialog["control_type"] != "Window":
         raise ValueError("Invalid reviewed dialog control type")
     if type(confirm) is not dict or set(confirm) != {"automation_id", "control_type"}:
         raise ValueError("Invalid reviewed dialog confirm identity")
     automation_id = confirm["automation_id"]
-    if (type(automation_id) is not str or not automation_id.strip()
-            or len(automation_id) > MAX_MENU_TITLE
-            or any(ord(char) < 32 for char in automation_id)):
+    if (
+        type(automation_id) is not str
+        or not automation_id.strip()
+        or len(automation_id) > MAX_MENU_TITLE
+        or any(ord(char) < 32 for char in automation_id)
+    ):
         raise ValueError("Invalid reviewed dialog confirm automation id")
     if confirm["control_type"] not in DIALOG_CONTROL_TYPES:
         raise ValueError("Invalid reviewed dialog confirm control type")
-    return {"dialog": {"title": title, "control_type": "Window"},
-            "confirm": {"automation_id": automation_id, "control_type": confirm["control_type"]}}
+    return {
+        "dialog": {"title": title, "control_type": "Window"},
+        "confirm": {"automation_id": automation_id, "control_type": confirm["control_type"]},
+    }
 
 
-FORM_OPERATIONS = {"Edit": {"set_text"}, "CheckBox": {"set_toggle"}, "RadioButton": {"select"},
-                   "ComboBox": {"select"}}
+FORM_OPERATIONS = {
+    "Edit": {"set_text"},
+    "CheckBox": {"set_toggle"},
+    "RadioButton": {"select"},
+    "ComboBox": {"select"},
+}
 MAX_FORM_STEPS = 16
 
 
 def _plain_text(value, limit):
-    return (type(value) is str and 0 < len(value) <= limit
-            and not any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value))
+    return (
+        type(value) is str
+        and 0 < len(value) <= limit
+        and not any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value)
+    )
 
 
 def validate_reviewed_form(form: Any) -> dict[str, Any]:
@@ -364,14 +474,24 @@ def validate_reviewed_form(form: Any) -> dict[str, Any]:
     if type(form) is not dict or set(form) != {"dialog", "steps"}:
         raise ValueError("Invalid reviewed form")
     dialog = form["dialog"]
-    if (type(dialog) is not dict or set(dialog) != {"title", "control_type"} or dialog["control_type"] != "Window"
-            or not _plain_text(dialog["title"], MAX_MENU_TITLE) or not dialog["title"].strip()):
+    if (
+        type(dialog) is not dict
+        or set(dialog) != {"title", "control_type"}
+        or dialog["control_type"] != "Window"
+        or not _plain_text(dialog["title"], MAX_MENU_TITLE)
+        or not dialog["title"].strip()
+    ):
         raise ValueError("Invalid reviewed form dialog")
     steps = form["steps"]
     if type(steps) is not list or not 1 <= len(steps) <= MAX_FORM_STEPS:
         raise ValueError("Invalid reviewed form steps")
     for step in steps:
-        if type(step) is not dict or set(step) != {"automation_id", "control_type", "operation", "value"}:
+        if type(step) is not dict or set(step) != {
+            "automation_id",
+            "control_type",
+            "operation",
+            "value",
+        }:
             raise ValueError("Invalid reviewed form step")
         if not _plain_text(step["automation_id"], MAX_MENU_TITLE):
             raise ValueError("Invalid reviewed form automation id")
@@ -382,7 +502,9 @@ def validate_reviewed_form(form: Any) -> dict[str, Any]:
             raise ValueError("Invalid reviewed form toggle state")
         if step["control_type"] == "RadioButton" and value is not True:
             raise ValueError("Invalid reviewed form radio selection")
-        if (step["operation"] == "set_text" or step["control_type"] == "ComboBox") and not _plain_text(value, 1024):
+        if (
+            step["operation"] == "set_text" or step["control_type"] == "ComboBox"
+        ) and not _plain_text(value, 1024):
             raise ValueError("Invalid reviewed form text")
     return {"dialog": dict(dialog), "steps": [dict(step) for step in steps]}
 
@@ -413,7 +535,9 @@ def apply_form_step(control: Any, step: dict[str, Any]) -> dict[str, Any]:
     return {"before": before, "after": after, "matched": after == value}
 
 
-def map_pointer_point(client_rect: tuple[int, int, int, int], point: list[float]) -> tuple[int, int]:
+def map_pointer_point(
+    client_rect: tuple[int, int, int, int], point: list[float]
+) -> tuple[int, int]:
     """Map one normalized canvas coordinate onto absolute screen pixels.
 
     The gesture is expressed as a fraction of the owner window's client area, so the worker
@@ -424,14 +548,24 @@ def map_pointer_point(client_rect: tuple[int, int, int, int], point: list[float]
     if width <= 0 or height <= 0:
         raise UIWorkerError("UI_CLIENT_RECT_INVALID")
     x, y = (float(point[0]), float(point[1]))
-    return (left + min(width - 1, max(0, int(round(x * width)))),
-            top + min(height - 1, max(0, int(round(y * height)))))
+    return (
+        left + min(width - 1, max(0, int(round(x * width)))),
+        top + min(height - 1, max(0, int(round(y * height)))),
+    )
 
 
 def _pointer_point(value: Any, label: str) -> list[float]:
-    if (type(value) is not list or len(value) != 2
-            or any(type(item) not in (int, float) or isinstance(item, bool)
-                   or not math.isfinite(item) or not 0.0 <= float(item) <= 1.0 for item in value)):
+    if (
+        type(value) is not list
+        or len(value) != 2
+        or any(
+            type(item) not in (int, float)
+            or isinstance(item, bool)
+            or not math.isfinite(item)
+            or not 0.0 <= float(item) <= 1.0
+            for item in value
+        )
+    ):
         raise ValueError("Invalid reviewed pointer " + label + " coordinate")
     return [float(value[0]), float(value[1])]
 
@@ -447,16 +581,23 @@ def validate_reviewed_pointer_gesture(gesture: Any) -> dict[str, Any]:
     kind = gesture.get("kind")
     if kind not in POINTER_ARGUMENTS:
         raise ValueError("Invalid reviewed pointer kind")
-    required = {"kind", "start", "button", "conditions"} | ({"end"} if kind == "pointer_drag" else set())
+    required = {"kind", "start", "button", "conditions"} | (
+        {"end"} if kind == "pointer_drag" else set()
+    )
     if not required <= set(gesture) or set(gesture) - required - {"duration"}:
         raise ValueError("Invalid reviewed pointer envelope")
     button = gesture["button"]
     if button not in POINTER_BUTTONS:
         raise ValueError("Invalid reviewed pointer button")
     conditions = gesture["conditions"]
-    if (type(conditions) is not dict or set(conditions) != set(POINTER_CONDITION_FIELDS)
-            or type(conditions["zoom"]) not in (int, float) or isinstance(conditions["zoom"], bool)
-            or not math.isfinite(conditions["zoom"]) or not 0.01 <= float(conditions["zoom"]) <= 100.0):
+    if (
+        type(conditions) is not dict
+        or set(conditions) != set(POINTER_CONDITION_FIELDS)
+        or type(conditions["zoom"]) not in (int, float)
+        or isinstance(conditions["zoom"], bool)
+        or not math.isfinite(conditions["zoom"])
+        or not 0.01 <= float(conditions["zoom"]) <= 100.0
+    ):
         raise ValueError("Invalid reviewed pointer conditions")
     labels = {}
     for name in ("viewport", "tool_mode", "target"):
@@ -464,14 +605,26 @@ def validate_reviewed_pointer_gesture(gesture: Any) -> dict[str, Any]:
         if type(text) is not str or not text.strip() or len(text) > MAX_MENU_TITLE:
             raise ValueError("Invalid reviewed pointer conditions")
         labels[name] = text.strip()
-    result = {"kind": kind, "start": _pointer_point(gesture["start"], "start"), "button": button,
-              "conditions": {"viewport": labels["viewport"], "zoom": float(conditions["zoom"]),
-                             "tool_mode": labels["tool_mode"], "target": labels["target"]}}
+    result = {
+        "kind": kind,
+        "start": _pointer_point(gesture["start"], "start"),
+        "button": button,
+        "conditions": {
+            "viewport": labels["viewport"],
+            "zoom": float(conditions["zoom"]),
+            "tool_mode": labels["tool_mode"],
+            "target": labels["target"],
+        },
+    }
     if kind == "pointer_drag":
         result["end"] = _pointer_point(gesture["end"], "end")
         duration = gesture.get("duration", 0.0)
-        if (type(duration) not in (int, float) or isinstance(duration, bool)
-                or not math.isfinite(duration) or not 0.0 <= float(duration) <= MAX_POINTER_DRAG_SECONDS):
+        if (
+            type(duration) not in (int, float)
+            or isinstance(duration, bool)
+            or not math.isfinite(duration)
+            or not 0.0 <= float(duration) <= MAX_POINTER_DRAG_SECONDS
+        ):
             raise ValueError("Invalid reviewed pointer duration")
         result["duration"] = float(duration)
     return result
@@ -486,8 +639,12 @@ def validate_reviewed_menu_path(menu_path: Any) -> list[list[str]]:
         if type(component) is not list or not 1 <= len(component) <= 4:
             raise ValueError("Reviewed menu requires 1..4 titles per component")
         for title in component:
-            if (type(title) is not str or not title.strip() or len(title) > MAX_MENU_TITLE
-                    or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in title)):
+            if (
+                type(title) is not str
+                or not title.strip()
+                or len(title) > MAX_MENU_TITLE
+                or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in title)
+            ):
                 raise ValueError("Invalid reviewed menu exact title")
         result.append(list(component))
     return result
@@ -506,21 +663,42 @@ def validate_reviewed_control_selector(selector: Any) -> dict:
 
 def _validate_worker_payload(payload: Any) -> None:
     required = {"action", "request_id", "instance", "owner_hwnd", "timeout", "bootstrap"}
-    if (type(payload) is not dict or not required <= set(payload)
-            or set(payload) - required - {"reviewed_menu", "reviewed_control", "reviewed_pointer",
-                                          "reviewed_dialog", "reviewed_confirm", "reviewed_form",
-                                          "plugin_title"}):
+    if (
+        type(payload) is not dict
+        or not required <= set(payload)
+        or set(payload)
+        - required
+        - {
+            "reviewed_menu",
+            "reviewed_control",
+            "reviewed_pointer",
+            "reviewed_dialog",
+            "reviewed_confirm",
+            "reviewed_form",
+            "plugin_title",
+        }
+    ):
         raise ValueError("Invalid worker envelope")
     # The entry title is optional in the envelope (an envelope without one is the legacy entry) and
     # is always checked against the titles this seam may target.
     if (payload.get("plugin_title") or PLUGIN_TITLE) not in supported_plugin_titles():
         raise ValueError("UI_PLUGIN_TITLE_UNSUPPORTED")
     action = payload["action"]
-    if type(action) is not str or action not in {"bootstrap", "dispatcher", "catalog",
-                                                 "reviewed_menu", "reviewed_control",
-                                                 "reviewed_pointer", "reviewed_dialog", "reviewed_form"}:
+    if type(action) is not str or action not in {
+        "bootstrap",
+        "dispatcher",
+        "catalog",
+        "reviewed_menu",
+        "reviewed_control",
+        "reviewed_pointer",
+        "reviewed_dialog",
+        "reviewed_form",
+    }:
         raise ValueError("Invalid worker action")
-    if type(payload["request_id"]) is not str or str(uuid.UUID(payload["request_id"])) != payload["request_id"]:
+    if (
+        type(payload["request_id"]) is not str
+        or str(uuid.UUID(payload["request_id"])) != payload["request_id"]
+    ):
         raise ValueError("Request ID must be a canonical UUID")
     budget = payload["timeout"]
     if type(budget) not in (int, float) or not math.isfinite(budget) or not 0 < budget <= 30:
@@ -530,7 +708,11 @@ def _validate_worker_payload(payload: Any) -> None:
         raise ValueError("Invalid owner window")
     if action == "reviewed_menu":
         reviewed = payload.get("reviewed_menu")
-        if payload["bootstrap"] is not None or type(reviewed) is not dict or set(reviewed) != {"menu_path"}:
+        if (
+            payload["bootstrap"] is not None
+            or type(reviewed) is not dict
+            or set(reviewed) != {"menu_path"}
+        ):
             raise ValueError("Invalid reviewed menu envelope")
         validate_reviewed_menu_path(reviewed["menu_path"])
     elif action == "reviewed_control":
@@ -550,10 +732,13 @@ def _validate_worker_payload(payload: Any) -> None:
         if payload["bootstrap"] is not None:
             raise ValueError("Invalid reviewed form envelope")
         validate_reviewed_form(payload.get("reviewed_form"))
-    envelopes = {"reviewed_menu": {"reviewed_menu"}, "reviewed_control": {"reviewed_control"},
-                 "reviewed_pointer": {"reviewed_pointer"},
-                 "reviewed_dialog": {"reviewed_dialog", "reviewed_confirm"},
-                 "reviewed_form": {"reviewed_form"}}
+    envelopes = {
+        "reviewed_menu": {"reviewed_menu"},
+        "reviewed_control": {"reviewed_control"},
+        "reviewed_pointer": {"reviewed_pointer"},
+        "reviewed_dialog": {"reviewed_dialog", "reviewed_confirm"},
+        "reviewed_form": {"reviewed_form"},
+    }
     present = set(envelopes) | {"reviewed_confirm"}
     present = {key for key in present if key in payload}
     if present != envelopes.get(action, set()):
@@ -562,6 +747,7 @@ def _validate_worker_payload(payload: Any) -> None:
         if payload["bootstrap"] is not None:
             raise ValueError("Bootstrap context is only valid for bootstrap action")
         from .shared.bootstrap import validate_instance
+
         validate_instance(payload["instance"])
     elif type(payload["bootstrap"]) is not dict or type(payload["instance"]) is not dict:
         raise ValueError("Invalid bootstrap context")
@@ -574,20 +760,32 @@ class UIWorkerError(RuntimeError):
         self.delivery_uncertain = delivery_uncertain
 
 
-def collect_action_evidence(request_id: str, reason_code: str | None,
-                            *, attempted: bool) -> dict[str, Any]:
+def collect_action_evidence(
+    request_id: str, reason_code: str | None, *, attempted: bool
+) -> dict[str, Any]:
     # UI success is never a native API receipt or evidence of a completed edit.
-    return {"request_id": request_id, "transport_state": "uncertain" if attempted else "not_submitted",
-            "api_outcome": "unknown" if attempted else "not_called",
-            "effect_state": "unknown" if attempted else "none", "reason_code": reason_code,
-            "trigger_attempted": attempted, "action_verified": False,
-            "evidence_origin": "host_observation"}
+    return {
+        "request_id": request_id,
+        "transport_state": "uncertain" if attempted else "not_submitted",
+        "api_outcome": "unknown" if attempted else "not_called",
+        "effect_state": "unknown" if attempted else "none",
+        "reason_code": reason_code,
+        "trigger_attempted": attempted,
+        "action_verified": False,
+        "evidence_origin": "host_observation",
+    }
 
 
 class UIWorkerClient:
-    def __init__(self, pid: int | None = None, *, instance: dict[str, Any] | None = None,
-                 owner_hwnd: int | None = None, plugin_title: str = PLUGIN_TITLE,
-                 timeout: float = 8.0):
+    def __init__(
+        self,
+        pid: int | None = None,
+        *,
+        instance: dict[str, Any] | None = None,
+        owner_hwnd: int | None = None,
+        plugin_title: str = PLUGIN_TITLE,
+        timeout: float = 8.0,
+    ):
         if isinstance(timeout, bool) or not math.isfinite(timeout) or not 0 < timeout <= 30:
             raise ValueError("UI worker timeout must be in (0, 30] seconds")
         if plugin_title not in supported_plugin_titles():
@@ -603,6 +801,7 @@ class UIWorkerClient:
 
     def bind(self, instance: dict[str, Any], *, owner_hwnd: int | None = None) -> UIWorkerClient:
         from .shared.bootstrap import validate_instance
+
         identity = validate_instance(instance)
         if self.pid is not None and self.pid != identity["pid"]:
             raise ValueError("UI factory PID differs from bootstrap identity")
@@ -613,10 +812,16 @@ class UIWorkerClient:
         self.pid, self.instance, self.owner_hwnd = identity["pid"], identity, owner_hwnd
         return self
 
-    def bootstrap_dispatcher(self, *, sidecar_path: str | Path, wrapper_path: str | Path,
-                             bundle_id: str, expected_wrapper_sha256: str,
-                             registration_path: str | Path,
-                             reuse_pending: bool = False) -> dict[str, Any]:
+    def bootstrap_dispatcher(
+        self,
+        *,
+        sidecar_path: str | Path,
+        wrapper_path: str | Path,
+        bundle_id: str,
+        expected_wrapper_sha256: str,
+        registration_path: str | Path,
+        reuse_pending: bool = False,
+    ) -> dict[str, Any]:
         """Explicit bootstrap-only trigger using kernel identity, without a session nonce.
 
         Then call bootstrap_probe(expected_challenge=reply['bootstrap_challenge'])
@@ -628,29 +833,47 @@ class UIWorkerClient:
         single-use challenge, still bounded by its original lifetime.
         """
         from .shared.bootstrap import observe_process_identity
+
         if self.pid is None:
             raise UIWorkerError("BOOTSTRAP_PID_REQUIRED")
         process = observe_process_identity(self.pid)
         challenge, reused = self._bootstrap_challenge(
-            sidecar_path=sidecar_path, process=process, wrapper_path=wrapper_path,
-            bundle_id=bundle_id, expected_wrapper_sha256=expected_wrapper_sha256,
-            registration_path=registration_path, reuse_pending=reuse_pending)
-        context = {"sidecar_path": str(Path(sidecar_path).resolve()),
-                   "wrapper_path": str(Path(wrapper_path).resolve()), "bundle_id": bundle_id,
-                   "wrapper_sha256": expected_wrapper_sha256,
-                   "registration_path": str(Path(registration_path).resolve()),
-                   "process": {key: process[key]
-                               for key in ("pid", "process_created_at", "executable_identity")},
-                   "challenge": challenge, "plugin_title": self.plugin_title}
+            sidecar_path=sidecar_path,
+            process=process,
+            wrapper_path=wrapper_path,
+            bundle_id=bundle_id,
+            expected_wrapper_sha256=expected_wrapper_sha256,
+            registration_path=registration_path,
+            reuse_pending=reuse_pending,
+        )
+        context = {
+            "sidecar_path": str(Path(sidecar_path).resolve()),
+            "wrapper_path": str(Path(wrapper_path).resolve()),
+            "bundle_id": bundle_id,
+            "wrapper_sha256": expected_wrapper_sha256,
+            "registration_path": str(Path(registration_path).resolve()),
+            "process": {
+                key: process[key] for key in ("pid", "process_created_at", "executable_identity")
+            },
+            "challenge": challenge,
+            "plugin_title": self.plugin_title,
+        }
         reply = self._run("bootstrap", challenge, bootstrap=context)
         reply["bootstrap_challenge"] = challenge
         reply["bootstrap_intent_reused"] = reused
         return reply
 
-    def _bootstrap_challenge(self, *, sidecar_path: str | Path, process: dict[str, Any],
-                             wrapper_path: str | Path, bundle_id: str,
-                             expected_wrapper_sha256: str, registration_path: str | Path,
-                             reuse_pending: bool) -> tuple[str, bool]:
+    def _bootstrap_challenge(
+        self,
+        *,
+        sidecar_path: str | Path,
+        process: dict[str, Any],
+        wrapper_path: str | Path,
+        bundle_id: str,
+        expected_wrapper_sha256: str,
+        registration_path: str | Path,
+        reuse_pending: bool,
+    ) -> tuple[str, bool]:
         """Publish one signed bootstrap challenge, or re-read the live one this caller published.
 
         A receipt older than the freshness bound makes the runtime re-bootstrap; the single
@@ -661,16 +884,26 @@ class UIWorkerClient:
         wrapper bytes, the process identity and the intent's own expiry before the challenge is
         reused. Nothing new is authorised by doing that.
         """
-        from .shared.bootstrap import (BootstrapMismatch, prepare_bootstrap_trigger,
-                                       read_bootstrap_trigger, retire_expired_bootstrap_intent)
+        from .shared.bootstrap import (
+            BootstrapMismatch,
+            prepare_bootstrap_trigger,
+            read_bootstrap_trigger,
+            retire_expired_bootstrap_intent,
+        )
         from .shared.config_codec import load_bridge_config, read_secret
+
         config = load_bridge_config(sidecar_path)
         secret = read_secret(config)
 
         def pending_challenge() -> str | None:
-            ticket = read_bootstrap_trigger(sidecar_path, config=config, process=process,
-                                            wrapper_path=wrapper_path, bundle_id=bundle_id,
-                                            secret=secret)
+            ticket = read_bootstrap_trigger(
+                sidecar_path,
+                config=config,
+                process=process,
+                wrapper_path=wrapper_path,
+                bundle_id=bundle_id,
+                secret=secret,
+            )
             return None if ticket is None else str(ticket["challenge"])
 
         def reuse(error: BootstrapMismatch) -> tuple[str, bool]:
@@ -687,33 +920,49 @@ class UIWorkerClient:
             return reuse(error)
         try:
             ticket = prepare_bootstrap_trigger(
-                sidecar_path, process=process, wrapper_path=wrapper_path, bundle_id=bundle_id,
+                sidecar_path,
+                process=process,
+                wrapper_path=wrapper_path,
+                bundle_id=bundle_id,
                 expected_wrapper_sha256=expected_wrapper_sha256,
-                registration_path=registration_path, lifetime_seconds=min(60, self.timeout + 15))
+                registration_path=registration_path,
+                lifetime_seconds=min(60, self.timeout + 15),
+            )
         except BootstrapMismatch as error:
             if error.reason_code != "BOOTSTRAP_INTENT_STILL_PENDING":
                 raise
             return reuse(error)
         return str(ticket["challenge"]), False
 
-    def _run(self, action: str, request_id: str, timeout: float | None = None,
-             bootstrap: dict[str, Any] | None = None,
-             reviewed_menu: dict[str, Any] | None = None,
-             reviewed_control: dict[str, Any] | None = None,
-             reviewed_pointer: dict[str, Any] | None = None,
-             reviewed_dialog: dict[str, Any] | None = None,
-             reviewed_confirm: dict[str, Any] | None = None,
-             reviewed_form: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _run(
+        self,
+        action: str,
+        request_id: str,
+        timeout: float | None = None,
+        bootstrap: dict[str, Any] | None = None,
+        reviewed_menu: dict[str, Any] | None = None,
+        reviewed_control: dict[str, Any] | None = None,
+        reviewed_pointer: dict[str, Any] | None = None,
+        reviewed_dialog: dict[str, Any] | None = None,
+        reviewed_confirm: dict[str, Any] | None = None,
+        reviewed_form: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         from .shared.codec import canonical_bytes, loads
+
         if self.instance is None and bootstrap is None:
             raise UIWorkerError("BOOTSTRAP_REQUIRED")
         budget = self.timeout if timeout is None else min(self.timeout, timeout)
         if isinstance(budget, bool) or not math.isfinite(budget) or budget <= 0:
             raise ValueError("Invalid trigger budget")
-        payload = {"action": action, "request_id": request_id,
-                   "instance": self.instance if bootstrap is None else bootstrap["process"],
-                   "owner_hwnd": self.owner_hwnd, "timeout": budget, "bootstrap": bootstrap,
-                   "plugin_title": self.plugin_title}
+        payload = {
+            "action": action,
+            "request_id": request_id,
+            "instance": self.instance if bootstrap is None else bootstrap["process"],
+            "owner_hwnd": self.owner_hwnd,
+            "timeout": budget,
+            "bootstrap": bootstrap,
+            "plugin_title": self.plugin_title,
+        }
         if reviewed_menu is not None:
             payload["reviewed_menu"] = reviewed_menu
         if reviewed_control is not None:
@@ -727,12 +976,17 @@ class UIWorkerClient:
         if reviewed_form is not None:
             payload["reviewed_form"] = reviewed_form
         _validate_worker_payload(payload)
-        kwargs: dict[str, Any] = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
-                                  "stderr": subprocess.PIPE}
+        kwargs: dict[str, Any] = {
+            "stdin": subprocess.PIPE,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+        }
         if os.name == "nt":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         try:
-            child = subprocess.Popen([sys.executable, "-m", "marvd_mcp.ui_worker", "--worker"], **kwargs)
+            child = subprocess.Popen(
+                [sys.executable, "-m", "marvd_mcp.ui_worker", "--worker"], **kwargs
+            )
         except OSError as error:
             raise UIWorkerError("UI_WORKER_START_FAILED") from error
         try:
@@ -745,18 +999,26 @@ class UIWorkerClient:
             except subprocess.TimeoutExpired as reaping:
                 error = UIWorkerError("UI_WORKER_REAP_UNCERTAIN", delivery_uncertain=True)
                 error.observation = _with_diagnostic(
-                    {}, reaping.stderr if reaping.stderr is not None else expired.stderr)
+                    {}, reaping.stderr if reaping.stderr is not None else expired.stderr
+                )
                 raise error from None
-            return _with_diagnostic(collect_action_evidence(request_id, "UI_WORKER_TIMEOUT", attempted=True),
-                                    stderr if stderr is not None else expired.stderr)
+            return _with_diagnostic(
+                collect_action_evidence(request_id, "UI_WORKER_TIMEOUT", attempted=True),
+                stderr if stderr is not None else expired.stderr,
+            )
         if child.returncode != 0 or len(output) > MAX_REPLY_BYTES:
-            return _with_diagnostic(collect_action_evidence(request_id, "UI_WORKER_FAILED", attempted=True), stderr)
+            return _with_diagnostic(
+                collect_action_evidence(request_id, "UI_WORKER_FAILED", attempted=True), stderr
+            )
         try:
             reply = loads(output)
             if not isinstance(reply, dict) or reply.get("request_id") != request_id:
                 raise ValueError("Worker correlation mismatch")
         except (ValueError, TypeError, UnicodeError):
-            return _with_diagnostic(collect_action_evidence(request_id, "UI_WORKER_REPLY_INVALID", attempted=True), stderr)
+            return _with_diagnostic(
+                collect_action_evidence(request_id, "UI_WORKER_REPLY_INVALID", attempted=True),
+                stderr,
+            )
         return _with_diagnostic(reply, stderr)
 
     def invoke_dispatcher(self, request_id: str, timeout: float | None = None) -> dict[str, Any]:
@@ -764,8 +1026,9 @@ class UIWorkerClient:
             raise ValueError("Request ID must be a canonical UUID")
         return self._run("dispatcher", request_id, timeout)
 
-    def invoke_reviewed_menu(self, request_id: str, *, menu_path: list[list[str]],
-                             timeout: float | None = None) -> dict[str, Any]:
+    def invoke_reviewed_menu(
+        self, request_id: str, *, menu_path: list[list[str]], timeout: float | None = None
+    ) -> dict[str, Any]:
         """Execute an INSTALLER-owned path supplied by the trusted executor.
 
         The caller must enforce approval and installation binding. This seam
@@ -774,8 +1037,9 @@ class UIWorkerClient:
         if type(request_id) is not str or str(uuid.UUID(request_id)) != request_id:
             raise ValueError("Request ID must be a canonical UUID")
         path = validate_reviewed_menu_path(menu_path)
-        if timeout is not None and (type(timeout) not in (int, float)
-                or not math.isfinite(timeout) or not 0 < timeout <= 30):
+        if timeout is not None and (
+            type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 30
+        ):
             raise ValueError("Invalid trigger budget")
         return self._run("reviewed_menu", request_id, timeout, reviewed_menu={"menu_path": path})
 
@@ -784,11 +1048,14 @@ class UIWorkerClient:
             raise UIWorkerError("WP14B_MENU_ENUMERATION_NOT_APPROVED")
         reply = self._run("catalog", str(uuid.uuid4()))
         if reply.get("reason_code"):
-            raise UIWorkerError(reply["reason_code"], delivery_uncertain=reply.get("trigger_attempted", False))
+            raise UIWorkerError(
+                reply["reason_code"], delivery_uncertain=reply.get("trigger_attempted", False)
+            )
         return reply["controls"]
 
-    def invoke_reviewed_control(self, request_id: str, *, selector: dict[str, Any],
-                                timeout: float | None = None) -> dict[str, Any]:
+    def invoke_reviewed_control(
+        self, request_id: str, *, selector: dict[str, Any], timeout: float | None = None
+    ) -> dict[str, Any]:
         """Click one INSTALLER-owned control. The caller enforces approval and binding.
 
         Same seam as the reviewed menu: exact identity, no arguments, no dialog handling and
@@ -797,13 +1064,15 @@ class UIWorkerClient:
         if type(request_id) is not str or str(uuid.UUID(request_id)) != request_id:
             raise ValueError("Request ID must be a canonical UUID")
         identity = validate_reviewed_control_selector(selector)
-        if timeout is not None and (type(timeout) not in (int, float)
-                or not math.isfinite(timeout) or not 0 < timeout <= 30):
+        if timeout is not None and (
+            type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 30
+        ):
             raise ValueError("Invalid trigger budget")
         return self._run("reviewed_control", request_id, timeout, reviewed_control=identity)
 
-    def invoke_reviewed_pointer(self, request_id: str, *, gesture: dict[str, Any],
-                                timeout: float | None = None) -> dict[str, Any]:
+    def invoke_reviewed_pointer(
+        self, request_id: str, *, gesture: dict[str, Any], timeout: float | None = None
+    ) -> dict[str, Any]:
         """Perform one installer-reviewed normalized canvas gesture.
 
         The caller owns approval plus the declared viewport/zoom/tool-mode/target conditions.
@@ -814,14 +1083,20 @@ class UIWorkerClient:
         if type(request_id) is not str or str(uuid.UUID(request_id)) != request_id:
             raise ValueError("Request ID must be a canonical UUID")
         identity = validate_reviewed_pointer_gesture(gesture)
-        if timeout is not None and (type(timeout) not in (int, float)
-                or not math.isfinite(timeout) or not 0 < timeout <= 30):
+        if timeout is not None and (
+            type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 30
+        ):
             raise ValueError("Invalid trigger budget")
         return self._run("reviewed_pointer", request_id, timeout, reviewed_pointer=identity)
 
-    def invoke_reviewed_dialog(self, request_id: str, *, dialog: dict[str, Any],
-                               confirm: dict[str, Any],
-                               timeout: float | None = None) -> dict[str, Any]:
+    def invoke_reviewed_dialog(
+        self,
+        request_id: str,
+        *,
+        dialog: dict[str, Any],
+        confirm: dict[str, Any],
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         """Confirm one installer-reviewed non-credential modal through the bounded worker.
 
         Any other owned modal, an ambiguous match or a disabled dialog fails closed, and the
@@ -830,14 +1105,26 @@ class UIWorkerClient:
         if type(request_id) is not str or str(uuid.UUID(request_id)) != request_id:
             raise ValueError("Request ID must be a canonical UUID")
         identity = validate_reviewed_dialog(dialog, confirm)
-        if timeout is not None and (type(timeout) not in (int, float)
-                or not math.isfinite(timeout) or not 0 < timeout <= 30):
+        if timeout is not None and (
+            type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 30
+        ):
             raise ValueError("Invalid trigger budget")
-        return self._run("reviewed_dialog", request_id, timeout,
-                         reviewed_dialog=identity["dialog"], reviewed_confirm=identity["confirm"])
+        return self._run(
+            "reviewed_dialog",
+            request_id,
+            timeout,
+            reviewed_dialog=identity["dialog"],
+            reviewed_confirm=identity["confirm"],
+        )
 
-    def invoke_reviewed_form(self, request_id: str, *, form: dict[str, Any], path_roots: tuple,
-                             timeout: float | None = None) -> dict[str, Any]:
+    def invoke_reviewed_form(
+        self,
+        request_id: str,
+        *,
+        form: dict[str, Any],
+        path_roots: tuple,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
         """Set exact controls of one owned modal and read them back; never confirms it.
 
         Any Edit value that names a filesystem path must resolve inside one of ``path_roots`` (the
@@ -850,22 +1137,29 @@ class UIWorkerClient:
         for step in identity["steps"]:
             if step["control_type"] == "Edit":
                 candidate = Path(step["value"])
-                if (not candidate.is_absolute() or not roots
-                        or not any(candidate.resolve().is_relative_to(root) for root in roots)):
+                if (
+                    not candidate.is_absolute()
+                    or not roots
+                    or not any(candidate.resolve().is_relative_to(root) for root in roots)
+                ):
                     raise ValueError("UI_FORM_PATH_OUTSIDE_APPROVED_ROOTS")
-        if timeout is not None and (type(timeout) not in (int, float)
-                or not math.isfinite(timeout) or not 0 < timeout <= 30):
+        if timeout is not None and (
+            type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 30
+        ):
             raise ValueError("Invalid trigger budget")
         return self._run("reviewed_form", request_id, timeout, reviewed_form=identity)
 
-    def invoke(self, action: str, selector: dict[str, Any], arguments: dict[str, Any]) -> dict[str, Any]:
+    def invoke(
+        self, action: str, selector: dict[str, Any], arguments: dict[str, Any]
+    ) -> dict[str, Any]:
         if action != "invoke_dispatcher" or selector or set(arguments) != {"request_id"}:
             raise UIWorkerError("WP14B_ACTION_NOT_APPROVED")
         return self.invoke_dispatcher(arguments["request_id"])
 
 
-def _bounded_controls(root: Any, *, deadline: float, max_depth: int = MAX_DEPTH,
-                      max_nodes: int = MAX_NODES) -> list[Any]:
+def _bounded_controls(
+    root: Any, *, deadline: float, max_depth: int = MAX_DEPTH, max_nodes: int = MAX_NODES
+) -> list[Any]:
     pending = deque([(root, 0)])
     controls = []
     while pending:
@@ -896,15 +1190,37 @@ def sanitize_selector_observation(value):
     for row in rows[:16] if type(rows) is list else []:
         if type(row) is not dict:
             continue
-        result.append({"label": row.get("label") if row.get("label") in allowed else "<other_menu_label>",
-            "control_type": "MenuItem",
-            "visible": row.get("visible") if type(row.get("visible")) is bool else None,
-            "enabled": row.get("enabled") if type(row.get("enabled")) is bool else None})
-    return {"kind":"unsigned_owned_menu_selector", "authoritative":False,
-            "candidates":result, "truncated":value.get("truncated") is True or (type(rows) is list and len(rows) > 16),
-            "substep": value.get("substep") if value.get("substep") in {"element_info", "control_type", "window_text", "visible", "enabled", "runtime_id", "complete"} else None,
-            "selector_phase":value.get("selector_phase") if value.get("selector_phase") in {"entry", "nested"} else None,
-            "input_delivery":"unknown", "sdk_entry":"unknown"}
+        result.append(
+            {
+                "label": row.get("label") if row.get("label") in allowed else "<other_menu_label>",
+                "control_type": "MenuItem",
+                "visible": row.get("visible") if type(row.get("visible")) is bool else None,
+                "enabled": row.get("enabled") if type(row.get("enabled")) is bool else None,
+            }
+        )
+    return {
+        "kind": "unsigned_owned_menu_selector",
+        "authoritative": False,
+        "candidates": result,
+        "truncated": value.get("truncated") is True or (type(rows) is list and len(rows) > 16),
+        "substep": value.get("substep")
+        if value.get("substep")
+        in {
+            "element_info",
+            "control_type",
+            "window_text",
+            "visible",
+            "enabled",
+            "runtime_id",
+            "complete",
+        }
+        else None,
+        "selector_phase": value.get("selector_phase")
+        if value.get("selector_phase") in {"entry", "nested"}
+        else None,
+        "input_delivery": "unknown",
+        "sdk_entry": "unknown",
+    }
 
 
 def _passive_menu_selector(resolve, check_scope, *, deadline):
@@ -934,9 +1250,15 @@ def _passive_menu_selector(resolve, check_scope, *, deadline):
     raise last or UIWorkerError("UI_TARGET_NOT_FOUND")
 
 
-def resolve_scoped_selector(roots: list[Any], *, titles: set[str], deadline: float,
-                            excluded_runtime_id: tuple | None = None,
-                            exact_titles: bool = False, diagnostic: str | None = None) -> Any:
+def resolve_scoped_selector(
+    roots: list[Any],
+    *,
+    titles: set[str],
+    deadline: float,
+    excluded_runtime_id: tuple | None = None,
+    exact_titles: bool = False,
+    diagnostic: str | None = None,
+) -> Any:
     """Internal menu-only selector. No global Desktop descendants or caller overrides."""
     matches, candidates = [], []
     seen = set()
@@ -978,12 +1300,16 @@ def resolve_scoped_selector(roots: list[Any], *, titles: set[str], deadline: flo
             raise UIWorkerError("UI_TARGET_AMBIGUOUS" if matches else "UI_TARGET_NOT_FOUND")
     except Exception as error:
         if diagnostic:
-            try:
-                error.observation = sanitize_selector_observation({"kind": "unsigned_owned_menu_selector",
-                    "candidates": candidates, "truncated": truncated, "selector_phase": diagnostic,
-                    "substep": substep})
-            except Exception:
-                pass
+            with contextlib.suppress(Exception):
+                error.observation = sanitize_selector_observation(
+                    {
+                        "kind": "unsigned_owned_menu_selector",
+                        "candidates": candidates,
+                        "truncated": truncated,
+                        "selector_phase": diagnostic,
+                        "substep": substep,
+                    }
+                )
         raise
     return matches[0]
 
@@ -993,12 +1319,18 @@ def _menu_bars(window: Any, *, deadline: float) -> list[Any]:
     if not bars:
         # Observed MD 2026 title-frame host: menus live in the title-bar subtree,
         # not directly under the top-level window. Never walk the garment canvas.
-        title_roots = [child for child in window.children(control_type="Group")
-                       if str(child.element_info.automation_id or "").endswith(".MVTitleBar")]
+        title_roots = [
+            child
+            for child in window.children(control_type="Group")
+            if str(child.element_info.automation_id or "").endswith(".MVTitleBar")
+        ]
         if len(title_roots) != 1:
             raise UIWorkerError("UI_MENU_ROOT_REQUIRED")
-        bars = [node for node in _bounded_controls(title_roots[0], deadline=deadline)
-                if node.element_info.control_type == "MenuBar"]
+        bars = [
+            node
+            for node in _bounded_controls(title_roots[0], deadline=deadline)
+            if node.element_info.control_type == "MenuBar"
+        ]
     if not bars or len(bars) > 8:
         raise UIWorkerError("UI_MENU_ROOT_REQUIRED")
     return bars
@@ -1013,10 +1345,18 @@ def _owned_menu_popup_matches(element: Any, window: Any) -> bool:
     return bool(owner_id) and popup_id.startswith(owner_id + ".")
 
 
-def _menu_roots(window: Any, *, owner: int, pid: int, handles: list[int],
-                pid_of: Callable[[int], int], root_owner: Callable[[int], int],
-                wrap_window: Callable[[int], Any], owned_menu_popup: Callable[[int], bool],
-                deadline: float) -> list[Any]:
+def _menu_roots(
+    window: Any,
+    *,
+    owner: int,
+    pid: int,
+    handles: list[int],
+    pid_of: Callable[[int], int],
+    root_owner: Callable[[int], int],
+    wrap_window: Callable[[int], Any],
+    owned_menu_popup: Callable[[int], bool],
+    deadline: float,
+) -> list[Any]:
     """Collect only menu roots, including the separated Qt Menu accepted by focus."""
     candidates = _menu_bars(window, deadline=deadline) + window.children(control_type="Menu")
     for hwnd in handles:
@@ -1047,26 +1387,43 @@ def _menu_roots(window: Any, *, owner: int, pid: int, handles: list[int],
 
 def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     _validate_worker_payload(payload)
-    deadline = (_diagnostic_context["deadline_ns"] / 1e9 if _diagnostic_context is not None
-                else time.monotonic() + float(payload["timeout"]))
+    deadline = (
+        _diagnostic_context["deadline_ns"] / 1e9
+        if _diagnostic_context is not None
+        else time.monotonic() + float(payload["timeout"])
+    )
     if os.name != "nt":
         raise UIWorkerError("WINDOWS_HOST_REQUIRED")
     # All UIA/Windows dependencies load inside the disposable child only.
     import ctypes
     from ctypes import wintypes
+
     _diagnostic_stage("dependency_import")
     from pywinauto import Desktop
+
     from .shared.bootstrap import (
-        observe_process_identity, read_bootstrap_trigger, validate_instance, verify_bundle,
+        observe_process_identity,
+        read_bootstrap_trigger,
+        validate_instance,
+        verify_bundle,
         verify_registered_wrapper,
     )
+
     _diagnostic_stage("identity_verification")
-    identity = payload["instance"] if payload["action"] == "bootstrap" else validate_instance(payload["instance"])
+    identity = (
+        payload["instance"]
+        if payload["action"] == "bootstrap"
+        else validate_instance(payload["instance"])
+    )
     observed = observe_process_identity(identity["pid"])
-    if any(observed[key] != identity[key] for key in ("pid", "process_created_at", "executable_identity")):
+    if any(
+        observed[key] != identity[key]
+        for key in ("pid", "process_created_at", "executable_identity")
+    ):
         raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
     if payload["action"] == "bootstrap":
         from .shared.config_codec import load_bridge_config, read_secret
+
         context = payload["bootstrap"]
         config = load_bridge_config(context["sidecar_path"])
         manifest = verify_bundle(Path(context["wrapper_path"]).parent, context["bundle_id"])
@@ -1074,10 +1431,17 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         # caller: a candidate bundle is clicked through its candidate title, and a title that does
         # not match the bundle this wrapper/bundle id names is refused before any click.
         declared_entry_title(manifest, context.get("plugin_title"))
-        verify_registered_wrapper(context["registration_path"], context["wrapper_path"], context["wrapper_sha256"])
-        ticket = read_bootstrap_trigger(context["sidecar_path"], config=config, process=observed,
-                                        wrapper_path=context["wrapper_path"], bundle_id=context["bundle_id"],
-                                        secret=read_secret(config))
+        verify_registered_wrapper(
+            context["registration_path"], context["wrapper_path"], context["wrapper_sha256"]
+        )
+        ticket = read_bootstrap_trigger(
+            context["sidecar_path"],
+            config=config,
+            process=observed,
+            wrapper_path=context["wrapper_path"],
+            bundle_id=context["bundle_id"],
+            secret=read_secret(config),
+        )
         if ticket is None or ticket["challenge"] != payload["request_id"]:
             raise UIWorkerError("BOOTSTRAP_INTENT_MISMATCH")
     user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -1123,22 +1487,28 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         if owner_pid:
             try:
                 import psutil
+
                 image = psutil.Process(owner_pid).name()
             except Exception:  # noqa: BLE001 - an unreadable process stays unnamed
                 image = None
         buffer = ctypes.create_unicode_buffer(128)
         length = user32.GetClassNameW(hwnd, buffer, 128) if hwnd else 0
-        return {"foreground_null": not hwnd, "foreground_image": image,
-                "foreground_class": buffer.value[:length] if length else None,
-                "foreground_same_process": bool(owner_pid) and owner_pid == identity["pid"]}
+        return {
+            "foreground_null": not hwnd,
+            "foreground_image": image,
+            "foreground_class": buffer.value[:length] if length else None,
+            "foreground_same_process": bool(owner_pid) and owner_pid == identity["pid"],
+        }
 
     def windows() -> list[int]:
         found = []
+
         @enum_callback
         def collect(hwnd: int, unused: int) -> bool:
             if pid_of(hwnd) == identity["pid"] and user32.IsWindowVisible(hwnd):
                 found.append(hwnd)
             return len(found) < 32
+
         user32.EnumWindows(collect, 0)
         if len(found) >= 32:
             raise UIWorkerError("UI_WINDOW_LIMIT")
@@ -1173,9 +1543,12 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         while True:
             hosts = [hwnd for hwnd in candidates if menu_bar_host(hwnd)]
             waited = round(time.monotonic() - host_started, 3)
-            owner_evidence = {"owner_candidates": candidates, "menu_bar_hosts": hosts,
-                              "selection": "unique_menu_bar_host" if len(hosts) == 1 else None,
-                              "host_wait_seconds": waited}
+            owner_evidence = {
+                "owner_candidates": candidates,
+                "menu_bar_hosts": hosts,
+                "selection": "unique_menu_bar_host" if len(hosts) == 1 else None,
+                "host_wait_seconds": waited,
+            }
             if len(hosts) == 1:
                 owner = hosts[0]
                 break
@@ -1219,16 +1592,20 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         if not user32.IsWindowEnabled(owner):
             raise UIWorkerError("USER_INPUT_REQUIRED")
         foreground = user32.GetForegroundWindow()
-        rooted = (pid_of(foreground) == identity["pid"]
-                  and user32.GetAncestor(foreground, 3) == owner)
+        rooted = (
+            pid_of(foreground) == identity["pid"] and user32.GetAncestor(foreground, 3) == owner
+        )
         if not rooted and not (allow_owned_popup and owned_menu_popup(foreground)):
             error = UIWorkerError("UI_FOCUS_MISMATCH")
-            error.observation = {"kind": "unsigned_focus_observation",
-                                 "expected_owner": owner, "foreground_hwnd": foreground,
-                                 "foreground_pid": pid_of(foreground),
-                                 "foreground_root_owner": user32.GetAncestor(foreground, 3),
-                                 "allow_owned_popup": allow_owned_popup,
-                                 **foreground_owner(foreground)}
+            error.observation = {
+                "kind": "unsigned_focus_observation",
+                "expected_owner": owner,
+                "foreground_hwnd": foreground,
+                "foreground_pid": pid_of(foreground),
+                "foreground_root_owner": user32.GetAncestor(foreground, 3),
+                "allow_owned_popup": allow_owned_popup,
+                **foreground_owner(foreground),
+            }
             raise error
         current = desktop.window(handle=owner).wrapper_object()
         if (owner, tuple(current.element_info.runtime_id or ())) != generation:
@@ -1244,10 +1621,16 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         # Search menu subtrees, never the entire MD canvas/property tree.
         current = desktop.window(handle=owner).wrapper_object()
         return _menu_roots(
-            current, owner=owner, pid=identity["pid"], handles=windows(), pid_of=pid_of,
+            current,
+            owner=owner,
+            pid=identity["pid"],
+            handles=windows(),
+            pid_of=pid_of,
             root_owner=lambda hwnd: user32.GetAncestor(hwnd, 3),
             wrap_window=lambda hwnd: desktop.window(handle=hwnd).wrapper_object(),
-            owned_menu_popup=owned_menu_popup, deadline=deadline)
+            owned_menu_popup=owned_menu_popup,
+            deadline=deadline,
+        )
 
     def foreground_ready(*, allow_owned_popup: bool = False) -> bool:
         foreground = user32.GetForegroundWindow()
@@ -1257,16 +1640,21 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
 
     def focus_evidence(rounds: int, attached: list[int]) -> dict[str, Any]:
         foreground = user32.GetForegroundWindow()
-        return {"expected_owner": owner, "foreground_hwnd": foreground,
-                "foreground_pid": pid_of(foreground),
-                "foreground_root_owner": user32.GetAncestor(foreground, 3),
-                "raised_rounds": rounds, "attached_threads": list(attached),
-                "owner_iconic": bool(user32.IsIconic(owner)),
-                "owner_enabled": bool(user32.IsWindowEnabled(owner)),
-                "owner_candidates": (owner_evidence or {}).get("owner_candidates")}
+        return {
+            "expected_owner": owner,
+            "foreground_hwnd": foreground,
+            "foreground_pid": pid_of(foreground),
+            "foreground_root_owner": user32.GetAncestor(foreground, 3),
+            "raised_rounds": rounds,
+            "attached_threads": list(attached),
+            "owner_iconic": bool(user32.IsIconic(owner)),
+            "owner_enabled": bool(user32.IsWindowEnabled(owner)),
+            "owner_candidates": (owner_evidence or {}).get("owner_candidates"),
+        }
 
-    def acquire_foreground(*, budget: float, rounds: int = 3,
-                           allow_owned_popup: bool = False) -> None:
+    def acquire_foreground(
+        *, budget: float, rounds: int = 3, allow_owned_popup: bool = False
+    ) -> None:
         """Raise exactly this owned window, verify it, and refuse with the measured state.
 
         Windows gives the foreground to the foreground process; a broker-side worker is not it, so
@@ -1280,17 +1668,24 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             user32.ShowWindow(owner, 9)
         attached: list[int] = []
         stop = time.monotonic() + max(0.0, budget)
-        for attempt in range(1, max(1, rounds) + 1):
+        attempt = 0
+        while attempt < max(1, rounds):
+            attempt += 1
             if foreground_ready(allow_owned_popup=allow_owned_popup):
                 return
             current_thread = kernel32.GetCurrentThreadId()
-            threads = {user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None),
-                       user32.GetWindowThreadProcessId(owner, None)}
+            threads = {
+                user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None),
+                user32.GetWindowThreadProcessId(owner, None),
+            }
             attached = []
             for thread in sorted(threads):
-                if thread and thread != current_thread:
-                    if user32.AttachThreadInput(thread, current_thread, True):
-                        attached.append(int(thread))
+                if (
+                    thread
+                    and thread != current_thread
+                    and user32.AttachThreadInput(thread, current_thread, True)
+                ):
+                    attached.append(int(thread))
             try:
                 user32.BringWindowToTop(owner)
                 user32.SetForegroundWindow(owner)
@@ -1311,13 +1706,26 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
 
     if payload["action"] == "catalog":
         items = _bounded_controls(window, deadline=deadline)
-        return {"request_id": payload["request_id"], "reason_code": None,
-                "controls": [{"title": item.window_text()[:256],
-                              "automation_id": str(item.element_info.automation_id or "")[:256],
-                              "control_type": item.element_info.control_type,
-                              "owner_hwnd": owner} for item in items]}
-    if payload["action"] not in {"dispatcher", "bootstrap", "reviewed_menu", "reviewed_control",
-                                 "reviewed_pointer"}:
+        return {
+            "request_id": payload["request_id"],
+            "reason_code": None,
+            "controls": [
+                {
+                    "title": item.window_text()[:256],
+                    "automation_id": str(item.element_info.automation_id or "")[:256],
+                    "control_type": item.element_info.control_type,
+                    "owner_hwnd": owner,
+                }
+                for item in items
+            ],
+        }
+    if payload["action"] not in {
+        "dispatcher",
+        "bootstrap",
+        "reviewed_menu",
+        "reviewed_control",
+        "reviewed_pointer",
+    }:
         raise UIWorkerError("UI_ACTION_NOT_APPROVED")
     # Only the reviewed menu paths may act while this MD window's own menu popup holds the
     # foreground: they click exact-titled menu items resolved inside that popup. The control and
@@ -1330,22 +1738,37 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             if not user32.IsWindowEnabled(owner):
                 raise UIWorkerError("USER_INPUT_REQUIRED")
             for hwnd in windows():
-                if hwnd != owner and user32.GetAncestor(hwnd, 3) == owner:
-                    if desktop.window(handle=hwnd).wrapper_object().element_info.control_type == "Window":
-                        raise UIWorkerError("USER_INPUT_REQUIRED")
+                if (
+                    hwnd != owner
+                    and user32.GetAncestor(hwnd, 3) == owner
+                    and (
+                        desktop.window(handle=hwnd).wrapper_object().element_info.control_type
+                        == "Window"
+                    )
+                ):
+                    raise UIWorkerError("USER_INPUT_REQUIRED")
         try:
             _diagnostic_stage("focus")
             window.set_focus()
         except Exception:  # noqa: BLE001 - the verified acquisition below is what gates the click
             pass
+
         def reviewed_dialog_window(dialog_identity):
             """The one enabled owned modal with this exact title, brought to the foreground."""
-            owned = [hwnd for hwnd in windows()
-                     if hwnd != owner and user32.GetAncestor(hwnd, 3) == owner
-                     and desktop.window(handle=hwnd).wrapper_object().element_info.control_type == "Window"]
-            reviewed = [hwnd for hwnd in owned
-                        if str(desktop.window(handle=hwnd).wrapper_object().window_text() or "").strip()
-                        == dialog_identity["title"]]
+            owned = [
+                hwnd
+                for hwnd in windows()
+                if hwnd != owner
+                and user32.GetAncestor(hwnd, 3) == owner
+                and desktop.window(handle=hwnd).wrapper_object().element_info.control_type
+                == "Window"
+            ]
+            reviewed = [
+                hwnd
+                for hwnd in owned
+                if str(desktop.window(handle=hwnd).wrapper_object().window_text() or "").strip()
+                == dialog_identity["title"]
+            ]
             if len(reviewed) > 1:
                 raise UIWorkerError("UI_DIALOG_AMBIGUOUS")
             if not reviewed and owned:
@@ -1363,15 +1786,20 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                 time.sleep(min(0.03, max(0.0, dialog_deadline - time.monotonic())))
             if user32.GetForegroundWindow() != dialog_hwnd:
                 error = UIWorkerError("UI_FOCUS_MISMATCH")
-                error.observation = {"expected_dialog": dialog_hwnd,
-                                     "foreground_hwnd": user32.GetForegroundWindow()}
+                error.observation = {
+                    "expected_dialog": dialog_hwnd,
+                    "foreground_hwnd": user32.GetForegroundWindow(),
+                }
                 raise error
             return dialog_hwnd, desktop.window(handle=dialog_hwnd).wrapper_object()
 
         def exact_control(dialog, automation_id, control_type):
-            matches = [item for item in _bounded_controls(dialog, deadline=deadline, max_depth=8, max_nodes=512)
-                       if str(item.element_info.automation_id or "") == automation_id
-                       and item.element_info.control_type == control_type]
+            matches = [
+                item
+                for item in _bounded_controls(dialog, deadline=deadline, max_depth=8, max_nodes=512)
+                if str(item.element_info.automation_id or "") == automation_id
+                and item.element_info.control_type == control_type
+            ]
             if len(matches) != 1:
                 raise UIWorkerError("UI_CONTROL_UNRESOLVED")
             return matches[0]
@@ -1380,7 +1808,10 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             form = payload["reviewed_form"]
             dialog_hwnd, dialog = reviewed_dialog_window(form["dialog"])
             fresh = observe_process_identity(identity["pid"])
-            if any(fresh[key] != identity[key] for key in ("pid", "process_created_at", "executable_identity")):
+            if any(
+                fresh[key] != identity[key]
+                for key in ("pid", "process_created_at", "executable_identity")
+            ):
                 raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
             observed, attempted = [], False
             for step in form["steps"]:
@@ -1389,25 +1820,43 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                     attempted = True
                     readback = apply_form_step(control, step)
                 except Exception as error:
-                    raise UIWorkerError("UI_FORM_STEP_UNCERTAIN", delivery_uncertain=attempted) from error
-                observed.append({"automation_id": step["automation_id"], "operation": step["operation"], **readback})
+                    raise UIWorkerError(
+                        "UI_FORM_STEP_UNCERTAIN", delivery_uncertain=attempted
+                    ) from error
+                observed.append(
+                    {
+                        "automation_id": step["automation_id"],
+                        "operation": step["operation"],
+                        **readback,
+                    }
+                )
                 if not readback["matched"]:
                     error = UIWorkerError("UI_FORM_READBACK_MISMATCH")
                     error.observation = {"kind": "unsigned_form_observation", "steps": observed}
                     raise error
             # Setting fields is not confirming the dialog; the reviewed confirm is a separate step.
             reply = collect_action_evidence(payload["request_id"], None, attempted=True)
-            reply["form_observation"] = {"dialog_hwnd": dialog_hwnd, "dialog_title": form["dialog"]["title"],
-                                         "steps": observed, "confirmed": False}
+            reply["form_observation"] = {
+                "dialog_hwnd": dialog_hwnd,
+                "dialog_title": form["dialog"]["title"],
+                "steps": observed,
+                "confirmed": False,
+            }
             return reply
         if payload["action"] == "reviewed_dialog":
             dialog_identity = payload["reviewed_dialog"]
             confirm_identity = payload["reviewed_confirm"]
             dialog_hwnd, dialog = reviewed_dialog_window(dialog_identity)
-            matches = [exact_control(dialog, confirm_identity["automation_id"], confirm_identity["control_type"])]
+            matches = [
+                exact_control(
+                    dialog, confirm_identity["automation_id"], confirm_identity["control_type"]
+                )
+            ]
             fresh = observe_process_identity(identity["pid"])
-            if any(fresh[key] != identity[key] for key in
-                   ("pid", "process_created_at", "executable_identity")):
+            if any(
+                fresh[key] != identity[key]
+                for key in ("pid", "process_created_at", "executable_identity")
+            ):
                 raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
             attempted = False
             try:
@@ -1418,12 +1867,17 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             # A confirmed dialog is an observation with action_verified=false: the semantic
             # observer still has to measure whatever the dialog was supposed to change.
             reply = collect_action_evidence(payload["request_id"], None, attempted=True)
-            reply["dialog_observation"] = {"dialog_hwnd": dialog_hwnd,
-                                           "dialog_title": dialog_identity["title"],
-                                           "confirm": dict(confirm_identity)}
+            reply["dialog_observation"] = {
+                "dialog_hwnd": dialog_hwnd,
+                "dialog_title": dialog_identity["title"],
+                "confirm": dict(confirm_identity),
+            }
             return reply
-        acquire_foreground(budget=min(FOREGROUND_ACQUIRE_SECONDS, deadline - time.monotonic()),
-                           rounds=FOREGROUND_ROUNDS, allow_owned_popup=menu_action)
+        acquire_foreground(
+            budget=min(FOREGROUND_ACQUIRE_SECONDS, deadline - time.monotonic()),
+            rounds=FOREGROUND_ROUNDS,
+            allow_owned_popup=menu_action,
+        )
         check_focus(allow_owned_popup=menu_action)
         if payload["action"] == "reviewed_pointer":
             gesture = payload["reviewed_pointer"]
@@ -1439,13 +1893,18 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                 raise UIWorkerError("UI_CLIENT_RECT_UNAVAILABLE")
             client_rect = (origin.x, origin.y, rect.right - rect.left, rect.bottom - rect.top)
             start = map_pointer_point(client_rect, gesture["start"])
-            observation = {"kind": gesture["kind"], "button": gesture["button"],
-                           "conditions": gesture["conditions"], "client_rect": list(client_rect),
-                           "start": list(start),
-                           "window_generation": [generation[0], list(generation[1])]}
+            observation = {
+                "kind": gesture["kind"],
+                "button": gesture["button"],
+                "conditions": gesture["conditions"],
+                "client_rect": list(client_rect),
+                "start": list(start),
+                "window_generation": [generation[0], list(generation[1])],
+            }
             attempted = False
             try:
                 from pywinauto import mouse
+
                 check_focus()
                 attempted = True
                 if gesture["kind"] == "pointer_click":
@@ -1477,12 +1936,18 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                     if len(menu_roots) > 16:
                         raise UIWorkerError("UI_MENU_ROOT_LIMIT")
                     target = resolve_scoped_selector(
-                        menu_roots, titles=set(titles), deadline=deadline,
-                        excluded_runtime_id=previous_id, exact_titles=True)
+                        menu_roots,
+                        titles=set(titles),
+                        deadline=deadline,
+                        excluded_runtime_id=previous_id,
+                        exact_titles=True,
+                    )
                     previous_id = tuple(target.element_info.runtime_id or ())
                     fresh = observe_process_identity(identity["pid"])
-                    if any(fresh[key] != identity[key] for key in
-                           ("pid", "process_created_at", "executable_identity")):
+                    if any(
+                        fresh[key] != identity[key]
+                        for key in ("pid", "process_created_at", "executable_identity")
+                    ):
                         raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
                     check_focus()
                     if time.monotonic() >= deadline:
@@ -1505,15 +1970,21 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                 # A reviewed exact identity may sit deeper than the catalog walk bound (the
                 # Animation Editor record toggle does), so this action uses a deeper but
                 # still bounded walk. The selector is installer-owned and exact.
-                matches = [item for item in _bounded_controls(window, deadline=deadline,
-                                                             max_depth=14, max_nodes=2048)
-                           if str(item.element_info.automation_id or "") == selector["automation_id"]
-                           and item.element_info.control_type == selector["control_type"]]
+                matches = [
+                    item
+                    for item in _bounded_controls(
+                        window, deadline=deadline, max_depth=14, max_nodes=2048
+                    )
+                    if str(item.element_info.automation_id or "") == selector["automation_id"]
+                    and item.element_info.control_type == selector["control_type"]
+                ]
                 if len(matches) != 1:
                     raise UIWorkerError("UI_CONTROL_UNRESOLVED")
                 fresh = observe_process_identity(identity["pid"])
-                if any(fresh[key] != identity[key] for key in
-                       ("pid", "process_created_at", "executable_identity")):
+                if any(
+                    fresh[key] != identity[key]
+                    for key in ("pid", "process_created_at", "executable_identity")
+                ):
                     raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
                 if time.monotonic() >= deadline:
                     raise UIWorkerError("UI_SEARCH_TIMEOUT")
@@ -1534,27 +2005,38 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             _diagnostic_stage("menu_roots")
             top_roots = _menu_bars(window, deadline=deadline)
             _diagnostic_stage("plugin_selector")
-            top = resolve_scoped_selector(top_roots, titles={"Plugin", "Plugins", "플러그인"},
-                                          deadline=deadline)
+            top = resolve_scoped_selector(
+                top_roots, titles={"Plugin", "Plugins", "플러그인"}, deadline=deadline
+            )
             entry_titles = {payload.get("plugin_title") or PLUGIN_TITLE}
             nested_titles = {"Plugin", "Plugins", "플러그인"}
             top_identity = tuple(top.element_info.runtime_id or ())
 
             def resolve_entry() -> Any:
                 # Reacquire every control from the live tree; no pre-menu selector is ever reused.
-                return resolve_scoped_selector(roots(), titles=entry_titles, deadline=deadline, diagnostic="entry")
+                return resolve_scoped_selector(
+                    roots(), titles=entry_titles, deadline=deadline, diagnostic="entry"
+                )
 
             def resolve_nested() -> Any:
                 _diagnostic_stage("nested_selector")
-                return resolve_scoped_selector(roots(), titles=nested_titles, deadline=deadline,
-                                               excluded_runtime_id=top_identity, diagnostic="nested")
+                return resolve_scoped_selector(
+                    roots(),
+                    titles=nested_titles,
+                    deadline=deadline,
+                    excluded_runtime_id=top_identity,
+                    diagnostic="nested",
+                )
 
             def check_menu_scope():
                 if time.monotonic() >= deadline:
                     raise UIWorkerError("UI_SEARCH_TIMEOUT")
                 check_focus(allow_owned_popup=True)
                 fresh = observe_process_identity(identity["pid"])
-                if any(fresh[key] != identity[key] for key in ("pid", "process_created_at", "executable_identity")):
+                if any(
+                    fresh[key] != identity[key]
+                    for key in ("pid", "process_created_at", "executable_identity")
+                ):
                     raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
                 if time.monotonic() >= deadline:
                     raise UIWorkerError("UI_SEARCH_TIMEOUT")
@@ -1601,7 +2083,7 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                         refusal = UIWorkerError("UI_MENU_STATE_UNEXPECTED")
                         if hasattr(missing, "observation"):
                             refusal.observation = missing.observation
-                        raise refusal
+                        raise refusal from missing
                     check_menu_scope()
                     nested_open.click_input()
                     check_menu_scope()
@@ -1632,7 +2114,10 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             # Revalidate kernel creation time immediately before the potentially
             # mutating trigger; no automatic retry after this point.
             fresh = observe_process_identity(identity["pid"])
-            if any(fresh[key] != identity[key] for key in ("pid", "process_created_at", "executable_identity")):
+            if any(
+                fresh[key] != identity[key]
+                for key in ("pid", "process_created_at", "executable_identity")
+            ):
                 raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
             check_focus(allow_owned_popup=True)
             if time.monotonic() >= deadline:
@@ -1671,32 +2156,42 @@ def invoke_bounded_action(payload: dict[str, Any]) -> dict[str, Any]:
 def _worker_main() -> None:
     global _diagnostic_active, _diagnostic_stage_count, _diagnostic_context
     from .shared.codec import canonical_bytes, loads
+
     payload = loads(sys.stdin.buffer.read(64 * 1024 + 1))
     _validate_worker_payload(payload)
     _diagnostic_active, _diagnostic_stage_count = True, 0
     start = time.monotonic_ns()
-    _diagnostic_context = {"request_id": payload["request_id"], "start_ns": start,
-        "deadline_ns": start + int(float(payload["timeout"]) * 1e9), "events": []}
+    _diagnostic_context = {
+        "request_id": payload["request_id"],
+        "start_ns": start,
+        "deadline_ns": start + int(float(payload["timeout"]) * 1e9),
+        "events": [],
+    }
     trace_armed = _arm_timeout_trace(float(payload["timeout"]))
     try:
         reply = invoke_bounded_action(payload)
     except UIWorkerError as error:
-        reply = collect_action_evidence(payload["request_id"], error.reason_code,
-                                        attempted=error.delivery_uncertain)
+        reply = collect_action_evidence(
+            payload["request_id"], error.reason_code, attempted=error.delivery_uncertain
+        )
         if hasattr(error, "observation"):
             reply["observation"] = error.observation
         _with_caught_exception(reply, error)
     except Exception as error:
         # Unexpected worker failures may follow input delivery. Do not emit raw
         # exception text, native objects, window contents or credentials.
-        reply = collect_action_evidence(payload["request_id"], "UI_WORKER_UNCERTAIN", attempted=True)
+        reply = collect_action_evidence(
+            payload["request_id"], "UI_WORKER_UNCERTAIN", attempted=True
+        )
         _with_caught_exception(reply, error)
     finally:
         if trace_armed:
             _cancel_timeout_trace()
         _diagnostic_stage("worker_return")
         _diagnostic_active = False
-    reply.setdefault("ui_worker_diagnostic", {})["transport_trace"] = sanitize_transport_trace(_diagnostic_context)
+    reply.setdefault("ui_worker_diagnostic", {})["transport_trace"] = sanitize_transport_trace(
+        _diagnostic_context
+    )
     _diagnostic_context = None
     raw = canonical_bytes(reply)
     if len(raw) > MAX_REPLY_BYTES:

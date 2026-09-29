@@ -8,6 +8,7 @@ exact, observes the raw return without interpreting it, and proves the group cou
 name through the same-call readback. Production profiles receive nothing until the
 fixture result is recorded.
 """
+
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -22,12 +23,21 @@ SEWING_CAPABILITY = "pattern_sewing"
 # One capability per documented overload. The suffix keeps each signature exact instead
 # of collapsing three different argument shapes into one permissive declaration.
 OVERLOADS = (
-    ("api.pattern_api.AddSeamlinePairGroup",
-     "AddSeamlinePairGroup(arg0: int, arg1: int, arg2: int, arg3: int, arg4: bool, arg5: bool) -> bool"),
-    ("api.pattern_api.AddSeamlinePairGroup.inner",
-     "AddSeamlinePairGroup(arg0: int, arg1: int, arg2: int, arg3: int, arg4: int, arg5: bool, arg6: bool) -> bool"),
-    ("api.pattern_api.AddSeamlinePairGroup.inner_pair",
-     "AddSeamlinePairGroup(arg0: int, arg1: int, arg2: int, arg3: int, arg4: int, arg5: int, arg6: bool, arg7: bool) -> bool"),
+    (
+        "api.pattern_api.AddSeamlinePairGroup",
+        "AddSeamlinePairGroup(arg0: int, arg1: int, arg2: int, arg3: int, arg4: bool, arg5: bool) "
+        "-> bool",
+    ),
+    (
+        "api.pattern_api.AddSeamlinePairGroup.inner",
+        "AddSeamlinePairGroup(arg0: int, arg1: int, arg2: int, arg3: int, arg4: int, arg5: bool, "
+        "arg6: bool) -> bool",
+    ),
+    (
+        "api.pattern_api.AddSeamlinePairGroup.inner_pair",
+        "AddSeamlinePairGroup(arg0: int, arg1: int, arg2: int, arg3: int, arg4: int, arg5: int, "
+        "arg6: bool, arg7: bool) -> bool",
+    ),
 )
 
 
@@ -39,8 +49,14 @@ PATTERN_JSON_EXPORT = (
 
 
 def _runtime_spellings(runtime: dict) -> list[str]:
-    entry = next((item for item in runtime["modules"].get("pattern_api", {}).get("functions", [])
-                  if item["name"] == "AddSeamlinePairGroup"), None)
+    entry = next(
+        (
+            item
+            for item in runtime["modules"].get("pattern_api", {}).get("functions", [])
+            if item["name"] == "AddSeamlinePairGroup"
+        ),
+        None,
+    )
     if entry is None:
         raise ValueError("SEWING_RUNTIME_ENTRY_MISSING")
     spellings = []
@@ -51,8 +67,9 @@ def _runtime_spellings(runtime: dict) -> list[str]:
     return spellings
 
 
-def sewing_bindings(runtime: dict, *, profile_id: str,
-                   capabilities: Iterable[str] | None = None) -> dict:
+def sewing_bindings(
+    runtime: dict, *, profile_id: str, capabilities: Iterable[str] | None = None
+) -> dict:
     """Bind the runtime-observed sewing overloads for capability-declaring profiles.
 
     The caller states the manifest capabilities; a name prefix is never a capability (CD-061).
@@ -62,6 +79,7 @@ def sewing_bindings(runtime: dict, *, profile_id: str,
     if SEWING_CAPABILITY not in declared:
         return {}
     from .adapters.sewing import DOCUMENTED_SIGNATURES, OBSERVED_RETURN_RULE
+
     probe = "sewing_probe" in declared or profile_id.endswith("-probe")
     fingerprint = runtime_fingerprint(runtime)
     if fingerprint is None:
@@ -71,20 +89,37 @@ def sewing_bindings(runtime: dict, *, profile_id: str,
     # Read-only companion used by the same probe to test whether MD's own pattern JSON
     # exposes seam relations. Presence is the only thing the binding claims.
     export_capability, export_signature, export_paths = PATTERN_JSON_EXPORT
-    export_entry = next((item for item in runtime["modules"].get("pattern_api", {}).get("functions", [])
-                         if item["name"] == "ExportPatternJSON"), None)
+    export_entry = next(
+        (
+            item
+            for item in runtime["modules"].get("pattern_api", {}).get("functions", [])
+            if item["name"] == "ExportPatternJSON"
+        ),
+        None,
+    )
     if export_entry is None or export_signature not in export_entry.get("signatures", []):
         raise ValueError("SEWING_RUNTIME_SIGNATURE_UNRESOLVED:" + export_signature)
     export_binding = {
-        "profile_id": profile_id, "kind": "api", "module": "pattern_api",
-        "function": "ExportPatternJSON", "workflow": None,
-        "signature": export_signature, "return_rule": "BooleanSuccess",
-        "effects": ["scene_read", "file_write"], "paths": export_paths,
-        "runtime_fingerprint": fingerprint, "preconditions": [],
+        "profile_id": profile_id,
+        "kind": "api",
+        "module": "pattern_api",
+        "function": "ExportPatternJSON",
+        "workflow": None,
+        "signature": export_signature,
+        "return_rule": "BooleanSuccess",
+        "effects": ["scene_read", "file_write"],
+        "paths": export_paths,
+        "runtime_fingerprint": fingerprint,
+        "preconditions": [],
         "required_postconditions": ["pattern_json_exported"],
-        "scope": ("sewing probe companion: exports MD's pattern JSON into an artifact root and "
-                   "proves file presence only; seam relations are neither claimed nor assumed"),
-        "source": "bundled official_api_manifest.json pattern_api.ExportPatternJSON plus the observed runtime manifest",
+        "scope": (
+            "sewing probe companion: exports MD's pattern JSON into an artifact root and "
+            "proves file presence only; seam relations are neither claimed nor assumed"
+        ),
+        "source": (
+            "bundled official_api_manifest.json pattern_api.ExportPatternJSON plus the observed "
+            "runtime manifest"
+        ),
     }
     export_binding["contract_sha256"] = digest(export_binding)
     bindings[export_capability] = export_binding
@@ -93,22 +128,32 @@ def sewing_bindings(runtime: dict, *, profile_id: str,
             raise ValueError("SEWING_RUNTIME_SIGNATURE_UNRESOLVED:" + signature)
         documented = DOCUMENTED_SIGNATURES[OVERLOADS.index((capability, signature))]
         binding = {
-            "profile_id": profile_id, "kind": "api", "module": "pattern_api",
-            "function": "AddSeamlinePairGroup", "workflow": None,
+            "profile_id": profile_id,
+            "kind": "api",
+            "module": "pattern_api",
+            "function": "AddSeamlinePairGroup",
+            "workflow": None,
             "signature": signature,
             # Probe profiles observe the raw return without interpreting it; resolved
             # profiles use the live-probe rule and carry both spellings as evidence.
             "return_rule": "GetterValue" if probe else OBSERVED_RETURN_RULE,
-            "effects": ["scene_write"], "paths": [], "runtime_fingerprint": fingerprint,
+            "effects": ["scene_write"],
+            "paths": [],
+            "runtime_fingerprint": fingerprint,
             "preconditions": ["owned_fixture_checkpoint"],
             "required_postconditions": ["seam_pair_group_observed"],
-            "invalidates_topology": False, "observed_signatures": [signature],
+            "invalidates_topology": False,
+            "observed_signatures": [signature],
             "documented_signatures": [documented],
-            "scope": ("sewing fixture probe: the documented bool/group-name conflict is still open, so "
-                      "the raw return is only observed and the same-call readback proves the group "
-                      "count and name. Endpoint and direction semantics are not claimed here."),
-            "source": ("bundled official_api_manifest.json pattern_api.AddSeamlinePairGroup plus the "
-                       "observed runtime manifest"),
+            "scope": (
+                "sewing fixture probe: the documented bool/group-name conflict is still open, so "
+                "the raw return is only observed and the same-call readback proves the group "
+                "count and name. Endpoint and direction semantics are not claimed here."
+            ),
+            "source": (
+                "bundled official_api_manifest.json pattern_api.AddSeamlinePairGroup plus the "
+                "observed runtime manifest"
+            ),
         }
         binding["contract_sha256"] = digest(binding)
         bindings[capability] = binding

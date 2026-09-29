@@ -18,7 +18,8 @@ REVIEWED_OPTION_TYPE_ALIASES = {
     # (artifacts/host-fixtures/usd-option-probe-20260922.json) are the evidence.
     "Marvelous::ExportUSDOption": "ExportUSDOption",
     # ImportAlembic carries its own option type in the runtime's own signature
-    # (measured 2026-09-29: `ImportAlembic(arg0: str, arg1: Marvelous::ImportAlembicOption) -> bool`).
+    # (measured 2026-09-29:
+    # `ImportAlembic(arg0: str, arg1: Marvelous::ImportAlembicOption) -> bool`).
     # The alias only lets that type name parse; whether ApiTypes exposes the type, and which
     # fields it has, is decided at call time by the plugin's own codec and never assumed here.
     "Marvelous::ImportAlembicOption": "ImportAlembicOption",
@@ -93,15 +94,16 @@ def parse_type(raw: str, _depth: int = 0) -> TypeSpec:
             if any(c.status != "parsed" for c in children):
                 raise ValueError("Unknown union member")
             return TypeSpec(raw, "Union", children)
-        match = re.fullmatch(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:\[(.*)\])?", text,
-                             re.DOTALL)
+        match = re.fullmatch(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\s*(?:\[(.*)\])?", text, re.DOTALL)
         if not match:
             raise ValueError("Unknown type syntax")
         name, content = match.groups()
         if content is None:
             return TypeSpec(raw, name)
-        children = tuple(parse_type(t, _depth + 1) if t != "..." else TypeSpec(t, "...")
-                         for t in split_top_level(content))
+        children = tuple(
+            parse_type(t, _depth + 1) if t != "..." else TypeSpec(t, "...")
+            for t in split_top_level(content)
+        )
         if any(c.status != "parsed" for c in children):
             raise ValueError("Unknown nested type syntax")
         base = name.rsplit(".", 1)[-1].lower()
@@ -153,15 +155,16 @@ def parse_signature(raw: str) -> Signature:
         end = re.search(r"\)\s*->\s*(.*?)\s*:?[ \t]*$", text, re.DOTALL)
         if not end:
             raise ValueError("Missing argument close or return annotation")
-        body = text[match.end():end.start()]
+        body = text[match.end() : end.start()]
         returns = parse_type(end.group(1).removesuffix(":").strip())
         keyword_only = False
         seen: set[str] = set()
         if body.strip():
             for part in split_top_level(body):
                 if part == "/":
-                    params = [Parameter(p.name, p.type, "positional_only", p.default_raw)
-                              for p in params]
+                    params = [
+                        Parameter(p.name, p.type, "positional_only", p.default_raw) for p in params
+                    ]
                     continue
                 if part == "*":
                     keyword_only = True
@@ -176,9 +179,14 @@ def parse_signature(raw: str) -> Signature:
                 if not re.fullmatch(r"[A-Za-z_]\w*", param_name) or param_name in seen:
                     raise ValueError("Unknown or duplicate parameter name")
                 seen.add(param_name)
-                params.append(Parameter(param_name, parse_type(annotation),
-                                        "keyword_only" if keyword_only else "positional_or_keyword",
-                                        default_parts[1] if len(default_parts) == 2 else None))
+                params.append(
+                    Parameter(
+                        param_name,
+                        parse_type(annotation),
+                        "keyword_only" if keyword_only else "positional_or_keyword",
+                        default_parts[1] if len(default_parts) == 2 else None,
+                    )
+                )
         if returns.status != "parsed" or any(p.type.status != "parsed" for p in params):
             raise ValueError("Unknown annotation syntax")
         return Signature(raw, name, tuple(params), returns, "parsed")

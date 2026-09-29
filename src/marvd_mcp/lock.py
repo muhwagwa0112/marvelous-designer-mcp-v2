@@ -10,9 +10,13 @@ from .config import LOCKS_DIR
 
 
 class InterProcessLock:
-    def __init__(self, name: str = "dispatcher", timeout: float = 30.0,
-                 *, directory: Path = LOCKS_DIR) -> None:
-        if not name or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in name):
+    def __init__(
+        self, name: str = "dispatcher", timeout: float = 30.0, *, directory: Path = LOCKS_DIR
+    ) -> None:
+        if not name or any(
+            c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+            for c in name
+        ):
             raise ValueError("Invalid lock name")
         if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout < 0:
             raise ValueError("Lock timeout must be finite and nonnegative")
@@ -36,9 +40,11 @@ class InterProcessLock:
                 try:
                     if os.name == "nt":
                         import msvcrt
+
                         msvcrt.locking(self._handle.fileno(), msvcrt.LK_NBLCK, 1)
                     else:
                         import fcntl
+
                         fcntl.flock(self._handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                     return self
                 except OSError:
@@ -51,17 +57,23 @@ class InterProcessLock:
             self._handle = None
             raise
 
-    def __exit__(self, exc_type: type[BaseException] | None,
-                 exc: BaseException | None, traceback: TracebackType | None) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
         if self._handle is None:
             return
         try:
             self._handle.seek(0)
             if os.name == "nt":
                 import msvcrt
+
                 msvcrt.locking(self._handle.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 import fcntl
+
                 fcntl.flock(self._handle.fileno(), fcntl.LOCK_UN)
         finally:
             self._handle.close()

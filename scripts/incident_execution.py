@@ -1,12 +1,13 @@
 """Append-only full-goal action history; cooperative control, never product authority."""
+
 from __future__ import annotations
 
-from contextlib import contextmanager
 import json
-from pathlib import Path
 import sqlite3
 import subprocess
 import time
+from contextlib import contextmanager
+from pathlib import Path
 
 from marvd_mcp.shared.codec import digest
 
@@ -15,25 +16,29 @@ GOAL_ID = 'MD-MCP-FULL-COMPLETION-20260927-r2'
 
 class ActionLedger:
     def __init__(self, repo, *, defect_id, hypothesis):
-        common = subprocess.check_output(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-                                         cwd=repo, text=True).strip()
+        common = subprocess.check_output(
+            ['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], cwd=repo, text=True
+        ).strip()
         self.path = Path(common) / 'md-mcp-full-control' / (GOAL_ID + '.sqlite3')
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.defect_id = defect_id
         if not defect_id or not hypothesis:
             raise ValueError('DEFECT_ID_AND_OBSERVABLE_HYPOTHESIS_REQUIRED')
         with self.connect() as db:
-            db.executescript('''CREATE TABLE IF NOT EXISTS defects (
+            db.executescript(
+                '''CREATE TABLE IF NOT EXISTS defects (
                 id TEXT PRIMARY KEY, hypothesis TEXT NOT NULL, created_at REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS actions (
                 id TEXT PRIMARY KEY, defect TEXT NOT NULL, charges TEXT NOT NULL,
                 at REAL NOT NULL, note TEXT NOT NULL, outcome TEXT, result_note TEXT);
                 CREATE TABLE IF NOT EXISTS requests (action TEXT NOT NULL, request_id TEXT NOT NULL,
                 PRIMARY KEY(action,request_id));
-                CREATE TABLE IF NOT EXISTS settlements (action TEXT NOT NULL, request_id TEXT NOT NULL,
+                CREATE TABLE IF NOT EXISTS settlements (action TEXT NOT NULL, '''
+                '''request_id TEXT NOT NULL,
                 proof_sha256 TEXT NOT NULL, proof TEXT NOT NULL, at REAL NOT NULL,
                 PRIMARY KEY(action,request_id,proof_sha256));
-                CREATE TABLE IF NOT EXISTS action_jobs (action TEXT PRIMARY KEY, job_id TEXT NOT NULL UNIQUE,
+                CREATE TABLE IF NOT EXISTS action_jobs (action TEXT PRIMARY KEY, '''
+                '''job_id TEXT NOT NULL UNIQUE,
                 request_sha256 TEXT NOT NULL, request_json TEXT NOT NULL,
                 fixture_execution_id TEXT, at REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS continuations (
@@ -44,11 +49,15 @@ class ActionLedger:
                 additional_repairs INTEGER NOT NULL, instruction TEXT NOT NULL, at REAL NOT NULL);
                 CREATE TABLE IF NOT EXISTS campaign_extensions (
                 authorization_id TEXT PRIMARY KEY, defect TEXT NOT NULL,
-                additional_campaigns INTEGER NOT NULL, instruction TEXT NOT NULL, at REAL NOT NULL);''')
+                additional_campaigns INTEGER NOT NULL, instruction TEXT NOT NULL, '''
+                '''at REAL NOT NULL);'''
+            )
             old = db.execute('SELECT hypothesis FROM defects WHERE id=?', (defect_id,)).fetchone()
             if old is not None and old[0] != hypothesis:
                 raise ValueError('DEFECT_HYPOTHESIS_CHANGED_REQUIRES_INDEPENDENT_EPOCH_REVIEW')
-            db.execute('INSERT OR IGNORE INTO defects VALUES(?,?,?)', (defect_id, hypothesis, time.time()))
+            db.execute(
+                'INSERT OR IGNORE INTO defects VALUES(?,?,?)', (defect_id, hypothesis, time.time())
+            )
 
     @contextmanager
     def connect(self):
@@ -80,16 +89,24 @@ class ActionLedger:
                 if existing['outcome'] not in {'failed', 'not_started'}:
                     raise ValueError('ACTION_ALREADY_RESERVED_NO_REPLAY')
                 attempt = 2
-                while db.execute('SELECT 1 FROM actions WHERE id=?',
-                                 (action_id + '#' + str(attempt),)).fetchone():
+                while db.execute(
+                    'SELECT 1 FROM actions WHERE id=?', (action_id + '#' + str(attempt),)
+                ).fetchone():
                     attempt += 1
                 action_id = action_id + '#' + str(attempt)
             used = self._used(db)
             signals = self._limit_signals(db, used, charges)
-            db.execute('INSERT INTO actions(id,defect,charges,at,note) VALUES(?,?,?,?,?)',
-                       (action_id, self.defect_id, json.dumps(charges, sort_keys=True), time.time(), note))
-        return {'accepted': True, 'action_id': action_id, 'goal_status': 'ACTIVE', 'product_ready': False,
-                'budget_limit_signals': signals}
+            db.execute(
+                'INSERT INTO actions(id,defect,charges,at,note) VALUES(?,?,?,?,?)',
+                (action_id, self.defect_id, json.dumps(charges, sort_keys=True), time.time(), note),
+            )
+        return {
+            'accepted': True,
+            'action_id': action_id,
+            'goal_status': 'ACTIVE',
+            'product_ready': False,
+            'budget_limit_signals': signals,
+        }
 
     def finish(self, action_id, outcome, note=''):
         if outcome not in {'completed', 'failed', 'uncertain', 'not_started'}:
@@ -99,10 +116,15 @@ class ActionLedger:
             row = db.execute('SELECT * FROM actions WHERE id=?', (action_id,)).fetchone()
             if row is None:
                 raise ValueError('ACTION_NOT_RESERVED')
-            if row['outcome'] is not None and (row['outcome'], row['result_note']) != (outcome, note):
+            if row['outcome'] is not None and (row['outcome'], row['result_note']) != (
+                outcome,
+                note,
+            ):
                 raise ValueError('ACTION_HISTORY_IMMUTABLE')
-            db.execute('UPDATE actions SET outcome=?,result_note=? WHERE id=? AND outcome IS NULL',
-                       (outcome, note, action_id))
+            db.execute(
+                'UPDATE actions SET outcome=?,result_note=? WHERE id=? AND outcome IS NULL',
+                (outcome, note, action_id),
+            )
 
     def record_requests(self, action_id, request_ids):
         with self.connect() as db:
@@ -117,19 +139,39 @@ class ActionLedger:
             db.execute('BEGIN IMMEDIATE')
             if not db.execute('SELECT 1 FROM actions WHERE id=?', (action_id,)).fetchone():
                 raise ValueError('ACTION_NOT_RESERVED')
-            previous = db.execute('SELECT * FROM action_jobs WHERE action=?', (action_id,)).fetchone()
+            previous = db.execute(
+                'SELECT * FROM action_jobs WHERE action=?', (action_id,)
+            ).fetchone()
             if previous is not None:
                 if previous['job_id'] != job_id or previous['request_sha256'] != digest(request):
                     raise ValueError('ACTION_JOB_BINDING_IMMUTABLE')
                 return
-            db.execute('INSERT INTO action_jobs VALUES(?,?,?,?,?,?)',
-                (action_id, job_id, digest(request), json.dumps(request, sort_keys=True),
-                 (request.get('payload') or {}).get('fixture_execution_id'), time.time()))
+            db.execute(
+                'INSERT INTO action_jobs VALUES(?,?,?,?,?,?)',
+                (
+                    action_id,
+                    job_id,
+                    digest(request),
+                    json.dumps(request, sort_keys=True),
+                    (request.get('payload') or {}).get('fixture_execution_id'),
+                    time.time(),
+                ),
+            )
 
-    def reserve_job(self, action_id, charges, job_id, request, note='', *,
-                    predecessor_action=None, predecessor_job_id=None):
+    def reserve_job(
+        self,
+        action_id,
+        charges,
+        job_id,
+        request,
+        note='',
+        *,
+        predecessor_action=None,
+        predecessor_job_id=None,
+    ):
         """One durable transaction closes the reservation-to-job crash window."""
         from marvd_mcp.shared.protocol import strict_uuid
+
         strict_uuid(job_id)
         request_hash = digest(request)
         if not charges or any(type(v) is not int or v <= 0 for v in charges.values()):
@@ -139,35 +181,69 @@ class ActionLedger:
             if db.execute('SELECT 1 FROM actions WHERE id=?', (action_id,)).fetchone():
                 raise ValueError('ACTION_ALREADY_RESERVED_NO_REPLAY')
             if predecessor_action is not None:
-                previous = db.execute('SELECT * FROM action_jobs WHERE action=?', (predecessor_action,)).fetchone()
+                previous = db.execute(
+                    'SELECT * FROM action_jobs WHERE action=?', (predecessor_action,)
+                ).fetchone()
                 if previous is None or previous['job_id'] != predecessor_job_id:
                     raise ValueError('CONTINUATION_PREDECESSOR_CHANGED')
-                if db.execute('SELECT 1 FROM continuations WHERE predecessor_action=?', (predecessor_action,)).fetchone():
+                if db.execute(
+                    'SELECT 1 FROM continuations WHERE predecessor_action=?', (predecessor_action,)
+                ).fetchone():
                     raise ValueError('CONTINUATION_ALREADY_LINKED_OBSERVE_LATEST')
                 previous_request = json.loads(previous['request_json'])
                 execution_id = (request.get('payload') or {}).get('fixture_execution_id')
-                if (not execution_id or execution_id != previous['fixture_execution_id']
-                        or request.get('deployment') != previous_request.get('deployment')):
+                if (
+                    not execution_id
+                    or execution_id != previous['fixture_execution_id']
+                    or request.get('deployment') != previous_request.get('deployment')
+                ):
                     raise ValueError('CONTINUATION_EXECUTION_OR_DEPLOYMENT_CHANGED')
-                requests = {r[0] for r in db.execute('SELECT request_id FROM requests WHERE action=?', (predecessor_action,))}
-                settled = {r[0] for r in db.execute('SELECT request_id FROM settlements WHERE action=?', (predecessor_action,))}
+                requests = {
+                    r[0]
+                    for r in db.execute(
+                        'SELECT request_id FROM requests WHERE action=?', (predecessor_action,)
+                    )
+                }
+                settled = {
+                    r[0]
+                    for r in db.execute(
+                        'SELECT request_id FROM settlements WHERE action=?', (predecessor_action,)
+                    )
+                }
                 if not requests or not requests <= settled:
                     raise ValueError('CONTINUATION_PREDECESSOR_UNSETTLED')
             elif predecessor_job_id is not None:
                 raise ValueError('CONTINUATION_PREDECESSOR_REQUIRED')
             used = self._used(db)
             signals = self._limit_signals(db, used, charges)
-            db.execute('INSERT INTO actions(id,defect,charges,at,note) VALUES(?,?,?,?,?)',
-                (action_id, self.defect_id, json.dumps(charges, sort_keys=True), time.time(), note))
-            db.execute('INSERT INTO action_jobs VALUES(?,?,?,?,?,?)',
-                (action_id, job_id, request_hash, json.dumps(request, sort_keys=True),
-                 (request.get('payload') or {}).get('fixture_execution_id'), time.time()))
+            db.execute(
+                'INSERT INTO actions(id,defect,charges,at,note) VALUES(?,?,?,?,?)',
+                (action_id, self.defect_id, json.dumps(charges, sort_keys=True), time.time(), note),
+            )
+            db.execute(
+                'INSERT INTO action_jobs VALUES(?,?,?,?,?,?)',
+                (
+                    action_id,
+                    job_id,
+                    request_hash,
+                    json.dumps(request, sort_keys=True),
+                    (request.get('payload') or {}).get('fixture_execution_id'),
+                    time.time(),
+                ),
+            )
             if predecessor_action is not None:
-                db.execute('INSERT INTO continuations VALUES(?,?,?)',
-                           (predecessor_action, predecessor_job_id, action_id))
-        return {'accepted': True, 'action_id': action_id, 'job_id': job_id,
-                'goal_status': 'ACTIVE', 'product_ready': False,
-                'budget_limit_signals': signals}
+                db.execute(
+                    'INSERT INTO continuations VALUES(?,?,?)',
+                    (predecessor_action, predecessor_job_id, action_id),
+                )
+        return {
+            'accepted': True,
+            'action_id': action_id,
+            'job_id': job_id,
+            'goal_status': 'ACTIVE',
+            'product_ready': False,
+            'budget_limit_signals': signals,
+        }
 
     def latest_job_action(self, root_action):
         """Follow durable predecessors, independent of the caller's new parent file.
@@ -182,18 +258,33 @@ class ActionLedger:
                 if current in seen:
                     raise ValueError('CONTINUATION_CYCLE')
                 seen.add(current)
-                link = db.execute('SELECT * FROM continuations WHERE predecessor_action=?', (current,)).fetchone()
+                link = db.execute(
+                    'SELECT * FROM continuations WHERE predecessor_action=?', (current,)
+                ).fetchone()
                 if link is None:
                     break
-                previous = db.execute('SELECT * FROM action_jobs WHERE action=?', (current,)).fetchone()
-                child = db.execute('SELECT * FROM action_jobs WHERE action=?', (link['successor_action'],)).fetchone()
-                if (previous is None or child is None or previous['job_id'] != link['predecessor_job_id']
-                        or previous['fixture_execution_id'] != child['fixture_execution_id']):
+                previous = db.execute(
+                    'SELECT * FROM action_jobs WHERE action=?', (current,)
+                ).fetchone()
+                child = db.execute(
+                    'SELECT * FROM action_jobs WHERE action=?', (link['successor_action'],)
+                ).fetchone()
+                if (
+                    previous is None
+                    or child is None
+                    or previous['job_id'] != link['predecessor_job_id']
+                    or previous['fixture_execution_id'] != child['fixture_execution_id']
+                ):
                     raise ValueError('CONTINUATION_CHAIN_INCOMPLETE')
                 current = link['successor_action']
             prefix = root_action + ':after-'
-            historic = {r[0] for r in db.execute('SELECT action FROM action_jobs WHERE substr(action,1,?)=?',
-                                               (len(prefix), prefix))}
+            historic = {
+                r[0]
+                for r in db.execute(
+                    'SELECT action FROM action_jobs WHERE substr(action,1,?)=?',
+                    (len(prefix), prefix),
+                )
+            }
             if not historic <= seen:
                 raise ValueError('CONTINUATION_UNLINKED_HISTORY_REQUIRES_SETTLEMENT')
             return current
@@ -215,16 +306,22 @@ class ActionLedger:
             raise ValueError('ORIGINAL_REQUEST_NOT_SETTLED')
         if classification == 'AUTHENTIC_RECEIPT':
             observation = result['observation']
-            if (observation.get('effect_state') not in {'none', 'applied'}
-                    or (observation.get('transport_meta') or {}).get('return_kind') != 'synchronous'):
+            if (
+                observation.get('effect_state') not in {'none', 'applied'}
+                or (observation.get('transport_meta') or {}).get('return_kind') != 'synchronous'
+            ):
                 raise ValueError('ORIGINAL_EFFECT_STILL_UNCERTAIN')
         rid = result['request_id']
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            if not db.execute('SELECT 1 FROM requests WHERE action=? AND request_id=?', (action_id, rid)).fetchone():
+            if not db.execute(
+                'SELECT 1 FROM requests WHERE action=? AND request_id=?', (action_id, rid)
+            ).fetchone():
                 raise ValueError('SETTLEMENT_ACTION_REQUEST_MISMATCH')
-            db.execute('INSERT OR IGNORE INTO settlements VALUES(?,?,?,?,?)',
-                       (action_id, rid, digest(result), json.dumps(result, sort_keys=True), time.time()))
+            db.execute(
+                'INSERT OR IGNORE INTO settlements VALUES(?,?,?,?,?)',
+                (action_id, rid, digest(result), json.dumps(result, sort_keys=True), time.time()),
+            )
 
     def authorize_additional_repairs(self, authorization_id, count, instruction):
         """Record an explicit user limit change; cooperative control, not product authority.
@@ -235,14 +332,20 @@ class ActionLedger:
         if not authorization_id or type(count) is not int or count <= 0 or not instruction.strip():
             raise ValueError('EXPLICIT_REPAIR_AUTHORIZATION_REQUIRED')
         with self.connect() as db:
-            db.execute('INSERT INTO repair_extensions VALUES(?,?,?,?,?)',
-                       (authorization_id, self.defect_id, count, instruction, time.time()))
+            db.execute(
+                'INSERT INTO repair_extensions VALUES(?,?,?,?,?)',
+                (authorization_id, self.defect_id, count, instruction, time.time()),
+            )
 
     def _limits(self, db):
-        additional = db.execute('SELECT COALESCE(SUM(additional_repairs),0) FROM repair_extensions WHERE defect=?',
-                                (self.defect_id,)).fetchone()[0]
-        campaigns = db.execute('SELECT COALESCE(SUM(additional_campaigns),0) FROM campaign_extensions WHERE defect=?',
-                               (self.defect_id,)).fetchone()[0]
+        additional = db.execute(
+            'SELECT COALESCE(SUM(additional_repairs),0) FROM repair_extensions WHERE defect=?',
+            (self.defect_id,),
+        ).fetchone()[0]
+        campaigns = db.execute(
+            'SELECT COALESCE(SUM(additional_campaigns),0) FROM campaign_extensions WHERE defect=?',
+            (self.defect_id,),
+        ).fetchone()[0]
         return {'repair_cycles': 2 + additional, 'transport_campaigns': 3 + campaigns}
 
     def _limit_signals(self, db, used, charges):
@@ -265,14 +368,18 @@ class ActionLedger:
         if not authorization_id or type(count) is not int or count <= 0 or not instruction.strip():
             raise ValueError('EXPLICIT_CAMPAIGN_AUTHORIZATION_REQUIRED')
         with self.connect() as db:
-            db.execute('INSERT INTO campaign_extensions VALUES(?,?,?,?,?)',
-                       (authorization_id, self.defect_id, count, instruction, time.time()))
+            db.execute(
+                'INSERT INTO campaign_extensions VALUES(?,?,?,?,?)',
+                (authorization_id, self.defect_id, count, instruction, time.time()),
+            )
 
     def require_campaign_extension(self, authorization_id, campaign):
         with self.connect() as db:
             end = 3
-            for row in db.execute('SELECT * FROM campaign_extensions WHERE defect=? ORDER BY at,authorization_id',
-                                  (self.defect_id,)):
+            for row in db.execute(
+                'SELECT * FROM campaign_extensions WHERE defect=? ORDER BY at,authorization_id',
+                (self.defect_id,),
+            ):
                 start, end = end + 1, end + row['additional_campaigns']
                 if row['authorization_id'] == authorization_id and start <= campaign <= end:
                     return
@@ -288,16 +395,49 @@ class ActionLedger:
     def status(self):
         with self.connect() as db:
             actions = []
-            for row in db.execute('SELECT * FROM actions WHERE defect=? ORDER BY at,id', (self.defect_id,)):
-                requests = {r[0] for r in db.execute('SELECT request_id FROM requests WHERE action=?', (row['id'],))}
-                settled = {r[0] for r in db.execute('SELECT request_id FROM settlements WHERE action=?', (row['id'],))}
-                actions.append({**dict(row), 'settlement_resolved': bool(requests) and requests <= settled,
-                                'request_ids': sorted(requests), 'settled_request_ids': sorted(settled)})
-            return {'status': 'ACTIVE', 'goal_id': GOAL_ID, 'product_ready': False,
-                    'wall_budget_exhausted': False, 'used': self._used(db), 'actions': actions,
-                    'limits': self._limits(db),
-                    'repair_extensions': [dict(r) for r in db.execute('SELECT * FROM repair_extensions WHERE defect=?',
-                                                                     (self.defect_id,))],
-                    'campaign_extensions': [dict(r) for r in db.execute('SELECT * FROM campaign_extensions WHERE defect=?',
-                                                                       (self.defect_id,))],
-                    'defect_id': self.defect_id, 'ledger_path': str(self.path)}
+            for row in db.execute(
+                'SELECT * FROM actions WHERE defect=? ORDER BY at,id', (self.defect_id,)
+            ):
+                requests = {
+                    r[0]
+                    for r in db.execute(
+                        'SELECT request_id FROM requests WHERE action=?', (row['id'],)
+                    )
+                }
+                settled = {
+                    r[0]
+                    for r in db.execute(
+                        'SELECT request_id FROM settlements WHERE action=?', (row['id'],)
+                    )
+                }
+                actions.append(
+                    {
+                        **dict(row),
+                        'settlement_resolved': bool(requests) and requests <= settled,
+                        'request_ids': sorted(requests),
+                        'settled_request_ids': sorted(settled),
+                    }
+                )
+            return {
+                'status': 'ACTIVE',
+                'goal_id': GOAL_ID,
+                'product_ready': False,
+                'wall_budget_exhausted': False,
+                'used': self._used(db),
+                'actions': actions,
+                'limits': self._limits(db),
+                'repair_extensions': [
+                    dict(r)
+                    for r in db.execute(
+                        'SELECT * FROM repair_extensions WHERE defect=?', (self.defect_id,)
+                    )
+                ],
+                'campaign_extensions': [
+                    dict(r)
+                    for r in db.execute(
+                        'SELECT * FROM campaign_extensions WHERE defect=?', (self.defect_id,)
+                    )
+                ],
+                'defect_id': self.defect_id,
+                'ledger_path': str(self.path),
+            }

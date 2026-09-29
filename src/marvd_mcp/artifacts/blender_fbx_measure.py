@@ -3,6 +3,7 @@
 Run only by BlenderFbxInspector: blender --background --factory-startup --
 --disable-autoexec --python <this file> -- <request.json> <response.json>
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -18,7 +19,9 @@ def _digest_mapping(directory):
     for path in sorted(root.rglob('*.py')):
         if path.is_file():
             rows[path.relative_to(root).as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
-    encoded = json.dumps(rows, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
+    encoded = json.dumps(rows, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode(
+        'utf-8'
+    )
     return hashlib.sha256(encoded).hexdigest(), root
 
 
@@ -93,8 +96,14 @@ def inspect_tree(root, limits):
                 for vertex in polygon:
                     if not 0 <= vertex < count:
                         raise ValueError('FBX_POLYGON_INDEX_OUT_OF_RANGE')
-            mesh_rows.append({'geometry_id': geometry_id, 'vertex_count': count,
-                'polygon_count': len(polygons), 'bounds': bounds})
+            mesh_rows.append(
+                {
+                    'geometry_id': geometry_id,
+                    'vertex_count': count,
+                    'polygon_count': len(polygons),
+                    'bounds': bounds,
+                }
+            )
         elif name in {b'FileName', b'RelativeFilename'}:
             value = _array(element)
             if value is not None:
@@ -103,12 +112,17 @@ def inspect_tree(root, limits):
             stack.append(child)
     if not mesh_rows:
         raise ValueError('FBX_NO_MESH')
-    return {'meshes': mesh_rows, 'total_elements': seen, 'asset_paths': asset_paths,
-            'vertex_count': total_vertices, 'polygon_index_count': total_polygon_indices}
+    return {
+        'meshes': mesh_rows,
+        'total_elements': seen,
+        'asset_paths': asset_paths,
+        'vertex_count': total_vertices,
+        'polygon_index_count': total_polygon_indices,
+    }
 
 
 def _main():
-    arguments = sys.argv[sys.argv.index('--') + 1:]
+    arguments = sys.argv[sys.argv.index('--') + 1 :]
     if len(arguments) != 2:
         raise ValueError('two JSON paths required')
     request_path, response_path = map(Path, arguments)
@@ -125,6 +139,7 @@ def _main():
         raise ValueError('FBX_FILE_LIMIT')
     sys.path.insert(0, str(addon_root.parent))
     from io_scene_fbx import parse_fbx
+
     if not Path(parse_fbx.__file__).resolve().is_relative_to(addon_root):
         raise ValueError('FBX_PARSER_PATH_MISMATCH')
     root, fbx_version = parse_fbx.parse(str(source))
@@ -132,10 +147,16 @@ def _main():
     if hashlib.sha256(source.read_bytes()).hexdigest() != source_hash:
         raise ValueError('FBX_INPUT_CHANGED')
     import bpy
-    result = {'nonce': request['nonce'], 'source_sha256': source_hash,
-        'blender_version': bpy.app.version_string, 'fbx_version': fbx_version,
+
+    result = {
+        'nonce': request['nonce'],
+        'source_sha256': source_hash,
+        'blender_version': bpy.app.version_string,
+        'fbx_version': fbx_version,
         'parser_path': str(Path(parse_fbx.__file__).resolve()),
-        'limits': limits, **summary}
+        'limits': limits,
+        **summary,
+    }
     with response_path.open('x', encoding='utf-8') as stream:
         json.dump(result, stream, ensure_ascii=False, allow_nan=False, indent=2)
 

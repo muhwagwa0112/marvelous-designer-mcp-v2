@@ -1,4 +1,5 @@
 """Durable job observation without choosing an MD process or submitting work."""
+
 from __future__ import annotations
 
 import sqlite3
@@ -27,23 +28,38 @@ class PreparedJobObserver:
                 raise ValueError("PREPARED_JOB_DATABASE_VERSION_MISMATCH")
             row = connection.execute(
                 "SELECT id,callback_id,job_id,monitor_id,state,observation_cancelled,result "
-                "FROM actions WHERE job_id=?", (job_id,)).fetchone()
+                "FROM actions WHERE job_id=?",
+                (job_id,),
+            ).fetchone()
         finally:
             connection.close()
         if row is None:
             raise LookupError("PREPARED_JOB_NOT_FOUND")
-        status = {"prepared": "input_required", "authorized": "queued", "submitting": "running",
-                  "submitted": "waiting_external", "unknown": "unknown_outcome", "rejected": "failed",
-                  "observed": "observed"}.get(row["state"], row["state"])
-        return {"id": row["job_id"], "status": status,
-                "kind": "prepared_action_observation", "prepared_action_id": row["id"],
-                "job_id": row["job_id"], "callback_id": row["callback_id"],
-                "monitor_id": row["monitor_id"], "submission_state": row["state"],
-                "replay_allowed": False, "external_request_cancelled": False,
-                "observation_cancelled": bool(row["observation_cancelled"]),
-                "observation_allowed": row["state"] in {"submitting", "submitted", "unknown"}
-                                       and not row["observation_cancelled"],
-                "result": loads(bytes(row["result"])) if row["result"] is not None else None}
+        status = {
+            "prepared": "input_required",
+            "authorized": "queued",
+            "submitting": "running",
+            "submitted": "waiting_external",
+            "unknown": "unknown_outcome",
+            "rejected": "failed",
+            "observed": "observed",
+        }.get(row["state"], row["state"])
+        return {
+            "id": row["job_id"],
+            "status": status,
+            "kind": "prepared_action_observation",
+            "prepared_action_id": row["id"],
+            "job_id": row["job_id"],
+            "callback_id": row["callback_id"],
+            "monitor_id": row["monitor_id"],
+            "submission_state": row["state"],
+            "replay_allowed": False,
+            "external_request_cancelled": False,
+            "observation_cancelled": bool(row["observation_cancelled"]),
+            "observation_allowed": row["state"] in {"submitting", "submitted", "unknown"}
+            and not row["observation_cancelled"],
+            "result": loads(bytes(row["result"])) if row["result"] is not None else None,
+        }
 
     def cancel_observation(self, job_id: str) -> dict:
         observed = self.get(job_id)

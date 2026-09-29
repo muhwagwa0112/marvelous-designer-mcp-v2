@@ -1,4 +1,5 @@
 """OBJ/MTL parsing and optional real OpenUSD layer parsing. No exporters."""
+
 from __future__ import annotations
 
 import importlib
@@ -42,10 +43,17 @@ def _numbers(values: list[str]) -> list[float]:
     return numbers
 
 
-def inspect_obj(path: Path, limits: InspectionLimits, *, retain_geometry: bool = False,
-                max_vertices: int = 250_000, max_faces: int = 500_000,
-                max_face_corners: int = 2_000_000, max_texcoords: int = 500_000,
-                max_normals: int = 500_000) -> FormatInspection:
+def inspect_obj(
+    path: Path,
+    limits: InspectionLimits,
+    *,
+    retain_geometry: bool = False,
+    max_vertices: int = 250_000,
+    max_faces: int = 500_000,
+    max_face_corners: int = 2_000_000,
+    max_texcoords: int = 500_000,
+    max_normals: int = 500_000,
+) -> FormatInspection:
     """One validator for syntax and optional complete raw corner/scope acquisition.
 
     Retained v records require XYZ, matching the geometry reader's prior contract.
@@ -53,11 +61,20 @@ def inspect_obj(path: Path, limits: InspectionLimits, *, retain_geometry: bool =
     """
     if type(retain_geometry) is not bool:
         raise ExportError("OBJ_RETENTION_OPTION_INVALID")
-    if retain_geometry and any(type(n) is not int or n <= 0 for n in
-            (max_vertices, max_faces, max_face_corners, max_texcoords, max_normals)):
+    if retain_geometry and any(
+        type(n) is not int or n <= 0
+        for n in (max_vertices, max_faces, max_face_corners, max_texcoords, max_normals)
+    ):
         raise ExportError("MESH_OBSERVATION_LIMIT_INVALID")
-    raw = {"vertices": [], "texture_coordinates": [], "normals": [],
-           "faces": [], "face_corners": [], "face_scopes": [], "scope_records": []}
+    raw = {
+        "vertices": [],
+        "texture_coordinates": [],
+        "normals": [],
+        "faces": [],
+        "face_corners": [],
+        "face_scopes": [],
+        "scope_records": [],
+    }
     active_object, active_groups = None, []
     corner_count = scope_items = scope_bytes = 0
     active_scope_bytes = 0
@@ -79,10 +96,16 @@ def inspect_obj(path: Path, limits: InspectionLimits, *, retain_geometry: bool =
             if retain_geometry:
                 cap = {"v": max_vertices, "vt": max_texcoords, "vn": max_normals}[command]
                 if counts[command] >= cap:
-                    raise ExportError("MESH_OBSERVATION_" + {"v":"VERTEX", "vt":"UV", "vn":"NORMAL"}[command] + "_LIMIT")
+                    raise ExportError(
+                        "MESH_OBSERVATION_"
+                        + {"v": "VERTEX", "vt": "UV", "vn": "NORMAL"}[command]
+                        + "_LIMIT"
+                    )
                 if command == "v" and len(numbers) != 3:
                     raise ExportError("OBJ_VERTEX_SEMANTICS_UNSUPPORTED")
-                raw[{"v":"vertices", "vt":"texture_coordinates", "vn":"normals"}[command]].append(numbers)
+                raw[
+                    {"v": "vertices", "vt": "texture_coordinates", "vn": "normals"}[command]
+                ].append(numbers)
             counts[command] += 1
             if command == "v":
                 for axis in range(3):
@@ -125,13 +148,19 @@ def inspect_obj(path: Path, limits: InspectionLimits, *, retain_geometry: bool =
             if retain_geometry:
                 scope_items += len(active_groups) + 2
                 scope_bytes += active_scope_bytes
-                if (scope_items > max_face_corners
-                        or scope_bytes > min(limits.max_text_bytes, limits.max_total_bytes)):
+                if scope_items > max_face_corners or scope_bytes > min(
+                    limits.max_text_bytes, limits.max_total_bytes
+                ):
                     raise ExportError("MESH_OBSERVATION_SCOPE_LIMIT")
                 raw["faces"].append(vertices)
                 raw["face_corners"].append(corners)
-                raw["face_scopes"].append({"object": active_object, "groups": list(active_groups),
-                                           "material": active_material})
+                raw["face_scopes"].append(
+                    {
+                        "object": active_object,
+                        "groups": list(active_groups),
+                        "material": active_material,
+                    }
+                )
             counts["faces"] += 1
             if active_material is None:
                 missing_material = True
@@ -145,28 +174,67 @@ def inspect_obj(path: Path, limits: InspectionLimits, *, retain_geometry: bool =
             active_material = " ".join(values)
             materials.add(active_material)
         elif command in {"o", "g", "s"}:
-            if command == "o": active_object = " ".join(values) if values else None
-            if command == "g": active_groups = list(values)
+            if command == "o":
+                active_object = " ".join(values) if values else None
+            if command == "g":
+                active_groups = list(values)
         else:
             raise ExportError("OBJ_RECORD_UNSUPPORTED", command)
         if retain_geometry and command in {"o", "g", "usemtl"}:
-            active_scope_bytes = sum(len(name.encode("utf-8")) for name in
-                                     [active_object or "", active_material or "", *active_groups])
+            active_scope_bytes = sum(
+                len(name.encode("utf-8"))
+                for name in [active_object or "", active_material or "", *active_groups]
+            )
         if retain_geometry and command in {"o", "g", "s", "usemtl", "mtllib"}:
-            raw["scope_records"].append({"record": command, "values": list(values), "face_offset": counts["faces"]})
+            raw["scope_records"].append(
+                {"record": command, "values": list(values), "face_offset": counts["faces"]}
+            )
     if counts["v"] < 3 or counts["faces"] == 0:
         raise ExportError("OBJ_MESH_EMPTY")
-    return FormatInspection("passed", tuple(references), details={**counts, "bounds": bounds,
-        "used_materials": sorted(materials), "all_faces_have_uv": not missing_uv,
-        "all_faces_have_material": not missing_material,
-        "scope": "polygon_syntax_indices_finite_coordinates_not_topology_quality",
-        **({"raw_geometry": raw} if retain_geometry else {})})
+    return FormatInspection(
+        "passed",
+        tuple(references),
+        details={
+            **counts,
+            "bounds": bounds,
+            "used_materials": sorted(materials),
+            "all_faces_have_uv": not missing_uv,
+            "all_faces_have_material": not missing_material,
+            "scope": "polygon_syntax_indices_finite_coordinates_not_topology_quality",
+            **({"raw_geometry": raw} if retain_geometry else {}),
+        },
+    )
 
 
-_MAP_KEYS = {"map_ka", "map_kd", "map_ks", "map_ke", "map_ns", "map_d", "map_bump", "bump",
-             "disp", "decal", "refl", "norm", "map_pr", "map_pm", "map_ps"}
-_FIXED_OPTIONS = {"-blendu": 1, "-blendv": 1, "-boost": 1, "-mm": 2, "-texres": 1,
-                  "-clamp": 1, "-bm": 1, "-imfchan": 1, "-type": 1, "-cc": 1}
+_MAP_KEYS = {
+    "map_ka",
+    "map_kd",
+    "map_ks",
+    "map_ke",
+    "map_ns",
+    "map_d",
+    "map_bump",
+    "bump",
+    "disp",
+    "decal",
+    "refl",
+    "norm",
+    "map_pr",
+    "map_pm",
+    "map_ps",
+}
+_FIXED_OPTIONS = {
+    "-blendu": 1,
+    "-blendv": 1,
+    "-boost": 1,
+    "-mm": 2,
+    "-texres": 1,
+    "-clamp": 1,
+    "-bm": 1,
+    "-imfchan": 1,
+    "-type": 1,
+    "-cc": 1,
+}
 
 
 def _texture_path(values: list[str]) -> str:
@@ -221,7 +289,20 @@ def inspect_mtl(path: Path, limits: InspectionLimits) -> FormatInspection:
             numbers = _numbers(values)
             triple = numbers * 3 if len(numbers) == 1 else numbers
             values_by_material.setdefault(current, {})[command.upper()] = triple
-        elif command in {"ns", "ni", "d", "tr", "illum", "pr", "pm", "ps", "pc", "pcr", "aniso", "anisor"}:
+        elif command in {
+            "ns",
+            "ni",
+            "d",
+            "tr",
+            "illum",
+            "pr",
+            "pm",
+            "ps",
+            "pc",
+            "pcr",
+            "aniso",
+            "anisor",
+        }:
             if command == "d" and values and values[0] == "-halo":
                 values = values[1:]
             if len(values) != 1:
@@ -232,9 +313,15 @@ def inspect_mtl(path: Path, limits: InspectionLimits) -> FormatInspection:
             raise ExportError("MTL_RECORD_UNSUPPORTED", command)
     if not materials:
         raise ExportError("MTL_EMPTY")
-    return FormatInspection("passed", tuple(refs),
-        details={"materials": sorted(materials), "material_values": values_by_material,
-                 "material_values_scope": "declared_Ka/Kd/Ks/Ns/d_only"})
+    return FormatInspection(
+        "passed",
+        tuple(refs),
+        details={
+            "materials": sorted(materials),
+            "material_values": values_by_material,
+            "material_values_scope": "declared_Ka/Kd/Ks/Ns/d_only",
+        },
+    )
 
 
 def usd_asset_references(text: str, limits: InspectionLimits) -> tuple[str, ...]:
@@ -280,12 +367,14 @@ def usd_asset_references(text: str, limits: InspectionLimits) -> tuple[str, ...]
 
 class OpenUSDInspector:
     """Read one layer without composing external references or using Stage.Open."""
+
     def __call__(self, path: Path, limits: InspectionLimits) -> FormatInspection:
         try:
             sdf = importlib.import_module("pxr.Sdf")
         except ImportError:
-            return FormatInspection("unavailable", reference_state="unavailable",
-                                    reason_code="OPENUSD_NOT_INSTALLED")
+            return FormatInspection(
+                "unavailable", reference_state="unavailable", reason_code="OPENUSD_NOT_INSTALLED"
+            )
         try:
             layer = sdf.Layer.OpenAsAnonymous(str(path))
             if layer is None:
@@ -294,9 +383,14 @@ class OpenUSDInspector:
             if type(text) is not str or not text.startswith("#usda"):
                 raise ExportError("USD_LAYER_SERIALIZATION_INVALID")
             refs = usd_asset_references(text, limits)
-            return FormatInspection("passed", refs, details={
-                "parser": "OpenUSD.Sdf.Layer.OpenAsAnonymous",
-                "scope": "layer_syntax_and_authored_assets_not_composed_mesh_or_consumer"})
+            return FormatInspection(
+                "passed",
+                refs,
+                details={
+                    "parser": "OpenUSD.Sdf.Layer.OpenAsAnonymous",
+                    "scope": "layer_syntax_and_authored_assets_not_composed_mesh_or_consumer",
+                },
+            )
         except ExportError:
             raise
         except Exception as exc:

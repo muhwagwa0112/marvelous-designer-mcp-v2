@@ -10,6 +10,7 @@ the observed data.
 --stop-before-restore leaves the created geometry in place so the operator restore path can be
 exercised against a real mutation; otherwise the checkpoint is restored in-run and verified.
 """
+
 import argparse
 import json
 from pathlib import Path
@@ -35,13 +36,23 @@ def jsonable(value):
 
 
 def api(capability, module, function, args, preconditions=()):
-    return {"kind": "api", "capability_id": capability, "module": module, "function": function,
-            "workflow": None, "args": list(args), "kwargs": {}}
+    return {
+        "kind": "api",
+        "capability_id": capability,
+        "module": module,
+        "function": function,
+        "workflow": None,
+        "args": list(args),
+        "kwargs": {},
+    }
 
 
 def call(session, function, args, preconditions):
-    return session.call(api("api.pattern_api." + function, "pattern_api", function, args, preconditions),
-                        timeout=120, observed_preconditions=preconditions)
+    return session.call(
+        api("api.pattern_api." + function, "pattern_api", function, args, preconditions),
+        timeout=120,
+        observed_preconditions=preconditions,
+    )
 
 
 def raw_return(receipt):
@@ -60,7 +71,11 @@ def run(args):
     root.mkdir(parents=True, exist_ok=False)
     context = create_v3_runtime(args.deployment, allow_local_edits=True, allow_local_restore=True)
     session = context.bridge.session(args.pid)
-    record = {"status": "running", "base_rectangle": RECT, "candidates": [name for name, _ in CANDIDATES]}
+    record = {
+        "status": "running",
+        "base_rectangle": RECT,
+        "candidates": [name for name, _ in CANDIDATES],
+    }
 
     def persist(phase):
         record["phase"] = phase
@@ -74,8 +89,9 @@ def run(args):
             if before["patterns"]:
                 raise ValueError("Expected empty original scene")
             original = Path(session.original_path)
-            record.update(before=before, original_path=str(original),
-                          original_sha256=sha256_file(original))
+            record.update(
+                before=before, original_path=str(original), original_sha256=sha256_file(original)
+            )
             checkpoint = session.checkpoint({"purpose": "curve_probe_original"})
             record["checkpoint"] = checkpoint
             persist("checkpoint")
@@ -83,17 +99,30 @@ def run(args):
                 raise ValueError("Original checkpoint invalid")
             creations = []
             for name, vertex_type in CANDIDATES:
-                points = [(x, y, vertex_type if index == 1 else 0)
-                          for index, (x, y) in enumerate(RECT)]
-                receipt = call(session, "CreatePatternWithPoints",
-                               [NativeCodec().encode(points)], ("owned_fixture_checkpoint",))
+                points = [
+                    (x, y, vertex_type if index == 1 else 0) for index, (x, y) in enumerate(RECT)
+                ]
+                receipt = call(
+                    session,
+                    "CreatePatternWithPoints",
+                    [NativeCodec().encode(points)],
+                    ("owned_fixture_checkpoint",),
+                )
                 index = returned(receipt)
-                entry = {"candidate": name, "vertex_type": vertex_type,
-                         "points_sent": [list(point) for point in points], "creation": receipt,
-                         "native_index": index}
+                entry = {
+                    "candidate": name,
+                    "vertex_type": vertex_type,
+                    "points_sent": [list(point) for point in points],
+                    "creation": receipt,
+                    "native_index": index,
+                }
                 shapes = []
-                info = call(session, "GetPatternInputInformation", [index],
-                            ("scene_observed", "target_resolved"))
+                info = call(
+                    session,
+                    "GetPatternInputInformation",
+                    [index],
+                    ("scene_observed", "target_resolved"),
+                )
                 entry["input_information"] = info
                 raw = raw_return(info)
                 try:
@@ -125,18 +154,39 @@ def run(args):
                                             line_index = int(position)
                                         except (TypeError, ValueError):
                                             continue
-                                        measured = call(session, "GetLineLength",
-                                                        [index, child, line_index], ("target_resolved",))
-                                        lengths.append({"line_index": line_index,
-                                                        "declared_length": line.get("Line length"),
-                                                        "declared_type": line.get("Line type"),
-                                                        "measured": raw_return(measured)})
-                            shapes.append({"shape_type": row.get("Shape type"),
-                                           "shape_index": shape_index, "lines": lengths})
+                                        measured = call(
+                                            session,
+                                            "GetLineLength",
+                                            [index, child, line_index],
+                                            ("target_resolved",),
+                                        )
+                                        lengths.append(
+                                            {
+                                                "line_index": line_index,
+                                                "declared_length": line.get("Line length"),
+                                                "declared_type": line.get("Line type"),
+                                                "measured": raw_return(measured),
+                                            }
+                                        )
+                            shapes.append(
+                                {
+                                    "shape_type": row.get("Shape type"),
+                                    "shape_index": shape_index,
+                                    "lines": lengths,
+                                }
+                            )
                 entry["shapes"] = shapes
                 export_path = root / (name + ".json")
-                export_receipt = session.call(api("api.pattern_api.ExportPatternJSON", "pattern_api",
-                                                  "ExportPatternJSON", [str(export_path)], ()), timeout=120)
+                export_receipt = session.call(
+                    api(
+                        "api.pattern_api.ExportPatternJSON",
+                        "pattern_api",
+                        "ExportPatternJSON",
+                        [str(export_path)],
+                        (),
+                    ),
+                    timeout=120,
+                )
                 entry["pattern_json_export"] = export_receipt
                 if export_path.is_file():
                     try:
@@ -147,16 +197,22 @@ def run(args):
                     if isinstance(exported, dict):
                         rows = exported.get("PatternList") or []
                         exported_points = []
-                        for row in (rows if isinstance(rows, list) else []):
+                        for row in rows if isinstance(rows, list) else []:
                             if not isinstance(row, dict):
                                 continue
                             shapes = []
-                            for line in (((row.get("ShapeInfo") or {}).get("LineList")) or []):
+                            for line in ((row.get("ShapeInfo") or {}).get("LineList")) or []:
                                 if not isinstance(line, dict):
                                     continue
-                                shapes.append({"line": line.get("ID"),
-                                               "point_types": [point.get("PointType") for point in
-                                                               (line.get("PointList") or [])]})
+                                shapes.append(
+                                    {
+                                        "line": line.get("ID"),
+                                        "point_types": [
+                                            point.get("PointType")
+                                            for point in (line.get("PointList") or [])
+                                        ],
+                                    }
+                                )
                             exported_points.append({"pattern": row.get("Name"), "shapes": shapes})
                         entry["exported_points"] = exported_points
                 creations.append(entry)
@@ -166,8 +222,11 @@ def run(args):
             with session.writer():
                 record["restore"] = session.restore(checkpoint)
                 record["final"] = session.inspect().value
-                if (not record["restore"]["valid"] or record["final"]["patterns"]
-                        or sha256_file(original) != record["original_sha256"]):
+                if (
+                    not record["restore"]["valid"]
+                    or record["final"]["patterns"]
+                    or sha256_file(original) != record["original_sha256"]
+                ):
                     raise ValueError("Original restoration failed")
                 record.update(status="observed_and_restored", original_file_preserved=True)
                 persist("observed_and_restored")
@@ -175,8 +234,12 @@ def run(args):
             record.update(status="mutated_left_for_operator", original_file_preserved=False)
             persist("mutated_left_for_operator")
     except BaseException as error:
-        record.update(status="stopped", error_type=type(error).__name__, error=str(error)[:400],
-                      replay_allowed=False)
+        record.update(
+            status="stopped",
+            error_type=type(error).__name__,
+            error=str(error)[:400],
+            replay_allowed=False,
+        )
         persist("stopped")
         raise
     finally:

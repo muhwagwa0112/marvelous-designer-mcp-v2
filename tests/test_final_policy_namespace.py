@@ -1,16 +1,22 @@
 """Offline final compilation/admission contracts only; no SDK, installation or MD."""
-from copy import deepcopy
+
 import json
+from copy import deepcopy
 
 import pytest
-
-from scripts import prepare_final_policy as policy
-from marvd_mcp.config import OFFICIAL_MANIFEST_PATH
-from marvd_mcp.shared.codec import digest, loads
-from marvd_mcp.contracts import runtime_fingerprint
-from test_candidate_profile_v4 import plugin
-from test_final_policy import missing_consumers, sealed_policy, runtime
+import test_candidate_profile_v4
+import test_final_policy
+from test_final_policy import missing_consumers, runtime
 from test_final_policy_contracts import observed_runtime
+
+from marvd_mcp.config import OFFICIAL_MANIFEST_PATH
+from marvd_mcp.contracts import runtime_fingerprint
+from marvd_mcp.shared.codec import digest, loads
+from scripts import prepare_final_policy as policy
+
+# Shared pytest fixtures, registered in this module under their own names.
+plugin = test_candidate_profile_v4.plugin
+sealed_policy = test_final_policy.sealed_policy
 
 
 def complete_contract_runtime():
@@ -20,40 +26,59 @@ def complete_contract_runtime():
     selected = {
         "pattern_api": {"GetPatternCount", "GetPatternPieceName", "SetPatternPieceName"},
         "fabric_api": {"GetFabricIndexForPattern", "AssignFabricToPattern"},
-        "import_api": {"ImportZprjW"}, "export_api": {"ExportZPrjW"}}
+        "import_api": {"ImportZprjW"},
+        "export_api": {"ExportZPrjW"},
+    }
     for module, names in selected.items():
         rows = value["modules"].setdefault(module, {"functions": []})["functions"]
         rows[:] = [row for row in rows if row["name"] not in names]
-        rows.extend(deepcopy(row) for row in official["modules"][module]["functions"]
-                    if row["name"] in names)
+        rows.extend(
+            deepcopy(row)
+            for row in official["modules"][module]["functions"]
+            if row["name"] in names
+        )
     value["option_types"] = [{"name": "ImportZPRJOption", "fields": []}]
     return value
 
 
 def request_for(capability, binding):
-    return {"operation": {"capability_id": capability,
-                           **{key: binding[key] for key in ("kind", "module", "function", "workflow")},
-                           "args": [], "kwargs": {}},
-            "contract_sha256": binding["contract_sha256"]}
+    return {
+        "operation": {
+            "capability_id": capability,
+            **{key: binding[key] for key in ("kind", "module", "function", "workflow")},
+            "args": [],
+            "kwargs": {},
+        },
+        "contract_sha256": binding["contract_sha256"],
+    }
 
 
 def test_final_union_workflows_pass_actual_plugin_admission_without_sdk(tmp_path, plugin):
     built = policy.build_policy(complete_contract_runtime(), tmp_path, missing_consumers())
     bindings = built["bindings"]
-    required = {"workflow." + name for name in
-                ("runtime_manifest", "scene_info", "list_patterns", "list_fabrics")}
+    required = {
+        "workflow." + name
+        for name in ("runtime_manifest", "scene_info", "list_patterns", "list_fabrics")
+    }
     assert required <= bindings.keys(), built["inventory"]["unresolved"]
     for capability in required:
         binding = bindings[capability]
-        assert plugin._binding(request_for(capability, binding), bindings, "final-candidate") is binding
+        assert (
+            plugin._binding(request_for(capability, binding), bindings, "final-candidate")
+            is binding
+        )
     assert {binding["profile_id"] for binding in bindings.values()} == {"final-candidate"}
     for binding in bindings.values():
-        assert binding["contract_sha256"] == digest({k: v for k, v in binding.items() if k != "contract_sha256"})
+        assert binding["contract_sha256"] == digest(
+            {k: v for k, v in binding.items() if k != "contract_sha256"}
+        )
 
 
 @pytest.mark.parametrize("foreign", ["final", "animation-final", "candidate"])
 def test_actual_plugin_rejects_foreign_namespace_even_with_matching_hash(tmp_path, plugin, foreign):
-    bindings = policy.build_policy(complete_contract_runtime(), tmp_path, missing_consumers())["bindings"]
+    bindings = policy.build_policy(complete_contract_runtime(), tmp_path, missing_consumers())[
+        "bindings"
+    ]
     key = "workflow.scene_info"
     value = {**bindings[key], "profile_id": foreign}
     value["contract_sha256"] = digest({k: v for k, v in value.items() if k != "contract_sha256"})
@@ -63,31 +88,45 @@ def test_actual_plugin_rejects_foreign_namespace_even_with_matching_hash(tmp_pat
 
 def test_raw_builder_provenance_and_reviewed_merge_semantics_retained(tmp_path, plugin):
     from scripts import register_candidate as builders
+
     value = complete_contract_runtime()
     built = policy.build_policy(value, tmp_path, missing_consumers())
     rows = {row["id"]: row for row in built["inventory"]["rows"]}
     raw = builders.animation_bindings(value, profile_id="animation-final")
     assert rows["animation_bindings"]["profile_id"] == "animation-final"
     assert rows["animation_bindings"]["builder_bindings"] == raw
-    base = builders.build_profile_bindings(loads(OFFICIAL_MANIFEST_PATH.read_bytes()), value, profile_id="final")
+    base = builders.build_profile_bindings(
+        loads(OFFICIAL_MANIFEST_PATH.read_bytes()), value, profile_id="final"
+    )
     assert rows["build_profile_bindings"]["builder_bindings"] == base
-    assert builders.animation_bindings(value, profile_id="final-candidate") == {}  # unchanged builder gate
+    assert (
+        builders.animation_bindings(value, profile_id="final-candidate") == {}
+    )  # unchanged builder gate
     assert {b["profile_id"] for b in base.values()} == {"final"}
-    for key in ("api.utility_api.GetStartAnimationFrame", "api.utility_api.GetEndAnimationFrame",
-                "api.utility_api.GetCurrentAnimationFrame"):
+    for key in (
+        "api.utility_api.GetStartAnimationFrame",
+        "api.utility_api.GetEndAnimationFrame",
+        "api.utility_api.GetCurrentAnimationFrame",
+    ):
         merged = policy._merge_reviewed_frame_getter(
-            key, rows["simulation_observation_bindings"]["builder_bindings"][key], raw[key])
+            key, rows["simulation_observation_bindings"]["builder_bindings"][key], raw[key]
+        )
         compiled = built["bindings"][key]
-        assert {k: v for k, v in compiled.items() if k not in {"profile_id", "contract_sha256"}} == {
-            k: v for k, v in merged.items() if k not in {"profile_id", "contract_sha256"}}
+        assert {
+            k: v for k, v in compiled.items() if k not in {"profile_id", "contract_sha256"}
+        } == {k: v for k, v in merged.items() if k not in {"profile_id", "contract_sha256"}}
         assert compiled["preconditions"] == ["scene_observed"]
         assert compiled["runtime_fingerprint"] == runtime_fingerprint(value)
-        assert plugin._binding(request_for(key, compiled), built["bindings"], "final-candidate") is compiled
+        assert (
+            plugin._binding(request_for(key, compiled), built["bindings"], "final-candidate")
+            is compiled
+        )
     key = "api.utility_api.SetStartAnimationFrame"
     compiled = built["bindings"][key]
     assert set(compiled) == set(raw[key])  # no provenance/unknown fields in runtime binding
     assert {k: v for k, v in compiled.items() if k not in {"profile_id", "contract_sha256"}} == {
-        k: v for k, v in raw[key].items() if k not in {"profile_id", "contract_sha256"}}
+        k: v for k, v in raw[key].items() if k not in {"profile_id", "contract_sha256"}
+    }
     workflow = "workflow.scene_info"
     with pytest.raises(ValueError, match="CONTRACT_HASH_MISMATCH"):
         plugin._binding(request_for(workflow, base[workflow]), built["bindings"], "final-candidate")
@@ -103,7 +142,9 @@ def test_sealed_loader_never_normalizes_a_rehashed_foreign_namespace(sealed_poli
     value = json.loads(original)
     key = next(iter(value))
     value[key]["profile_id"] = "animation-final"
-    value[key]["contract_sha256"] = digest({k: v for k, v in value[key].items() if k != "contract_sha256"})
+    value[key]["contract_sha256"] = digest(
+        {k: v for k, v in value[key].items() if k != "contract_sha256"}
+    )
     path.write_text(json.dumps(value), encoding="utf-8")
     build["bindings_sha256"] = policy._hash(path)
     with pytest.raises(ValueError, match="SEALED_AUTHORITY_INPUT_SEMANTICS_CHANGED"):
@@ -111,12 +152,24 @@ def test_sealed_loader_never_normalizes_a_rehashed_foreign_namespace(sealed_poli
     assert json.loads(path.read_text())[key]["profile_id"] == "animation-final"
 
 
-def test_unsealed_final_builder_refuses_candidate_fallback_before_bundle_creation(tmp_path, monkeypatch):
+def test_unsealed_final_builder_refuses_candidate_fallback_before_bundle_creation(
+    tmp_path, monkeypatch
+):
     from marvd_mcp import bundle
-    monkeypatch.setattr(bundle, "_source_files", lambda *a, **k: pytest.fail("must refuse before bundle creation"))
+
+    monkeypatch.setattr(
+        bundle, "_source_files", lambda *a, **k: pytest.fail("must refuse before bundle creation")
+    )
     with pytest.raises(ValueError, match="FINAL_BINDING_PROFILE_MISMATCH:workflow.scene_info"):
-        bundle.install_plugin_bundle(tmp_path / "bundles", sidecar_path=tmp_path / "bridge-v3.json",
-            state_root=tmp_path / "state", artifact_roots=[tmp_path / "out"], secret_ref="file:unused",
-            profile_id="final-candidate", profile_version=4, authority_root=tmp_path / "authority",
-            native_bindings={"workflow.scene_info": {"profile_id": "candidate"}})
+        bundle.install_plugin_bundle(
+            tmp_path / "bundles",
+            sidecar_path=tmp_path / "bridge-v3.json",
+            state_root=tmp_path / "state",
+            artifact_roots=[tmp_path / "out"],
+            secret_ref="file:unused",
+            profile_id="final-candidate",
+            profile_version=4,
+            authority_root=tmp_path / "authority",
+            native_bindings={"workflow.scene_info": {"profile_id": "candidate"}},
+        )
     assert list(tmp_path.iterdir()) == []

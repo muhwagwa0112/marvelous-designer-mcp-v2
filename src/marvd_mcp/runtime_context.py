@@ -1,11 +1,13 @@
 """Explicit runtime selection; constructing a context performs no IO."""
+
 from __future__ import annotations
 
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from .ports import ArtifactInspector, Clock, DispatcherPort, IdGenerator, InstanceProvider
 
@@ -28,9 +30,15 @@ def _offline_dependencies() -> dict[str, Any]:
 
 def inspect_local_artifact(path: Path) -> dict[str, Any]:
     stat = path.stat()
-    return {"path": str(path), "exists": True, "is_file": path.is_file(),
-            "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
-            "identity": [stat.st_dev, stat.st_ino], "level": "presence"}
+    return {
+        "path": str(path),
+        "exists": True,
+        "is_file": path.is_file(),
+        "size": stat.st_size,
+        "mtime_ns": stat.st_mtime_ns,
+        "identity": [stat.st_dev, stat.st_ino],
+        "level": "presence",
+    }
 
 
 @dataclass

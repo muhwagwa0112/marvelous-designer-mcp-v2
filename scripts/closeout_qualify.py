@@ -20,8 +20,15 @@ from scripts.closeout_common import (
 
 
 def _stop(root, stage, reason, result):
-    write(root / "native-stop.json", {"stage": stage, "native_complete": False, "reason": reason,
-                                      "returncode": result.get("returncode")})
+    write(
+        root / "native-stop.json",
+        {
+            "stage": stage,
+            "native_complete": False,
+            "reason": reason,
+            "returncode": result.get("returncode"),
+        },
+    )
     return 1
 
 
@@ -162,5 +169,6 @@ def qualify(args):
         return 1
     if args.execute_owned_native:
         from scripts.closeout_native_run import run_native_qualification
+
         return run_native_qualification(root, read(root / "CANDIDATE_BUILD.json"), sealed)
     return 2

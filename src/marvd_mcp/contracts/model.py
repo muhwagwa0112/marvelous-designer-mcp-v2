@@ -10,8 +10,17 @@ from ..shared.codec import digest
 
 EFFECTS = frozenset({"scene_read", "scene_write", "file_write", "destructive", "external"})
 MUTATING_EFFECTS = EFFECTS - {"scene_read"}
-RETURN_RULES = frozenset({"GetterValue", "BooleanSuccess", "NonNegativeIndex", "NonEmptyPath",
-                          "ArtifactSet", "VoidReadback", "Unresolved"})
+RETURN_RULES = frozenset(
+    {
+        "GetterValue",
+        "BooleanSuccess",
+        "NonNegativeIndex",
+        "NonEmptyPath",
+        "ArtifactSet",
+        "VoidReadback",
+        "Unresolved",
+    }
+)
 
 
 class ContractError(ValueError):
@@ -50,9 +59,13 @@ class PathSpec:
             for value in values:
                 if part == "*" and type(value) in (list, tuple, dict):
                     selected.extend(value.values() if type(value) is dict else value)
-                elif type(value) is dict and part in value:
-                    selected.append(value[part])
-                elif type(value) in (list, tuple) and type(part) is int and 0 <= part < len(value):
+                elif (
+                    type(value) is dict
+                    and part in value
+                    or type(value) in (list, tuple)
+                    and type(part) is int
+                    and 0 <= part < len(value)
+                ):
                     selected.append(value[part])
                 elif self.required:
                     raise ContractError("ARGUMENT_INVALID", "Required path selector is missing")
@@ -82,8 +95,9 @@ class ArgumentValidator:
                 raise ContractError("ARGUMENT_INVALID", "Argument below permitted minimum")
             if self.maximum is not None and value > self.maximum:
                 raise ContractError("ARGUMENT_INVALID", "Argument above permitted maximum")
-        if self.choices and not any(type(value) is type(choice) and value == choice
-                                    for choice in self.choices):
+        if self.choices and not any(
+            type(value) is type(choice) and value == choice for choice in self.choices
+        ):
             raise ContractError("ARGUMENT_INVALID", "Argument is not a permitted choice")
         if self.nonempty and (type(value) not in (str, list, tuple, dict) or len(value) == 0):
             raise ContractError("ARGUMENT_INVALID", "Argument must be nonempty")
@@ -165,18 +179,29 @@ class APIContract:
 
     @property
     def effects(self) -> frozenset[str]:
-        return frozenset(effect for overload in self.overloads if overload.binding
-                         for effect in overload.binding.effects)
+        return frozenset(
+            effect
+            for overload in self.overloads
+            if overload.binding
+            for effect in overload.binding.effects
+        )
 
     @property
     def return_rule(self) -> str:
         rules = {o.binding.return_rule for o in self.overloads if o.resolved}
-        return next(iter(rules)) if len(rules) == 1 and self.contract_state == "resolved" else "Unresolved"
+        return (
+            next(iter(rules))
+            if len(rules) == 1 and self.contract_state == "resolved"
+            else "Unresolved"
+        )
 
     @property
     def required_postconditions(self) -> tuple[str, ...]:
-        return tuple(sorted({p for o in self.overloads if o.binding
-                             for p in o.binding.required_postconditions}))
+        return tuple(
+            sorted(
+                {p for o in self.overloads if o.binding for p in o.binding.required_postconditions}
+            )
+        )
 
     def to_dict(self) -> dict:
         """Full internal record. The package's minimal schema is a projection only."""
@@ -184,6 +209,7 @@ class APIContract:
         for overload in value["overloads"]:
             if overload["binding"]:
                 overload["binding"]["effects"] = sorted(overload["binding"]["effects"])
+
         # asdict preserves tuples; convert explicitly, never default=str.
         def json_value(item: Any) -> Any:
             if isinstance(item, (tuple, list)):
@@ -191,9 +217,13 @@ class APIContract:
             if isinstance(item, dict):
                 return {key: json_value(child) for key, child in item.items()}
             return item
+
         value = json_value(value)
-        value.update(effects=sorted(self.effects), return_rule=self.return_rule,
-                     required_postconditions=list(self.required_postconditions))
+        value.update(
+            effects=sorted(self.effects),
+            return_rule=self.return_rule,
+            required_postconditions=list(self.required_postconditions),
+        )
         return value
 
     @property

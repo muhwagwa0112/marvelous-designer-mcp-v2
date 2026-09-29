@@ -3,6 +3,7 @@
 ``install_plugin_bundle`` is an artifact builder. The separate installer owns ACLs,
 key provisioning and registration. Existing versions and sidecars are never replaced.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -38,8 +39,11 @@ def compute_server_bundle_digest(source_root: str | Path | None = None) -> str:
     Plugin scripts are accounted for by the separate plugin bundle digest. Excluding
     the wheel's plugin resource directory makes development/wheel inventories equal.
     """
-    package = (absolute_path(str(source_root)) / "src" / "marvd_mcp"
-               if source_root is not None else importlib.resources.files("marvd_mcp"))
+    package = (
+        absolute_path(str(source_root)) / "src" / "marvd_mcp"
+        if source_root is not None
+        else importlib.resources.files("marvd_mcp")
+    )
     inventory: dict[str, str] = {}
 
     def collect(directory: Any, prefix: str = "") -> None:
@@ -56,8 +60,9 @@ def compute_server_bundle_digest(source_root: str | Path | None = None) -> str:
     return digest(inventory)
 
 
-def _source_files(source_root: str | Path | None,
-                  profile_version: int = LEGACY_PROFILE_VERSION) -> tuple[dict[str, bytes], str]:
+def _source_files(
+    source_root: str | Path | None, profile_version: int = LEGACY_PROFILE_VERSION
+) -> tuple[dict[str, bytes], str]:
     if source_root is not None:
         root = absolute_path(str(source_root))
         package = root / "src" / "marvd_mcp"
@@ -69,7 +74,9 @@ def _source_files(source_root: str | Path | None,
     shared = package.joinpath("shared")
     entries = {item.name: item for item in shared.iterdir() if item.name.endswith(".py")}
     if not REQUIRED_SHARED.issubset(entries):
-        raise FileNotFoundError("Shared codec/protocol/config/bootstrap are required in the package")
+        raise FileNotFoundError(
+            "Shared codec/protocol/config/bootstrap are required in the package"
+        )
     files = {"shared/" + name: item.read_bytes() for name, item in entries.items()}
     files.setdefault("shared/__init__.py", b'"""Bundled stdlib host contracts."""\n')
     files["__init__.py"] = b'"""Immutable MD bridge bundle."""\n'
@@ -91,7 +98,9 @@ def _source_files(source_root: str | Path | None,
     files["adapters/__init__.py"] = b'"""Reviewed native adapters."""\n'
     files["adapters/project.py"] = package.joinpath("adapters").joinpath("project.py").read_bytes()
     files["presets/__init__.py"] = b'"""Reviewed option metadata."""\n'
-    files["presets/export_profiles.py"] = package.joinpath("presets").joinpath("export_profiles.py").read_bytes()
+    files["presets/export_profiles.py"] = (
+        package.joinpath("presets").joinpath("export_profiles.py").read_bytes()
+    )
     return files, compute_server_bundle_digest(source_root)
 
 
@@ -112,7 +121,8 @@ _raw = (_root / "manifest.json").read_bytes()
 if len(_raw) > 131072:
     raise RuntimeError("Bundle manifest too large")
 _manifest = _j.loads(_raw)
-_canonical = _j.dumps(_manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+_canonical = _j.dumps(_manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"), \
+allow_nan=False).encode("utf-8")
 if _h.sha256(_canonical).hexdigest() != BUNDLE_ID:
     raise RuntimeError("Bundle manifest mismatch")
 for _name, _hash in _manifest["files"].items():
@@ -123,7 +133,8 @@ _entry_diagnostic("bundle_verified")
 _diagnostic_stage = "entry_import"
 _package_name = "_marvd_v3_" + BUNDLE_ID
 if _package_name not in _s.modules:
-    _spec = _u.spec_from_file_location(_package_name, _root / "__init__.py", submodule_search_locations=[str(_root)])
+    _spec = _u.spec_from_file_location(_package_name, _root / "__init__.py", \
+submodule_search_locations=[str(_root)])
     _module = _u.module_from_spec(_spec)
     _s.modules[_package_name] = _module
     _spec.loader.exec_module(_module)
@@ -144,25 +155,38 @@ _s.modules[_entry_name].main(SIDECAR_PATH, BUNDLE_ID, __file__)
 _entry_diagnostic("main_return")
 '''
     header, body = text.split('_root = ', 1)
-    diagnostic = importlib.resources.files("marvd_mcp").joinpath(
-        "_wrapper_diagnostic.py").read_text(encoding="utf-8")
-    text = (header + diagnostic + '\n_entry_diagnostic("wrapper_entry")\n'
-            + '_diagnostic_stage = "bundle_verify"\ntry:\n'
-            + textwrap.indent('_root = ' + body, '    ')
-            + 'except BaseException as _entry_error:\n'
-            + '    _entry_diagnostic(_diagnostic_stage, _entry_error)\n'
-            + '    raise\n')
+    diagnostic = (
+        importlib.resources.files("marvd_mcp")
+        .joinpath("_wrapper_diagnostic.py")
+        .read_text(encoding="utf-8")
+    )
+    text = (
+        header
+        + diagnostic
+        + '\n_entry_diagnostic("wrapper_entry")\n'
+        + '_diagnostic_stage = "bundle_verify"\ntry:\n'
+        + textwrap.indent('_root = ' + body, '    ')
+        + 'except BaseException as _entry_error:\n'
+        + '    _entry_diagnostic(_diagnostic_stage, _entry_error)\n'
+        + '    raise\n'
+    )
     return text.encode("utf-8")
 
 
-def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
-                          state_root: str | Path, artifact_roots: list[str | Path],
-                          secret_ref: str, profile_id: str = "core",
-                          source_root: str | Path | None = None,
-                          profile_version: int = LEGACY_PROFILE_VERSION,
-                          authority_root: str | Path | None = None,
-                          native_bindings: dict[str, Any] | None = None,
-                          domain_profiles: dict[str, Any] | None = None) -> dict[str, Any]:
+def install_plugin_bundle(
+    destination: str | Path,
+    *,
+    sidecar_path: str | Path,
+    state_root: str | Path,
+    artifact_roots: list[str | Path],
+    secret_ref: str,
+    profile_id: str = "core",
+    source_root: str | Path | None = None,
+    profile_version: int = LEGACY_PROFILE_VERSION,
+    authority_root: str | Path | None = None,
+    native_bindings: dict[str, Any] | None = None,
+    domain_profiles: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Create files only. ``source_root`` explicitly selects development sources.
 
     ``native_bindings`` is installer-owned reviewed policy keyed by capability ID.
@@ -180,8 +204,9 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
         if authority_root is None:
             raise ValueError("The candidate profile requires the installation authority root")
         authority = str(absolute_path(str(authority_root)))
-        plugin_title = (FINAL_CANDIDATE_PROFILE_TITLE if profile_id == "final-candidate"
-                        else CANDIDATE_TITLE)
+        plugin_title = (
+            FINAL_CANDIDATE_PROFILE_TITLE if profile_id == "final-candidate" else CANDIDATE_TITLE
+        )
     else:
         if authority_root is not None:
             raise ValueError("An authority root is a candidate-profile field")
@@ -197,33 +222,50 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
     files, server_hash = _source_files(source_root, profile_version)
     for workflow in ("runtime_manifest", "scene_info"):
         capability = "workflow." + workflow
-        binding = {"profile_id": profile_id, "kind": "workflow", "module": None,
-                   "function": None, "workflow": workflow, "effects": ["scene_read"],
-                   "return_rule": "GetterValue", "required_postconditions": []}
+        binding = {
+            "profile_id": profile_id,
+            "kind": "workflow",
+            "module": None,
+            "function": None,
+            "workflow": workflow,
+            "effects": ["scene_read"],
+            "return_rule": "GetterValue",
+            "required_postconditions": [],
+        }
         binding["contract_sha256"] = digest(binding)
         bindings.setdefault(capability, binding)
     files["native_bindings.json"] = canonical_bytes(bindings)
     files["domain_profiles.json"] = canonical_bytes(domain_profiles or {})
     manifest = {
-        "schema_version": 1, "protocol_version": 3,
+        "schema_version": 1,
+        "protocol_version": 3,
         "server_bundle_sha256": server_hash,
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
     }
     if profile_version == CANDIDATE_PROFILE_VERSION:
         # Profile manifest record (04.A): the candidate accepts only v4 commands and pins the
         # installation authority root the kernel must match, never one taken from a request.
-        manifest["profile"] = {"version": CANDIDATE_PROFILE_VERSION,
-                               "accepted_command_versions": list(CANDIDATE_ACCEPTED_VERSIONS),
-                               "authority_root": authority, "title": plugin_title}
-    bundled_profile(manifest)     # build-time self-check: the profile record must be readable
+        manifest["profile"] = {
+            "version": CANDIDATE_PROFILE_VERSION,
+            "accepted_command_versions": list(CANDIDATE_ACCEPTED_VERSIONS),
+            "authority_root": authority,
+            "title": plugin_title,
+        }
+    bundled_profile(manifest)  # build-time self-check: the profile record must be readable
     bundle_id = digest(manifest)
-    config = validate_bridge_config({
-        "schema_version": 1, "protocol_version": 3, "profile_id": profile_id,
-        "state_root": str(state_root), "artifact_roots": [str(path) for path in artifact_roots],
-        "secret_ref": secret_ref, "server_bundle_sha256": server_hash,
-        "plugin_bundle_sha256": bundle_id,
-        "shared_codec_sha256": manifest["files"]["shared/codec.py"],
-    })
+    config = validate_bridge_config(
+        {
+            "schema_version": 1,
+            "protocol_version": 3,
+            "profile_id": profile_id,
+            "state_root": str(state_root),
+            "artifact_roots": [str(path) for path in artifact_roots],
+            "secret_ref": secret_ref,
+            "server_bundle_sha256": server_hash,
+            "plugin_bundle_sha256": bundle_id,
+            "shared_codec_sha256": manifest["files"]["shared/codec.py"],
+        }
+    )
     for root in map(Path, config["artifact_roots"]):
         if root == destination or root in destination.parents or destination in root.parents:
             raise ValueError("Artifact roots must not overlap bundle code")
@@ -231,12 +273,19 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
             raise ValueError("Artifact roots must not contain the sidecar")
     config_bytes = canonical_bytes(config)
     # The sidecar anchor is part of the deployment identity but not the code hash.
-    deployment_id = digest({"bundle_id": bundle_id, "sidecar": str(sidecar),
-                            "config_sha256": compute_config_digest(config)})
+    deployment_id = digest(
+        {
+            "bundle_id": bundle_id,
+            "sidecar": str(sidecar),
+            "config_sha256": compute_config_digest(config),
+        }
+    )
     target = destination / ("v3-" + deployment_id)
     wrapper = _wrapper_source(sidecar, bundle_id)
     if sidecar.exists() and sidecar.read_bytes() != config_bytes:
-        raise FileExistsError("Sidecar changes require a new anchor/session, never in-place replacement")
+        raise FileExistsError(
+            "Sidecar changes require a new anchor/session, never in-place replacement"
+        )
     if target.exists():
         verify_bundle(target, bundle_id)
         if (target / "dispatch_v3.py").read_bytes() != wrapper:
@@ -255,7 +304,9 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
             staging.rename(target)
         finally:
             if staging.exists():
-                if staging.resolve().parent != destination or not staging.name.startswith(".building-v3-"):
+                if staging.resolve().parent != destination or not staging.name.startswith(
+                    ".building-v3-"
+                ):
                     raise ValueError("Refusing cleanup outside this bundle staging directory")
                 shutil.rmtree(staging)
     sidecar.parent.mkdir(parents=True, exist_ok=True)
@@ -265,14 +316,22 @@ def install_plugin_bundle(destination: str | Path, *, sidecar_path: str | Path,
             stream.write(config_bytes)
             stream.flush()
             os.fsync(stream.fileno())
-    return {"bundle_id": bundle_id, "bundle_root": str(target),
-            "wrapper_path": str(target / "dispatch_v3.py"),
-            "wrapper_sha256": hashlib.sha256(wrapper).hexdigest(),
-            "sidecar_path": str(sidecar), "config": config,
-            "config_sha256": compute_config_digest(config), "plugin_title": plugin_title,
-            "profile_version": profile_version, "authority_root": authority,
-            "accepted_command_versions": ([CANDIDATE_PROFILE_VERSION]
-                                          if profile_version == CANDIDATE_PROFILE_VERSION else [3]),
-            "native_bindings": bindings,
-            "registration_performed": False, "key_provisioned": False,
-            "acl_configured": False}
+    return {
+        "bundle_id": bundle_id,
+        "bundle_root": str(target),
+        "wrapper_path": str(target / "dispatch_v3.py"),
+        "wrapper_sha256": hashlib.sha256(wrapper).hexdigest(),
+        "sidecar_path": str(sidecar),
+        "config": config,
+        "config_sha256": compute_config_digest(config),
+        "plugin_title": plugin_title,
+        "profile_version": profile_version,
+        "authority_root": authority,
+        "accepted_command_versions": (
+            [CANDIDATE_PROFILE_VERSION] if profile_version == CANDIDATE_PROFILE_VERSION else [3]
+        ),
+        "native_bindings": bindings,
+        "registration_performed": False,
+        "key_provisioned": False,
+        "acl_configured": False,
+    }

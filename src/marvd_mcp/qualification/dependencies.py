@@ -6,6 +6,7 @@ executes: the test source, the modules it imports, the fixture, the evaluator an
 build. Descriptive text - ``source_scope`` sentences, deployment directories, profile display
 names - is stored as metadata and never enters the technical key.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -22,15 +23,21 @@ UNDECIDED = "undecided"
 # Ordinary server modules (broker/, state/, qualification/, ...) are decided by each case's own
 # import closure instead of being blanket-invalidated.
 COMMON_DEPENDENCY_PREFIXES = ("src/marvd_mcp/shared/", "plugin/")
-COMMON_DEPENDENCY_FILES = ("src/marvd_mcp/ipc_v3.py", "src/marvd_mcp/bundle.py",
-                           "src/marvd_mcp/results.py")
+COMMON_DEPENDENCY_FILES = (
+    "src/marvd_mcp/ipc_v3.py",
+    "src/marvd_mcp/bundle.py",
+    "src/marvd_mcp/results.py",
+)
 
 
 def common_changes(changes: Mapping[str, str]) -> list[str]:
     """Changed paths whose impact cannot be decided from one case's closure alone."""
-    return sorted(path for path in changes
-                  if path in COMMON_DEPENDENCY_FILES
-                  or any(path.startswith(prefix) for prefix in COMMON_DEPENDENCY_PREFIXES))
+    return sorted(
+        path
+        for path in changes
+        if path in COMMON_DEPENDENCY_FILES
+        or any(path.startswith(prefix) for prefix in COMMON_DEPENDENCY_PREFIXES)
+    )
 
 
 @dataclass(frozen=True)
@@ -55,10 +62,17 @@ class CaseDependency:
     @property
     def dependency_key(self) -> dict[str, Any]:
         """Technical key. Metadata is deliberately absent."""
-        return {"case_id": self.case_id, "capability": self.capability, "test_id": self.test_id,
-                "test_revision": self.test_revision, "closure": dict(sorted(self.closure.items())),
-                "fixture": self.fixture, "evaluator": self.evaluator, "build": self.build,
-                "assertions": list(self.assertions)}
+        return {
+            "case_id": self.case_id,
+            "capability": self.capability,
+            "test_id": self.test_id,
+            "test_revision": self.test_revision,
+            "closure": dict(sorted(self.closure.items())),
+            "fixture": self.fixture,
+            "evaluator": self.evaluator,
+            "build": self.build,
+            "assertions": list(self.assertions),
+        }
 
     def to_dict(self) -> dict[str, Any]:
         return {**self.dependency_key, "metadata": dict(self.metadata)}
@@ -104,8 +118,9 @@ def load_legacy_catalog(path: str | Path) -> list[dict[str, Any]]:
     return cases
 
 
-def capability_groups(cases: Iterable[Mapping[str, Any]], *,
-                      mapping: Mapping[str, str]) -> dict[str, list[str]]:
+def capability_groups(
+    cases: Iterable[Mapping[str, Any]], *, mapping: Mapping[str, str]
+) -> dict[str, list[str]]:
     """Map every case to exactly one capability group; missing or duplicate mappings are errors."""
     groups: dict[str, list[str]] = {}
     seen: set[str] = set()

@@ -10,6 +10,7 @@ earlier references (CD-054), Save-As keeps the document and adds a path alias (C
 manual same-path reopen has no native getter, so it is reported as undetected with an explicit
 guard scope instead of being claimed (CD-056).
 """
+
 from __future__ import annotations
 
 import os
@@ -71,8 +72,7 @@ def artifact_id(path: str | os.PathLike) -> str:
     return str(uuid5(DOCUMENT_NAMESPACE, ARTIFACT_PREFIX + normalize_path(path)))
 
 
-def _aliased_session(db, *, instance_process_key: str,
-                     path: str | os.PathLike | None):
+def _aliased_session(db, *, instance_process_key: str, path: str | os.PathLike | None):
     """The recorded session of this instance that already owns one path, or None.
 
     Only sessions of the same physical instance are consulted: the same path open in another MD
@@ -84,7 +84,8 @@ def _aliased_session(db, *, instance_process_key: str,
         "SELECT s.* FROM document_aliases a JOIN document_sessions s "
         "ON s.document_id = a.document_id "
         "WHERE s.instance_process_key=? AND a.path=? ORDER BY a.last_seen DESC LIMIT 1",
-        (instance_process_key, normalize_path(path))).fetchone()
+        (instance_process_key, normalize_path(path)),
+    ).fetchone()
 
 
 # Historic name kept for existing callers: the value is now explicitly an artifact identity.
@@ -95,8 +96,9 @@ def ensure_document_tables(db) -> None:
     """Create the session tables and backfill the historic path UUIDs as artifacts."""
     for statement in DOCUMENT_TABLES:
         db.execute(statement)
-    legacy = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='documents'"
-                        ).fetchone()
+    legacy = db.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='documents'"
+    ).fetchone()
     if legacy is None:
         return
     rows = db.execute("SELECT path, document_id, first_seen, last_seen FROM documents").fetchall()
@@ -104,8 +106,14 @@ def ensure_document_tables(db) -> None:
         db.execute(
             "INSERT OR IGNORE INTO document_artifacts(artifact_id, path, first_seen, last_seen, "
             "legacy_document_id) VALUES(?,?,?,?,?)",
-            (row["document_id"], row["path"], row["first_seen"], row["last_seen"],
-             row["document_id"]))
+            (
+                row["document_id"],
+                row["path"],
+                row["first_seen"],
+                row["last_seen"],
+                row["document_id"],
+            ),
+        )
 
 
 class DocumentRegistry:
@@ -124,8 +132,11 @@ class DocumentRegistry:
             try:
                 row = db.execute("SELECT * FROM documents WHERE path=?", (normalized,)).fetchone()
                 if row is None:
-                    db.execute("INSERT INTO documents(path, document_id, first_seen, last_seen) "
-                               "VALUES(?,?,?,?)", (normalized, identity, now, now))
+                    db.execute(
+                        "INSERT INTO documents(path, document_id, first_seen, last_seen) "
+                        "VALUES(?,?,?,?)",
+                        (normalized, identity, now, now),
+                    )
                 elif row["document_id"] != identity:
                     # An existing record with a different identity means someone tried to rewrite
                     # history; keep the recorded identity and report the conflict.
@@ -138,9 +149,11 @@ class DocumentRegistry:
                 db.execute(
                     "INSERT OR IGNORE INTO document_artifacts(artifact_id, path, first_seen, "
                     "last_seen, legacy_document_id) VALUES(?,?,?,?,?)",
-                    (identity, normalized, now, now, identity))
-                db.execute("UPDATE document_artifacts SET last_seen=? WHERE artifact_id=?",
-                           (now, identity))
+                    (identity, normalized, now, now, identity),
+                )
+                db.execute(
+                    "UPDATE document_artifacts SET last_seen=? WHERE artifact_id=?", (now, identity)
+                )
                 db.execute("COMMIT")
             except BaseException:
                 if not committed:
@@ -154,13 +167,18 @@ class DocumentRegistry:
             row = db.execute("SELECT * FROM documents WHERE path=?", (normalized,)).fetchone()
         if row is None:
             return None
-        return {"path": row["path"], "document_id": row["document_id"],
-                "first_seen": row["first_seen"], "last_seen": row["last_seen"]}
+        return {
+            "path": row["path"],
+            "document_id": row["document_id"],
+            "first_seen": row["first_seen"],
+            "last_seen": row["last_seen"],
+        }
 
     def paths_for(self, document_id: str) -> list[str]:
         with self.store.connect() as db:
-            rows = db.execute("SELECT path FROM documents WHERE document_id=? ORDER BY path",
-                              (document_id,)).fetchall()
+            rows = db.execute(
+                "SELECT path FROM documents WHERE document_id=? ORDER BY path", (document_id,)
+            ).fetchall()
         return [row["path"] for row in rows]
 
     def all(self) -> list[dict]:
@@ -175,10 +193,16 @@ class DocumentSessionRegistry:
     def __init__(self, store: JobStore) -> None:
         self.store = store
 
-    def identify(self, *, instance_process_key: str, artifact: str,
-                 path: str | os.PathLike | None = None, plugin_nonce: str = "",
-                 session_confirmed: bool = False,
-                 observed_generation: int | None = None) -> dict[str, Any]:
+    def identify(
+        self,
+        *,
+        instance_process_key: str,
+        artifact: str,
+        path: str | os.PathLike | None = None,
+        plugin_nonce: str = "",
+        session_confirmed: bool = False,
+        observed_generation: int | None = None,
+    ) -> dict[str, Any]:
         """Issue or reuse the document id for one physical instance and artifact.
 
         A confirmed restart of the same physical process reuses the recorded id; a session that was
@@ -201,10 +225,13 @@ class DocumentSessionRegistry:
                 ensure_document_tables(db)
                 row = db.execute(
                     "SELECT * FROM document_sessions WHERE instance_process_key=? AND "
-                    "artifact_id=?", (instance_process_key, artifact)).fetchone()
+                    "artifact_id=?",
+                    (instance_process_key, artifact),
+                ).fetchone()
                 if row is None:
-                    aliased = _aliased_session(db, instance_process_key=instance_process_key,
-                                               path=path)
+                    aliased = _aliased_session(
+                        db, instance_process_key=instance_process_key, path=path
+                    )
                     if aliased is not None:
                         # One document, another of its own paths: keep the identity and the
                         # generation, and let this artifact be addressed as the same document.
@@ -217,35 +244,62 @@ class DocumentSessionRegistry:
                         "INSERT INTO document_sessions(instance_process_key, plugin_nonce, "
                         "artifact_id, document_id, generation, confirmed, state, created_at, "
                         "updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                        (instance_process_key, str(plugin_nonce or ""), artifact, document_id,
-                         generation, 1 if session_confirmed else 0, state, now, now))
+                        (
+                            instance_process_key,
+                            str(plugin_nonce or ""),
+                            artifact,
+                            document_id,
+                            generation,
+                            1 if session_confirmed else 0,
+                            state,
+                            now,
+                            now,
+                        ),
+                    )
                 else:
                     reuse = not (session_confirmed and not int(row["confirmed"]))
                     document_id = str(row["document_id"]) if reuse else str(uuid4())
                     generation = int(row["generation"])
                     state = str(row["state"]) if reuse else "renewed"
-                    if (reuse and observed_generation is not None
-                            and int(observed_generation) > generation):
+                    if (
+                        reuse
+                        and observed_generation is not None
+                        and int(observed_generation) > generation
+                    ):
                         generation, state = int(observed_generation), "reopened"
                     confirmed = 1 if (session_confirmed or int(row["confirmed"])) else 0
                     db.execute(
                         "UPDATE document_sessions SET plugin_nonce=?, document_id=?, generation=?, "
                         "confirmed=?, state=?, updated_at=? WHERE instance_process_key=? AND "
                         "artifact_id=?",
-                        (str(plugin_nonce or row["plugin_nonce"]), document_id, generation,
-                         confirmed, state, now, instance_process_key, artifact))
+                        (
+                            str(plugin_nonce or row["plugin_nonce"]),
+                            document_id,
+                            generation,
+                            confirmed,
+                            state,
+                            now,
+                            instance_process_key,
+                            artifact,
+                        ),
+                    )
                 if path is not None:
                     normalized = normalize_path(path)
                     db.execute(
                         "INSERT INTO document_aliases(document_id, path, first_seen, last_seen) "
                         "VALUES(?,?,?,?) ON CONFLICT(document_id, path) DO UPDATE SET "
-                        "last_seen=excluded.last_seen", (document_id, normalized, now, now))
+                        "last_seen=excluded.last_seen",
+                        (document_id, normalized, now, now),
+                    )
                     db.execute(
                         "INSERT OR IGNORE INTO document_artifacts(artifact_id, path, first_seen, "
                         "last_seen, legacy_document_id) VALUES(?,?,?,?,NULL)",
-                        (artifact, normalized, now, now))
-                    db.execute("UPDATE document_artifacts SET last_seen=? WHERE artifact_id=?",
-                               (now, artifact))
+                        (artifact, normalized, now, now),
+                    )
+                    db.execute(
+                        "UPDATE document_artifacts SET last_seen=? WHERE artifact_id=?",
+                        (now, artifact),
+                    )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
@@ -257,25 +311,35 @@ class DocumentSessionRegistry:
     def session(self, document_id: str) -> dict[str, Any] | None:
         with self.store.connect() as db:
             ensure_document_tables(db)
-            row = db.execute("SELECT * FROM document_sessions WHERE document_id=? ORDER BY "
-                             "updated_at DESC LIMIT 1", (document_id,)).fetchone()
+            row = db.execute(
+                "SELECT * FROM document_sessions WHERE document_id=? ORDER BY "
+                "updated_at DESC LIMIT 1",
+                (document_id,),
+            ).fetchone()
             if row is None:
                 return None
-            aliases = [item["path"] for item in db.execute(
-                "SELECT path FROM document_aliases WHERE document_id=? ORDER BY path",
-                (document_id,)).fetchall()]
+            aliases = [
+                item["path"]
+                for item in db.execute(
+                    "SELECT path FROM document_aliases WHERE document_id=? ORDER BY path",
+                    (document_id,),
+                ).fetchall()
+            ]
         return {**dict(row), "confirmed": bool(row["confirmed"]), "aliases": aliases}
 
     def sessions(self, *, instance_process_key: str | None = None) -> list[dict[str, Any]]:
         with self.store.connect() as db:
             ensure_document_tables(db)
             if instance_process_key is None:
-                rows = db.execute("SELECT * FROM document_sessions ORDER BY updated_at DESC"
-                                  ).fetchall()
+                rows = db.execute(
+                    "SELECT * FROM document_sessions ORDER BY updated_at DESC"
+                ).fetchall()
             else:
-                rows = db.execute("SELECT * FROM document_sessions WHERE instance_process_key=? "
-                                  "ORDER BY updated_at DESC",
-                                  (instance_process_key,)).fetchall()
+                rows = db.execute(
+                    "SELECT * FROM document_sessions WHERE instance_process_key=? "
+                    "ORDER BY updated_at DESC",
+                    (instance_process_key,),
+                ).fetchall()
         return [dict(row) for row in rows]
 
     def artifacts(self) -> list[dict[str, Any]]:
@@ -295,7 +359,9 @@ class DocumentSessionRegistry:
                 db.execute(
                     "INSERT INTO document_aliases(document_id, path, first_seen, last_seen) "
                     "VALUES(?,?,?,?) ON CONFLICT(document_id, path) DO UPDATE SET "
-                    "last_seen=excluded.last_seen", (document_id, normalized, now, now))
+                    "last_seen=excluded.last_seen",
+                    (document_id, normalized, now, now),
+                )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
@@ -308,21 +374,26 @@ class DocumentSessionRegistry:
     def aliases_for(self, document_id: str) -> list[str]:
         with self.store.connect() as db:
             ensure_document_tables(db)
-            rows = db.execute("SELECT path FROM document_aliases WHERE document_id=? ORDER BY path",
-                              (document_id,)).fetchall()
+            rows = db.execute(
+                "SELECT path FROM document_aliases WHERE document_id=? ORDER BY path",
+                (document_id,),
+            ).fetchall()
         return [row["path"] for row in rows]
 
-    def mark_transition(self, document_id: str, *, kind: str, generation: int,
-                        state: str | None = None) -> dict[str, Any]:
+    def mark_transition(
+        self, document_id: str, *, kind: str, generation: int, state: str | None = None
+    ) -> dict[str, Any]:
         """Persist an observed session transition (generation bump or Save-As alias)."""
         now = self.store.clock()
         with self.store.connect() as db:
             ensure_document_tables(db)
             db.execute("BEGIN IMMEDIATE")
             try:
-                db.execute("UPDATE document_sessions SET generation=?, state=?, updated_at=? "
-                           "WHERE document_id=?",
-                           (int(generation), str(state or kind), now, document_id))
+                db.execute(
+                    "UPDATE document_sessions SET generation=?, state=?, updated_at=? "
+                    "WHERE document_id=?",
+                    (int(generation), str(state or kind), now, document_id),
+                )
                 db.execute("COMMIT")
             except BaseException:
                 db.execute("ROLLBACK")
@@ -332,9 +403,14 @@ class DocumentSessionRegistry:
         return session
 
 
-def observe_document_transition(*, document_id: str, generation: int, kind: str,
-                                previous_path: str | os.PathLike | None = None,
-                                observed_path: str | os.PathLike | None = None) -> dict[str, Any]:
+def observe_document_transition(
+    *,
+    document_id: str,
+    generation: int,
+    kind: str,
+    previous_path: str | os.PathLike | None = None,
+    observed_path: str | os.PathLike | None = None,
+) -> dict[str, Any]:
     """Decide what one observed document transition means for identity and references (N07).
 
     confirmed import/reopen  the same live document re-read from disk: generation+1 and every
@@ -349,16 +425,34 @@ def observe_document_transition(*, document_id: str, generation: int, kind: str,
     generation = int(generation)
     aliases = [normalize_path(path) for path in (previous_path, observed_path) if path is not None]
     if kind in {"import_confirmed", "reopen_confirmed"}:
-        return {"kind": kind, "document_id": document_id, "generation": generation + 1,
-                "invalidates_refs": True, "detected": True, "aliases": aliases,
-                "guard_scope": "document_generation"}
+        return {
+            "kind": kind,
+            "document_id": document_id,
+            "generation": generation + 1,
+            "invalidates_refs": True,
+            "detected": True,
+            "aliases": aliases,
+            "guard_scope": "document_generation",
+        }
     if kind == "save_as":
-        return {"kind": kind, "document_id": document_id, "generation": generation,
-                "invalidates_refs": False, "detected": True, "aliases": aliases,
-                "guard_scope": "document_generation"}
+        return {
+            "kind": kind,
+            "document_id": document_id,
+            "generation": generation,
+            "invalidates_refs": False,
+            "detected": True,
+            "aliases": aliases,
+            "guard_scope": "document_generation",
+        }
     if kind == "manual_reopen_unknown":
-        return {"kind": kind, "document_id": document_id, "generation": generation,
-                "invalidates_refs": False, "detected": False, "aliases": aliases,
-                "guard_scope": "path_only",
-                "observation_limit": "no native getter exposes a same-path reopen generation"}
+        return {
+            "kind": kind,
+            "document_id": document_id,
+            "generation": generation,
+            "invalidates_refs": False,
+            "detected": False,
+            "aliases": aliases,
+            "guard_scope": "path_only",
+            "observation_limit": "no native getter exposes a same-path reopen generation",
+        }
     raise ValueError("DOCUMENT_TRANSITION_KIND_UNKNOWN")

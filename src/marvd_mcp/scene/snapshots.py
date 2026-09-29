@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any
 from uuid import UUID, uuid5
 
 from ..shared.codec import digest
@@ -11,21 +12,40 @@ from ..shared.codec import digest
 @dataclass(frozen=True)
 class ObservedSnapshot:
     """Constructed by the runtime collector, never deserialized from a tool argument."""
+
     value: dict[str, Any]
     source: object
 
 
-def collect_snapshot(*, document_id: str, instance: dict[str, Any], runtime_fingerprint: str,
-                     read: Callable[[str], Any], observed_at: str, source: object,
-                     level: str = "attributes", topology_epoch: int = 0) -> ObservedSnapshot:
+def collect_snapshot(
+    *,
+    document_id: str,
+    instance: dict[str, Any],
+    runtime_fingerprint: str,
+    read: Callable[[str], Any],
+    observed_at: str,
+    source: object,
+    level: str = "attributes",
+    topology_epoch: int = 0,
+) -> ObservedSnapshot:
     if level not in {"counts", "attributes", "topology", "geometry_3d"}:
         raise ValueError("Unknown observation level")
     namespace = UUID(document_id)
-    snapshot = {"schema_version": 1, "document_id": document_id, "instance": deepcopy(instance),
-                "runtime_fingerprint": runtime_fingerprint, "observed_at": observed_at,
-                "provenance": "native_observation", "level": level,
-                "topology_epoch": topology_epoch, "field_errors": {}, "unknown_fields": [],
-                "patterns": [], "fabrics": [], "colorway": None}
+    snapshot = {
+        "schema_version": 1,
+        "document_id": document_id,
+        "instance": deepcopy(instance),
+        "runtime_fingerprint": runtime_fingerprint,
+        "observed_at": observed_at,
+        "provenance": "native_observation",
+        "level": level,
+        "topology_epoch": topology_epoch,
+        "field_errors": {},
+        "unknown_fields": [],
+        "patterns": [],
+        "fabrics": [],
+        "colorway": None,
+    }
     for kind in ("patterns", "fabrics"):
         rows = read("list_" + kind)
         if not isinstance(rows, list):
@@ -41,8 +61,13 @@ def collect_snapshot(*, document_id: str, instance: dict[str, Any], runtime_fing
             observed["ref"] = str(uuid5(namespace, f"{kind}:{topology_epoch}:{index}"))
             observed["observed_index"] = index
             observed["topology_epoch"] = topology_epoch
-            observed["resolution"] = ("unresolved" if not isinstance(row.get("name"), str) or not row["name"].strip() else
-                                      "ambiguous" if names.count(row.get("name")) > 1 else "resolved")
+            observed["resolution"] = (
+                "unresolved"
+                if not isinstance(row.get("name"), str) or not row["name"].strip()
+                else "ambiguous"
+                if names.count(row.get("name")) > 1
+                else "resolved"
+            )
             observed.setdefault("field_errors", {})
             snapshot[kind].append(observed)
         snapshot[kind + "_count"] = len(rows)
@@ -83,15 +108,42 @@ def invalidate_topology(snapshot: dict[str, Any]) -> dict[str, Any]:
 # is what let the seal of a fresh read differ from the seal of the identical next read.
 SEMANTIC_SCHEMA_VERSION = 2
 INSTANCE_FIELDS = ("pid", "process_created_at", "executable_identity", "plugin_session_nonce")
-PATTERN_FIELDS = ("ref", "index", "observed_index", "name", "fabric_index", "resolution",
-                  "topology_epoch", "identity_epoch", "field_errors", "counts", "seam_count")
-FABRIC_FIELDS = ("ref", "index", "name", "resolution", "identity_epoch", "epoch", "field_errors",
-                 "usage_count", "fabric_type")
+PATTERN_FIELDS = (
+    "ref",
+    "index",
+    "observed_index",
+    "name",
+    "fabric_index",
+    "resolution",
+    "topology_epoch",
+    "identity_epoch",
+    "field_errors",
+    "counts",
+    "seam_count",
+)
+FABRIC_FIELDS = (
+    "ref",
+    "index",
+    "name",
+    "resolution",
+    "identity_epoch",
+    "epoch",
+    "field_errors",
+    "usage_count",
+    "fabric_type",
+)
 # An opaque native blob has no comparable structure, so the projection carries its digest rather
 # than the blob itself. The name stays visible in the comparison scope.
 BLOB_FIELDS = ("information", "texture", "material", "outline", "geometry", "internal_shape")
-METADATA_KEYS = ("observed_at", "document_observation", "expected_state", "evidence_id",
-                 "evidence_path", "latency_ms", "request_id")
+METADATA_KEYS = (
+    "observed_at",
+    "document_observation",
+    "expected_state",
+    "evidence_id",
+    "evidence_path",
+    "latency_ms",
+    "request_id",
+)
 
 
 def _project_instance(instance: Any) -> dict[str, Any]:
@@ -131,15 +183,17 @@ def semantic_projection(snapshot: dict[str, Any]) -> dict[str, Any]:
     patterns = [_project_row(row, PATTERN_FIELDS) for row in (snapshot.get("patterns") or ())]
     fabrics = [_project_row(row, FABRIC_FIELDS) for row in (snapshot.get("fabrics") or ())]
     order = lambda row: (row.get("index") is None, row.get("index") or 0)  # noqa: E731
-    return {"schema_version": SEMANTIC_SCHEMA_VERSION,
-            "document_id": snapshot.get("document_id"),
-            "document_generation": _document_generation(snapshot),
-            "instance": _project_instance(snapshot.get("instance")),
-            "runtime_fingerprint": snapshot.get("runtime_fingerprint"),
-            "level": snapshot.get("level"),
-            "topology_epoch": snapshot.get("topology_epoch"),
-            "patterns": sorted(patterns, key=order),
-            "fabrics": sorted(fabrics, key=order)}
+    return {
+        "schema_version": SEMANTIC_SCHEMA_VERSION,
+        "document_id": snapshot.get("document_id"),
+        "document_generation": _document_generation(snapshot),
+        "instance": _project_instance(snapshot.get("instance")),
+        "runtime_fingerprint": snapshot.get("runtime_fingerprint"),
+        "level": snapshot.get("level"),
+        "topology_epoch": snapshot.get("topology_epoch"),
+        "patterns": sorted(patterns, key=order),
+        "fabrics": sorted(fabrics, key=order),
+    }
 
 
 def semantic_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -157,8 +211,10 @@ def comparison_scope(snapshot: dict[str, Any]) -> dict[str, Any]:
     This is reported next to the hash, never inside it: the comparable scope is a property of the
     observation, not of the scene.
     """
-    rows = {"patterns": (PATTERN_FIELDS, snapshot.get("patterns") or ()),
-            "fabrics": (FABRIC_FIELDS, snapshot.get("fabrics") or ())}
+    rows = {
+        "patterns": (PATTERN_FIELDS, snapshot.get("patterns") or ()),
+        "fabrics": (FABRIC_FIELDS, snapshot.get("fabrics") or ()),
+    }
     compared: dict[str, list[str]] = {}
     unobserved: dict[str, list[str]] = {}
     explicit_nulls: dict[str, list[str]] = {}
@@ -168,13 +224,19 @@ def comparison_scope(snapshot: dict[str, Any]) -> dict[str, Any]:
         compared[kind] = [field for field in fields if field in present]
         unobserved[kind] = [field for field in fields if field not in present]
         explicit_nulls[kind] = sorted(
-            field for field in present
-            if all(row.get(field) is None for row in values if isinstance(row, dict)))
+            field
+            for field in present
+            if all(row.get(field) is None for row in values if isinstance(row, dict))
+        )
         known = set(fields) | set(BLOB_FIELDS) | set(METADATA_KEYS)
         unprojected[kind] = sorted(present - known)
-    return {"semantic_schema_version": SEMANTIC_SCHEMA_VERSION,
-            "projected_fields": compared, "unobserved_fields": unobserved,
-            "explicit_nulls": explicit_nulls, "unprojected_fields": unprojected}
+    return {
+        "semantic_schema_version": SEMANTIC_SCHEMA_VERSION,
+        "projected_fields": compared,
+        "unobserved_fields": unobserved,
+        "explicit_nulls": explicit_nulls,
+        "unprojected_fields": unprojected,
+    }
 
 
 def metadata_view(snapshot: dict[str, Any]) -> dict[str, Any]:

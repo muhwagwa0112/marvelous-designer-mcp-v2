@@ -44,13 +44,15 @@ class Engine:
     def __init__(self, context: RuntimeContext | None = None) -> None:
         if context is None:
             from .bootstrap import create_offline_runtime
+
             context = create_offline_runtime()
         self.context = context
         root = context.state_root
         self.registry = context.registry or CapabilityRegistry(
             runtime_path=root / "manifests" / "runtime_api_manifest.json",
             runtime_ui_path=root / "manifests" / "runtime_ui_catalog.json",
-            dependency_provider=context.dependencies, verification_root=root,
+            dependency_provider=context.dependencies,
+            verification_root=root,
         )
         self._confirmations = context.confirmations
         self.transactions = context.transactions or TransactionStore(root / "transactions.json")
@@ -62,7 +64,8 @@ class Engine:
         if self._confirmations is None:
             root = self.context.state_root
             self._confirmations = ConfirmationStore(
-                root / "confirmations.json", load_or_create_secret(root / "secret.bin"))
+                root / "confirmations.json", load_or_create_secret(root / "secret.bin")
+            )
         return self._confirmations
 
     @confirmations.setter
@@ -248,9 +251,16 @@ class Engine:
     ) -> dict[str, Any]:
         arguments = arguments or {}
         if self.context.bridge is not None:
-            result = self._invoke_v3(DispatchOperation(
-                kind="workflow", capability_id=f"workflow.{workflow}", workflow=workflow,
-                kwargs=arguments), pid=pid, timeout=timeout)
+            result = self._invoke_v3(
+                DispatchOperation(
+                    kind="workflow",
+                    capability_id=f"workflow.{workflow}",
+                    workflow=workflow,
+                    kwargs=arguments,
+                ),
+                pid=pid,
+                timeout=timeout,
+            )
             if workflow == "runtime_manifest" and result.get("status") == "ok":
                 runtime = result.get("result")
                 if isinstance(runtime, dict) and "modules" in runtime:
@@ -320,9 +330,18 @@ class Engine:
     ) -> dict[str, Any]:
         cap_id = f"api.{module}.{function}"
         if self.context.bridge is not None:
-            return self._invoke_v3(DispatchOperation(
-                kind="api", capability_id=cap_id, module=module, function=function,
-                args=args or [], kwargs=kwargs or {}), pid=pid, timeout=timeout)
+            return self._invoke_v3(
+                DispatchOperation(
+                    kind="api",
+                    capability_id=cap_id,
+                    module=module,
+                    function=function,
+                    args=args or [],
+                    kwargs=kwargs or {},
+                ),
+                pid=pid,
+                timeout=timeout,
+            )
         try:
             capability = self.registry.get(cap_id)
         except LookupError as error:
@@ -390,11 +409,18 @@ class Engine:
         except (ValueError, LookupError, OSError, RuntimeError) as error:
             # Without a correlated transport result an exception cannot prove that
             # no preceding checkpoint/native effect happened.
-            return {"status": "unknown_outcome", "capability_id": operation.capability_id,
-                    "request_id": self.context.new_id(), "changed": None,
-                    "transport_state": "uncertain", "api_outcome": "unknown",
-                    "effect_state": "unknown", "reason_code": getattr(error, "reason_code", type(error).__name__),
-                    "error": str(error), "automatic_retry_allowed": False}
+            return {
+                "status": "unknown_outcome",
+                "capability_id": operation.capability_id,
+                "request_id": self.context.new_id(),
+                "changed": None,
+                "transport_state": "uncertain",
+                "api_outcome": "unknown",
+                "effect_state": "unknown",
+                "reason_code": getattr(error, "reason_code", type(error).__name__),
+                "error": str(error),
+                "automatic_retry_allowed": False,
+            }
 
     def ui_invoke(
         self,
@@ -418,11 +444,15 @@ class Engine:
                 error=str(error),
             )
         from .policy import validate_ui_binding
+
         decision = validate_ui_binding(capability, action, selector, arguments)
         if not decision.permitted:
-            return self._result(status=ResultStatus.PRECONDITION_FAILED,
-                                capability_id=capability.id, route=Route.UI_AUTOMATION,
-                                error=decision.reason_code)
+            return self._result(
+                status=ResultStatus.PRECONDITION_FAILED,
+                capability_id=capability.id,
+                route=Route.UI_AUTOMATION,
+                error=decision.reason_code,
+            )
         payload = {"action": action, "selector": selector, "arguments": arguments}
         if capability.dependency:
             dependency = self.context.dependencies().get(capability.dependency, {})

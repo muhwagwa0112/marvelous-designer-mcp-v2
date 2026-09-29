@@ -1,4 +1,5 @@
 """Strict tool JSON -> design objects. No native handles or observation claims accepted."""
+
 from __future__ import annotations
 
 from ..adapters.pattern import InternalShape, PatternSpec
@@ -7,9 +8,15 @@ from ..shared.codec import canonical_bytes
 from .model import Contour, GeometryError, GeometryTolerance, Point, Segment, contour_from_points
 from .outline import validate_outline, validate_path
 
+_DEFAULT_TOLERANCE = GeometryTolerance()
+
 
 def _object(value, required, optional=()):
-    if type(value) is not dict or not set(required) <= set(value) or set(value) - set(required) - set(optional):
+    if (
+        type(value) is not dict
+        or not set(required) <= set(value)
+        or set(value) - set(required) - set(optional)
+    ):
         raise GeometryError("RECIPE_PAYLOAD_FIELDS_INVALID")
     return value
 
@@ -44,13 +51,15 @@ def _contour(value, *, outline, tolerance):
         for item in _array(value["segments"], tolerance.max_segments, 1):
             _object(item, {"id", "start", "end"}, {"controls"})
             controls = tuple(_point(point) for point in _array(item.get("controls", []), 2))
-            edges.append(Segment(_text(item["id"]), _point(item["start"]), _point(item["end"]), controls))
+            edges.append(
+                Segment(_text(item["id"]), _point(item["start"]), _point(item["end"]), controls)
+            )
         contour = Contour(tuple(edges), value["unit"], value["closed"])
     (validate_outline if outline else validate_path)(contour, tolerance=tolerance)
     return contour
 
 
-def recipe_from_payload(value: dict, *, tolerance: GeometryTolerance = GeometryTolerance()):
+def recipe_from_payload(value: dict, *, tolerance: GeometryTolerance = _DEFAULT_TOLERANCE):
     """Version 1 wire design; all IDs are semantic IDs, never native indices.
 
     See geometry/INTEGRATION.md for the exact tool payload. Native unit, parser,
@@ -68,9 +77,20 @@ def recipe_from_payload(value: dict, *, tolerance: GeometryTolerance = GeometryT
         internals = []
         for shape in _array(item.get("internal_shapes", []), 64):
             _object(shape, {"id", "contour"})
-            internals.append(InternalShape(_text(shape["id"]), _contour(shape["contour"], outline=False, tolerance=tolerance)))
-        patterns.append(PatternSpec(_text(item["id"]), _text(item["name"]),
-                                    _contour(item["outline"], outline=True, tolerance=tolerance), tuple(internals)))
+            internals.append(
+                InternalShape(
+                    _text(shape["id"]),
+                    _contour(shape["contour"], outline=False, tolerance=tolerance),
+                )
+            )
+        patterns.append(
+            PatternSpec(
+                _text(item["id"]),
+                _text(item["name"]),
+                _contour(item["outline"], outline=True, tolerance=tolerance),
+                tuple(internals),
+            )
+        )
     seams = []
     for item in _array(value.get("seams", []), 1024):
         _object(item, {"id", "first", "second", "policy"})
@@ -79,8 +99,14 @@ def recipe_from_payload(value: dict, *, tolerance: GeometryTolerance = GeometryT
             _object(endpoint, {"pattern_id", "edge_id", "reverse"}, {"shape_id"})
             if type(endpoint["reverse"]) is not bool:
                 raise GeometryError("SEWING_DIRECTION_REQUIRED")
-            targets.append(EdgeTarget(_text(endpoint["pattern_id"]), _text(endpoint["edge_id"]),
-                                      _text(endpoint.get("shape_id", "outline")), endpoint["reverse"]))
+            targets.append(
+                EdgeTarget(
+                    _text(endpoint["pattern_id"]),
+                    _text(endpoint["edge_id"]),
+                    _text(endpoint.get("shape_id", "outline")),
+                    endpoint["reverse"],
+                )
+            )
         policy = _object(item["policy"], {"intent", "max_mismatch_ratio", "duplicate_policy"})
         _text(policy["intent"])
         _text(policy["duplicate_policy"])

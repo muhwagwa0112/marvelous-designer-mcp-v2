@@ -1,4 +1,5 @@
 """Watcher drain decision and pending-request scan (R5 automation, opt-in)."""
+
 import json
 import sys
 from pathlib import Path
@@ -13,8 +14,13 @@ from scripts.md_v3_autostart import pending_requests_for_pid, should_drain  # no
 def inbox(state_root: Path, *, pid: int, name: str | None = None, payload=None) -> Path:
     path = state_root / "queue" / str(uuid4()) / "inbox" / f"{name or uuid4()}.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(payload if payload is not None else json.dumps(
-        {"instance": {"pid": pid, "plugin_session_nonce": str(uuid4())}}).encode("utf-8"))
+    path.write_bytes(
+        payload
+        if payload is not None
+        else json.dumps({"instance": {"pid": pid, "plugin_session_nonce": str(uuid4())}}).encode(
+            "utf-8"
+        )
+    )
     return path
 
 

@@ -7,6 +7,7 @@ cannot resolve is *reported* rather than dropped (``truncated`` / ``unresolved_d
 and the parser version are unchanged. A flagged closure never proves independence - the caller must
 select the related group instead.
 """
+
 from __future__ import annotations
 
 import ast
@@ -74,7 +75,7 @@ def _imports(path: Path, module: str) -> tuple[set[str], list[str], str | None]:
             base = node.module or ""
             if node.level:
                 parts = package.split(".")
-                prefix = parts[:max(0, len(parts) - node.level + 1)]
+                prefix = parts[: max(0, len(parts) - node.level + 1)]
                 base = ".".join(prefix + ([base] if base else []))
             if base:
                 found.add(base)
@@ -105,18 +106,24 @@ class ImportClosure:
         return bool(self.truncated or self.unresolved_dynamic or self.import_error)
 
     def as_dict(self) -> dict:
-        return {"files": dict(self.files), "modules": list(self.modules),
-                "truncated": self.truncated, "unresolved_dynamic": list(self.unresolved_dynamic),
-                "import_error": list(self.import_error), "parser_version": self.parser_version,
-                "incomplete": self.incomplete}
+        return {
+            "files": dict(self.files),
+            "modules": list(self.modules),
+            "truncated": self.truncated,
+            "unresolved_dynamic": list(self.unresolved_dynamic),
+            "import_error": list(self.import_error),
+            "parser_version": self.parser_version,
+            "incomplete": self.incomplete,
+        }
 
 
 def _digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def static_closure(entry: Path, *, root: Path, max_files: int = MAX_FILES,
-                   max_depth: int = MAX_DEPTH) -> ImportClosure:
+def static_closure(
+    entry: Path, *, root: Path, max_files: int = MAX_FILES, max_depth: int = MAX_DEPTH
+) -> ImportClosure:
     """Bounded import closure of one file, with current digests for every repository file."""
     resolved_entry = Path(entry).resolve()
     files: dict[str, str] = {}
@@ -146,13 +153,18 @@ def static_closure(entry: Path, *, root: Path, max_files: int = MAX_FILES,
                 walk(target, name, depth + 1)
 
     walk(resolved_entry, module_name(resolved_entry, root), 0)
-    return ImportClosure(files=files, modules=tuple(sorted(modules)), truncated=truncated,
-                         unresolved_dynamic=tuple(sorted(set(dynamic))),
-                         import_error=tuple(sorted(set(errors))))
+    return ImportClosure(
+        files=files,
+        modules=tuple(sorted(modules)),
+        truncated=truncated,
+        unresolved_dynamic=tuple(sorted(set(dynamic))),
+        import_error=tuple(sorted(set(errors))),
+    )
 
 
-def closure_cache_key(path: Path, *, dependency_manifest_hash: str = "",
-                      parser_version: int = PARSER_VERSION) -> tuple[str, str, str, int]:
+def closure_cache_key(
+    path: Path, *, dependency_manifest_hash: str = "", parser_version: int = PARSER_VERSION
+) -> tuple[str, str, str, int]:
     """Cache key: path + source blob hash + dependency manifest hash + parser version."""
     resolved = Path(path).resolve()
     blob = _digest(resolved) if resolved.is_file() else "missing"
@@ -191,8 +203,9 @@ class ClosureCache:
         return closure
 
 
-def closure_for_tests(paths: Iterable[str], *, root: Path,
-                      cache: ClosureCache | None = None) -> ImportClosure:
+def closure_for_tests(
+    paths: Iterable[str], *, root: Path, cache: ClosureCache | None = None
+) -> ImportClosure:
     combined: dict[str, str] = {}
     modules: set[str] = set()
     dynamic: list[str] = []
@@ -202,16 +215,23 @@ def closure_for_tests(paths: Iterable[str], *, root: Path,
         candidate = root / name
         if not candidate.is_file():
             continue
-        closure = cache.get(candidate, root) if cache is not None else static_closure(candidate,
-                                                                                       root=root)
+        closure = (
+            cache.get(candidate, root)
+            if cache is not None
+            else static_closure(candidate, root=root)
+        )
         combined.update(closure.files)
         modules.update(closure.modules)
         dynamic.extend(closure.unresolved_dynamic)
         errors.extend(closure.import_error)
         truncated = truncated or closure.truncated
-    return ImportClosure(files=combined, modules=tuple(sorted(modules)), truncated=truncated,
-                         unresolved_dynamic=tuple(sorted(set(dynamic))),
-                         import_error=tuple(sorted(set(errors))))
+    return ImportClosure(
+        files=combined,
+        modules=tuple(sorted(modules)),
+        truncated=truncated,
+        unresolved_dynamic=tuple(sorted(set(dynamic))),
+        import_error=tuple(sorted(set(errors))),
+    )
 
 
 def dependency_manifest_hash(*, files: Sequence[str], root: Path) -> str:

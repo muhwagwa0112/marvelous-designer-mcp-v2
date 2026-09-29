@@ -2,6 +2,7 @@
 
 Everything here runs on files only: no MD process, no native call and no fixture request.
 """
+
 from __future__ import annotations
 
 import json
@@ -30,13 +31,14 @@ def test_cd063_the_same_seed_produces_identical_fixture_bytes(tmp_path):
     for name in GENERATED_FILES:
         assert (tmp_path / "a" / name).read_bytes() == (tmp_path / "b" / name).read_bytes()
     third = generate_owned_fixture_set(tmp_path / "c", seed=first["seed"] + 1)
-    assert third["files"] != first["files"]          # the seed is the only variable
+    assert third["files"] != first["files"]  # the seed is the only variable
     manifest = json.loads((tmp_path / "a" / MANIFEST_NAME).read_text(encoding="utf-8"))
     assert manifest["unit"] == "mm" and manifest["seed"] == first["seed"]
     assert [row["width_mm"] for row in manifest["patterns"]] == [100.0, 100.0]
     assert [row["height_mm"] for row in manifest["patterns"]] == [150.0, 150.0]
-    assert all(row["fabric"]["preserve"] == "assignment_and_properties"
-               for row in manifest["patterns"])
+    assert all(
+        row["fabric"]["preserve"] == "assignment_and_properties" for row in manifest["patterns"]
+    )
 
 
 def test_cd064_motion_is_generated_without_any_existing_source(tmp_path):
@@ -48,18 +50,24 @@ def test_cd064_motion_is_generated_without_any_existing_source(tmp_path):
     assert "Frame Time: %.6f" % (1.0 / MOTION_FPS) in text
     assert text.count("JOINT ") == MOTION_JOINTS - 1
     rows = [line for line in text.splitlines() if line and line[0] in "-0123456789"]
-    assert len(rows) == MOTION_FRAMES                    # one row per frame, nothing repeated
-    assert manifest["motion"] == {"joints": MOTION_JOINTS, "fps": MOTION_FPS,
-                                  "frames": MOTION_FRAMES, "duration_seconds": 2.0}
-    assert motion_bvh() == text                          # deterministic and source-free
+    assert len(rows) == MOTION_FRAMES  # one row per frame, nothing repeated
+    assert manifest["motion"] == {
+        "joints": MOTION_JOINTS,
+        "fps": MOTION_FPS,
+        "frames": MOTION_FRAMES,
+        "duration_seconds": 2.0,
+    }
+    assert motion_bvh() == text  # deterministic and source-free
 
 
 def test_cd065_native_only_parts_are_a_scope_outcome_not_a_fixture_request(tmp_path):
     root = tmp_path / "own"
     manifest = generate_owned_fixture_set(root)
-    assert manifest["native_scope"] == {"solver_quality": "not_claimed",
-                                        "avatar_mapping": "NOT_RUN_ENVIRONMENT",
-                                        "bvh_mapping": "synthetic_only"}
+    assert manifest["native_scope"] == {
+        "solver_quality": "not_claimed",
+        "avatar_mapping": "NOT_RUN_ENVIRONMENT",
+        "bvh_mapping": "synthetic_only",
+    }
     absent = resolve_fixture_automatically(tmp_path / "nothing-here")
     assert absent["status"] == "generate" and absent["native_calls"] == 0
     resolved = resolve_fixture_automatically(root)

@@ -1,4 +1,5 @@
 """Fixed Blender-side OBJ measurement program (run by blender_consumer only)."""
+
 from __future__ import annotations
 
 import hashlib
@@ -10,7 +11,8 @@ from pathlib import Path
 
 def main():
     import bpy
-    arguments = sys.argv[sys.argv.index('--') + 1:]
+
+    arguments = sys.argv[sys.argv.index('--') + 1 :]
     if len(arguments) != 2:
         raise ValueError('Two measurement file paths required')
     request_path, response_path = map(Path, arguments)
@@ -22,13 +24,18 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.unit_settings.system = 'METRIC'
     bpy.context.scene.unit_settings.scale_length = 1.0
-    bpy.ops.wm.obj_import(filepath=str(source), global_scale=1.0,
-                          forward_axis=request['import_axes']['forward'],
-                          up_axis=request['import_axes']['up'],
-                          use_split_objects=True, use_split_groups=False)
+    bpy.ops.wm.obj_import(
+        filepath=str(source),
+        global_scale=1.0,
+        forward_axis=request['import_axes']['forward'],
+        up_axis=request['import_axes']['up'],
+        use_split_objects=True,
+        use_split_groups=False,
+    )
     meshes = {obj.name: obj for obj in bpy.context.scene.objects if obj.type == 'MESH'}
     if not meshes:
         raise ValueError('CONSUMER_NO_MESH')
+
     def point(selector):
         obj = meshes[selector['object']]
         vertex = selector['vertex']
@@ -39,12 +46,17 @@ def main():
         if not all(math.isfinite(value) for value in values):
             raise ValueError('CONSUMER_POSITION_NONFINITE')
         return values
+
     def vector(pair):
         start, end = [point(selector) for selector in pair]
-        return [b - a for a, b in zip(start, end)]
+        return [b - a for a, b in zip(start, end, strict=False)]
+
     reference = vector(request['landmarks']['reference_pair'])
     basis = [vector(pair) for pair in request['landmarks']['basis_pairs']]
-    length = math.sqrt(sum(value * value for value in reference)) * bpy.context.scene.unit_settings.scale_length
+    length = (
+        math.sqrt(sum(value * value for value in reference))
+        * bpy.context.scene.unit_settings.scale_length
+    )
     material_observations = []
     expected_materials = request.get('materials')
     material_match = None if expected_materials is None else True
@@ -52,15 +64,28 @@ def main():
         for expected in expected_materials:
             obj = meshes[expected['object']]
             face = obj.data.polygons[expected['polygon']]
-            material = obj.data.materials[face.material_index] if face.material_index < len(obj.data.materials) else None
-            nodes = [node for node in material.node_tree.nodes if node.type == 'BSDF_PRINCIPLED'] if material and material.use_nodes else []
-            observed = {'object': obj.name, 'polygon': expected['polygon'],
-                        'name': material.name if material else None}
+            material = (
+                obj.data.materials[face.material_index]
+                if face.material_index < len(obj.data.materials)
+                else None
+            )
+            nodes = (
+                [node for node in material.node_tree.nodes if node.type == 'BSDF_PRINCIPLED']
+                if material and material.use_nodes
+                else []
+            )
+            observed = {
+                'object': obj.name,
+                'polygon': expected['polygon'],
+                'name': material.name if material else None,
+            }
             if len(nodes) == 1:
                 node = nodes[0]
-                observed.update(base_color=list(node.inputs['Base Color'].default_value),
-                                roughness=float(node.inputs['Roughness'].default_value),
-                                metallic=float(node.inputs['Metallic'].default_value))
+                observed.update(
+                    base_color=list(node.inputs['Base Color'].default_value),
+                    roughness=float(node.inputs['Roughness'].default_value),
+                    metallic=float(node.inputs['Metallic'].default_value),
+                )
             material_match &= observed['name'] == expected['name']
             for field in ('base_color', 'roughness', 'metallic'):
                 values = observed.get(field)
@@ -71,18 +96,30 @@ def main():
                 left = values if isinstance(values, list) else [values]
                 right = wanted if isinstance(wanted, list) else [wanted]
                 material_match &= len(left) == len(right) and all(
-                    math.isfinite(float(a)) and abs(a - b) <= expected['tolerance'] for a, b in zip(left, right))
+                    math.isfinite(float(a)) and abs(a - b) <= expected['tolerance']
+                    for a, b in zip(left, right, strict=False)
+                )
             material_observations.append(observed)
     if hashlib.sha256(source.read_bytes()).hexdigest() != input_hash:
         raise ValueError('CONSUMER_INPUT_CHANGED')
-    result = {'nonce': request['nonce'], 'source_sha256': input_hash,
+    result = {
+        'nonce': request['nonce'],
+        'source_sha256': input_hash,
         'blender_version': bpy.app.version_string,
-        'measurements': {'length_m': length, 'basis_vectors': basis, 'materials_match': material_match},
+        'measurements': {
+            'length_m': length,
+            'basis_vectors': basis,
+            'materials_match': material_match,
+        },
         'material_scope': 'selected_faces_and_principled_base_color_roughness_metallic_only',
         'materials': material_observations,
-        'mesh_inventory': [{'name': name, 'vertices': len(obj.data.vertices),
-                            'polygons': len(obj.data.polygons)} for name, obj in meshes.items()],
-        'import_axes': request['import_axes'], 'scene_meters_per_unit': bpy.context.scene.unit_settings.scale_length}
+        'mesh_inventory': [
+            {'name': name, 'vertices': len(obj.data.vertices), 'polygons': len(obj.data.polygons)}
+            for name, obj in meshes.items()
+        ],
+        'import_axes': request['import_axes'],
+        'scene_meters_per_unit': bpy.context.scene.unit_settings.scale_length,
+    }
     with response_path.open('x', encoding='utf-8') as stream:
         json.dump(result, stream, ensure_ascii=False, allow_nan=False, indent=2)
 
