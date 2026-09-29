@@ -83,6 +83,43 @@ MD_SETTINGS_KEY = r"Software\CLO Virtual Fashion\Marvelous Designer Personal"
 BLOCKING_LIBRARY_TABS = ("m_CONNECTLibraryPage",)
 
 
+def md_autosave_root() -> Path:
+    """MD's autosave folders live beside the public plug-in settings (Configuration/Autosaves)."""
+    from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
+    return Path(PUBLIC_PLUGIN_SETTINGS).parents[1] / "Configuration" / "Autosaves"
+
+
+def pending_autosave_recoveries(root: Path | None = None) -> list[dict]:
+    """Autosave folders MD will offer to recover at its next start (no `.no_recover` marker).
+
+    Measured 2026-09-29 (r42-r52): MD writes `.no_recover` in its own Autosaves/<pid> folder on a
+    normal exit; a force-ended instance leaves the folder unmarked and the next MD start opens an
+    "Autosave Recovery" modal, behind which the accessibility provider does not answer, so every
+    reviewed click times out. Read-only.
+    """
+    root = md_autosave_root() if root is None else Path(root)
+    pending = []
+    if root.is_dir():
+        for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+            files = [p.name for p in folder.iterdir() if p.is_file() and p.name != ".no_recover"]
+            if files and not (folder / ".no_recover").exists():
+                pending.append({"folder": str(folder), "files": files[:8]})
+    return pending
+
+
+def suppress_owned_autosave_recovery(pid: int, root: Path | None = None) -> dict:
+    """After ending the run's own process, mark its own autosave folder as MD does on exit."""
+    root = md_autosave_root() if root is None else Path(root)
+    folder = root / str(int(pid))
+    if not folder.is_dir():
+        return {"folder": str(folder), "present": False, "marked": False}
+    marker = folder / ".no_recover"
+    if not marker.exists():
+        marker.write_bytes(b"")
+    return {"folder": str(folder), "present": True, "marked": True,
+            "autosaves_kept": sorted(p.name for p in folder.iterdir() if p.name != ".no_recover")}
+
+
 def saved_library_tabs(read_key=None) -> dict:
     """The Library tabs MD will restore at start and the current one, read-only from its settings."""
     if read_key is None:

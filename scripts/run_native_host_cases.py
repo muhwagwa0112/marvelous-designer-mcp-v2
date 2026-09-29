@@ -183,7 +183,13 @@ def stage_preflight() -> dict:
     if running:
         fail("preflight", "UNOWNED_RUNNING_MD",
              detail="a user MD is running; this run never takes it over", instances=running)
-    from native_driver_support import BLOCKING_LIBRARY_TABS, saved_library_tabs
+    from native_driver_support import BLOCKING_LIBRARY_TABS, pending_autosave_recoveries, saved_library_tabs
+    payload["pending_autosave_recoveries"] = pending = pending_autosave_recoveries() if os.name == "nt" else []
+    if pending:
+        fail("preflight", "MD_AUTOSAVE_RECOVERY_PENDING", pending_autosave_recoveries=pending,
+             detail="MD would open an Autosave Recovery modal at start, which blocks every reviewed "
+                    "click (r42-r52); an owned folder is marked by its run's teardown, any other is "
+                    "the operator's")
     payload["saved_library_tabs"] = tabs = saved_library_tabs() if os.name == "nt" else {}
     if tabs.get("current") in BLOCKING_LIBRARY_TABS:
         fail("preflight", "MD_LIBRARY_WEB_TAB_BLOCKS_ACCESSIBILITY", saved_library_tabs=tabs,

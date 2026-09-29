@@ -249,3 +249,18 @@ def test_saved_library_tabs_name_the_current_tab_and_only_a_current_connect_tab_
     keys[tab] = {"currentIndex": 0}  # r47/r48: both tabs saved, local library current: works
     assert saved_library_tabs(keys.get)["current"] not in BLOCKING_LIBRARY_TABS
     assert saved_library_tabs({}.get) == {"tabs": [], "current_index": None, "current": None}
+
+
+def test_autosave_recovery_is_detected_and_only_the_owned_folder_is_marked(tmp_path):
+    from native_driver_support import pending_autosave_recoveries, suppress_owned_autosave_recovery
+    for pid, marked in ((111, True), (222, False), (333, False)):
+        folder = tmp_path / str(pid)
+        folder.mkdir()
+        (folder / "doc_AutoSave.zprj").write_bytes(b"x")
+        if marked:
+            (folder / ".no_recover").write_bytes(b"")
+    assert [p["folder"].rsplit("\\", 1)[-1].rsplit("/", 1)[-1] for p in pending_autosave_recoveries(tmp_path)] == ["222", "333"]
+    result = suppress_owned_autosave_recovery(222, tmp_path)
+    assert result["marked"] and result["autosaves_kept"] == ["doc_AutoSave.zprj"]
+    assert [p["folder"][-3:] for p in pending_autosave_recoveries(tmp_path)] == ["333"]
+    assert suppress_owned_autosave_recovery(999, tmp_path)["present"] is False

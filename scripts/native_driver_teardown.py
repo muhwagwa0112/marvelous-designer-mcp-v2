@@ -331,10 +331,15 @@ def discard_owned_instance(launch, install, owner_ids):
         process.kill()
         process.wait(timeout=15.0)
         forced = True
+    # MD marks its own autosave folder on a normal exit; an ended process cannot, and the next
+    # MD start would open an Autosave Recovery modal that blocks every reviewed click (r42-r52).
+    from native_driver_support import suppress_owned_autosave_recovery
+    autosave = suppress_owned_autosave_recovery(pid)
     return {"status": "torn_down", "broker": broker, "user_instances_touched": 0,
             "installed_state_kept": True,
             "md": {"pid": pid, "closed": True, "left_running": False, "forced_kill": forced,
-                   "termination": "owned_instance_discarded", "document_discarded": True}}
+                   "termination": "owned_instance_discarded", "document_discarded": True,
+                   "autosave_recovery": autosave}}
 
 
 def _abort_require(condition, reason):
