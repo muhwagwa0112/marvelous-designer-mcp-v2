@@ -74,6 +74,46 @@ def latest_attempt(root: Path, run_id: str, stage: str) -> Path:
     return target
 
 
+MD_SETTINGS_KEY = r"Software\CLO Virtual Fashion\Marvelous Designer Personal"
+#: Measured 2026-09-29 (r42-r45): while MD restored the CONNECT web page as the *current* Library
+#: tab (saved currentIndex=1 since 07:56), every new MD process kept its accessibility provider from
+#: answering (UIA and MSAA timed out; other apps and MD's own message loop were fine; a reboot did
+#: not help). Removing that saved tab restored UIA at once; MD later re-added the tab itself with
+#: the local library current, and r47/r48 bootstrapped normally with both tabs saved.
+BLOCKING_LIBRARY_TABS = ("m_CONNECTLibraryPage",)
+
+
+def saved_library_tabs(read_key=None) -> dict:
+    """The Library tabs MD will restore at start and the current one, read-only from its settings."""
+    if read_key is None:
+        import winreg
+
+        def read_key(path):
+            values = {}
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path) as key:
+                    index = 0
+                    while True:
+                        try:
+                            name, value, _ = winreg.EnumValue(key, index)
+                        except OSError:
+                            return values
+                        values[name] = value
+                        index += 1
+            except OSError:
+                return None
+    base = MD_SETTINGS_KEY + r"\LibraryWindowSettings\tab\order"
+    order = read_key(base) or {}
+    names = []
+    for index in range(1, int(order.get("size") or 0) + 1):
+        entry = read_key(base + "\\" + str(index)) or {}
+        if entry.get("name"):
+            names.append(str(entry["name"]))
+    current = (read_key(MD_SETTINGS_KEY + r"\LibraryWindowSettings\tab") or {}).get("currentIndex")
+    return {"tabs": names, "current_index": current,
+            "current": names[current] if type(current) is int and 0 <= current < len(names) else None}
+
+
 #: A command in one of these states may still enter, or has entered without a receipt.
 UNSETTLED_COMMAND_STATES = ("issued", "entering", "unknown")
 ACTIVE_JOB_STATES = ("queued", "running")

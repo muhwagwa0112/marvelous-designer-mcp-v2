@@ -235,3 +235,17 @@ def test_native_stages_refuse_without_a_ready_bootstrap(monkeypatch, tmp_path, s
         call()
     record = json.loads(driver.latest_attempt(driver.NATIVE_ROOT, "run-a", stage_name + "-refused").read_text())
     assert record["reason_code"] == "RUN_BOOTSTRAP_NOT_READY"
+
+
+def test_saved_library_tabs_name_the_current_tab_and_only_a_current_connect_tab_blocks():
+    from native_driver_support import BLOCKING_LIBRARY_TABS, MD_SETTINGS_KEY, saved_library_tabs
+    tab = MD_SETTINGS_KEY + r"\LibraryWindowSettings\tab"
+    order = tab + r"\order"
+    keys = {order: {"size": 2}, order + r"\1": {"name": "m_CLOEssentialLibraryPage"},
+            order + r"\2": {"name": "m_CONNECTLibraryPage"}, tab: {"currentIndex": 1}}
+    saved = saved_library_tabs(keys.get)
+    assert saved["tabs"] == ["m_CLOEssentialLibraryPage", "m_CONNECTLibraryPage"]
+    assert saved["current"] == "m_CONNECTLibraryPage" and saved["current"] in BLOCKING_LIBRARY_TABS
+    keys[tab] = {"currentIndex": 0}  # r47/r48: both tabs saved, local library current: works
+    assert saved_library_tabs(keys.get)["current"] not in BLOCKING_LIBRARY_TABS
+    assert saved_library_tabs({}.get) == {"tabs": [], "current_index": None, "current": None}

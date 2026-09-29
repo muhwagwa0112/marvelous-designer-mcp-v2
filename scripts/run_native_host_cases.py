@@ -183,6 +183,12 @@ def stage_preflight() -> dict:
     if running:
         fail("preflight", "UNOWNED_RUNNING_MD",
              detail="a user MD is running; this run never takes it over", instances=running)
+    from native_driver_support import BLOCKING_LIBRARY_TABS, saved_library_tabs
+    payload["saved_library_tabs"] = tabs = saved_library_tabs() if os.name == "nt" else {}
+    if tabs.get("current") in BLOCKING_LIBRARY_TABS:
+        fail("preflight", "MD_LIBRARY_WEB_TAB_BLOCKS_ACCESSIBILITY", saved_library_tabs=tabs,
+             detail="MD restores the CONNECT web page as the current Library tab, which kept MD's "
+                    "UIA provider from answering (r42-r45); the reviewed click cannot resolve it")
     write_receipt("preflight", payload)
     return payload
 
