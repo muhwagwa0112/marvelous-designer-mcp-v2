@@ -211,14 +211,16 @@ class FinalScenarioRunner:
             "final.advanced":{"domain"}}[profile]
         optional = ({"source","pattern_name","line_index"} if profile=="final.advanced" else
                     {"avatar_source","placements","recipe","exports"} if profile in {"final.simulation","final.animation"} else {"avatar_source"})
-        _fields(payload, required, optional)
+        _fields(payload, required, optional | {"verify_persistence"})
+        if type(payload.get("verify_persistence", False)) is not bool:
+            raise ValueError("FINAL_SCENARIO_FIELDS_INVALID")
         self.report["scenario_profile"] = profile
         if profile == "final.advanced":
             from ..advanced_primitive_profiles import FAMILIES
             if payload["domain"] not in FAMILIES:
                 raise ValueError("FINAL_REVIEWED_RETOPOLOGY_OBSERVER_UNAVAILABLE")
             fields = {"domain","source","pattern_name"} if payload["domain"]=="graphic" else {"domain","source"} if payload["domain"]=="trim" else {"domain","pattern_name"}
-            _fields(payload,fields,{"line_index"} if payload["domain"]=="stitch" else ())
+            _fields(payload,fields,({"line_index"} if payload["domain"]=="stitch" else set()) | {"verify_persistence"})
             self.require(*("api."+name for name in FAMILIES[payload["domain"]]))
         if self.restore_checkpoint is None or not self.session.bridge.job_context:
             raise ValueError("FINAL_BROKER_JOB_AND_RESTORE_SERVICE_REQUIRED")
@@ -341,6 +343,8 @@ class FinalScenarioRunner:
                         "lifecycle_observation": (self.report.get("settling_observations") or [{}])[0].get("evidence_id")})
             elif profile == "final.advanced":
                 self.advanced(payload, cancel)
+            if payload.get("verify_persistence"):
+                self.verify_persistence(profile, payload)
             after = self.observe("final", payload.get("recipe_profile"))
             before_panels = {p["id"]:p for p in self.report["observations"].get("before_edit",{}).get("panels",[])}
             for panel in after["panels"]:
@@ -357,6 +361,51 @@ class FinalScenarioRunner:
             self.report.update(status="completed", effect_state="applied", native_started=True,
                 postcondition_state="passed", original_snapshot=original)
             return self.report
+
+    PERSISTED_COUNTS = {"graphic": ("utility_api", "GetGraphicStyleCount", []),
+                        "trim": ("utility_api", "GetTrimStyleCount", [False]),
+                        "stitch": ("utility_api", "GetTopStitchCount", [False])}
+
+    def verify_persistence(self, profile, payload):
+        """R04: save the applied state, reopen that file, and read the same facts back.
+
+        The save is the session's own checkpoint (a native ZPRJ plus its fabric catalog) and the
+        reopen is the reviewed restore service that imports it under a restore grant. Panels,
+        fabrics, arrangement and seam relations must read back unchanged; for an advanced primitive
+        its native style count must survive too. The scenario's own checkpoint is restored after.
+        """
+        recipe_profile = payload.get("recipe_profile")
+        before = self.observe("before_persistence", recipe_profile)
+        count = self.PERSISTED_COUNTS.get(payload.get("domain")) if profile == "final.advanced" else None
+        if count is not None and f"api.{count[0]}.{count[1]}" not in self.session.bridge.bindings:
+            count = None
+        count_before = self.call(*count) if count else None
+        saved = self.session.checkpoint({"purpose": profile + ":persistence"})
+        if saved.get("valid") is not True:
+            raise ValueError("FINAL_PERSISTENCE_SAVE_INVALID")
+        reopened = self.restore_checkpoint(self.session, saved, before["snapshot"])
+        if reopened.get("valid") is not True:
+            raise ValueError("FINAL_PERSISTENCE_REOPEN_INVALID")
+        after = self.observe("after_reopen", recipe_profile)
+        count_after = self.call(*count) if count else None
+        def facts(value):
+            return ({p["name"]: {k: p.get(k) for k in ("width_mm", "height_mm", "fabric_index", "arrangement")}
+                     for p in value["panels"]},
+                    sorted((s["first"], s["second"], s.get("id")) for s in value.get("seams") or []))
+        mismatches = []
+        if facts(before)[0] != facts(after)[0]:
+            mismatches.append("PANELS")
+        if facts(before)[1] != facts(after)[1]:
+            mismatches.append("SEAMS")
+        if count and count_before != count_after:
+            mismatches.append("ADVANCED_STYLE_COUNT")
+        self.report["persistence"] = {"saved": {k: saved.get(k) for k in ("path", "sha256", "document_id")},
+            "reopen": {k: reopened.get(k) for k in ("valid", "path", "sha256")},
+            "style_count": {"before": count_before, "after": count_after} if count else None,
+            "mismatches": mismatches, "verified": not mismatches,
+            "scope": "native save of the applied state, native reopen of that file, same readback"}
+        if mismatches:
+            raise ValueError("FINAL_PERSISTENCE_MISMATCH:" + ",".join(mismatches))
 
     def outline_area_mm2(self):
         """Sum of the native outline areas of every pattern in the document (closed outlines, mm)."""

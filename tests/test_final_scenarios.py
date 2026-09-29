@@ -357,3 +357,27 @@ def test_lifecycle_exports_run_before_the_checkpoint_restore(scenario_port, monk
         "exports": ["usd_export"]}, lambda: False)
     assert order == ["export:usd_export", "restore"]
     assert result["lifecycle_exports"][0]["state"] == "after_lifecycle_before_restore"
+
+
+def _arranged(session):
+    session.state["patterns"]=[{"index":i,"ref":str(i),"name":n,"resolution":"resolved"} for i,n in enumerate(("front","back"))]
+    return {"placements":[{"pattern_name":"front","arrangement_name":"Front"},{"pattern_name":"back","arrangement_name":"Back"}],
+            "recipe_profile":"observed","verify_persistence":True}
+
+
+def test_persistence_is_a_native_save_reopen_and_the_same_readback(scenario_port):
+    """R04: the applied placements read back unchanged from the saved-and-reopened file."""
+    session,context,restore=scenario_port
+    result=FinalScenarioRunner(context,session,restore).run("final.arrangement",_arranged(session),lambda:False)
+    assert result["persistence"]["verified"] is True and result["persistence"]["mismatches"]==[]
+    assert session.restores==2  # the persistence reopen, then the scenario's own checkpoint restore
+
+
+def test_a_reopen_that_loses_the_applied_state_is_refused(scenario_port):
+    session,context,restore=scenario_port
+    def lossy(actual,checkpoint,expected):
+        result=restore(actual,checkpoint,expected)
+        session.placements={}  # the saved file did not carry the placements
+        return result
+    with pytest.raises(ValueError,match="FINAL_PERSISTENCE_MISMATCH:PANELS"):
+        FinalScenarioRunner(context,session,lossy).run("final.arrangement",_arranged(session),lambda:False)
