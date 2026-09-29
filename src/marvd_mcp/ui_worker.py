@@ -349,6 +349,70 @@ def validate_reviewed_dialog(dialog: Any, confirm: Any) -> dict[str, Any]:
             "confirm": {"automation_id": automation_id, "control_type": confirm["control_type"]}}
 
 
+FORM_OPERATIONS = {"Edit": {"set_text"}, "CheckBox": {"set_toggle"}, "RadioButton": {"select"},
+                   "ComboBox": {"select"}}
+MAX_FORM_STEPS = 16
+
+
+def _plain_text(value, limit):
+    return (type(value) is str and 0 < len(value) <= limit
+            and not any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value))
+
+
+def validate_reviewed_form(form: Any) -> dict[str, Any]:
+    """One exact owned modal and a bounded list of exact-control value steps (no confirm)."""
+    if type(form) is not dict or set(form) != {"dialog", "steps"}:
+        raise ValueError("Invalid reviewed form")
+    dialog = form["dialog"]
+    if (type(dialog) is not dict or set(dialog) != {"title", "control_type"} or dialog["control_type"] != "Window"
+            or not _plain_text(dialog["title"], MAX_MENU_TITLE) or not dialog["title"].strip()):
+        raise ValueError("Invalid reviewed form dialog")
+    steps = form["steps"]
+    if type(steps) is not list or not 1 <= len(steps) <= MAX_FORM_STEPS:
+        raise ValueError("Invalid reviewed form steps")
+    for step in steps:
+        if type(step) is not dict or set(step) != {"automation_id", "control_type", "operation", "value"}:
+            raise ValueError("Invalid reviewed form step")
+        if not _plain_text(step["automation_id"], MAX_MENU_TITLE):
+            raise ValueError("Invalid reviewed form automation id")
+        if step["operation"] not in FORM_OPERATIONS.get(step["control_type"], ()):
+            raise ValueError("Invalid reviewed form operation")
+        value = step["value"]
+        if step["operation"] == "set_toggle" and (type(value) is not int or value not in (0, 1)):
+            raise ValueError("Invalid reviewed form toggle state")
+        if step["control_type"] == "RadioButton" and value is not True:
+            raise ValueError("Invalid reviewed form radio selection")
+        if (step["operation"] == "set_text" or step["control_type"] == "ComboBox") and not _plain_text(value, 1024):
+            raise ValueError("Invalid reviewed form text")
+    return {"dialog": dict(dialog), "steps": [dict(step) for step in steps]}
+
+
+def apply_form_step(control: Any, step: dict[str, Any]) -> dict[str, Any]:
+    """Set one exact control through its UIA pattern and read the value back (no keystrokes)."""
+    kind, value = step["control_type"], step["value"]
+    if kind == "Edit":
+        before = control.get_value()
+        control.set_edit_text(value)
+        after = control.get_value()
+        return {"before": before, "after": after, "matched": after == value}
+    if kind == "CheckBox":
+        before = control.get_toggle_state()
+        if before != value:
+            control.toggle()
+        after = control.get_toggle_state()
+        return {"before": before, "after": after, "matched": after == value}
+    if kind == "RadioButton":
+        before = bool(control.is_selected())
+        if not before:
+            control.select()
+        after = bool(control.is_selected())
+        return {"before": before, "after": after, "matched": after is True}
+    before = control.selected_text()
+    control.select(value)
+    after = control.selected_text()
+    return {"before": before, "after": after, "matched": after == value}
+
+
 def map_pointer_point(client_rect: tuple[int, int, int, int], point: list[float]) -> tuple[int, int]:
     """Map one normalized canvas coordinate onto absolute screen pixels.
 
@@ -444,7 +508,8 @@ def _validate_worker_payload(payload: Any) -> None:
     required = {"action", "request_id", "instance", "owner_hwnd", "timeout", "bootstrap"}
     if (type(payload) is not dict or not required <= set(payload)
             or set(payload) - required - {"reviewed_menu", "reviewed_control", "reviewed_pointer",
-                                          "reviewed_dialog", "reviewed_confirm", "plugin_title"}):
+                                          "reviewed_dialog", "reviewed_confirm", "reviewed_form",
+                                          "plugin_title"}):
         raise ValueError("Invalid worker envelope")
     # The entry title is optional in the envelope (an envelope without one is the legacy entry) and
     # is always checked against the titles this seam may target.
@@ -453,7 +518,7 @@ def _validate_worker_payload(payload: Any) -> None:
     action = payload["action"]
     if type(action) is not str or action not in {"bootstrap", "dispatcher", "catalog",
                                                  "reviewed_menu", "reviewed_control",
-                                                 "reviewed_pointer", "reviewed_dialog"}:
+                                                 "reviewed_pointer", "reviewed_dialog", "reviewed_form"}:
         raise ValueError("Invalid worker action")
     if type(payload["request_id"]) is not str or str(uuid.UUID(payload["request_id"])) != payload["request_id"]:
         raise ValueError("Request ID must be a canonical UUID")
@@ -481,9 +546,14 @@ def _validate_worker_payload(payload: Any) -> None:
         if payload["bootstrap"] is not None:
             raise ValueError("Invalid reviewed dialog envelope")
         validate_reviewed_dialog(payload.get("reviewed_dialog"), payload.get("reviewed_confirm"))
+    elif action == "reviewed_form":
+        if payload["bootstrap"] is not None:
+            raise ValueError("Invalid reviewed form envelope")
+        validate_reviewed_form(payload.get("reviewed_form"))
     envelopes = {"reviewed_menu": {"reviewed_menu"}, "reviewed_control": {"reviewed_control"},
                  "reviewed_pointer": {"reviewed_pointer"},
-                 "reviewed_dialog": {"reviewed_dialog", "reviewed_confirm"}}
+                 "reviewed_dialog": {"reviewed_dialog", "reviewed_confirm"},
+                 "reviewed_form": {"reviewed_form"}}
     present = set(envelopes) | {"reviewed_confirm"}
     present = {key for key in present if key in payload}
     if present != envelopes.get(action, set()):
@@ -632,7 +702,8 @@ class UIWorkerClient:
              reviewed_control: dict[str, Any] | None = None,
              reviewed_pointer: dict[str, Any] | None = None,
              reviewed_dialog: dict[str, Any] | None = None,
-             reviewed_confirm: dict[str, Any] | None = None) -> dict[str, Any]:
+             reviewed_confirm: dict[str, Any] | None = None,
+             reviewed_form: dict[str, Any] | None = None) -> dict[str, Any]:
         from .shared.codec import canonical_bytes, loads
         if self.instance is None and bootstrap is None:
             raise UIWorkerError("BOOTSTRAP_REQUIRED")
@@ -653,6 +724,8 @@ class UIWorkerClient:
             payload["reviewed_dialog"] = reviewed_dialog
         if reviewed_confirm is not None:
             payload["reviewed_confirm"] = reviewed_confirm
+        if reviewed_form is not None:
+            payload["reviewed_form"] = reviewed_form
         _validate_worker_payload(payload)
         kwargs: dict[str, Any] = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
                                   "stderr": subprocess.PIPE}
@@ -762,6 +835,28 @@ class UIWorkerClient:
             raise ValueError("Invalid trigger budget")
         return self._run("reviewed_dialog", request_id, timeout,
                          reviewed_dialog=identity["dialog"], reviewed_confirm=identity["confirm"])
+
+    def invoke_reviewed_form(self, request_id: str, *, form: dict[str, Any], path_roots: tuple,
+                             timeout: float | None = None) -> dict[str, Any]:
+        """Set exact controls of one owned modal and read them back; never confirms it.
+
+        Any Edit value that names a filesystem path must resolve inside one of ``path_roots`` (the
+        broker's approved output roots); nothing else may be typed into a dialog.
+        """
+        if type(request_id) is not str or str(uuid.UUID(request_id)) != request_id:
+            raise ValueError("Request ID must be a canonical UUID")
+        identity = validate_reviewed_form(form)
+        roots = tuple(Path(root).resolve() for root in path_roots)
+        for step in identity["steps"]:
+            if step["control_type"] == "Edit":
+                candidate = Path(step["value"])
+                if (not candidate.is_absolute() or not roots
+                        or not any(candidate.resolve().is_relative_to(root) for root in roots)):
+                    raise ValueError("UI_FORM_PATH_OUTSIDE_APPROVED_ROOTS")
+        if timeout is not None and (type(timeout) not in (int, float)
+                or not math.isfinite(timeout) or not 0 < timeout <= 30):
+            raise ValueError("Invalid trigger budget")
+        return self._run("reviewed_form", request_id, timeout, reviewed_form=identity)
 
     def invoke(self, action: str, selector: dict[str, Any], arguments: dict[str, Any]) -> dict[str, Any]:
         if action != "invoke_dispatcher" or selector or set(arguments) != {"request_id"}:
@@ -1243,9 +1338,8 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             window.set_focus()
         except Exception:  # noqa: BLE001 - the verified acquisition below is what gates the click
             pass
-        if payload["action"] == "reviewed_dialog":
-            dialog_identity = payload["reviewed_dialog"]
-            confirm_identity = payload["reviewed_confirm"]
+        def reviewed_dialog_window(dialog_identity):
+            """The one enabled owned modal with this exact title, brought to the foreground."""
             owned = [hwnd for hwnd in windows()
                      if hwnd != owner and user32.GetAncestor(hwnd, 3) == owner
                      and desktop.window(handle=hwnd).wrapper_object().element_info.control_type == "Window"]
@@ -1272,13 +1366,45 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
                 error.observation = {"expected_dialog": dialog_hwnd,
                                      "foreground_hwnd": user32.GetForegroundWindow()}
                 raise error
-            dialog = desktop.window(handle=dialog_hwnd).wrapper_object()
-            matches = [item for item in _bounded_controls(dialog, deadline=deadline, max_depth=8,
-                                                         max_nodes=512)
-                       if str(item.element_info.automation_id or "") == confirm_identity["automation_id"]
-                       and item.element_info.control_type == confirm_identity["control_type"]]
+            return dialog_hwnd, desktop.window(handle=dialog_hwnd).wrapper_object()
+
+        def exact_control(dialog, automation_id, control_type):
+            matches = [item for item in _bounded_controls(dialog, deadline=deadline, max_depth=8, max_nodes=512)
+                       if str(item.element_info.automation_id or "") == automation_id
+                       and item.element_info.control_type == control_type]
             if len(matches) != 1:
                 raise UIWorkerError("UI_CONTROL_UNRESOLVED")
+            return matches[0]
+
+        if payload["action"] == "reviewed_form":
+            form = payload["reviewed_form"]
+            dialog_hwnd, dialog = reviewed_dialog_window(form["dialog"])
+            fresh = observe_process_identity(identity["pid"])
+            if any(fresh[key] != identity[key] for key in ("pid", "process_created_at", "executable_identity")):
+                raise UIWorkerError("UI_PROCESS_IDENTITY_MISMATCH")
+            observed, attempted = [], False
+            for step in form["steps"]:
+                control = exact_control(dialog, step["automation_id"], step["control_type"])
+                try:
+                    attempted = True
+                    readback = apply_form_step(control, step)
+                except Exception as error:
+                    raise UIWorkerError("UI_FORM_STEP_UNCERTAIN", delivery_uncertain=attempted) from error
+                observed.append({"automation_id": step["automation_id"], "operation": step["operation"], **readback})
+                if not readback["matched"]:
+                    error = UIWorkerError("UI_FORM_READBACK_MISMATCH")
+                    error.observation = {"kind": "unsigned_form_observation", "steps": observed}
+                    raise error
+            # Setting fields is not confirming the dialog; the reviewed confirm is a separate step.
+            reply = collect_action_evidence(payload["request_id"], None, attempted=True)
+            reply["form_observation"] = {"dialog_hwnd": dialog_hwnd, "dialog_title": form["dialog"]["title"],
+                                         "steps": observed, "confirmed": False}
+            return reply
+        if payload["action"] == "reviewed_dialog":
+            dialog_identity = payload["reviewed_dialog"]
+            confirm_identity = payload["reviewed_confirm"]
+            dialog_hwnd, dialog = reviewed_dialog_window(dialog_identity)
+            matches = [exact_control(dialog, confirm_identity["automation_id"], confirm_identity["control_type"])]
             fresh = observe_process_identity(identity["pid"])
             if any(fresh[key] != identity[key] for key in
                    ("pid", "process_created_at", "executable_identity")):
