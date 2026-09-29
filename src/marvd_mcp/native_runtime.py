@@ -122,6 +122,11 @@ class NativeBridge:
         # authority - resolve_motion_observer still refuses a run whose capabilities are unbound.
         from .motion_observation import MOTION_OBSERVER, observe_loaded_motion
         self.observation_adapters.setdefault(MOTION_OBSERVER, observe_loaded_motion)
+        # R03: a reviewed UI route that exports a cache is judged by the file's time samples.
+        from .route_observers import (CACHE_EXPORT_OBSERVER, CACHE_EXPORT_PRECONDITIONS,
+                                      cache_export_observed, cache_export_preconditions)
+        self.observation_adapters.setdefault(CACHE_EXPORT_OBSERVER, cache_export_observed)
+        self.observation_adapters.setdefault(CACHE_EXPORT_PRECONDITIONS, cache_export_preconditions)
         # A sewing contract is exposed only for profiles that also declare the seam
         # observer, and only when the installed bindings carry the resolved runtime
         # overloads with the live-probe return rule (never from documentation alone).

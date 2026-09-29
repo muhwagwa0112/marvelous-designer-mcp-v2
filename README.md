@@ -159,6 +159,20 @@ Asynchronous `rest_api` callback functions use signed callback files and the
 existing `md_job_get` / `md_job_cancel` interface. They require `as_job=true`
 and an external-operation confirmation token before any request is submitted.
 
+Features with no scriptable binding (animation-range cache export, Joint
+Animation import, native retopology) are reached through a *reviewed UI route*:
+an installer-captured sequence of one menu path, exact-control form steps and
+one dialog confirm (`src/marvd_mcp/reviewed_route.py`). The caller supplies
+only the declared path arguments, which the broker validates before they are
+written into their one Edit control. A route is registered only from a capture
+file that records its host build and evidence
+(`prepare_final_policy.py --route-captures`), and only for route kinds with a
+host-side semantic observer: a routed cache export passes only when the file
+it wrote is read back as a time-varying cache. Import and retopology routes
+change only the document and stay unresolved until such an observer exists.
+The motion host frame rate is admitted only when sealed from a positive-control
+Alembic export (`--timebase-control`).
+
 The strict coverage gate requires route-appropriate evidence for every current
 capability and an explicit dependency record for unavailable hardware.
 `marvd-mcp-doctor --strict` is the final local gate; discovery alone cannot pass

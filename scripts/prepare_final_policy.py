@@ -407,9 +407,33 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
         advanced = attempt("advanced_profiles", "advanced", lambda: builders._advanced_profiles(runtime), shape="profiles")
         if advanced:
             profiles["advanced"].update(advanced)
+        # Installer-captured reviewed UI routes (menu -> form -> confirm); a route kind without a
+        # host-side semantic observer stays an unresolved row instead of a profile.
+        captures = (fixture_assets or {}).get("route_captures")
+        if captures is not None:
+            from marvd_mcp.reviewed_route import route_profiles
+            try:
+                routed, blocked = route_profiles(runtime_fingerprint(runtime), captures)
+            except (ValueError, KeyError, TypeError) as error:
+                routed, blocked = {}, {"captures": str(error)}
+            profiles["advanced"].update(routed)
+            for name in sorted(routed):
+                inventory.append({"id": "reviewed_route." + name, "domain": "advanced", "required": True,
+                                  "status": "resolved", "native_verified": False, "reason_code": None})
+            for name, reason in sorted(blocked.items()):
+                inventory.append({"id": "reviewed_route." + name, "domain": "advanced", "required": True,
+                                  "status": "unresolved", "reason_code": reason})
     else:
         inventory.append({"id": "advanced_profiles", "domain": "advanced", "required": True,
             "status": "unresolved", "reason_code": "ADVANCED_UI_BUILD_UNQUALIFIED"})
+    # R02: the host timeline rate is admitted only as the value sealed from a positive control.
+    timebase = (fixture_assets or {}).get("host_timebase")
+    if "animation" in profiles and "motion_load" in profiles["animation"]:
+        if isinstance(timebase, dict):
+            profiles["animation"]["motion_load"]["host_timebase"] = dict(timebase)
+        else:
+            inventory.append({"id": "motion_host_timebase", "domain": "animation", "required": True,
+                              "status": "unresolved", "reason_code": "HOST_TIMEBASE_CONTROL_REQUIRED"})
     from marvd_mcp.workflows.final_scenarios import FINAL_SCENARIOS
     bounded_ready = bool(simulation and "final.simulation" in FINAL_SCENARIOS
                          and "outline_recipe" in profiles["recipe"]
@@ -455,12 +479,15 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
     return {"bindings": compiled, "domain_profiles": profiles, "inventory": inventory_doc}
 
 
-def prepare_policy(runtime_path, output_root):
+def prepare_policy(runtime_path, output_root, *, route_captures=None, timebase_control=None):
     """Generate complete scope inventory and only supported bindings/profiles.
 
     output_root must be fresh. Returned external_inputs are relative to output_root,
     include every generated authority/fixture file and can be fed to F03 sealing.
     Missing contracts are retained as unresolved inventory rows, never fake profiles.
+    route_captures is an installer-reviewed route capture file; timebase_control is a JSON file
+    {"export_evidence", "reader_result"} from a positive-control Alembic export. Both are copied
+    into the fixture declaration, so the sealed policy recomputes from exactly these values.
     """
     from scripts.run_native_host_cases import fixture_profile
     from marvd_mcp.contracts import runtime_fingerprint
@@ -487,6 +514,14 @@ def prepare_policy(runtime_path, output_root):
     from marvd_mcp.qualification.fabric_inputs import select_declared_fabrics
     asset_discovery = select_declared_fabrics(discover_fixture_assets())
     fixture_assets = _materialize_assets(asset_discovery, fixtures_root)
+    host_inputs = {}
+    if route_captures is not None:
+        host_inputs["route_captures"] = loads(Path(route_captures).read_bytes())
+    if timebase_control is not None:
+        from marvd_mcp.motion_observation import seal_host_timebase
+        control = loads(Path(timebase_control).read_bytes())
+        host_inputs["host_timebase"] = seal_host_timebase(control["export_evidence"], control["reader_result"])
+    fixture_assets = {**fixture_assets, **host_inputs}
     consumers = _consumers()
     compiled = build_policy(runtime, root, consumers, fixture_assets)
     bindings, profiles, inventory_doc = (compiled["bindings"], compiled["domain_profiles"], compiled["inventory"])
@@ -497,7 +532,8 @@ def prepare_policy(runtime_path, output_root):
                    "artifact_roots": [str(outputs)], "native_fixture_created": False,
                    "advanced_assets": advanced_assets,
                    "fabric_assets": fixture_assets["fabric_assets"], "avatar_asset": fixture_assets["avatar_asset"],
-                   "asset_roots": fixture_assets["asset_roots"], "asset_dependencies": fixture_assets["asset_dependencies"]}
+                   "asset_roots": fixture_assets["asset_roots"], "asset_dependencies": fixture_assets["asset_dependencies"],
+                   **host_inputs}
     paths = {"runtime": root / "runtime.json", "bindings": root / "bindings.json",
              "domain_profiles": root / "domain-profiles.json", "fixture_declaration": root / "fixture-declaration.json",
              "consumer_identities": root / "consumer-identities.json", "policy_inventory": root / "policy-inventory.json",
@@ -570,5 +606,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--output-root", type=Path, required=True)
+    parser.add_argument("--route-captures", type=Path, default=None)
+    parser.add_argument("--timebase-control", type=Path, default=None)
     args = parser.parse_args()
-    print(json.dumps(prepare_policy(args.runtime, args.output_root), ensure_ascii=False))
+    print(json.dumps(prepare_policy(args.runtime, args.output_root, route_captures=args.route_captures,
+                                    timebase_control=args.timebase_control), ensure_ascii=False))

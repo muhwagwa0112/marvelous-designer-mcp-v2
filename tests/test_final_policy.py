@@ -286,3 +286,19 @@ def test_advanced_owned_assets_are_sealed_external_inputs(tmp_path, monkeypatch)
     Path(assets["graphic"]["path"]).write_bytes(b"changed-png")
     with pytest.raises(ValueError, match="SEALED_ADVANCED_ASSET_CHANGED"):
         policy.load_sealed_policy(root, build, runtime(), tmp_path / "private")
+
+
+def test_captured_routes_become_advanced_profiles_and_document_only_routes_stay_unresolved(tmp_path):
+    from tests.test_reviewed_route import capture
+    captures = {"routes": [capture(), capture(profile="native_retopology", kind="retopology",
+                                                output_extension=".obj")]}
+    built = policy.build_policy(runtime(), tmp_path, missing_consumers(), {"route_captures": captures})
+    assert built["domain_profiles"]["advanced"]["animation_cache_export_abc"]["contract"]["ui_action"] == \
+        "reviewed_route"
+    rows = {row["id"]: row for row in built["inventory"]["rows"] if row["id"].startswith("reviewed_route.")}
+    assert rows["reviewed_route.animation_cache_export_abc"]["status"] == "resolved"
+    assert rows["reviewed_route.native_retopology"]["reason_code"] == "ROUTE_SEMANTIC_OBSERVER_UNAVAILABLE"
+    invalid = policy.build_policy(runtime(), tmp_path, missing_consumers(), {"route_captures": {"routes": [
+        capture(captured={})]}})
+    assert any(row["id"] == "reviewed_route.captures" and "PROVENANCE" in row["reason_code"]
+               for row in invalid["inventory"]["rows"])

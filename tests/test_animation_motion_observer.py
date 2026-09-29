@@ -151,7 +151,7 @@ def test_the_alembic_binding_sends_the_native_defaults_and_refuses_an_unobserved
         "import_api": {"available": True, "functions": [
             {"name": "ImportAlembic",
              "signatures": ["ImportAlembic(arg0: str, arg1: Marvelous::ImportAlembicOption) -> bool"]}]},
-        "export_api": {"available": True, "functions": []}}, "option_types": []}
+        "export_api": {"available": True, "functions": []}}}
     binding, options = alembic_import_binding(runtime, profile_id="candidate")
     assert binding["option_fields"] == {OPTION_TYPE: {}}
     assert options == {"$codec": "native", "type": OPTION_TYPE, "fields": {}}

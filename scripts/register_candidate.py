@@ -404,6 +404,14 @@ def register(args):
         'seam_observer': 'seam_inventory_v1',
         'mapping_tolerance_mm': 0.1, 'tolerance': {}}}
     profiles['advanced'] = _advanced_profiles(runtime)
+    if args.route_captures is not None:
+        # Installer-captured reviewed UI routes (menu -> form -> confirm), reviewed before registration.
+        from marvd_mcp.contracts import runtime_fingerprint
+        from marvd_mcp.reviewed_route import route_profiles
+        routed, blocked = route_profiles(runtime_fingerprint(runtime), loads(args.route_captures.read_bytes()))
+        profiles['advanced'].update(routed)
+        if blocked:
+            print(json.dumps({'reviewed_routes_blocked': blocked}), file=sys.stderr)
     installed = shadow_install(destination=Path(os.environ['LOCALAPPDATA']) / 'MarvD/MCP' / ('v3-workorder-' + args.profile),
         artifact_root=root / 'artifacts/host-fixtures', native_bindings=bindings,
         profile_id=args.profile, register=True, allow_local_edits=False, domain_profiles=profiles)
@@ -420,6 +428,7 @@ if __name__ == '__main__':
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--runtime', type=Path, required=True)
     parser.add_argument('--profile', required=True)
+    parser.add_argument('--route-captures', type=Path, default=None)
     parser.add_argument('--capabilities', default='',
                         help='comma-separated manifest capabilities the profile declares; '
                              'a name prefix never grants a capability')

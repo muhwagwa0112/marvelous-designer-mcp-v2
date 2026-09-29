@@ -409,3 +409,44 @@ def observe_loaded_motion(session, snapshot, result):
 
 
 observe_loaded_motion.required_bindings = REQUIRED_BINDINGS
+
+
+STANDARD_RATES = (23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 120.0)
+
+
+def seal_host_timebase(export_evidence, reader_result):
+    """Derive the host timeline rate from a positive-control Alembic export (R02).
+
+    ``export_evidence`` is what export_alembic_evidence recorded (the native document frame range
+    the host was asked to write); ``reader_result`` is the pinned Blender reader's measurement of
+    that same file. Blender maps the archive's time span onto its own scene rate and rounds the
+    imported range to whole frames, so the host rate is the host frame span divided by the
+    archive's time span, known only to within that +/-1 frame rounding. A rate is sealed only
+    when exactly one standard rate lies inside that bound; otherwise nothing is assumed.
+    """
+    if (not isinstance(export_evidence, dict) or not isinstance(reader_result, dict)
+            or reader_result.get('state') != 'passed' or not reader_result.get('evidence_id')):
+        raise ValueError('HOST_TIMEBASE_CONTROL_UNPASSED')
+    target = Path(str(export_evidence.get('target') or ''))
+    if (not export_evidence.get('sha256') or reader_result.get('source_sha256') != export_evidence['sha256']
+            or not target.is_file() or sha256_file(target) != export_evidence['sha256']):
+        raise ValueError('HOST_TIMEBASE_CONTROL_SCOPE_MISMATCH')
+    document_start, document_end = export_evidence.get('document_frame_range') or (None, None)
+    measured = reader_result.get('measurements') or {}
+    blender_fps, start, end = measured.get('fps'), measured.get('frame_start'), measured.get('frame_end')
+    if (type(document_start) not in (int, float) or type(document_end) not in (int, float)
+            or type(blender_fps) not in (int, float) or type(start) is not int or type(end) is not int):
+        raise ValueError('HOST_TIMEBASE_CONTROL_INCOMPLETE')
+    host_span, archive_span = float(document_end - document_start), end - start
+    if host_span <= 0 or archive_span < 2 or blender_fps <= 0:
+        raise ValueError('HOST_TIMEBASE_CONTROL_RANGE_TOO_SHORT')
+    low = host_span * blender_fps / (archive_span + 1)
+    high = host_span * blender_fps / (archive_span - 1)
+    candidates = [rate for rate in STANDARD_RATES if low <= rate <= high]
+    if len(candidates) != 1:
+        raise ValueError('HOST_TIMEBASE_AMBIGUOUS' if candidates else 'HOST_TIMEBASE_NONSTANDARD')
+    return {'fps': candidates[0], 'frame_start': float(document_start),
+            'evidence_id': str(reader_result.get('evidence_id')),
+            'derivation': {'host_frame_span': host_span, 'archive_frame_span': archive_span,
+                           'reader_fps': float(blender_fps), 'bound': [low, high],
+                           'source_sha256': export_evidence['sha256']}}

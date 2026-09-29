@@ -37,7 +37,7 @@ class ReviewedUIExecutor:
                 or request['operation']['args'] != []
                 or selector != contract.selector):
             raise StateConflict('REVIEWED_UI_EXECUTION_SCOPE_CHANGED')
-        expected_kwargs = dict(arguments) if action in POINTER_ARGUMENTS else {}
+        expected_kwargs = dict(arguments) if action in POINTER_ARGUMENTS or action == 'reviewed_route' else {}
         if request['operation']['kwargs'] != expected_kwargs:
             raise StateConflict('REVIEWED_UI_EXECUTION_SCOPE_CHANGED')
         if action == 'menu_path':
@@ -58,6 +58,11 @@ class ReviewedUIExecutor:
             return session.ui.invoke_reviewed_dialog(
                 request_id, dialog=selector['dialog_confirm'], confirm=selector['confirm'],
                 timeout=timeout)
+        if action == 'reviewed_route':
+            from .reviewed_route import run_reviewed_route
+            # The journal request carries exactly the broker-validated path arguments.
+            return run_reviewed_route(session.ui, request_id, selector['route'], dict(arguments),
+                                      timeout=min(timeout, 30))
         raise StateConflict('REVIEWED_UI_ACTION_UNSUPPORTED')
 
 
@@ -100,15 +105,20 @@ def build_advanced_handler(session, profile_id, config):
         or (contract.ui_action in POINTER_ARGUMENTS and set(selector) == {'conditions'}
             and tuple(contract.argument_types) == POINTER_ARGUMENTS[contract.ui_action]
             and set(contract.argument_types.values()) == {'float'}
-            and set(contract.ui_constants or {}) <= {'button', 'duration'}))
+            and set(contract.ui_constants or {}) <= {'button', 'duration'})
+        or (contract.ui_action == 'reviewed_route' and set(selector) == {'route'}
+            and not contract.ui_constants))
     # A reviewed dialog is the only profile allowed to carry a non-credential classification;
     # authentication, licence and CONNECT prompts never reach this builder.
-    required_classification = ('reviewed_noncredential' if contract.ui_action == 'dialog_confirm'
+    # A reviewed route always ends in a dialog confirm and may write one validated path argument.
+    routed = contract.ui_action == 'reviewed_route'
+    required_classification = ('reviewed_noncredential' if contract.ui_action == 'dialog_confirm' or routed
                                else 'none')
+    allowed_effects = {'scene_read', 'scene_write', 'file_write'} if routed else {'scene_read', 'scene_write'}
     if (contract.profile != profile_id or contract.route != 'ui' or not reviewed_shape
             or contract.dialog_classification != required_classification
-            or set(contract.binding['effects']) - {'scene_read', 'scene_write'}
-            or contract.binding.get('paths') or contract.binding.get('destination')):
+            or set(contract.binding['effects']) - allowed_effects
+            or (contract.binding.get('paths') and not routed) or contract.binding.get('destination')):
         raise ValueError('ADVANCED_UI_PROFILE_UNSUPPORTED')
     # Exact structural validation is also repeated by the isolated UI worker.
     if contract.ui_action in POINTER_ARGUMENTS:
@@ -118,6 +128,10 @@ def build_advanced_handler(session, profile_id, config):
     elif contract.ui_action == 'dialog_confirm':
         from .ui_worker import validate_reviewed_dialog
         validate_reviewed_dialog(selector['dialog_confirm'], selector['confirm'])
+    elif routed:
+        from .reviewed_route import validate_reviewed_route
+        validate_reviewed_route(selector, contract.argument_types, tuple(contract.binding.get('paths', ())),
+                                set(contract.binding['effects']))
     elif contract.ui_action == 'menu_path':
         from .ui_worker import validate_reviewed_menu_path
         validate_reviewed_menu_path(selector['menu_path'])
@@ -149,9 +163,12 @@ def build_advanced_handler(session, profile_id, config):
         ui_executor=ReviewedUIExecutor(session, contract),
         semantic_observer=lambda c, values, request_id, delivery: observer(session, c, values, request_id, delivery))
     def execute(payload, *, cancel=lambda: False):
-        if set(payload) - {'timeout'}:
+        # Only a reviewed route takes caller input, and only its declared path arguments.
+        declared = set(contract.argument_types) if routed else set()
+        if set(payload) - {'timeout'} - declared or (routed and not declared <= set(payload)):
             raise ValueError('ADVANCED_UI_ARGUMENTS_FORBIDDEN')
         if cancel():
             return {'status': 'cancelled', 'effect_state': 'none'}
-        return dispatcher.invoke(contract.name, {}, timeout=payload.get('timeout', 30))
+        return dispatcher.invoke(contract.name, {name: payload[name] for name in declared},
+                                 timeout=payload.get('timeout', 30))
     return execute
