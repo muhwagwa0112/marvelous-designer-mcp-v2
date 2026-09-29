@@ -253,7 +253,10 @@ class FinalScenarioRunner:
                     matches = [p for p in before["panels"] if p["name"] == assignment["pattern_name"]]
                     if len(matches) != 1 or type(assignment["fabric_index"]) is not int:
                         raise ValueError("FINAL_FABRIC_TARGET_INVALID")
-                    self.call("fabric_api", "AssignFabricToPattern", [assignment["fabric_index"], matches[0]["index"], 0], ("target_resolved",))
+                    # Same scope contract as the live-verified fixture and plan-edit paths:
+                    # the third argument 1 is the current colorway, which that scope resolves.
+                    self.call("fabric_api", "AssignFabricToPattern", [assignment["fabric_index"], matches[0]["index"], 1],
+                              ("target_resolved", "colorway_scope_resolved"))
                 before = self.observe("before_edit", payload["recipe_profile"])
                 self.report["dimension_edit"] = edit_owned_dimensions(self.session, self.report["recipe"]["created"],
                     dimensions, checkpoint, cancel=cancel)
