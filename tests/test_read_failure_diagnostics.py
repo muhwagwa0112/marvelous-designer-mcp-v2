@@ -223,3 +223,45 @@ def test_focus_refusal_is_not_rewoken_outside_the_exact_scope(tmp_path, monkeypa
     NativeSession._v4_trigger(session, request_id, 8)
     assert calls == [request_id]
     assert session.wake_evidence['rewake_decisions'][0]['allowed'] is False
+
+
+def _state_db(root, request_id, step, state='issued'):
+    import sqlite3
+    with sqlite3.connect(root / 'state-v3.sqlite3') as db:
+        db.execute('CREATE TABLE IF NOT EXISTS commands_v4 (request_id TEXT, step_id TEXT, state TEXT)')
+        db.execute('INSERT INTO commands_v4 VALUES (?,?,?)', (request_id, step, state))
+
+
+@pytest.mark.parametrize('step,effects,others,allowed', [
+    ('workflow.scene_info', ['scene_read'], (), True),
+    ('api.pattern_api.SetPatternPieceName', ['scene_read', 'scene_write'], (), False),
+    ('workflow.scene_info', ['scene_read'], ('other',), False)])
+def test_retrigger_only_a_sole_pending_never_entered_read(tmp_path, monkeypatch, step, effects, others, allowed):
+    """r35/r39/r49: a read that MD never picked up stranded its job; one more wake is safe for a read."""
+    request_id = str(uuid4())
+    session, calls = _queue_session(tmp_path, request_id, [{'reason_code': None, 'trigger_attempted': True}],
+                                    others=tuple(str(uuid4()) for _ in others))
+    session.bridge.bindings = {step: {'effects': effects}}
+    session.wake_evidence = {}
+    _state_db(tmp_path, request_id, step)
+    monkeypatch.setattr('marvd_mcp.shared.bootstrap.retire_expired_bootstrap_intent', lambda *a, **k: None)
+    decision = NativeSession._v4_retrigger(session, request_id, 8)
+    assert decision['allowed'] is allowed and (calls == [request_id]) is allowed
+    assert session.wake_evidence['retrigger_decisions'][-1]['allowed'] is allowed
+
+
+def test_client_retriggers_once_while_the_command_stays_issued():
+    from marvd_mcp.native_runtime import RETRIGGER_AFTER_SECONDS, _retriggering_client_class
+    cls = _retriggering_client_class()
+    client = object.__new__(cls)
+    clock = {'t': 0.0}
+    client.monotonic = lambda: clock['t']
+    client.sleep = lambda d: clock.__setitem__('t', clock['t'] + 1.0)
+    client.observe = lambda rid: {'transport_state': 'uncertain'}
+    client.execution = SimpleNamespace(command=lambda rid: {'state': 'issued'}, mark_unknown=lambda *a, **k: None)
+    client.outcome = lambda rid, **k: {'transport_state': 'uncertain', 'reason': k.get('reason')}
+    client._entry_state = lambda rid: 'not_entered'
+    retriggers = []
+    client.retrigger = lambda rid, budget: retriggers.append((rid, budget))
+    result = client._wait('r', RETRIGGER_AFTER_SECONDS * 3)
+    assert len(retriggers) == 1 and result['reason'] == 'REQUEST_UNCERTAIN'

@@ -323,5 +323,8 @@ class RecipeRunner:
             # Bounded diagnostic text so an adapter-level failure is identifiable
             # without re-running the recipe or widening the record schema.
             record["error_detail"] = str(error)[:200]
+            # A native read that never answered carries its bounded wake diagnostic (r49).
+            from ..read_failure_diagnostics import failure_fields
+            record.update(failure_fields(error))
             # Never retry, restore, delete created geometry, or overwrite uncertainty.
         return record

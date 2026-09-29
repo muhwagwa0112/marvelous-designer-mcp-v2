@@ -287,6 +287,43 @@ class NativeBridge:
                                                     self.deployment_path.parent))
 
 
+def _retriggering_client_class():
+    from .ipc_v4 import DispatcherClientV4
+
+    class RetriggeringDispatcherClientV4(DispatcherClientV4):
+        """A client that may wake once more for a never-entered command (r35/r39/r49).
+
+        The wire behaviour of the bundled client is unchanged; this only adds one extra wake after
+        RETRIGGER_AFTER_SECONDS when the command is still 'issued', if the session's decision
+        callback admits it.
+        """
+        retrigger = None
+
+        def _wait(self, request_id, budget):
+            deadline = self.monotonic() + max(0.0, float(budget))
+            retry_at = self.monotonic() + RETRIGGER_AFTER_SECONDS
+            retried = self.retrigger is None
+            while self.monotonic() < deadline:
+                observed = self.observe(request_id)
+                if observed["transport_state"] == "responded":
+                    return observed
+                if (not retried and self.monotonic() >= retry_at
+                        and str((self.execution.command(request_id) or {}).get("state")) == "issued"):
+                    retried = True
+                    try:
+                        self.retrigger(request_id, max(0.0, deadline - self.monotonic()))
+                    except Exception:  # noqa: BLE001 - the receipt decides, not the trigger
+                        pass
+                    continue
+                self.sleep(min(0.01, max(0.0, deadline - self.monotonic())))
+            return super()._wait(request_id, 0.0)
+
+    return RetriggeringDispatcherClientV4
+
+
+RETRIGGER_AFTER_SECONDS = 20.0
+
+
 class NativeSession:
     evidence_origin = "md_native"
     manages_topology_epochs = True
@@ -712,12 +749,13 @@ class NativeSession:
                 "deadline_at": iso_time(time.time() + timeout), "operation": guarded},
                 self.bridge.secret)
             paths = CommandPaths(self.bridge.root / "queue", self.instance)
-            client = DispatcherClientV4(
+            client = _retriggering_client_class()(
                 paths, ExecutionStore(self.bridge.database), secret=self.bridge.secret,
                 broker_id=str(recorded["broker_instance_id"]), authority_root=str(authority_root),
                 epoch=int(recorded["leadership_epoch"]), trigger=self._v4_trigger,
                 clock=time.time, monotonic=time.monotonic, sleep=time.sleep,
                 accepted_versions=self.bridge.accepted_command_versions)
+            client.retrigger = self._v4_retrigger
             anchor = getattr(self, "_fixture_request_anchor", None)
             if anchor is not None:
                 anchor(request)
@@ -818,16 +856,60 @@ class NativeSession:
                                max(0.0, deadline - time.monotonic())))
         self.wake_evidence = evidence
 
+    def _v4_retrigger(self, request_id: str, budget: float) -> dict[str, Any]:
+        """One more wake for a published read-only command that was never entered.
+
+        Admitted only for a read-only step that is the sole pending command of this instance;
+        the permit CAS still admits at most one entry. The decision is kept with the evidence.
+        """
+        decision = {"request_id": request_id, "read_only_step": NativeSession._read_only_step(self, request_id),
+                    "allowed": False}
+        if decision["read_only_step"]:
+            from .ipc_v4 import CommandPaths
+            paths = CommandPaths(self.bridge.root / "queue", self.instance)
+            try:
+                published = {p.name[:-len(".json")] for p in paths.commands.glob("*.json")}
+                answered = {p.name[:-len(".v4.json")] for p in paths.receipts.glob("*.v4.json")}
+                quarantined = {p.name[:-len(".json")] for p in paths.quarantine.glob("*.json")}
+                decision["pending_requests"] = sorted(published - answered - quarantined)[:8]
+                decision["allowed"] = decision["pending_requests"] == [request_id]
+            except OSError:
+                pass
+        if decision["allowed"]:
+            NativeSession._v4_trigger(self, request_id, budget)
+        if self.wake_evidence is not None:
+            self.wake_evidence.setdefault("retrigger_decisions", []).append(decision)
+        return decision
+
+    def _read_only_step(self, request_id: str) -> bool:
+        """Whether this published command's installed binding only reads the scene."""
+        try:
+            with sqlite3.connect("file:" + str(self.bridge.root / "state-v3.sqlite3") + "?mode=ro",
+                                 uri=True) as db:
+                row = db.execute("SELECT step_id, state FROM commands_v4 WHERE request_id=?",
+                                 (request_id,)).fetchone()
+        except (sqlite3.Error, AttributeError, TypeError):
+            return False
+        if row is None or row[1] != "issued":
+            return False
+        binding = (getattr(self.bridge, "bindings", None) or {}).get(row[0]) or {}
+        return binding.get("effects") == ["scene_read"]
+
     def _rewake_after_focus_refusal(self, reply: Mapping[str, Any], request_id: str) -> dict[str, Any]:
         """Whether a delivered-but-refused wake may be repeated for the same request."""
         trace = ((reply.get("ui_worker_diagnostic") or {}).get("transport_trace") or {})
         decision = {"reason_code": reply.get("reason_code"),
                     "dispatcher_entry_input_attempted": trace.get("dispatcher_entry_input_attempted"),
                     "trace_request_id_matches": trace.get("request_id") == request_id,
+                    "read_only_step": NativeSession._read_only_step(self, request_id),
                     "pending_requests": None, "allowed": False}
-        if (reply.get("reason_code") != "UI_FOCUS_MISMATCH"
-                or trace.get("dispatcher_entry_input_attempted") is not False
-                or not decision["trace_request_id_matches"]):
+        # A focus refusal before the entry click delivered nothing; a read-only command has no
+        # effect to repeat (r35/r39/r49: reads that were never delivered stranded their jobs).
+        # Either way the permit CAS admits at most one entry.
+        focus_before_entry = (reply.get("reason_code") == "UI_FOCUS_MISMATCH"
+                              and trace.get("dispatcher_entry_input_attempted") is False
+                              and decision["trace_request_id_matches"])
+        if not (focus_before_entry or decision["read_only_step"]):
             return decision
         from .ipc_v4 import CommandPaths
         paths = CommandPaths(self.bridge.root / "queue", self.instance)
