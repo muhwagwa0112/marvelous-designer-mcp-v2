@@ -229,23 +229,68 @@ def test_release_action_defaults_to_local_delivery_without_external_service(tmp_
     assert dispatch['reason'] == 'EXTERNAL_CONTROLLER_NOT_CONNECTED'
 
 
-def test_local_delivery_readiness_comes_from_the_local_package_report(tmp_path):
+def _bound_package(tmp_path, *, candidate='cand-A', submitted='cand-A'):
+    import hashlib
+    out = tmp_path / 'out'
+    (out / 'portable-evidence').mkdir(parents=True)
+    artifact = out / 'portable-evidence' / 'suite.xml'
+    artifact.write_bytes(b'<testsuite/>')
+    index = {'candidate_id': candidate, 'files': [{'path': 'suite.xml', 'size': artifact.stat().st_size,
+                                                   'sha256': hashlib.sha256(artifact.read_bytes()).hexdigest()}]}
+    (out / 'EVIDENCE_INDEX.json').write_text(json.dumps(index), encoding='utf-8')
+    (out / 'RUNTIME_MANIFEST.json').write_text(json.dumps({'candidate_id': 'cand-A'}), encoding='utf-8')
+    report = out / 'FINAL_REPORT.json'
+    report.write_text(json.dumps({'artifact_kind': 'checkpoint', 'product_ready': True, 'axes': {'product_ready': True},
+        'gate': {'product_ready': True, 'reasons': ['CHECKPOINT_NOT_RELEASE']},
+        'evidence_index': {'path': 'EVIDENCE_INDEX.json',
+                           'sha256': sha256_file(out / 'EVIDENCE_INDEX.json')}}), encoding='utf-8')
     submission = tmp_path / 'submission.json'
-    submission.write_text('{"evidence": []}', encoding='utf-8')
+    submission.write_text(json.dumps({'candidate_id': submitted, 'evidence': []}), encoding='utf-8')
     evidence = tmp_path / 'evidence'
     evidence.mkdir()
-    out = tmp_path / 'out'
-    out.mkdir()
-    report = out / 'FINAL_REPORT.json'
-    report.write_text(json.dumps({'artifact_kind': 'checkpoint', 'product_ready': True,
-        'axes': {'product_ready': True},
-        'gate': {'product_ready': True, 'reasons': ['CHECKPOINT_NOT_RELEASE']}}), encoding='utf-8')
-    args = SimpleNamespace(submission=submission, evidence_root=evidence, output_root=out)
+    return SimpleNamespace(submission=submission, evidence_root=evidence, output_root=out), report, artifact
+
+
+def _derive(ready):
+    def gate(report):
+        report.update(product_ready=ready)
+        report['axes']['product_ready'] = ready
+    return gate
+
+
+def test_local_delivery_readiness_comes_from_the_bound_local_package_report(tmp_path, monkeypatch):
+    monkeypatch.setattr('scripts.closeout_package.checkpoint_gate', _derive(True))
+    args, report, _ = _bound_package(tmp_path)
     assert release_local(args) == 0
-    receipt = json.loads(next(out.glob('release-local-*.json')).read_text(encoding='utf-8'))
+    receipt = json.loads(next(args.output_root.glob('release-local-*.json')).read_text(encoding='utf-8'))
     assert receipt['product_ready'] is True and receipt['goal_status'] == 'ACTIVE'
     assert receipt['local_package_report']['sha256'] == sha256_file(report)
+    assert receipt['package_binding']['reasons'] == []
     claim = tmp_path / 'claim.json'
     claim.write_text('{"product_ready": true}', encoding='utf-8')
-    assert release_local(SimpleNamespace(submission=claim, evidence_root=evidence,
-                                         output_root=out)) == 4
+    assert release_local(SimpleNamespace(submission=claim, evidence_root=args.evidence_root,
+                                         output_root=args.output_root)) == 4
+
+
+@pytest.mark.parametrize('case,reason', [
+    ('report_other_candidate', 'REPORT_CANDIDATE_NOT_THIS_OUTPUT_ROOT'),
+    ('submission_other_candidate', 'SUBMISSION_CANDIDATE_MISMATCH'),
+    ('artifact_bytes_changed', 'EVIDENCE_BYTES_CHANGED'),
+    ('ready_by_hand', 'READY_NOT_DERIVED_FROM_REPORTED_CASES'),
+    ('index_swapped', 'EVIDENCE_INDEX_NOT_THE_REPORTED_ONE'),
+])
+def test_local_delivery_refuses_an_unbound_package(tmp_path, monkeypatch, case, reason):
+    """R05: A/B candidates, other evidence, changed bytes or a hand-set READY never deliver READY."""
+    monkeypatch.setattr('scripts.closeout_package.checkpoint_gate', _derive(case != 'ready_by_hand'))
+    args, report, artifact = _bound_package(
+        tmp_path, candidate='cand-B' if case == 'report_other_candidate' else 'cand-A',
+        submitted='cand-B' if case == 'submission_other_candidate' else 'cand-A')
+    if case == 'artifact_bytes_changed':
+        artifact.write_bytes(b'<testsuite failures="1"/>')
+    if case == 'index_swapped':
+        (args.output_root / 'EVIDENCE_INDEX.json').write_text(json.dumps({'candidate_id': 'cand-A', 'files': []}),
+                                                              encoding='utf-8')
+    assert release_local(args) == 2
+    receipt = json.loads(next(args.output_root.glob('release-local-*.json')).read_text(encoding='utf-8'))
+    assert receipt['product_ready'] is False
+    assert any(item.startswith(reason) for item in receipt['package_binding']['reasons'])

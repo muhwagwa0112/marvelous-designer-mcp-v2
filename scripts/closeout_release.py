@@ -103,6 +103,50 @@ def _validate_submission(args):
     return submission, evidence_root, hashlib.sha256(raw).hexdigest()
 
 
+def _bind_local_package(root, report, submission):
+    """Tie the report to this candidate, the submission, the evidence bytes and its own gate.
+
+    R05 counter-examples: a submission for candidate A with a report for B, a different evidence
+    index, changed artifact bytes, or READY set by hand without the cases that derive it.
+    """
+    import copy
+    reasons, observed = [], {}
+    root = Path(root)
+    ref = report.get("evidence_index") or {}
+    index_path = root / "EVIDENCE_INDEX.json"
+    if not index_path.is_file():
+        return {"reasons": ["EVIDENCE_INDEX_MISSING"], "observed": observed}
+    index_raw = index_path.read_bytes()
+    if ref.get("sha256") != hashlib.sha256(index_raw).hexdigest():
+        reasons.append("EVIDENCE_INDEX_NOT_THE_REPORTED_ONE")
+    index = json.loads(index_raw, object_pairs_hook=_strict_pairs, parse_constant=_invalid_constant)
+    runtime = root / "RUNTIME_MANIFEST.json"
+    sealed = json.loads(runtime.read_text(encoding="utf-8")).get("candidate_id") if runtime.is_file() else "unsealed"
+    observed.update(index_candidate=index.get("candidate_id"), sealed_candidate=sealed)
+    if index.get("candidate_id") != sealed:
+        reasons.append("REPORT_CANDIDATE_NOT_THIS_OUTPUT_ROOT")
+    submitted = json.loads(Path(submission).read_bytes(), object_pairs_hook=_strict_pairs,
+                           parse_constant=_invalid_constant)
+    observed["submission_candidate"] = submitted.get("candidate_id")
+    if submitted.get("candidate_id") != index.get("candidate_id"):
+        reasons.append("SUBMISSION_CANDIDATE_MISMATCH")
+    try:
+        from marvd_mcp.qualification.evidence_export import verify_index
+        verify_index(root / "portable-evidence", index)
+    except (ValueError, OSError, KeyError) as error:
+        reasons.append("EVIDENCE_BYTES_CHANGED:" + str(error)[:120])
+    try:
+        from scripts.closeout_package import checkpoint_gate
+        derived = copy.deepcopy(report)
+        checkpoint_gate(derived)
+        observed["derived_product_ready"] = derived.get("product_ready")
+        if derived.get("product_ready") is not report.get("product_ready"):
+            reasons.append("READY_NOT_DERIVED_FROM_REPORTED_CASES")
+    except (ValueError, KeyError, TypeError) as error:
+        reasons.append("READY_DERIVATION_FAILED:" + str(error)[:120])
+    return {"reasons": reasons, "observed": observed}
+
+
 def release_local(args):
     """Record a local delivery without an external supervisor.
 
@@ -134,6 +178,11 @@ def release_local(args):
             local_ready = (report.get("product_ready") is True
                            and report.get("axes", {}).get("product_ready") is True
                            and gate.get("product_ready") is True)
+            binding = _bind_local_package(args.output_root, report, submission)
+            result["package_binding"] = binding
+            if binding["reasons"]:
+                gate_reasons = [*gate_reasons, *binding["reasons"]]
+                local_ready = False
             result["local_package_report"] = {
                 "path": str(report_path), "sha256": hashlib.sha256(raw_report).hexdigest(),
                 "artifact_kind": report.get("artifact_kind"), "gate_reasons": gate_reasons}

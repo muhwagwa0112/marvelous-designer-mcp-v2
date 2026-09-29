@@ -19,6 +19,12 @@ from scripts.closeout_common import (
 )
 
 
+def _stop(root, stage, reason, result):
+    write(root / "native-stop.json", {"stage": stage, "native_complete": False, "reason": reason,
+                                      "returncode": result.get("returncode")})
+    return 1
+
+
 def qualify(args):
     root = args.output_root
     sealed = read(root / "SOURCE_MANIFEST.json")
@@ -53,7 +59,12 @@ def qualify(args):
         env=env,
     )
     require_same_content(sealed, source_manifest(REPO))
-    command(root, "ruff", [sys.executable, "-m", "ruff", "check", "."])
+    if result["returncode"] != 0:
+        # A failing suite stops before stress, installation or native work (R05).
+        return _stop(root, "offline", "OFFLINE_TEST_FAILURE_REQUIRES_REPAIR", result)
+    lint = command(root, "ruff", [sys.executable, "-m", "ruff", "check", "."])
+    if lint["returncode"] != 0:
+        return _stop(root, "lint", "LINT_FAILURE_REQUIRES_REPAIR", lint)
     stress_root = (
         args.stress_root or REPO / "artifacts/md-mcp-final-20260926/lock-stress/independent-100"
     )
@@ -139,16 +150,6 @@ def qualify(args):
                 "NOT_RUN; expected fingerprint from provided runtime manifest"
             )
             write(root / "RUNTIME_MANIFEST.json", runtime)
-    if result["returncode"] != 0:
-        write(
-            root / "native-stop.json",
-            {
-                "stage": "offline",
-                "native_complete": False,
-                "reason": "OFFLINE_TEST_FAILURE_REQUIRES_REPAIR",
-            },
-        )
-        return 1
     if installation is not None and installation["returncode"] != 0:
         write(
             root / "native-stop.json",
