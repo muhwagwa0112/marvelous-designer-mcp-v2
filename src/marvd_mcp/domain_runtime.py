@@ -277,8 +277,21 @@ def build_domain_factories(bridge):
         from .adapters.avatar import AvatarSource
         from .workflows.animation import AnimationRunner
         from .workflows.export import ExportRunner
+        from .native_animation_recording import (
+            AnimationObservationUnavailable,
+            NativeRecordingObserver,
+        )
+        from .native_animation_cache import (
+            NativeStoppedCacheObserver,
+            NativeUsdRecordingCacheReader,
+            USD_CACHE_READER,
+        )
 
         config = configuration("animation", profile_id)
+        if config.get('kind') == 'native_current_animation':
+            from .current_animation import NativeCurrentAnimationRunner
+
+            return NativeCurrentAnimationRunner(session, config, export_factory=export_factory).handler()
         from .animation_motion import load_motion
 
         if config.get('kind') == 'motion_load':
@@ -291,14 +304,36 @@ def build_domain_factories(bridge):
                 )
 
             return execute_load
+        recording_observer = bridge.observation_adapters.get(config["recording_observer"])
+        cache_observer = bridge.observation_adapters.get(config["cache_observer"])
+        if recording_observer is None:
+            raise ValueError("RECORDING_OBSERVER_UNAVAILABLE:" + config["recording_observer"])
+        recording_context = None
+        if isinstance(recording_observer, NativeRecordingObserver):
+            recording_context = recording_observer.bind(session)
+            recording_observer = recording_context
+            try:
+                recording_context.preflight()
+            except AnimationObservationUnavailable as error:
+                refusal = error.refusal()
+
+                def execute_unavailable(payload, *, cancel=lambda: False):
+                    if type(payload) is not dict or set(payload) != {"avatar", "motion", "range"}:
+                        raise ValueError("ANIMATION_PAYLOAD_FIELDS_INVALID")
+                    if cancel():
+                        return {"status": "cancelled", "effect_state": "none",
+                                "animation_complete": False}
+                    from copy import deepcopy
+
+                    return deepcopy(refusal)
+
+                return execute_unavailable
         simulation_config = {
             **configuration("simulation", config["simulation_profile"]),
             "roles": config["roles"],
         }
         simulation, simulation_profile = make_simulation(session, simulation_config)
-        recording_observer = bridge.observation_adapters.get(config["recording_observer"])
-        cache_observer = bridge.observation_adapters.get(config["cache_observer"])
-        if config['export_cache_reader'] == 'usd_authored_mesh_cache':
+        if config['export_cache_reader'] in {'usd_authored_mesh_cache', USD_CACHE_READER}:
             from .adapters.usd_cache import UsdExportCacheReader
 
             if config['export']['format'] not in {'usd', 'usda', 'usdc'}:
@@ -307,14 +342,21 @@ def build_domain_factories(bridge):
                 import importlib
 
                 importlib.import_module('pxr.Sdf')
-            except ImportError as error:
+            except (ImportError, OSError) as error:
                 raise ValueError('OPENUSD_CACHE_DEPENDENCY_UNAVAILABLE') from error
-            cache_reader_impl = UsdExportCacheReader(session, mesh_paths=config['cache_mesh_paths'])
+            if recording_context is not None:
+                cache_reader = NativeUsdRecordingCacheReader(
+                    session, mesh_paths=config['cache_mesh_paths'], recording=recording_context
+                )
+            else:
+                if config['export_cache_reader'] == USD_CACHE_READER:
+                    raise ValueError('NATIVE_RECORDING_CONTEXT_REQUIRED')
+                cache_reader_impl = UsdExportCacheReader(session, mesh_paths=config['cache_mesh_paths'])
 
-            def cache_reader(observed_session, path, record_id, stop_id):
-                if observed_session is not session:
-                    raise ValueError('USD_CACHE_SESSION_MISMATCH')
-                return cache_reader_impl(path, record_id, stop_id)
+                def cache_reader(observed_session, path, record_id, stop_id):
+                    if observed_session is not session:
+                        raise ValueError('USD_CACHE_SESSION_MISMATCH')
+                    return cache_reader_impl(path, record_id, stop_id)
         else:
             cache_reader = bridge.observation_adapters.get(config["export_cache_reader"])
         if recording_observer is None or cache_observer is None or cache_reader is None:
@@ -349,6 +391,18 @@ def build_domain_factories(bridge):
                 "kwargs": {},
             }
 
+        if isinstance(cache_observer, NativeStoppedCacheObserver):
+            if recording_context is None:
+                raise ValueError('NATIVE_RECORDING_CONTEXT_REQUIRED')
+            cache_observer = cache_observer.bind(
+                session, recording=recording_context, reader=cache_reader,
+                output_root=output_root, profile=export_config,
+                operation_factory=export_operation,
+                topology_policy=config['recording_contract'].get('topology_policy', 'fixed'),
+                runtime_fingerprint=config['recording_contract']['runtime_fingerprint'],
+            )
+            cache_observer.preflight()
+
         runner = AnimationRunner(
             session,
             simulation,
@@ -362,10 +416,11 @@ def build_domain_factories(bridge):
             export_cache_reader=lambda path, record_id, stop_id: cache_reader(
                 session, path, record_id, stop_id
             ),
+            recording_context=recording_context,
         )
 
         def execute(payload, *, cancel=lambda: False):
-            if set(payload) != {"avatar", "motion", "range"}:
+            if type(payload) is not dict or set(payload) != {"avatar", "motion", "range"}:
                 raise ValueError("ANIMATION_PAYLOAD_FIELDS_INVALID")
             motion = MotionSource(**payload['motion'])
             from .adapters.animation import compile_animation_range
@@ -376,10 +431,20 @@ def build_domain_factories(bridge):
             compile_animation_range(**payload['range'])
             if motion.rest_pose_sha256 != avatar.pose_sha256:
                 raise ValueError('MOTION_AVATAR_REST_POSE_MISMATCH')
+            if recording_context is not None:
+                try:
+                    recording_context.preflight()
+                except AnimationObservationUnavailable as error:
+                    return error.refusal()
+                cache_preflight = getattr(cache_observer, 'preflight', None)
+                if cache_preflight is not None:
+                    cache_preflight()
             load_config = configuration('animation', config['motion_load_profile'])
             loaded = load_motion(session, load_config, motion, cancel=cancel)
             if loaded.get('loaded_verified') is not True:
                 return loaded
+            if recording_context is not None:
+                recording_context.bind_loaded_motion(motion, loaded, session.inspect())
             plan = runner.prepare(
                 avatar=avatar,
                 motion=motion,
@@ -403,7 +468,12 @@ def build_domain_factories(bridge):
     def advanced_factory(session, profile_id):
         from .advanced_runtime import build_advanced_handler
 
-        return build_advanced_handler(session, profile_id, configuration('advanced', profile_id))
+        config = configuration('advanced', profile_id)
+        if config.get('kind') == 'native_retopology':
+            from .native_retopology import NativeRetopologyRunner
+
+            return NativeRetopologyRunner(session, config, export_factory=export_factory).handler()
+        return build_advanced_handler(session, profile_id, config)
 
     def avatar_factory(session, profile_id):
         """Import one owned avatar asset; the inventory readback is the observation (M05)."""

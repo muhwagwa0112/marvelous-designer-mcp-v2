@@ -17,6 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 usd = ["usd-core==25.11"]
+qt = ["PySide6-Essentials==6.10.3", "shiboken6==6.10.3"]
 dev = [
     "pytest>=9,<10",
     "pytest-cov>=7,<8",

@@ -1,17 +1,20 @@
-"""One-shot Marvelous Designer dispatcher for MarvD MCP v2.
+"""Resident Marvelous Designer dispatcher for MarvD MCP v2.
 
-Marvelous Designer executes this file from its Plug-in menu. The dispatcher
-claims one signed request, performs one allow-listed API/workflow operation on
-the UI thread, writes one signed response, and returns immediately.
+The Plug-in menu installs a main-thread pump and handles one legacy request.
+Background callbacks handle only signed requests addressed to this MD process,
+performing one allow-listed operation per callback and returning to the UI.
 """
 
 from __future__ import annotations
 
+import builtins
 import hashlib
 import hmac
 import importlib
+import importlib.util
 import json
 import os
+import sys
 import traceback
 import uuid
 from contextlib import suppress
@@ -38,6 +41,7 @@ RESPONSES_DIR = STATE_ROOT / "responses"
 CALLBACKS_DIR = STATE_ROOT / "callbacks"
 FAILED_DIR = STATE_ROOT / "failed"
 SECRET_PATH = STATE_ROOT / "secret.bin"
+PUMPS_DIR = STATE_ROOT / "pumps"
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 
 
@@ -523,33 +527,68 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
     raise ValueError(f"Unknown workflow: {name}")
 
 
-def _claim_request() -> tuple[Path, dict[str, Any]] | None:
+def _targets_process(request: dict[str, Any], *, allow_legacy: bool) -> bool:
+    target = request.get("target_pid")
+    if target is None:
+        return allow_legacy
+    identity = request.get("target_instance")
+    if identity is not None and identity != _dispatch_state().get("instance"):
+        return False
+    return type(target) is int and target == os.getpid()
+
+
+def _request_candidates() -> list[Path]:
+    candidates = []
+    for path in REQUESTS_DIR.glob("*.json"):
+        try:
+            candidates.append((path.stat().st_mtime_ns, path))
+        except FileNotFoundError:
+            continue
+    return [path for _, path in sorted(candidates)]
+
+
+def _claim_request(*, allow_legacy: bool = True) -> tuple[Path, dict[str, Any]] | None:
     for directory in (REQUESTS_DIR, PROCESSING_DIR, RESPONSES_DIR, FAILED_DIR):
         directory.mkdir(parents=True, exist_ok=True)
-    candidates = sorted(REQUESTS_DIR.glob("*.json"), key=lambda item: item.stat().st_mtime_ns)
-    if not candidates:
-        return None
-    source = candidates[0]
-    if source.stat().st_size > MAX_REQUEST_BYTES:
-        os.replace(source, FAILED_DIR / source.name)
-        return None
-    try:
-        if str(uuid.UUID(source.stem)) != source.stem:
-            raise ValueError("Request filename must be a canonical UUID")
-        request = json.loads(source.read_text(encoding="utf-8"))
-        if not isinstance(request, dict):
-            raise ValueError("Request must be an object")
-    except (ValueError, UnicodeError):
-        os.replace(source, FAILED_DIR / source.name)
-        return None
-    claimed = PROCESSING_DIR / source.name
-    os.replace(source, claimed)
-    return claimed, request
+    for source in _request_candidates():
+        try:
+            if source.stat().st_size > MAX_REQUEST_BYTES:
+                if allow_legacy:
+                    os.replace(source, FAILED_DIR / source.name)
+                    return None
+                continue
+            request = json.loads(source.read_text(encoding="utf-8"))
+            if not isinstance(request, dict):
+                raise ValueError("Request must be an object")
+        except FileNotFoundError:
+            continue
+        except (ValueError, UnicodeError):
+            if allow_legacy:
+                with suppress(FileNotFoundError):
+                    os.replace(source, FAILED_DIR / source.name)
+                return None
+            continue
+        if not _targets_process(request, allow_legacy=allow_legacy):
+            continue
+        try:
+            if str(uuid.UUID(source.stem)) != source.stem:
+                raise ValueError("Request filename must be a canonical UUID")
+        except ValueError:
+            with suppress(FileNotFoundError):
+                os.replace(source, FAILED_DIR / source.name)
+            return None
+        claimed = PROCESSING_DIR / source.name
+        try:
+            os.replace(source, claimed)
+        except FileNotFoundError:
+            continue
+        return claimed, request
+    return None
 
 
-def main() -> None:
+def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
     started = perf_counter()
-    claimed = _claim_request()
+    claimed = _claim_request(allow_legacy=allow_legacy)
     if claimed is None:
         return
     request_path, request = claimed
@@ -574,6 +613,8 @@ def main() -> None:
         "error": None,
         "signature": "",
     }
+    if request.get("target_pid") is not None:
+        response["target_pid"] = os.getpid()
     try:
         secret = SECRET_PATH.read_bytes()
         if len(secret) < 32 or not _verify(request, secret):
@@ -582,6 +623,8 @@ def main() -> None:
             raise ValueError("Request id does not match its filename")
         if int(request.get("protocol_version", 0)) != PROTOCOL_VERSION:
             raise ValueError("Unsupported protocol version")
+        if not _targets_process(request, allow_legacy=allow_legacy):
+            raise ValueError("Request target PID does not match this process")
         deadline = datetime.fromisoformat(str(request["deadline_at"]).replace("Z", "+00:00"))
         if deadline.tzinfo is None:
             deadline = deadline.replace(tzinfo=UTC)
@@ -623,6 +666,139 @@ def main() -> None:
             response["signature"] = _sign(response, secret)
         _atomic_write_json(RESPONSES_DIR / f"{request_id}.json", response)
         request_path.unlink(missing_ok=True)
+    return response
+
+
+def _dispatch_state() -> dict[str, Any]:
+    name = "_marvd_mcp_v2_dispatches"
+    states = getattr(builtins, name, None)
+    if states is None:
+        states = {}
+        setattr(builtins, name, states)
+    return states.setdefault(str(STATE_ROOT.resolve()), {"busy": False})
+
+
+def _dispatch_one(*, allow_legacy: bool = True) -> dict[str, Any] | None:
+    state = _dispatch_state()
+    if state["busy"]:
+        return None
+    state["busy"] = True
+    try:
+        return _execute_one(allow_legacy=allow_legacy)
+    finally:
+        state["busy"] = False
+
+
+def _pending() -> bool:
+    if _dispatch_state()["busy"]:
+        return False
+    for source in REQUESTS_DIR.glob("*.json"):
+        try:
+            if source.stat().st_size > MAX_REQUEST_BYTES:
+                continue
+            request = json.loads(source.read_text(encoding="utf-8"))
+            if isinstance(request, dict) and _targets_process(request, allow_legacy=False):
+                return True
+        except (OSError, ValueError, UnicodeError):
+            continue
+    return False
+
+
+def _running_in_md() -> bool:
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR, wintypes.DWORD]
+    kernel32.GetModuleFileNameW.restype = wintypes.DWORD
+    executable = ctypes.create_unicode_buffer(32768)
+    kernel32.GetModuleFileNameW(None, executable, len(executable))
+    return Path(executable.value).name.lower() in {
+        "marvelousdesigner_personal.exe", "marvelousdesigner.exe"
+    }
+
+
+def _pump_module() -> Any:
+    # Both the source checkout and wheel register this standalone script directly;
+    # load only stdlib shared helpers, without requiring a host site-packages path.
+    script_root = Path(__file__).resolve().parent
+    for package_root in (
+        script_root,
+        script_root.parent,
+        script_root.parent / "src" / "marvd_mcp",
+    ):
+        shared = package_root / "shared"
+        if (shared / "ui_pump.py").is_file():
+            break
+    else:
+        raise ImportError("MarvD shared UI pump is missing from the dispatcher installation")
+    name = "_marvd_mcp_v2_shared_" + hashlib.sha256(str(shared).encode("utf-8")).hexdigest()[:16]
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, shared / "__init__.py", submodule_search_locations=[str(shared)]
+        )
+        if spec is None or spec.loader is None:
+            raise ImportError("Unable to load MarvD shared UI pump")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+    return importlib.import_module(f"{name}.ui_pump")
+
+
+def main() -> None:
+    if _running_in_md() and not __name__.startswith("_marvd_mcp_v2_dispatcher_"):
+        # MD's script globals may be reused by another menu entry. Give the
+        # resident handlers their own retained module before the script returns.
+        path = Path(__file__).resolve()
+        name = "_marvd_mcp_v2_dispatcher_" + hashlib.sha256(
+            str(path).encode("utf-8") + path.read_bytes()
+        ).hexdigest()
+        if name in sys.modules:
+            sys.modules[name].main()
+            return
+        spec = importlib.util.spec_from_file_location(name, path)
+        if spec is None or spec.loader is None:
+            raise ImportError("Unable to load resident MD dispatcher")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+        return
+    if _running_in_md() and SECRET_PATH.is_file():
+        secret = SECRET_PATH.read_bytes()
+        if len(secret) < 32:
+            raise ValueError("Dispatcher secret is too short")
+        pid = os.getpid()
+        pump_module = _pump_module()
+        from importlib import import_module
+
+        protocol = import_module(pump_module.__package__ + ".pump_protocol")
+        state = _dispatch_state()
+        if "instance" not in state:
+            state["instance"] = {
+                "pid": pid,
+                "process_start_time": protocol.process_start_time(pid),
+                "plugin_session_nonce": str(uuid.uuid4()),
+            }
+        pump_module.ensure_pump(
+            f"v2:{STATE_ROOT.resolve()}:{pid}",
+            state_path=PUMPS_DIR / f"{pid}.json",
+            secret=secret,
+            identity=state["instance"],
+            bundle_id="v2",
+            drain=lambda: _dispatch_one(allow_legacy=False),
+            pending=_pending,
+        )
+    _dispatch_one()
 
 
 main()

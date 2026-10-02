@@ -249,22 +249,110 @@ def obj_sampler(observer):
     """The production sampler: one authenticated garment OBJ export per sample."""
 
     def sample(simulation_request_id):
-        taken = observer._sample(simulation_request_id)
-        evidence = taken.evidence
-        mesh = evidence['mesh']
-        return {
-            'positions': mesh['vertices'],
-            'faces': mesh['faces'],
-            'topology_sha256': mesh['topology_sha256'],
-            'vertex_count': mesh['vertex_count'],
-            'quantum': obj_quantum(mesh['artifact']['path']),
-            'evidence_id': evidence['evidence_id'],
-            'artifact': mesh['artifact'],
-            'request_id': evidence['export_request']['request_id'],
-            'simulation_request_id': (evidence.get('simulation_request') or {}).get('request_id'),
-        }
+        return export_sample_data(observer._sample(simulation_request_id))
 
     return sample
+
+
+def export_sample_data(taken):
+    """Project an acquired ExportGeometrySample without issuing another native call."""
+    evidence = taken.evidence
+    mesh = evidence['mesh']
+    return {
+        'positions': mesh['vertices'],
+        'faces': mesh['faces'],
+        'topology_sha256': mesh['topology_sha256'],
+        'vertex_count': mesh['vertex_count'],
+        'quantum': obj_quantum(mesh['artifact']['path']),
+        'evidence_id': evidence['evidence_id'],
+        'artifact': mesh['artifact'],
+        'request_id': evidence['export_request']['request_id'],
+        'simulation_request_id': (evidence.get('simulation_request') or {}).get('request_id'),
+    }
+
+
+class ExportSettlingObservation:
+    """Accumulate completed chunks for calibration; the caller owns all native calls."""
+
+    def __init__(self, first, second, *, requested_steps, max_call_steps):
+        baseline, first_record = _sample_record(first)
+        previous, second_record = _sample_record(second)
+        self._faces = first['faces']
+        self._topology = first.get('topology_sha256')
+        self._count = len(baseline)
+        self._quantum = first.get('quantum')
+        self._accept(first, baseline)
+        self._accept(second, previous)
+        noise = array_difference(baseline, previous)
+        self._previous = previous
+        self.observation = {
+            'adapter': 'garment_settling_trajectory',
+            'requested_steps': requested_steps,
+            'max_call_steps': max_call_steps,
+            'difference_metric': DIFFERENCE_METRIC,
+            'vertex_count': self._count,
+            'coordinate_count': self._count * 3,
+            'faces': [list(face) for face in self._faces],
+            'sample_quantum': self._quantum,
+            'noop_control': {
+                'samples': NOOP_SAMPLES,
+                'differences': [noise],
+                'noise_linf': noise['linf'],
+                'scope': 'consecutive samples with no solver call in between',
+            },
+            'baseline_positions_xyz': [list(v) for v in previous],
+            'time_unit': 'solver_steps',
+            'samples': [first_record, second_record],
+            'chunks': [],
+            'completed_steps': 0,
+            'status': 'completed',
+        }
+
+    def _accept(self, sample, positions):
+        if (
+            not self._topology
+            or sample.get('topology_sha256') != self._topology
+            or type(sample.get('vertex_count')) is not int
+            or sample['vertex_count'] != self._count
+            or len(positions) != self._count
+            or not self._faces
+            or sample['faces'] != self._faces
+        ):
+            raise ValueError('SETTLING_VERTEX_CORRESPONDENCE_UNVERIFIED')
+        if any(len(row) != 3 or not all(math.isfinite(c) for c in row) for row in positions):
+            raise ValueError('SETTLING_SAMPLE_COORDINATES_INVALID')
+        quantum = sample.get('quantum')
+        if (
+            self._quantum is None
+            or type(quantum) not in (int, float)
+            or not math.isfinite(quantum)
+            or quantum <= 0
+        ):
+            self._quantum = None
+        else:
+            self._quantum = max(self._quantum, quantum)
+
+    def append(self, sample, *, steps, result):
+        positions, record = _sample_record(sample)
+        self._accept(sample, positions)
+        self.observation['sample_quantum'] = self._quantum
+        self.observation['chunks'].append(
+            {
+                'requested_steps': steps,
+                'completed_steps': steps,
+                'result': result,
+                'difference': array_difference(self._previous, positions),
+                'identical_to_previous': positions == self._previous,
+                'sample': record,
+            }
+        )
+        self.observation['completed_steps'] += steps
+        self._previous = positions
+        return self.finish()
+
+    def finish(self, status='completed'):
+        self.observation['status'] = status
+        return _seal(self.observation, self._previous)
 
 
 def mesh_area(positions, faces):
@@ -290,7 +378,10 @@ def identify_unit(area_native, expected_area_mm2):
     A candidate is accepted only inside the half log-distance to its nearest other candidate, so
     the decision follows from the unit set itself, not from a tolerance chosen after a run.
     """
-    if area_native <= 0.0 or expected_area_mm2 <= 0.0:
+    if any(
+        type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+        for value in (area_native, expected_area_mm2)
+    ):
         return {'unit': None, 'reason': 'AREA_UNOBSERVED'}
     ratio = area_native / expected_area_mm2  # 1 for mm, 1/100 for cm, ...
     scores = {unit: abs(math.log(ratio * size * size)) for unit, size in UNIT_MM.items()}

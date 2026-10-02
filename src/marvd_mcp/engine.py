@@ -127,6 +127,18 @@ class Engine:
                 "instances": self.context.instances(),
                 "dependencies": self.context.dependencies(),
                 "dispatcher": self._plugin_registration(),
+                "background_bridge": (
+                    self.background_status()
+                ),
+                "installed_domain_profiles": {
+                    domain: [
+                        {"profile_id": profile_id, "kind": profile.get("kind"),
+                         "availability": "installed", "runtime_verified": False}
+                        for profile_id, profile in sorted(profiles.items())
+                    ]
+                    for domain, profiles in sorted(
+                        getattr(self.context.bridge, "domain_profiles", {}).items())
+                },
                 "coverage": self.registry.coverage(),
                 "transaction": (
                     self.transactions.active().model_dump(mode="json")
@@ -135,6 +147,31 @@ class Engine:
                 ),
             },
         )
+
+    def background_status(self) -> list[dict[str, Any]]:
+        if self.context.bridge is not None:
+            return getattr(self.context.bridge, "pump_status", lambda: [])()
+        if self.context.mode == "offline":
+            return []
+        from .atomic import read_json
+        from .shared.pump_protocol import pump_path, process_start_time, read_pump
+
+        rows = []
+        secret_path = self.context.state_root / "secret.bin"
+        secret = secret_path.read_bytes() if secret_path.is_file() else b""
+        for instance in self.context.instances():
+            pid = int(instance["pid"])
+            info = None
+            try:
+                path = pump_path(self.context.state_root, pid)
+                value = read_json(path)
+                identity = value["instance"]
+                if identity.get("process_start_time") == process_start_time(pid):
+                    info = read_pump(path, secret=secret, identity=identity, bundle_id="v2")
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+            rows.append({"pid": pid, "active": info is not None, "pump": info})
+        return rows
 
     def app(self, action: str) -> dict[str, Any]:
         if action == "status":
@@ -217,6 +254,17 @@ class Engine:
                 error=str(error),
             )
         except Exception as error:
+            if getattr(error, "reason_code", None) == "PYTHON_NOT_INITIALIZED":
+                return self._result(
+                    status=ResultStatus.INPUT_REQUIRED,
+                    capability_id=capability.id,
+                    route=capability.route,
+                    error="MD's Python engine is not initialized",
+                    confirmation_summary=(
+                        "Run the registered MarvD MCP plug-in once in MD to initialize its "
+                        "embedded Python engine; subsequent operations use the resident bridge."
+                    ),
+                )
             return self._result(
                 status=ResultStatus.ERROR,
                 capability_id=capability.id,
@@ -275,6 +323,10 @@ class Engine:
                 "runtime_manifest",
                 "list_patterns",
                 "list_fabrics",
+                "qt_snapshot",
+                "qt_animation_state",
+                "qt_action_state",
+                "qt_object_meta",
             }
             else Risk.MUTATING
         )
@@ -527,6 +579,34 @@ class Engine:
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
         payload = payload or {}
+        if domain == "retopology" and action == "info":
+            from .retopology_observation import inspect_retopology_target, retopology_availability
+
+            if self.context.bridge is None:
+                return self._result(
+                    status=ResultStatus.UNAVAILABLE_DEPENDENCY,
+                    capability_id="domain.retopology.info",
+                    error="A live native bridge is required to inspect retopology support",
+                )
+            try:
+                session = self.context.bridge.session(pid)
+                if session._runtime_snapshot is None:
+                    session.read("runtime_manifest")
+                result = (
+                    inspect_retopology_target(session, payload["pattern_ref"])
+                    if payload.get("pattern_ref") else retopology_availability(session)
+                )
+                return self._result(
+                    status=ResultStatus.OK,
+                    capability_id="domain.retopology.info",
+                    result=result,
+                )
+            except (LookupError, ValueError, RuntimeError) as error:
+                return self._result(
+                    status=ResultStatus.PRECONDITION_FAILED,
+                    capability_id="domain.retopology.info",
+                    error=str(error),
+                )
         if action == "search":
             results = self.registry.search(
                 str(payload.get("query", "")), domain=domain, limit=int(payload.get("limit", 100))

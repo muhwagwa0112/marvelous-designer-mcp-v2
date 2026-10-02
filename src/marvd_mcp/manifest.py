@@ -244,6 +244,23 @@ class CapabilityRegistry:
                 risk=Risk.READ_ONLY,
                 state=CapabilityState.ADAPTED,
             ),
+            *[
+                Capability(
+                    id="workflow." + workflow,
+                    title=title,
+                    domain="settings",
+                    route=Route.WORKFLOW,
+                    risk=Risk.READ_ONLY,
+                    state=CapabilityState.CONDITIONAL,
+                    preconditions=["matching in-process Qt binding bundle installed"],
+                )
+                for workflow, title in (
+                    ("qt_snapshot", "Read paginated native Qt objects"),
+                    ("qt_animation_state", "Read native Qt animation controls"),
+                    ("qt_action_state", "Read a native Qt action state"),
+                    ("qt_object_meta", "Read native Qt object metadata"),
+                )
+            ],
             Capability(
                 id="workflow.rest_callback_request",
                 title="Guarded asynchronous REST callback request",
@@ -252,6 +269,15 @@ class CapabilityRegistry:
                 risk=Risk.EXTERNAL,
                 state=CapabilityState.CONDITIONAL,
                 dependency="external_endpoint",
+            ),
+            Capability(
+                id="workflow.qt_retopology",
+                title="Apply native retopology to a guarded pattern",
+                domain="retopology",
+                route=Route.WORKFLOW,
+                risk=Risk.MUTATING,
+                state=CapabilityState.CONDITIONAL,
+                preconditions=["native Qt bundle and captured retopology dialog installed"],
             ),
             Capability(
                 id="workflow.rest_callback_multi_request",

@@ -26,7 +26,7 @@ from .worker import JobWorker
 
 SCHEMA_VERSION = 1
 DESCRIPTOR_NAME = "broker.json"
-CONTROL_OPS = {"ping", "broker_status", "submit", "status", "events", "cancel", "shutdown"}
+CONTROL_OPS = {"ping", "broker_status", "submit", "status", "result", "events", "cancel", "shutdown"}
 
 
 def descriptor_path(root: Path) -> Path:
@@ -210,15 +210,24 @@ class BrokerService:
         if not isinstance(args, dict):
             return {"status": "rejected", "reason_code": "args_invalid"}
         try:
+            response_limit = request.get("response_max_bytes", self.max_frame_bytes)
+            if type(response_limit) is not int or response_limit <= 0:
+                raise ValueError("PUBLIC_RESPONSE_LIMIT_INVALID")
+            response_limit = min(response_limit, self.max_frame_bytes, MAX_FRAME_BYTES)
             if op == "submit":
                 return control.submit(
                     args["kind"],
                     args.get("request") or {},
                     job_id=args.get("job_id"),
                     root=self.root,
+                    max_bytes=response_limit,
                 )
             if op == "status":
-                return control.status(args["job_id"], root=self.root)
+                return control.status(args["job_id"], root=self.root, max_bytes=response_limit)
+            if op == "result":
+                if set(args) - {"job_id", "offset", "limit", "field", "sha256"}:
+                    raise ValueError("JOB_RESULT_ARGUMENT_INVALID")
+                return control.result(root=self.root, max_bytes=response_limit, **args)
             if op == "events":
                 return {
                     "job_id": args["job_id"],
@@ -227,7 +236,7 @@ class BrokerService:
                     ),
                 }
             if op == "cancel":
-                return control.cancel(args["job_id"], root=self.root)
+                return control.cancel(args["job_id"], root=self.root, max_bytes=response_limit)
         except DuplicateJob as error:
             return {
                 "status": "rejected",

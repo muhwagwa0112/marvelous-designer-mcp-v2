@@ -281,11 +281,17 @@ class DispatcherClientV4:
 
     def _wait(self, request_id: str, budget: float) -> dict[str, Any]:
         deadline = self.monotonic() + max(0.0, float(budget))
-        while self.monotonic() < deadline:
+        while True:
+            # Delivery may consume the budget after the kernel has already
+            # published its receipt. Sample that receipt once before declaring
+            # uncertainty; this never grants another wake or native entry.
             observed = self.observe(request_id)
             if observed["transport_state"] == "responded":
                 return observed
-            self.sleep(min(0.01, max(0.0, deadline - self.monotonic())))
+            remaining = deadline - self.monotonic()
+            if remaining <= 0:
+                break
+            self.sleep(min(0.01, remaining))
         self.execution.mark_unknown(request_id, reason_code="REQUEST_UNCERTAIN")
         return self.outcome(
             request_id,

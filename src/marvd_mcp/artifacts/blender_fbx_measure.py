@@ -29,12 +29,21 @@ def _array(value):
     return value.props[0] if value.props else None
 
 
+def _asset_path(value):
+    if type(value) is bytes:
+        return value.decode('utf-8', errors='strict')
+    if type(value) is str:
+        return value
+    raise ValueError('FBX_ASSET_PATH_TYPE_INVALID')
+
+
 def inspect_tree(root, limits):
     """Bounded walk of parse_fbx FBXElem nodes; returns primitive summary rows."""
     max_elements = limits['max_elements']
     max_vertices = limits['max_vertices']
     max_polygon_indices = limits['max_polygon_indices']
-    mesh_rows, asset_paths = [], []
+    mesh_rows, asset_paths, asset_path_aliases = [], [], []
+    redundant_relative = set()
     seen = 0
     total_vertices = 0
     total_polygon_indices = 0
@@ -45,6 +54,27 @@ def inspect_tree(root, limits):
         if seen > max_elements:
             raise ValueError('FBX_ELEMENT_LIMIT')
         name = element.id
+        full_paths = [
+            _asset_path(_array(child)) for child in element.elems
+            if child.id in {b'FileName', b'Filename'} and _array(child) is not None
+        ]
+        for child in element.elems:
+            if child.id != b'RelativeFilename' or _array(child) is None:
+                continue
+            relative = _asset_path(_array(child))
+            for full in full_paths:
+                normalized = full.replace('\\', '/')
+                if (len(normalized) > 3 and normalized[0].isalpha()
+                        and normalized[1:3] == ':/'
+                        and relative.replace('\\', '/') == normalized[3:]):
+                    # MD also writes the absolute path with its drive removed
+                    # into RelativeFilename. This same-object alias is not a
+                    # second dependency; retain the full path for normal scope,
+                    # traversal and existence validation in the parent.
+                    redundant_relative.add(id(child))
+                    asset_path_aliases.append({'relative': relative, 'absolute': full,
+                                               'kind': 'drive_stripped_same_object_alias'})
+                    break
         if name == b'Geometry' and element.props and element.props[-1] == b'Mesh':
             geometry_id = element.props[0] if element.props and len(element.props) >= 1 else None
             vertices = polygon_indices = None
@@ -104,10 +134,12 @@ def inspect_tree(root, limits):
                     'bounds': bounds,
                 }
             )
-        elif name in {b'FileName', b'RelativeFilename'}:
+        elif name in {b'FileName', b'Filename', b'RelativeFilename'}:
             value = _array(element)
-            if value is not None:
-                asset_paths.append(str(value))
+            if value is not None and id(element) not in redundant_relative:
+                path = _asset_path(value)
+                if path:
+                    asset_paths.append(path)
         for child in element.elems:
             stack.append(child)
     if not mesh_rows:
@@ -116,6 +148,7 @@ def inspect_tree(root, limits):
         'meshes': mesh_rows,
         'total_elements': seen,
         'asset_paths': asset_paths,
+        'asset_path_aliases': asset_path_aliases,
         'vertex_count': total_vertices,
         'polygon_index_count': total_polygon_indices,
     }

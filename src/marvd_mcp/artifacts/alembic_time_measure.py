@@ -22,6 +22,10 @@ def main():
     with open(request_path, encoding="utf-8") as stream:
         request = json.load(stream)
     bpy.ops.wm.read_factory_settings(use_empty=True)
+    plan = request.get("frame_plan")
+    if plan is not None:
+        bpy.context.scene.render.fps = plan["fps_numerator"]
+        bpy.context.scene.render.fps_base = plan["fps_denominator"]
     bpy.ops.wm.alembic_import(
         filepath=request["source"], set_frame_range=True, as_background_job=False
     )
@@ -30,6 +34,10 @@ def main():
     start, end = int(scene.frame_start), int(scene.frame_end)
     count = max(2, min(int(request["sample_count"]), end - start + 1 if end >= start else 2))
     frames = sorted({round(start + (end - start) * index / (count - 1)) for index in range(count)})
+    if plan is not None:
+        if start > plan["start_frame"] or end < plan["end_frame"]:
+            raise ValueError("ALEMBIC_REQUESTED_RANGE_OUTSIDE_ARCHIVE")
+        frames = list(plan["frames"])
     meshes = [obj for obj in scene.objects if obj.type == "MESH"]
     samples, first = [], {}
     for frame in frames:

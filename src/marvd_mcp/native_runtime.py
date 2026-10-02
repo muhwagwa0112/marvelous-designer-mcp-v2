@@ -34,7 +34,10 @@ from .ui_worker import UIWorkerClient, plugin_title_for_profile
 #: repeated: the runtime waits for its receipt, which is the only thing that proves it arrived.
 BOOTSTRAP_DELIVERY_ATTEMPTS = 2
 BOOTSTRAP_DELIVERY_BACKOFF_SECONDS = 1.5
-BOOTSTRAP_UI_TIMEOUT_SECONDS = 12.0
+# Cold Qt accessibility initialization consumed about 10.2 seconds before
+# selector delivery on the installed MD build; keep one complete bootstrap
+# inside the worker's existing 30-second bound.
+BOOTSTRAP_UI_TIMEOUT_SECONDS = 30.0
 BOOTSTRAP_RECEIPT_WAIT_SECONDS = 15.0
 #: A wake is one ticket-free reviewed click. A refusal that provably happened before the click is
 #: retried once inside the caller's own budget; a click that may have landed is never repeated, and
@@ -58,6 +61,19 @@ class NativeBridge:
     ):
         self.deployment_path = Path(deployment_path).resolve()
         self.deployment = loads(self.deployment_path.read_bytes())
+        declared_anchor = self.deployment.get('deployment_path')
+        if declared_anchor is not None:
+            anchor = Path(declared_anchor)
+            if not anchor.is_absolute():
+                raise ValueError('DEPLOYMENT_ANCHOR_NOT_ABSOLUTE')
+            anchor = anchor.resolve(strict=True)
+            if anchor != self.deployment_path:
+                # The installer's stable deployment.json is a pointer copy.
+                # Reserve the immutable anchor directory, not the entire install
+                # root (which also owns permitted output directories).
+                if loads(anchor.read_bytes()) != self.deployment:
+                    raise ValueError('DEPLOYMENT_ANCHOR_CHANGED')
+                self.deployment_path = anchor
         self.config = load_bridge_config(self.deployment["sidecar_path"])
         from .bundle import compute_server_bundle_digest
 
@@ -148,6 +164,14 @@ class NativeBridge:
 
         self.observation_adapters.setdefault(CACHE_EXPORT_OBSERVER, cache_export_observed)
         self.observation_adapters.setdefault(CACHE_EXPORT_PRECONDITIONS, cache_export_preconditions)
+        from .native_animation_cache import native_animation_observers
+        from .retopology_observation import register_retopology_adapters
+        from .native_animation_recording import ACTUAL_STATE_OBSERVER
+        from .qt_recording_observer import NativeQtRecordingReader
+
+        self.observation_adapters.update(native_animation_observers())
+        self.observation_adapters.setdefault(ACTUAL_STATE_OBSERVER, NativeQtRecordingReader())
+        register_retopology_adapters(self)
         # A sewing contract is exposed only for profiles that also declare the seam
         # observer, and only when the installed bindings carry the resolved runtime
         # overloads with the live-probe return rule (never from documentation alone).
@@ -229,6 +253,14 @@ class NativeBridge:
                 raise ValueError('INCIDENT_SETUP_REQUIRED_NO_IMPLICIT_BOOTSTRAP') from error
             if isinstance(error, BootstrapMismatch) and error.reason_code != "BOOTSTRAP_STALE":
                 raise
+            if self.deployment.get("native_bootstrap_binding"):
+                receipt = self._native_bootstrap_receipt(pid)
+                identity = InstanceIdentity.from_mapping(receipt["instance"])
+                existing = self._sessions.get(pid)
+                if existing is None or existing.instance != identity:
+                    existing = NativeSession(self, identity, receipt)
+                    self._sessions[pid] = existing
+                return existing
             if self._database is not None:
                 owners = InstanceCoordinator(self.database).inventory()["writers"]
                 if any(owner["identity"]["pid"] == pid for owner in owners):
@@ -263,7 +295,12 @@ class NativeBridge:
             if reason:
                 # Nothing possibly landed (or the caller has no budget left to re-deliver), so the
                 # refusal is reported with its own code instead of a generic uncertainty.
-                raise BootstrapMismatch(reason) from error
+                refusal = BootstrapMismatch(reason)
+                # Delivery diagnostics are explicitly unsigned and remain
+                # separate from authenticated bootstrap observations.
+                refusal.delivery_diagnostic = triggered.get("ui_worker_diagnostic")
+                refusal.window_evidence = triggered.get("window_evidence")
+                raise refusal from error
             # UI delivery returns before the MD script necessarily finishes imports.
             # Observe this one challenge; never submit another trigger on timeout.
             deadline = time.monotonic() + BOOTSTRAP_RECEIPT_WAIT_SECONDS
@@ -299,6 +336,47 @@ class NativeBridge:
             self._sessions[pid] = existing
         return existing
 
+    def _native_bootstrap_receipt(self, pid: int) -> dict[str, Any]:
+        """Start only the registered, installer-bound bridge on MD's own GUI thread."""
+        import re
+        import win32gui
+        import win32process
+        from .native_bootstrap import NativeBootstrap
+        from .shared.bootstrap import observe_process_identity
+
+        windows = []
+
+        def collect(hwnd, _):
+            if (
+                win32process.GetWindowThreadProcessId(hwnd)[1] == pid
+                and win32gui.IsWindowVisible(hwnd)
+                and not win32gui.GetWindow(hwnd, 4)
+                and re.fullmatch(r"Qt[0-9]+QWindowIcon", win32gui.GetClassName(hwnd))
+            ):
+                windows.append(hwnd)
+
+        win32gui.EnumWindows(collect, None)
+        if len(windows) != 1:
+            raise BootstrapMismatch("NATIVE_BOOTSTRAP_OWNER_WINDOW_REQUIRED")
+        if not win32gui.IsWindowEnabled(windows[0]):
+            # A modal/startup window can disable the correct GUI owner. Report
+            # that observed state before publishing a bootstrap challenge.
+            raise BootstrapMismatch('NATIVE_BOOTSTRAP_OWNER_DISABLED')
+        loader = NativeBootstrap(self.deployment["native_bootstrap_binding"])
+        self._native_startup_helper = loader
+        result = loader.start(
+            owned_process=observe_process_identity(pid), gui_hwnd=windows[0],
+            timeout_seconds=BOOTSTRAP_UI_TIMEOUT_SECONDS,
+        )
+        if result.get("receipt") is not None:
+            loader.close()
+            return result["receipt"]
+        if result.get("state") == "unavailable":
+            loader.close()
+        # An executing callback is never interrupted or replayed. The retained
+        # helper can only observe its original delivery while it remains pending.
+        raise BootstrapMismatch(result.get("reason_code") or "NATIVE_BOOTSTRAP_UNCERTAIN")
+
     @property
     def authority_root(self) -> Path:
         """The broker store root this installation is pinned to (jobs.sqlite3 lives here)."""
@@ -310,6 +388,31 @@ class NativeBridge:
         if not recorded:
             raise ValueError("CANDIDATE_AUTHORITY_ROOT_MISSING")
         return Path(recorded)
+
+    def pump_status(self) -> list[dict[str, Any]]:
+        """Observe installed pumps without waking MD or bootstrapping a session."""
+        from .process import find_md_instances
+        from .shared.pump_protocol import pump_path, read_pump
+
+        records = []
+        for process in find_md_instances():
+            pid = int(process["pid"])
+            try:
+                receipt = bootstrap_probe(
+                    self.deployment["sidecar_path"],
+                    pid=pid,
+                    wrapper_path=self.deployment["wrapper_path"],
+                    bundle_id=self.deployment["bundle_id"],
+                    expected_wrapper_sha256=self.deployment["wrapper_sha256"],
+                )
+                info = read_pump(
+                    pump_path(self.root, pid), secret=self.secret,
+                    identity=receipt["instance"], bundle_id=self.deployment["bundle_id"],
+                )
+                records.append({"pid": pid, "active": info is not None, "pump": info})
+            except (FileNotFoundError, ValueError, OSError) as error:
+                records.append({"pid": pid, "active": False, "reason_code": str(error)})
+        return records
 
     def verify_authority_root(self) -> Path:
         """A v4 command is only valid for the broker store the bundle was built for (CD-017)."""
@@ -402,6 +505,7 @@ class NativeSession:
         self.document_generation = 0
         self.document_session: dict[str, Any] | None = None
         self._document_registry_cache = None
+        self._legacy_save_aliases = {}
         self.expected_state: dict[str, Any] = {}
         self.topology_epoch = 0
         self.recovery_required = False
@@ -448,6 +552,9 @@ class NativeSession:
         previous_generation = self.document_generation
         if registry is None:
             stable, generation, state = artifact, self.document_generation, "legacy_path_identity"
+            alias = getattr(self, '_legacy_save_aliases', {}).get(artifact)
+            if alias == (self.document_id, self.document_generation) and self.document_bound:
+                stable, state = self.document_id, 'managed_save_as_alias'
             if not self.document_bound or stable != self.document_id:
                 generation = self.document_generation + 1
         else:
@@ -466,6 +573,8 @@ class NativeSession:
             )
         changed_path = self._path_observed and path != self._active_path
         if not self.document_bound or stable != self.document_id:
+            if registry is None:
+                self._legacy_save_aliases = {}
             self.document_id = stable
             self.document_bound = True
             self.document_generation = max(generation, previous_generation + 1)
@@ -526,7 +635,7 @@ class NativeSession:
                     self.recovery_required = True
                     break
                 except sqlite3.OperationalError as error:
-                    retryable = getattr(error, "sqlite_errorcode", None) in {
+                    retryable = (getattr(error, "sqlite_errorcode", 0) or 0) & 0xff in {
                         sqlite3.SQLITE_BUSY,
                         sqlite3.SQLITE_LOCKED,
                     }
@@ -753,6 +862,7 @@ class NativeSession:
         from .shared.call_binding import normalize_call
 
         operation = normalize_call(operation, binding)
+        self._require_background_pump(timeout)
         effects = frozenset(binding["effects"])
         if effects - {"scene_read"}:
             from .contracts import runtime_fingerprint
@@ -828,7 +938,15 @@ class NativeSession:
                     "project_path": expected_path,
                     **(target_preconditions or {}),
                 }
-            store = PreparedActionStore(self.bridge.database)
+            # Preparing/authorizing a fresh action can overlap the kernel's
+            # durable write for the previous receipt. Bound that metadata wait
+            # separately; the transport still receives its fail-fast database
+            # and retains its existing submission/unknown-outcome rules.
+            metadata_database = StateDatabase(
+                self.bridge.database.path, clock=self.bridge.database.clock,
+                busy_timeout=min(V4_DATABASE_BUSY_TIMEOUT_SECONDS, float(timeout)),
+            )
+            store = PreparedActionStore(metadata_database)
             action = store.prepare_action(
                 instance=self.instance,
                 document_id=self.document_id,
@@ -863,22 +981,18 @@ class NativeSession:
                 deadline_at=iso_time(time.time() + timeout), secret=self.bridge.secret
             )
 
-            def trigger(request_id, budget):
-                self.ui.timeout = min(8.0, budget)
-                self.ui.invoke_dispatcher(request_id)
-
             client = DispatcherClientV3(
                 QueuePaths(self.bridge.root / "queue", self.instance),
                 self.coordinator,
                 secret=self.bridge.secret,
-                trigger=trigger,
+                trigger=self._pump_trigger,
                 clock=time.time,
                 monotonic=time.monotonic,
                 sleep=time.sleep,
             )
             try:
                 result = client.submit_v3(request, owner, timeout=timeout)
-            except Exception:
+            except Exception as submission_error:
                 try:
                     journal = self.coordinator.get_request(request["request_id"])
                     submitted = journal["state"] not in {"ready", "cancelled"}
@@ -891,6 +1005,10 @@ class NativeSession:
                 result = client._outcome(
                     request["request_id"], submitted=submitted, reason="V3_SUBMISSION_INTERRUPTED"
                 )
+                result["host_error_type"] = type(submission_error).__name__
+                if isinstance(submission_error, sqlite3.Error):
+                    result["host_sqlite_errorcode"] = getattr(
+                        submission_error, "sqlite_errorcode", None)
             try:
                 store.finish_action(
                     action.id,
@@ -932,7 +1050,7 @@ class NativeSession:
         """
         from .broker.ownership import OwnershipStore, validate_policy_grant
         from .broker.store import JobStore
-        from .ipc_v4 import CommandPaths
+        from .ipc_v4 import CommandPaths, DispatcherClientV4
         from .state.execution import ExecutionStore
 
         job_id = job_context.get("job_id")
@@ -994,20 +1112,19 @@ class NativeSession:
                 self.bridge.secret,
             )
             paths = CommandPaths(self.bridge.root / "queue", self.instance)
-            client = _retriggering_client_class()(
+            client = DispatcherClientV4(
                 paths,
                 ExecutionStore(self.bridge.database),
                 secret=self.bridge.secret,
                 broker_id=str(recorded["broker_instance_id"]),
                 authority_root=str(authority_root),
                 epoch=int(recorded["leadership_epoch"]),
-                trigger=self._v4_trigger,
+                trigger=self._pump_trigger,
                 clock=time.time,
                 monotonic=time.monotonic,
                 sleep=time.sleep,
                 accepted_versions=self.bridge.accepted_command_versions,
             )
-            client.retrigger = self._v4_retrigger
             anchor = getattr(self, "_fixture_request_anchor", None)
             if anchor is not None:
                 anchor(request)
@@ -1082,6 +1199,56 @@ class NativeSession:
             if result["transport_state"] != "responded":
                 self.recovery_required = True
             return result
+
+    def _require_background_pump(self, timeout: float) -> dict[str, Any]:
+        """Wait for initial pump startup before publishing any native operation."""
+        from .shared.pump_protocol import pump_path, read_pump
+        from .shared.protocol import positive_seconds
+
+        if "shared/ui_pump.py" not in self.bridge.manifest.get("files", {}):
+            raise RuntimeError("BACKGROUND_BUNDLE_REINSTALL_REQUIRED")
+        deadline = time.monotonic() + min(positive_seconds(timeout), BOOTSTRAP_RECEIPT_WAIT_SECONDS)
+        while True:
+            info = read_pump(
+                pump_path(self.bridge.root, self.instance.pid), secret=self.bridge.secret,
+                identity=self.instance.to_dict(), bundle_id=self.bridge.deployment["bundle_id"],
+            )
+            if info is not None:
+                return info
+            if time.monotonic() >= deadline:
+                raise RuntimeError("BACKGROUND_PUMP_UNAVAILABLE")
+            time.sleep(min(0.05, deadline - time.monotonic()))
+
+    def _pump_trigger(self, request_id: str, budget: float) -> None:
+        """Wake the exact resident kernel without UI delivery or automatic retries."""
+        from .shared.pump_protocol import pump_path, read_pump, wake_pump
+
+        info = read_pump(
+            pump_path(self.bridge.root, self.instance.pid),
+            secret=self.bridge.secret,
+            identity=self.instance.to_dict(),
+            bundle_id=self.bridge.deployment["bundle_id"],
+        )
+        self.wake_evidence = {
+            "request_id": request_id,
+            "route": "background_pump",
+            "attempts": 1,
+            "trigger_attempted": False,
+            "reason_code": None,
+        }
+        if budget <= 0 or info is None:
+            self.wake_evidence["reason_code"] = "BACKGROUND_PUMP_UNAVAILABLE"
+            raise RuntimeError("BACKGROUND_PUMP_UNAVAILABLE")
+        posted = wake_pump(info)
+        self.wake_evidence.update(
+            trigger_attempted=posted,
+            hwnd=info["hwnd"],
+            busy=info.get("busy", False),
+            modal=info.get("modal", False),
+            reason_code=None if posted else "BACKGROUND_WAKE_NOT_POSTED",
+        )
+        # SetTimer also services the same queue. A failed post is not authority
+        # to publish another command or fall back to clicking the plug-in.
 
     def _v4_trigger(self, request_id: str, budget: float) -> None:
         """One ticket-free wakeup of the exact candidate entry, with its delivery recorded.
@@ -1374,7 +1541,16 @@ class NativeSession:
                 and binding.get("effects") == ["scene_read"]
                 and result.get("effect_state") == "none"
                 and result.get("native_entry_state") == "returned"
-                and result.get("api_outcome") in {"success", "failed"}
+                and (
+                    result.get("api_outcome") in {"success", "failed"}
+                    or (
+                        step_id in {
+                            "workflow.qt_snapshot", "workflow.qt_animation_state",
+                            "workflow.qt_action_state", "workflow.qt_object_meta",
+                        }
+                        and result.get("reason_code") == "RESULT_ENCODING_FAILED"
+                    )
+                )
             ):
                 # A read-only binding returned with no effect but its observation failed (r40: an
                 # empty cloth read). The call is over and changed nothing, so the document is not
@@ -1786,6 +1962,13 @@ class NativeSession:
             observed_path=observed_path,
         )
         self.document_generation = int(transition["generation"])
+        if kind == 'save_as' and registry is None and observed_path is not None:
+            from .broker.documents import artifact_id
+
+            self.__dict__.setdefault('_legacy_save_aliases', {})[artifact_id(observed_path)] = (
+                self.document_id, self.document_generation)
+        elif registry is None and transition['invalidates_refs']:
+            self._legacy_save_aliases = {}
         if transition["invalidates_refs"]:
             self.topology_epoch += 1
             self._fabric_epochs = {}
@@ -1926,6 +2109,35 @@ class V3Facade:
         target_guard = None
         observed_preconditions = ()
         with self.session.writer():
+            importing_avatar = value['capability_id'] == 'api.import_api.ImportAvatar'
+            creates_owned_data = value['capability_id'] in {
+                'api.pattern_api.CreatePatternWithPoints', 'api.fabric_api.AddFabric',
+            }
+            if importing_avatar:
+                from .fabric_checkpoint import returned
+
+                count = returned(self.session.call({
+                    'kind': 'api', 'capability_id': 'api.export_api.GetAvatarCount',
+                    'module': 'export_api', 'function': 'GetAvatarCount', 'workflow': None,
+                    'args': [], 'kwargs': {},
+                }, timeout=deadline - time.monotonic()))
+                if type(count) is not int or count != 0:
+                    raise ValueError('AVATAR_IMPORT_REQUIRES_EMPTY_AVATAR_SCENE')
+                observed_preconditions = ('checkpoint_valid', 'empty_avatar_scene_observed')
+            if value['capability_id'] == 'workflow.qt_retopology':
+                from .qt_native_operations import retopology_indices
+
+                snapshot = self.session.inspect().value
+                indices = retopology_indices(value['kwargs'])
+                resolved = {row['index']: row for row in snapshot['patterns']
+                            if row['resolution'] == 'resolved'}
+                if any(index not in resolved for index in indices):
+                    raise ValueError('TARGET_UNRESOLVED')
+                capsules = [self.session.target_guard(resolved[index], snapshot)['pattern']
+                            for index in indices]
+                target_guard = ({'patterns': capsules} if 'pattern_indices' in value['kwargs']
+                                else {'pattern': capsules[0]})
+                observed_preconditions = ('target_resolved',)
             if value["capability_id"] in {
                 "api.pattern_api.SetPatternPieceName",
                 "api.fabric_api.AssignFabricToPattern",
@@ -1977,7 +2189,8 @@ class V3Facade:
                     observed_preconditions = ('target_resolved', 'arrangement_point_observed')
             if (
                 effects & {"scene_write", "destructive"}
-                and self.session.bridge.transactions.owner(self.session.instance) is None
+                and (importing_avatar or creates_owned_data
+                     or self.session.bridge.transactions.owner(self.session.instance) is None)
             ):
                 checkpoint = self.session.checkpoint({}, timeout=deadline - time.monotonic())
                 if not checkpoint["valid"]:
@@ -1990,6 +2203,8 @@ class V3Facade:
                         "requested_capability_id": value["capability_id"],
                         "checkpoint": checkpoint,
                     }
+                if creates_owned_data:
+                    observed_preconditions += ('checkpoint_valid', 'owned_fixture_checkpoint')
             result = self.session.call(
                 value,
                 timeout=deadline - time.monotonic(),

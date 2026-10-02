@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import asdict
@@ -87,6 +88,7 @@ def run_step_chunks(
 
     Caller owns writer/checkpoint/arrangement. This never retries a chunk or kills MD.
     A successful bounded native Simulate contract accounts for steps, not convergence.
+    Export settling uses two no-op controls and calibrated completed-chunk geometry.
     """
     if (
         not chunks
@@ -112,21 +114,57 @@ def run_step_chunks(
         "reason_code": None,
     }
     from ..simulation_geometry import ExportGeometrySample, NativeObjGeometryObserver
+    from ..settling_observation import (
+        ExportSettlingObservation,
+        calibrate_settling,
+        export_sample_data,
+    )
 
     report["geometry_samples"] = []
+    export_observation = None
+    export_scope = None
+    area_reference = None
+    requested_metric_samples = []
     observe_geometry = geometry_observer is not None and (
         profile.mode == "observed_settling"
         or isinstance(geometry_observer, NativeObjGeometryObserver)
+    )
+    can_calibrate_rest = (
+        profile.mode == "observed_settling"
+        and len(chunks) >= max(3, profile.consecutive_samples + 1)
     )
     if cancel():
         report.update(status="cancelled", observation_cancel_requested=True)
         return report
 
     def sample(request_id):
+        nonlocal export_scope
         observed = geometry_observer(request_id)
         if isinstance(observed, ExportGeometrySample):
             if observed.source is not session or observed.request_id != request_id:
                 raise SimulationError("SIMULATION_GEOMETRY_SAMPLE_SCOPE_MISMATCH")
+            if can_calibrate_rest:
+                evidence = observed.evidence
+                scope = evidence.get("scope") or {}
+                identity = {
+                    key: scope.get(key)
+                    for key in (
+                        "session_id", "document_id", "document_generation", "instance",
+                        "runtime_fingerprint",
+                    )
+                }
+                identity.update(
+                    target_kind=evidence.get("target_kind"),
+                    export_profile_sha256=evidence.get("export_profile_sha256"),
+                )
+                if (
+                    evidence.get("target_kind") != "garment"
+                    or any(value is None for value in identity.values())
+                    or (evidence.get("simulation_request") or {}).get("request_id") != request_id
+                    or (export_scope is not None and identity != export_scope)
+                ):
+                    raise SimulationError("SIMULATION_GEOMETRY_SAMPLE_SCOPE_MISMATCH")
+                export_scope = identity
             report["geometry_samples"].append(deepcopy(observed.evidence))
             calibration = getattr(geometry_observer, "calibration", None)
             if calibration is not None:
@@ -136,22 +174,127 @@ def run_step_chunks(
     def observation_failure(error):
         exports = deepcopy(getattr(geometry_observer, "records", []))
         last = exports[-1].get("export", {}) if exports else {}
-        unknown = last.get("effect_state") == "unknown"
+        read_axes = (getattr(error, "host_failure_diagnostic", None) or {}).get(
+            "reported_result_axes", {}
+        )
+        unknown = (
+            last.get("effect_state") == "unknown"
+            or last.get("native_inflight_possible") is True
+            or uncertain_result(last.get("native_result") or {})
+            or uncertain_result(read_axes)
+        )
+        reason = getattr(error, "reason_code", None)
+        if reason is None:
+            reason = str(error) if str(error).startswith("SETTLING_") else "GEOMETRY_OBSERVATION_FAILED"
         report.update(
             status="recovery_required" if unknown else "failed",
-            reason_code=getattr(error, "reason_code", "GEOMETRY_OBSERVATION_FAILED"),
+            reason_code=reason,
             effect_state="unknown" if unknown else report["effect_state"],
             native_inflight_possible=unknown,
+            native_inflight=None if unknown else report["native_inflight"],
             geometry_exports=exports,
+            settled=None,
+            settling_state="geometry_unusable",
         )
+
+    def calibrated_observation(status="completed"):
+        trajectory = export_observation.finish(status)
+        calibration = calibrate_settling(
+            trajectory, expected_area_mm2=area_reference["expected_area_mm2"]
+        )
+        report["settling_observation"] = trajectory
+        report["settling_calibration"] = calibration
+        limits = calibration["limits"]
+        qualified = not area_reference["limits"] and not any(
+            limit not in {
+                "SETTLING_NO_MOTION_BEYOND_RESOLUTION",
+                "SETTLING_REST_NOT_OBSERVED_IN_LAST_TWO_EQUAL_CHUNKS",
+            }
+            for limit in limits
+        )
+        calibrated_rest = calibration["settling_verified"] if qualified else None
+        requested_count = max(2, profile.consecutive_samples)
+        trailing = trajectory["chunks"][-requested_count:]
+        scale_mm = None
+        if calibration["unit"].get("unit") is not None:
+            from ..settling_observation import UNIT_MM
+
+            scale_mm = UNIT_MM[calibration["unit"]["unit"]]
+        profile_rest = (
+            scale_mm is not None
+            and len(trailing) == requested_count
+            and len({chunk["requested_steps"] for chunk in trailing}) == 1
+            and len(requested_metric_samples) >= requested_count
+            and all(
+                value * scale_mm / 1000.0 <= profile.settling_threshold_m
+                for value in requested_metric_samples[-requested_count:]
+            )
+        )
+        physical_rest = calibrated_rest is True and profile_rest
+        report["physical_rest_observed"] = physical_rest
+        # The SimulationProfile settling contract also requires a measured
+        # collision-clear state. An OBJ export cannot establish that state.
+        settled = None
+        differences = calibration["chunk_differences_mm"]
+        value_mm = differences[-1]["linf"] if differences else None
+        tolerance_mm = calibration["rest_tolerance"]["value_mm"]
+        return {
+            "settled": settled,
+            "state": "calibrated_rest_collision_unobserved" if physical_rest
+            else "calibrated_not_settled" if qualified else "calibration_unverified",
+            "metric": "linf_coordinate_displacement_m",
+            "value_m": None if value_mm is None else value_mm / 1000.0,
+            "threshold_m": None if tolerance_mm is None else tolerance_mm / 1000.0,
+            "evidence_id": calibration["evidence_id"],
+            "quality_scope": calibration["scope"],
+            "requested_metric": profile.settling_metric,
+            "requested_threshold_m": profile.settling_threshold_m,
+            "requested_consecutive_samples": profile.consecutive_samples,
+            "collisions_clear": None,
+            "remaining": [*area_reference["limits"], *limits, "COLLISION_OBSERVER_UNAVAILABLE"],
+        }
+
+    def finish_report():
+        if export_observation is not None:
+            status = report["status"]
+            observation = calibrated_observation(
+                "completed" if status in {"completed", "budget_exhausted"} else status
+            )
+            report["settled"] = observation["settled"]
+            report["settling_state"] = observation["state"]
+        report["geometry_exports"] = deepcopy(getattr(geometry_observer, "records", []))
+        report["observation_cancel_requested"] = bool(cancel())
+        return report
 
     before = None
     if observe_geometry:
         try:
             before = sample(None)
+            if can_calibrate_rest and isinstance(before, ExportGeometrySample):
+                if cancel():
+                    report["status"] = "cancelled"
+                    return finish_report()
+                control = sample(None)
+                if (
+                    not isinstance(control, ExportGeometrySample)
+                    or before.evidence["scope"] != control.evidence["scope"]
+                ):
+                    raise SimulationError("SIMULATION_GEOMETRY_NOOP_SCOPE_CHANGED")
+                if cancel():
+                    report["status"] = "cancelled"
+                    return finish_report()
+                area_reference = _settling_area_reference(session, control)
+                report["settling_area_reference"] = area_reference
+                export_observation = ExportSettlingObservation(
+                    export_sample_data(before),
+                    export_sample_data(control),
+                    requested_steps=profile.total_steps,
+                    max_call_steps=profile.max_call_steps,
+                )
+                before = control
         except Exception as error:
             observation_failure(error)
-            return report
+            return finish_report()
     consecutive = 0
     for count in chunks:
         if cancel():
@@ -199,13 +342,33 @@ def run_step_chunks(
         report["effect_state"] = "applied"
         after = None
         if observe_geometry:
+            if export_observation is not None and cancel():
+                report["status"] = "cancelled"
+                break
             try:
                 after = sample(result["request_id"])
+                if export_observation is not None:
+                    if not isinstance(after, ExportGeometrySample):
+                        raise SimulationError("SIMULATION_GEOMETRY_SAMPLE_SCOPE_MISMATCH")
+                    old_positions = export_sample_data(before)["positions"]
+                    new_sample = export_sample_data(after)
+                    deltas_squared = [
+                        sum((left - right) ** 2 for left, right in zip(a, b, strict=True))
+                        for a, b in zip(old_positions, new_sample["positions"], strict=True)
+                    ]
+                    requested_metric_samples.append(
+                        math.sqrt(max(deltas_squared))
+                        if profile.settling_metric == "max_vertex_displacement_m"
+                        else math.sqrt(sum(deltas_squared) / len(deltas_squared))
+                    )
+                    export_observation.append(new_sample, steps=count, result=result)
             except Exception as error:
                 observation_failure(error)
                 break
         if profile.mode == "observed_settling":
-            if isinstance(before, ExportGeometrySample) or isinstance(after, ExportGeometrySample):
+            if export_observation is not None:
+                observation = calibrated_observation()
+            elif isinstance(before, ExportGeometrySample) or isinstance(after, ExportGeometrySample):
                 from ..simulation_geometry import REMAINING
 
                 observation = {
@@ -228,12 +391,15 @@ def run_step_chunks(
                     observation = {"settled": None, "state": "geometry_unusable", "value_m": None}
             report["observations"].append(observation)
             report["settling_state"] = observation["state"]
-            consecutive = consecutive + 1 if observation["settled"] is True else 0
-            report["settled"] = (
-                consecutive >= profile.consecutive_samples
-                if observation["settled"] is not None
-                else None
-            )
+            if export_observation is not None:
+                report["settled"] = observation["settled"]
+            else:
+                consecutive = consecutive + 1 if observation["settled"] is True else 0
+                report["settled"] = (
+                    consecutive >= profile.consecutive_samples
+                    if observation["settled"] is not None
+                    else None
+                )
             before = after
             if report["settled"] is True:
                 report["status"] = "completed"
@@ -244,9 +410,67 @@ def run_step_chunks(
             if profile.mode == "fixed_steps" or report["settled"] is True
             else "budget_exhausted"
         )
-    report["geometry_exports"] = deepcopy(getattr(geometry_observer, "records", []))
-    report["observation_cancel_requested"] = bool(cancel())
-    return report
+    return finish_report()
+
+
+def _settling_area_reference(session, sample):
+    """Use native snapshot areas only with the installed, measured pattern-unit binding."""
+    from ..contracts import runtime_fingerprint
+    from ..geometry_probe import observed_pattern_unit
+
+    snapshot = session.inspect()
+    value, scope = snapshot.value, sample.evidence["scope"]
+    if (
+        snapshot.source is not session
+        or snapshot_hash(value) != scope.get("snapshot_sha256")
+        or value.get("runtime_fingerprint") != scope.get("runtime_fingerprint")
+    ):
+        raise SimulationError("SIMULATION_GEOMETRY_AREA_SNAPSHOT_SCOPE_MISMATCH")
+    reference = {
+        "snapshot_sha256": snapshot_hash(value),
+        "pattern_areas": [],
+        "unit_binding": None,
+        "expected_area_mm2": None,
+        "limits": [],
+    }
+    patterns = value.get("patterns")
+    if (
+        not isinstance(patterns, list)
+        or not patterns
+        or value.get("pattern_count") != len(patterns)
+        or any(
+            type(pattern.get("area")) not in (int, float)
+            or not math.isfinite(pattern["area"])
+            or pattern["area"] <= 0
+            or (pattern.get("field_errors") or {}).get("area")
+            for pattern in patterns
+        )
+    ):
+        reference["limits"].append("SETTLING_PATTERN_AREA_UNOBSERVED")
+        return reference
+    reference["pattern_areas"] = [
+        {"ref": pattern.get("ref"), "index": pattern["index"], "area": pattern["area"]}
+        for pattern in patterns
+    ]
+    runtime = getattr(session, "_runtime_snapshot", None)
+    try:
+        if not isinstance(runtime, dict) or runtime_fingerprint(runtime) != value["runtime_fingerprint"]:
+            raise SimulationError("SETTLING_PATTERN_UNIT_UNOBSERVED")
+        unit = observed_pattern_unit(runtime, session.instance)
+        if unit.get("unit") != "mm" or unit.get("meters_per_native_unit") != 0.001:
+            raise SimulationError("SETTLING_PATTERN_UNIT_UNOBSERVED")
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        reference["limits"].append(getattr(error, "reason_code", str(error)))
+        return reference
+    try:
+        area = math.fsum(pattern["area"] for pattern in patterns)
+    except OverflowError:
+        area = math.inf
+    if not math.isfinite(area):
+        reference["limits"].append("SETTLING_PATTERN_AREA_UNOBSERVED")
+        return reference
+    reference.update(unit_binding=unit, expected_area_mm2=area)
+    return reference
 
 
 class SimulationRunner:

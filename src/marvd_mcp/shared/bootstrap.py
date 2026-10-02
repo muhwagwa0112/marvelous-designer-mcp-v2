@@ -590,7 +590,17 @@ def bootstrap_probe(
     if timestamp.tzinfo is None:
         raise BootstrapMismatch("BOOTSTRAP_TIME_INVALID", receipt)
     age = (datetime.now(UTC) - timestamp).total_seconds()
-    if age < -5 or age > max_age_seconds:
+    resident = None
+    if age > max_age_seconds:
+        from .pump_protocol import pump_path, read_pump
+
+        resident = read_pump(
+            pump_path(Path(config["state_root"]), pid),
+            secret=secret,
+            identity=receipt["instance"],
+            bundle_id=bundle_id,
+        )
+    if age < -5 or (age > max_age_seconds and resident is None):
         raise BootstrapMismatch("BOOTSTRAP_STALE", receipt)
     verify_bundle(Path(wrapper_path).resolve().parent, bundle_id)
     return receipt

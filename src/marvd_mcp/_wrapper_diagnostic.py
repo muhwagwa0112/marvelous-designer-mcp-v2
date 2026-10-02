@@ -34,6 +34,12 @@ def _entry_diagnostic(stage, error=None):
         if error is not None:
             # Never call str/repr on an exception, or copy its args/attributes.
             event["exception_type"] = type(error).__name__[:80]
+            if type(error) is ModuleNotFoundError:
+                import re
+
+                missing = error.name
+                if type(missing) is str and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]{0,127}", missing):
+                    event["missing_module"] = missing
         _diagnostic_events.append(event)
         if _diagnostic_process is None and stage in {"entry_imported", "main_start", "main_return"}:
             # Only reuse the identity primitive after verified entry import loaded it.

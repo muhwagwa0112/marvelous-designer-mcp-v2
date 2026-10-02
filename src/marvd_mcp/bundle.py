@@ -29,7 +29,7 @@ from .shared.config_codec import absolute_path, compute_config_digest, validate_
 
 PLUGIN_TITLE = "MarvD MCP Dispatcher v3"
 CANDIDATE_TITLE = CANDIDATE_PROFILE_TITLE
-V4_ONLY_FILES = ("ipc_files.py", "ipc_v4.py")
+V4_ONLY_FILES = ("ipc_v4.py",)
 REQUIRED_SHARED = {"codec.py", "config_codec.py", "bootstrap.py", "protocol.py"}
 
 
@@ -83,6 +83,7 @@ def _source_files(
     for name in ("marvd_mcp_v3.py", "marvd_mcp_dispatcher.py"):
         files[name] = plugins.joinpath(name).read_bytes()
     files["ipc_v3.py"] = package.joinpath("ipc_v3.py").read_bytes()
+    files["ipc_files.py"] = package.joinpath("ipc_files.py").read_bytes()
     files["results.py"] = package.joinpath("results.py").read_bytes()
     if profile_version == CANDIDATE_PROFILE_VERSION:
         # The candidate profile carries the v4 wire, the shared queue mechanics and the ctypes
@@ -151,7 +152,16 @@ if _entry_name not in _s.modules:
 _entry_diagnostic("entry_imported")
 _diagnostic_stage = "main_start"
 _entry_diagnostic("main_start")
-_s.modules[_entry_name].main(SIDECAR_PATH, BUNDLE_ID, __file__)
+import inspect as _inspect
+_main = _s.modules[_entry_name].main
+_parameters = _inspect.signature(_main).parameters
+_resident_supported = "resident" in _parameters or any(
+    _parameter.kind == _inspect.Parameter.VAR_KEYWORD for _parameter in _parameters.values()
+)
+if _resident_supported:
+    _main(SIDECAR_PATH, BUNDLE_ID, __file__, resident=True)
+else:
+    _main(SIDECAR_PATH, BUNDLE_ID, __file__)
 _entry_diagnostic("main_return")
 '''
     header, body = text.split('_root = ', 1)
@@ -186,6 +196,8 @@ def install_plugin_bundle(
     authority_root: str | Path | None = None,
     native_bindings: dict[str, Any] | None = None,
     domain_profiles: dict[str, Any] | None = None,
+    qt_dependency_root: str | Path | None = None,
+    python_stable_abi_dll: str | Path | None = None,
 ) -> dict[str, Any]:
     """Create files only. ``source_root`` explicitly selects development sources.
 
@@ -220,7 +232,24 @@ def install_plugin_bundle(
             if not isinstance(binding, dict) or binding.get("profile_id") != profile_id:
                 raise ValueError("FINAL_BINDING_PROFILE_MISMATCH:" + str(capability))
     files, server_hash = _source_files(source_root, profile_version)
-    for workflow in ("runtime_manifest", "scene_info"):
+    if qt_dependency_root is not None:
+        from .qt_dependencies import select_qt_dependency_files
+
+        package = (
+            absolute_path(str(source_root)) / "src" / "marvd_mcp"
+            if source_root is not None else importlib.resources.files("marvd_mcp")
+        )
+        for name in ("qt_dependencies.py", "qt_observation.py", "qt_native_operations.py"):
+            files[name] = package.joinpath(name).read_bytes()
+        selected = select_qt_dependency_files(
+            qt_dependency_root, python_stable_abi_dll=python_stable_abi_dll
+        )
+        for name, path in selected.items():
+            files["dependencies/qt/" + name] = path.read_bytes()
+    workflows = ["runtime_manifest", "scene_info"]
+    if qt_dependency_root is not None:
+        workflows.extend(("qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta"))
+    for workflow in workflows:
         capability = "workflow." + workflow
         binding = {
             "profile_id": profile_id,

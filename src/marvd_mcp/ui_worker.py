@@ -837,6 +837,26 @@ class UIWorkerClient:
         if self.pid is None:
             raise UIWorkerError("BOOTSTRAP_PID_REQUIRED")
         process = observe_process_identity(self.pid)
+        from .atomic import atomic_write_json, read_json
+        from .shared.codec import sign, verify
+        from .shared.config_codec import load_bridge_config, read_secret
+        from .shared.pump_protocol import pump_path
+
+        config = load_bridge_config(sidecar_path)
+        secret = read_secret(config)
+        physical = {
+            key: process[key] for key in ("pid", "process_created_at", "executable_identity")
+        }
+        start_path = pump_path(Path(config["state_root"]), self.pid).with_suffix(".startup.json")
+        try:
+            attempted = read_json(start_path)
+        except (OSError, ValueError):
+            attempted = None
+        if (
+            isinstance(attempted, dict) and verify(attempted, secret)
+            and attempted.get("instance") == physical
+        ):
+            raise UIWorkerError("BACKGROUND_PUMP_STARTUP_UNCERTAIN", delivery_uncertain=True)
         challenge, reused = self._bootstrap_challenge(
             sidecar_path=sidecar_path,
             process=process,
@@ -859,6 +879,10 @@ class UIWorkerClient:
             "plugin_title": self.plugin_title,
         }
         reply = self._run("bootstrap", challenge, bootstrap=context)
+        if reply.get("trigger_attempted"):
+            attempted = {"instance": physical, "challenge": challenge}
+            attempted["signature"] = sign(attempted, secret)
+            atomic_write_json(start_path, attempted)
         reply["bootstrap_challenge"] = challenge
         reply["bootstrap_intent_reused"] = reused
         return reply
@@ -1314,7 +1338,20 @@ def resolve_scoped_selector(
     return matches[0]
 
 
-def _menu_bars(window: Any, *, deadline: float) -> list[Any]:
+def _menu_bars(
+    window: Any, *, deadline: float, wait_for_publication: bool = False
+) -> list[Any]:
+    if wait_for_publication:
+        while True:
+            try:
+                return _menu_bars(window, deadline=deadline)
+            except UIWorkerError as error:
+                remaining = deadline - time.monotonic()
+                if error.reason_code != "UI_MENU_ROOT_REQUIRED" or remaining <= 0:
+                    raise
+                # No input has been sent; wait only inside the original
+                # bootstrap budget for Qt to publish its title/menu tree.
+                time.sleep(min(0.1, remaining))
     bars = window.children(control_type="MenuBar")
     if not bars:
         # Observed MD 2026 title-frame host: menus live in the title-bar subtree,
@@ -1452,6 +1489,8 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     user32.GetWindow.restype = wintypes.HWND
     user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
     user32.GetAncestor.restype = wintypes.HWND
+    user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetClassNameW.restype = ctypes.c_int
     for name in ("IsWindow", "IsWindowVisible", "IsWindowEnabled", "SetForegroundWindow"):
         getattr(user32, name).argtypes = [wintypes.HWND]
         getattr(user32, name).restype = wintypes.BOOL
@@ -1534,13 +1573,31 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         candidates = [hwnd for hwnd in windows() if not user32.GetWindow(hwnd, 4)]
         if not candidates:
             raise UIWorkerError("UI_OWNER_WINDOW_REQUIRED")
+        if payload.get("action") == "bootstrap":
+            # MD's Qt main frame has a distinct native window class. Resolve
+            # that exact process-owned frame before asking UIA for descendants:
+            # cold accessibility enumeration of every candidate can block
+            # inside Qt before our menu search starts. Actual menu selectors
+            # and focus/identity checks still approve the input below.
+            native_hosts = []
+            for hwnd in candidates:
+                native_class = ctypes.create_unicode_buffer(128)
+                user32.GetClassNameW(hwnd, native_class, len(native_class))
+                if re.fullmatch(r"Qt[0-9]+QWindowIcon", native_class.value):
+                    native_hosts.append(hwnd)
+            if len(native_hosts) == 1:
+                owner = native_hosts[0]
+                owner_evidence = {
+                    "owner_candidates": candidates, "menu_bar_hosts": [],
+                    "selection": "unique_md_qt_main_frame", "host_wait_seconds": 0,
+                }
         # The owner is decided by evidence - the window that carries the menu the reviewed click
         # walks - never by the count of visible windows. A start-up window or a main frame whose
         # title bar is still being built is waited out inside the caller's own budget instead of
         # being taken as the click target, and a tie is refused rather than guessed at.
         host_started = time.monotonic()
         host_deadline = min(deadline, host_started + OWNER_HOST_WAIT_SECONDS)
-        while True:
+        while owner is None:
             hosts = [hwnd for hwnd in candidates if menu_bar_host(hwnd)]
             waited = round(time.monotonic() - host_started, 3)
             owner_evidence = {
@@ -2003,7 +2060,9 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         menu_opened = False
         try:
             _diagnostic_stage("menu_roots")
-            top_roots = _menu_bars(window, deadline=deadline)
+            top_roots = _menu_bars(
+                window, deadline=deadline, wait_for_publication=payload.get("action") == "bootstrap"
+            )
             _diagnostic_stage("plugin_selector")
             top = resolve_scoped_selector(
                 top_roots, titles={"Plugin", "Plugins", "플러그인"}, deadline=deadline
@@ -2155,6 +2214,11 @@ def invoke_bounded_action(payload: dict[str, Any]) -> dict[str, Any]:
 
 def _worker_main() -> None:
     global _diagnostic_active, _diagnostic_stage_count, _diagnostic_context
+    if os.name == "nt":
+        # This disposable client owns no GUI windows. UI Automation requires
+        # its COM caller to use MTA; choose it before importing pywinauto or
+        # comtypes instead of inheriting an accidental STA initialization.
+        sys.coinit_flags = 0
     from .shared.codec import canonical_bytes, loads
 
     payload = loads(sys.stdin.buffer.read(64 * 1024 + 1))

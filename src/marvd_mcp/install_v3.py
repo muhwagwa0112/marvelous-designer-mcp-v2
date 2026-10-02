@@ -73,6 +73,7 @@ def shadow_install(
     plugin_settings: Path | None = None,
     profile_version: int = 3,
     authority_root: Path | None = None,
+    qt_dependency_root: Path | None = None,
 ) -> dict[str, Any]:
     from .config import PUBLIC_PLUGIN_SETTINGS
     from .install import CODEX_CONFIG, _codex_command
@@ -101,6 +102,7 @@ def shadow_install(
         domain_profiles=domain_profiles,
         profile_version=profile_version,
         authority_root=authority_root,
+        qt_dependency_root=qt_dependency_root,
     )
     plugin_title = record["plugin_title"]
     record.update(
@@ -460,6 +462,7 @@ def main() -> None:
     parser.add_argument("--profile", default="core_readonly")
     parser.add_argument("--profile-version", type=int, choices=(3, 4), default=3)
     parser.add_argument("--authority-root", type=Path)
+    parser.add_argument("--qt-dependencies", type=Path, help="matching binding-only dependency source")
     parser.add_argument("--shadow-name", default="marvelous-designer-v3")
     parser.add_argument(
         "--register", action="store_true", help="explicitly register a new shadow; never cut over"
@@ -504,6 +507,7 @@ def main() -> None:
             allow_local_edits=args.allow_local_edits,
             profile_version=args.profile_version,
             authority_root=args.authority_root,
+            qt_dependency_root=args.qt_dependencies,
             shadow_name=args.shadow_name,
         )
     print(json.dumps(result, indent=2, ensure_ascii=False))

@@ -116,6 +116,23 @@ def dimension_fixture_recipe(recipe):
     return source, targets
 
 
+def created_pattern_reference(session, item):
+    """Resolve a scene ref without confusing it with a recipe's geometry ref."""
+    identity = item.get('native_identity_sha256')
+    if identity is None:
+        # The geometry inspector retains its original validation responsibility
+        # for callers already supplying a scene reference.
+        return item['ref']
+    snapshot = session.inspect().value
+    rows = [row for row in snapshot['patterns'] if row['index'] == item['native_index']]
+    if (snapshot['document_id'] != item.get('document_id') or len(rows) != 1
+            or rows[0].get('resolution') != 'resolved'
+            or rows[0].get('information') is None
+            or digest({'name': rows[0]['name'], 'information': rows[0]['information']}) != identity):
+        raise ValueError('DIMENSION_CREATED_TARGET_CHANGED')
+    return rows[0]['ref']
+
+
 def edit_owned_dimensions(session, created, targets, checkpoint, *, cancel=lambda: False):
     """Operate only on newly created recipe indices using the existing guarded route."""
     from .fabric_checkpoint import returned
@@ -136,7 +153,7 @@ def edit_owned_dimensions(session, created, targets, checkpoint, *, cancel=lambd
         raise ValueError("DIMENSION_EXISTING_PATTERN_REFUSED")
     observations, moves = [], []
     for item in created:
-        observed = inspect_pattern_geometry(session, item["ref"])
+        observed = inspect_pattern_geometry(session, created_pattern_reference(session, item))
         if observed["unit_binding"]["unit"] != "mm":
             raise ValueError("DIMENSION_NATIVE_UNIT_UNQUALIFIED")
         geometry = point_geometry(

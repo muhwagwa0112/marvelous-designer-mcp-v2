@@ -9,14 +9,13 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
 
-from .named_pipe import MAX_FRAME_BYTES, BrokerUnavailable, call
+from .named_pipe import MAX_FRAME_BYTES, BrokerUnavailable, FrameRejected, call
 from .service import SCHEMA_VERSION, broker_ready, clear_descriptor, read_descriptor
-from .store import broker_root
+from .store import RESULT_CHUNK_BYTES, broker_root
 
 AUTOSTART_ENV = "MARVD_BROKER_AUTOSTART"
 EXPECTED_SERVICE_ENV = "MARVD_BROKER_EXPECTED_SERVICE"
@@ -53,56 +52,21 @@ def _package_env() -> dict[str, str]:
     return env
 
 
-def launch_broker(root: Path, *, python: str | None = None, on_spawn=None) -> dict:
-    """Start a detached broker process and report which flags the OS accepted."""
-    root = Path(root)
+def launch_broker(
+    root: Path, *, python: str | None = None, on_spawn=None, timeout: float = 20.0,
+) -> dict:
+    """Create the fixed broker through local WMI outside the MCP caller's job."""
+    from .wmi_launch import launch_fixed_broker
+
+    root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
-    log = (root / "broker.out.log").open("ab")
-    # `marvd_mcp.__main__` is the MCP server entry point, so the broker starts through the CLI.
-    base = [python or sys.executable, "-m", "marvd_mcp.cli", "--root", str(root), "broker-serve"]
     env = _package_env()
     env["MARVD_BROKER_ROOT"] = str(root)
     env.pop(EXPECTED_SERVICE_ENV, None)  # old caller restriction is not the new service identity
-    attempts = [
-        (
-            "breakaway",
-            subprocess.DETACHED_PROCESS
-            | subprocess.CREATE_NEW_PROCESS_GROUP
-            | getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000),
-        ),
-        ("detached", subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP),
-    ]
-    last: OSError | None = None
-    try:
-        for label, flags in attempts:
-            try:
-                process = subprocess.Popen(
-                    base,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=log,
-                    creationflags=flags,
-                    close_fds=True,
-                    env=env,
-                    cwd=str(root),
-                )
-            except OSError as error:
-                last = error
-                continue
-            record = {
-                "pid": process.pid,
-                "creation_flags": label,
-                "command": base,
-                "cwd": str(root),
-                "launcher_pid": os.getpid(),
-                "environment": {key: env.get(key) for key in ("MARVD_BROKER_ROOT", "PYTHONPATH")},
-            }
-            if on_spawn is not None:
-                on_spawn(record)  # before ready polling or any job; no callback-failure spawn retry
-            return record
-        raise BrokerUnavailable(f"broker_spawn_failed:{last}")
-    finally:
-        log.close()
+    record = launch_fixed_broker(root, python or sys.executable, env, timeout=timeout)
+    if on_spawn is not None and record.get("spawned") is True:
+        on_spawn(record)  # Actual created PID, before ready polling; no callback-failure retry.
+    return record
 
 
 class BrokerClient:
@@ -138,6 +102,7 @@ class BrokerClient:
     def ensure(
         self, *, timeout: float = 20.0, autostart: bool | None = None, on_launch=None
     ) -> dict:
+        deadline = time.monotonic() + max(0.0, timeout)
         descriptor = self.live()
         if descriptor is not None:
             return descriptor
@@ -146,15 +111,15 @@ class BrokerClient:
         allowed = autostart_enabled() if autostart is None else autostart
         if not allowed:
             raise BrokerUnavailable("autostart_disabled")
-        launched = (
-            launch_broker(self.root, on_spawn=on_launch)
-            if on_launch is not None
-            else launch_broker(self.root)
-        )
-        deadline = time.monotonic() + max(0.0, timeout)
+        launched = launch_broker(self.root, on_spawn=on_launch,
+                                 timeout=max(0.0, deadline - time.monotonic()))
         while True:
             descriptor = self.live()
             if descriptor is not None:
+                if launched.get("launch_method") == "local_wmi":
+                    from .wmi_launch import validate_ready_service
+
+                    validate_ready_service(descriptor, launched)
                 descriptor = dict(descriptor, launched=launched)
                 return descriptor
             if time.monotonic() >= deadline:
@@ -182,6 +147,7 @@ class BrokerClient:
         if descriptor is None:
             raise BrokerUnavailable("broker_not_running")
         payload: dict = {"op": op, "nonce": descriptor.get("nonce")}
+        payload["response_max_bytes"] = min(self.max_frame_bytes, MAX_FRAME_BYTES)
         if args is not None:
             payload["args"] = args
         answer = call(
@@ -201,7 +167,24 @@ class BrokerClient:
         return self.request("submit", args)
 
     def status(self, job_id: str) -> dict:
-        return self.request("status", {"job_id": job_id})
+        from . import control as control_plane
+
+        try:
+            answer = self.request("status", {"job_id": job_id})
+        except FrameRejected as error:
+            if error.reason_code != "frame_too_large":
+                raise
+        else:
+            if answer.get("reason_code") != "response_too_large":
+                return answer
+        return control_plane.status(job_id, root=self.root, max_bytes=self.max_frame_bytes)
+
+    def result(
+        self, job_id: str, *, offset: int = 0, limit: int = RESULT_CHUNK_BYTES,
+        field: str = "result", sha256: str | None = None,
+    ) -> dict:
+        return self.control("result", job_id=job_id, offset=offset, limit=limit,
+                            field=field, sha256=sha256)
 
     def events(self, job_id: str, *, after: int = 0) -> dict:
         return self.request("events", {"job_id": job_id, "after": after})
@@ -228,11 +211,29 @@ class BrokerClient:
 
         if self.live() is not None:
             try:
-                return self.request(op, args, ensure=False)
+                answer = self.request(op, args, ensure=False)
+                # Older resident services may still emit the frame-size refusal
+                # or lack result retrieval. Read the same authenticated root;
+                # never resubmit work or repeat a cancellation to recover a reply.
+                if op in {"status", "cancel"} and answer.get("reason_code") == "response_too_large":
+                    return control_plane.status(args["job_id"], root=self.root,
+                                                max_bytes=self.max_frame_bytes)
+                if not (op == "result" and answer.get("reason_code") == "op_unknown"):
+                    return answer
             except BrokerUnavailable:
                 pass
+            except FrameRejected as error:
+                if error.reason_code != "frame_too_large" or op not in {"status", "cancel", "result"}:
+                    raise
+                if op == "cancel":
+                    return control_plane.status(args["job_id"], root=self.root,
+                                                max_bytes=self.max_frame_bytes)
         if op == "status":
-            return control_plane.status(args["job_id"], root=self.root)
+            return control_plane.status(args["job_id"], root=self.root, max_bytes=self.max_frame_bytes)
+        if op == "result":
+            if set(args) - {"job_id", "offset", "limit", "field", "sha256"}:
+                raise ValueError("JOB_RESULT_ARGUMENT_INVALID")
+            return control_plane.result(root=self.root, max_bytes=self.max_frame_bytes, **args)
         if op == "events":
             return {
                 "job_id": args["job_id"],
@@ -241,7 +242,7 @@ class BrokerClient:
                 ),
             }
         if op == "cancel":
-            return control_plane.cancel(args["job_id"], root=self.root)
+            return control_plane.cancel(args["job_id"], root=self.root, max_bytes=self.max_frame_bytes)
         raise ValueError(f"control op not supported: {op}")
 
 

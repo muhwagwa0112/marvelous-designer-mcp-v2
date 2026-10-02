@@ -118,7 +118,7 @@ class BlenderFbxInspector:
                 or addon_digest(self.addon) != self.addon_hash
             ):
                 return FormatInspection('failed', reason_code='FBX_INSPECTION_SCOPE_CHANGED')
-            # The child enumerates every FileName/RelativeFilename property in the
+            # The child enumerates every FileName/Filename/RelativeFilename property in the
             # element tree, so the returned set is the file's external-asset set for
             # this format. Resolution against approved roots stays with verify_bundle.
             references = tuple(dict.fromkeys(result.get('asset_paths') or ()))
@@ -131,7 +131,7 @@ class BlenderFbxInspector:
                     'evidence_path': str(response_file),
                     'response_sha256': sha256_file(response_file),
                     'reference_scan': (
-                        'all_FileName_and_RelativeFilename_properties_in_element_tree'
+                        'all_FileName_Filename_and_RelativeFilename_properties_in_element_tree'
                     ),
                     'embedded_media_scope': 'not_extracted_or_enumerated',
                     'uv_scope_verified': False,

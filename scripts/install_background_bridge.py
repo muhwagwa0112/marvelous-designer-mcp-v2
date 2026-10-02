@@ -1,0 +1,162 @@
+"""Install the resident MD bridge beside existing registrations.
+
+Without --runtime this installs a read-only discovery bundle. With an actual
+runtime manifest it installs the existing reviewed native domain bindings.
+The native hook product binds only this installation's generated wrapper.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import uuid
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / 'src'))
+
+from marvd_mcp.atomic import atomic_write_bytes, atomic_write_json
+from marvd_mcp.bundle import install_plugin_bundle
+from marvd_mcp.install_v3 import _protect_state
+from marvd_mcp.security import load_or_create_secret
+from marvd_mcp.shared.codec import loads
+from scripts.build_win32_bootstrap import build_native_bootstrap
+
+
+def install(*, destination, qt_dependencies, executable, registration, runtime=None,
+            retopology_dialog=None, consumers=None, qt_sdk_path=None):
+    root = Path(destination).resolve()
+    executable, registration = Path(executable).resolve(strict=True), Path(registration).resolve(strict=True)
+    anchor = root / 'deployments' / str(uuid.uuid4())
+    state = anchor / 'state' / 'v3'
+    state.mkdir(parents=True)
+    if not _protect_state(state):
+        raise ValueError('INSTALL_STATE_ACL_REQUIRED')
+    secret = state / 'secret-v3.bin'
+    load_or_create_secret(secret)
+    if not _protect_state(secret):
+        raise ValueError('INSTALL_SECRET_ACL_REQUIRED')
+    bindings, profiles = None, None
+    outputs = root / 'outputs'
+    if qt_sdk_path is None:
+        sdk = root / 'qt-sdk/6.10.3/msvc2022_64'
+        qt_sdk_path = sdk if (sdk / 'lib/Qt6Core.lib').is_file() else None
+    output_roots = [outputs]
+    if runtime is not None:
+        from scripts.prepare_final_policy import build_policy
+        from marvd_mcp.qt_profiles import native_qt_bindings
+
+        compiled = build_policy(runtime, root, consumers or {'consumers': {}})
+        bindings, profiles = compiled['bindings'], compiled['domain_profiles']
+        bindings.update(native_qt_bindings(runtime, profile_id='final-candidate',
+                                          retopology_dialog=retopology_dialog))
+        cloth_cache_fields = [field for option in runtime.get('option_types', [])
+                              if option.get('name') == 'ImportExportOption'
+                              for field in option.get('fields', [])
+                              if field.get('name') == 'bCreateClothCacheAnimation'
+                              and field.get('default_observed') is True
+                              and field.get('runtime_type') == 'bool']
+        if 'usd_export' in profiles['export'] and len(cloth_cache_fields) == 1:
+            from copy import deepcopy
+
+            # A distinct current-document cache profile. The original fixed
+            # calibration consumer and its expected geometry stay unchanged.
+            cache = deepcopy(profiles['export']['usd_export'])
+            cache['profile'].update(id='usd_animation_cache',
+                                    animation_scope='cloth_cache',
+                                    expected_files=['current_animation.usd'],
+                                    required_level='dependency_closure')
+            cache['profile'].pop('consumer_id', None)
+            cache['profile'].pop('consumer_expectation', None)
+            cache.pop('consumer', None)
+            cache['profile']['options']['bCreateClothCacheAnimation'] = True
+            # This profile observes recorded geometry; material exports remain
+            # the separate static profiles. Do not ask MD to add a shader graph
+            # to the local authored-mesh cache.
+            cache['profile']['options']['bExportFabric'] = False
+            cache['binding']['option_fields']['ImportExportOption'][
+                'bCreateClothCacheAnimation'] = 'bool'
+            from marvd_mcp.shared.codec import digest
+
+            usd_binding = bindings['api.export_api.ExportUSDW']
+            usd_binding['option_fields']['ImportExportOption'][
+                'bCreateClothCacheAnimation'] = 'bool'
+            usd_binding['contract_sha256'] = digest({
+                key: value for key, value in usd_binding.items() if key != 'contract_sha256'})
+            # MD's simulation-data option adds a static SimMesh with CLO cloth
+            # properties. Recorded points are controlled independently by the
+            # cloth-cache flag; request only those animation meshes here.
+            cache['profile']['usd_options'].update(m_bExportSimulationData=False,
+                                                   m_bAssignAvatar=False,
+                                                   m_bAssignGarment=True,
+                                                   m_bAssignSceneNProp=False)
+            profiles['export']['usd_animation_cache'] = cache
+            profiles['animation']['record_current'] = {
+                'kind': 'native_current_animation', 'export_profile_id': 'usd_animation_cache'}
+        output_roots.extend(Path(path) for path in compiled['inventory']['artifact_roots'])
+        if retopology_dialog is not None and 'obj_export' in profiles['export']:
+            profiles['advanced']['native_retopology'] = {
+                'kind': 'native_retopology', 'export_profile_id': 'obj_export'}
+    record = install_plugin_bundle(
+        root / 'bundles', sidecar_path=anchor / 'bridge-v3.json', state_root=state,
+        artifact_roots=output_roots, secret_ref='file:' + str(secret),
+        profile_id='core' if runtime is None else 'final-candidate', source_root=REPO,
+        native_bindings=bindings, domain_profiles=profiles,
+        qt_dependency_root=qt_dependencies, python_stable_abi_dll=executable.parent / 'python3.dll',
+    )
+    existing = registration.read_bytes()
+    settings = json.loads(existing.decode('utf-8-sig'))
+    matches = [row for row in settings.get('plugins', []) if row.get('m_PlugInTitle') == record['plugin_title']]
+    if len(matches) > 1:
+        raise ValueError('BACKGROUND_REGISTRATION_AMBIGUOUS')
+    source = Path(record['wrapper_path']).as_posix()
+    if matches:
+        row = matches[0]
+        old = Path(row.get('m_SourcePath') or row.get('m_PlugInFileName') or '').resolve()
+        if not old.is_relative_to(root / 'bundles'):
+            raise ValueError('EXISTING_PLUGIN_REGISTRATION_PROTECTED')
+        row['m_SourcePath'] = row['m_PlugInFileName'] = source
+    else:
+        rows = settings.setdefault('plugins', [])
+        menu = (rows[0].get('m_BaseMenuTreeByObjectName') if rows else None) or '플러그인 / 플러그인'
+        rows.append({'m_AddingPositionIndex': 1, 'm_BaseMenuTreeByObjectName': menu,
+                     'm_PlugInFileName': source, 'm_PlugInIconFileName': '',
+                     'm_PlugInTitle': record['plugin_title'], 'm_SourcePath': source,
+                     'm_SourceType': 'script'})
+    atomic_write_bytes(anchor / 'registration.before.json', existing)
+    atomic_write_json(registration, settings)
+    record['native_bootstrap_binding'] = str(build_native_bootstrap(
+        wrapper_path=Path(record['wrapper_path']), sidecar_path=Path(record['sidecar_path']),
+        registration_path=registration, executable_path=executable,
+        output_root=root / 'native-bootstrap', qt_sdk_path=qt_sdk_path))
+    record.update(key_provisioned=True, acl_configured=True, registration_performed=True)
+    record['deployment_path'] = str(anchor / 'deployment.json')
+    atomic_write_json(anchor / 'deployment.json', record)
+    atomic_write_json(root / 'deployment.json', record)
+    return record
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--destination', type=Path, default=Path(os.environ['LOCALAPPDATA']) / 'MarvD/MCP/background-goal')
+    parser.add_argument('--qt-dependencies', type=Path, default=REPO / '.venv/Lib/site-packages')
+    parser.add_argument('--executable', type=Path, default=Path('C:/Program Files/Marvelous Designer Personal/MarvelousDesigner_Personal.exe'))
+    parser.add_argument('--registration', type=Path, default=Path('C:/Users/Public/Documents/MarvelousDesigner/Plugins/pluginSettings.json'))
+    parser.add_argument('--runtime', type=Path)
+    parser.add_argument('--retopology-dialog', type=Path)
+    parser.add_argument('--consumers', type=Path)
+    parser.add_argument('--qt-sdk', type=Path)
+    args = parser.parse_args()
+    record = install(destination=args.destination, qt_dependencies=args.qt_dependencies,
+                     executable=args.executable, registration=args.registration,
+                     runtime=loads(args.runtime.read_bytes()) if args.runtime else None,
+                     retopology_dialog=loads(args.retopology_dialog.read_bytes()) if args.retopology_dialog else None,
+                     consumers=loads(args.consumers.read_bytes()) if args.consumers else None,
+                     qt_sdk_path=args.qt_sdk)
+    print(record['deployment_path'])
+
+
+if __name__ == '__main__':
+    main()

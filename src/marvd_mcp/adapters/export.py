@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..presets.export_profiles import (
     EXPORT_FIELD_TYPES,
+    CACHE_EXPORT_FIELD_TYPES,
     FORMATS,
     ExportError,
     ExportProfile,
@@ -39,6 +40,14 @@ def compile_export_options(
     ):
         raise ExportError("EXPORT_BINDING_STALE")
     required = set(EXPORT_FIELD_TYPES) - binding.inactive_fields - binding.unavailable_fields
+    schema = dict(EXPORT_FIELD_TYPES)
+    if profile.animation_scope == 'cloth_cache':
+        required.update(CACHE_EXPORT_FIELD_TYPES)
+        schema.update(CACHE_EXPORT_FIELD_TYPES)
+        if (profile.options.get('bCreateClothCacheAnimation') is not True
+                or profile.options.get('bExportGarment') is not True
+                or profile.options.get('bExportAvatar') is not False):
+            raise ExportError('CLOTH_CACHE_EXPORT_SCOPE_REQUIRED')
     if set(profile.options) != required:
         raise ExportError(
             "EXPLICIT_EXPORT_OPTIONS_REQUIRED",
@@ -48,9 +57,9 @@ def compile_export_options(
             + ",".join(sorted(set(profile.options) - required)),
         )
     known = binding.option_fields.get("ImportExportOption", {})
-    if any(known.get(name) != EXPORT_FIELD_TYPES[name] for name in required):
+    if any(known.get(name) != schema[name] for name in required):
         raise ExportError("RUNTIME_OPTION_FIELD_UNCONFIRMED")
-    _typed_fields(profile.options, {name: EXPORT_FIELD_TYPES[name] for name in required})
+    _typed_fields(profile.options, {name: schema[name] for name in required})
     options = profile.options
     coord = profile.coordinates
     if (

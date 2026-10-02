@@ -21,18 +21,90 @@ Trigger = Callable[[str], None]
 class DispatcherClient:
     def __init__(
         self,
-        trigger: Trigger,
+        trigger: Trigger | None = None,
         session_id: str | None = None,
         *,
         secret: bytes | None = None,
         requests_dir: Path = REQUESTS_DIR,
         responses_dir: Path = RESPONSES_DIR,
+        pid: int | None = None,
+        bootstrap: Trigger | None = None,
     ) -> None:
+        if pid is not None and (type(pid) is not int or pid < 1):
+            raise ValueError("A positive target PID is required")
+        if trigger is None and pid is None:
+            raise ValueError("Resident dispatch requires a target PID")
         self.trigger = trigger
+        self.pid = pid
+        self.bootstrap = bootstrap
         self.session_id = session_id or str(uuid.uuid4())
         self.secret = secret if secret is not None else load_or_create_secret()
         self.requests_dir = requests_dir
         self.responses_dir = responses_dir
+
+    def _read_pump(self) -> dict[str, Any] | None:
+        from .shared.pump_protocol import pump_path, process_start_time, read_pump
+
+        path = pump_path(self.requests_dir.parent, self.pid)
+        try:
+            value = read_json(path)
+            identity = value["instance"]
+            if (
+                identity.get("pid") != self.pid
+                or identity.get("process_start_time") != process_start_time(self.pid)
+                or not identity.get("plugin_session_nonce")
+            ):
+                return None
+        except (OSError, ValueError, TypeError, KeyError):
+            return None
+
+        return read_pump(
+            path,
+            secret=self.secret,
+            identity=identity,
+            bundle_id="v2",
+        )
+
+    def _ensure_pump(self, request_id: str, deadline: float) -> dict[str, Any]:
+        info = self._read_pump()
+        if info is not None:
+            return info
+        from .shared.pump_protocol import pump_path, process_start_time
+
+        try:
+            previous = read_json(pump_path(self.requests_dir.parent, self.pid))
+        except (OSError, ValueError, TypeError):
+            previous = None
+        if (
+            isinstance(previous, dict)
+            and verify_mapping(previous, self.secret)
+            and previous.get("instance", {}).get("process_start_time")
+            == process_start_time(self.pid)
+        ):
+            raise RuntimeError("BACKGROUND_PUMP_UNAVAILABLE; reconnect the bridge explicitly")
+        if self.bootstrap is None:
+            raise RuntimeError("Resident dispatcher pump is absent and no bootstrap is configured")
+        start_path = pump_path(self.requests_dir.parent, self.pid).with_suffix(".startup.json")
+        physical = {"pid": self.pid, "process_start_time": process_start_time(self.pid)}
+        try:
+            attempted = read_json(start_path)
+        except (OSError, ValueError):
+            attempted = None
+        if (
+            isinstance(attempted, dict) and verify_mapping(attempted, self.secret)
+            and attempted.get("instance") == physical
+        ):
+            raise RuntimeError("BACKGROUND_PUMP_STARTUP_UNCERTAIN; not automatically repeated")
+        attempted = {"instance": physical, "request_id": request_id}
+        attempted["signature"] = sign_mapping(attempted, self.secret)
+        atomic_write_json(start_path, attempted)
+        self.bootstrap(request_id)
+        while time.monotonic() < deadline:
+            info = self._read_pump()
+            if info is not None:
+                return info
+            time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+        raise TimeoutError("Resident dispatcher pump bootstrap timed out")
 
     def submit(
         self,
@@ -71,6 +143,7 @@ class DispatcherClient:
         request = DispatchRequest(
             request_id=request_id,
             session_id=self.session_id,
+            target_pid=self.pid,
             deadline_at=datetime.now(UTC) + timedelta(seconds=timeout),
             operation=operation,
             risk=risk,
@@ -78,6 +151,9 @@ class DispatcherClient:
             expected_scene_fingerprint=expected_scene_fingerprint,
         )
         payload = request.model_dump(mode="json")
+        payload.pop("target_instance", None)
+        if self.pid is None:
+            payload.pop("target_pid", None)
         # Reject non-finite values before signing rather than changing v2 signing bytes.
         json.dumps(payload, allow_nan=False)
         payload["signature"] = sign_mapping(payload, self.secret)
@@ -90,15 +166,33 @@ class DispatcherClient:
         submitted = False
         try:
             with InterProcessLock(
+                name=f"dispatcher-{self.pid}" if self.trigger is None else "dispatcher",
                 timeout=max(0.0, deadline - time.monotonic()),
                 directory=self.requests_dir.parent / "locks",
             ):
                 if time.monotonic() >= deadline:
                     return outcome("Deadline expired before submission", False)
+                pump = None
+                if self.trigger is None:
+                    try:
+                        pump = self._ensure_pump(request_id, deadline)
+                    except Exception as error:
+                        return outcome(
+                            f"Pump bootstrap failed: {type(error).__name__}: {error}", False
+                        )
+                    if time.monotonic() >= deadline:
+                        return outcome("Deadline expired before submission", False)
+                    payload["target_instance"] = pump["instance"]
+                    payload["signature"] = sign_mapping(payload, self.secret)
                 atomic_write_json(request_path, payload)
                 submitted = True  # A trigger can deliver an input and then raise.
                 try:
-                    self.trigger(request_id)
+                    if self.trigger is not None:
+                        self.trigger(request_id)
+                    else:
+                        from .shared.pump_protocol import wake_pump
+
+                        wake_pump(pump)  # The resident timer also services this same request.
                 except Exception as error:
                     return outcome(f"Trigger delivery uncertain: {type(error).__name__}", True)
                 while time.monotonic() < deadline:
@@ -127,6 +221,11 @@ class DispatcherClient:
                                 and response["protocol_version"] != request.protocol_version
                             ):
                                 raise ValueError("Response protocol mismatch")
+                            if self.pid is not None and (
+                                type(response.get("target_pid")) is not int
+                                or response["target_pid"] != self.pid
+                            ):
+                                raise ValueError("Response target PID mismatch")
                             if response.get("status") not in {
                                 "ok",
                                 "input_required",

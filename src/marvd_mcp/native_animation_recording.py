@@ -1,0 +1,536 @@
+"""Observe animation recording MODE, separately from synchronous solver completion.
+
+The official MD scenario enables recording mode with SetAnimationRecording(True),
+then runs simulation: https://developer.marvelousdesigner.com/scenario.html.
+RecordingState.recording therefore represents enabled/disabled recording mode, not
+live physics activity. A native mode readback, or a Qt flag whose backend provenance
+establishes that equivalence, is sufficient. An unqualified checked/armed UI flag is
+kept separately. No status getter, solver-running flag or native cache ID is guessed.
+"""
+
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass
+from fractions import Fraction
+
+from .adapters.animation import RecordingState
+from .adapters.simulation import completed_step_count, settled_result
+from .presets.simulation_profiles import SimulationError
+from .scene.snapshots import ObservedSnapshot, snapshot_hash
+from .shared.codec import digest
+from .shared.protocol import sha256, strict_uuid
+
+RECORDING_OBSERVER = "native_animation_recording_v1"
+ACTUAL_STATE_OBSERVER = "native_animation_recording_state_v1"
+RECORDING_MODE_SCOPES = frozenset({"recording_mode", "actual_recording"})
+__all__ = [
+    "RECORDING_OBSERVER",
+    "ACTUAL_STATE_OBSERVER",
+    "RECORDING_MODE_SCOPES",
+    "AnimationObservationUnavailable",
+    "NativeRecordingReadback",
+    "NativeRecordingObserver",
+    "NativeRecordingContext",
+]
+MISSING_NATIVE_SURFACES = (
+    "observed animation recording-mode enabled/disabled flag; a Qt checked flag is usable "
+    "when backend provenance establishes equivalence to SetAnimationRecording mode",
+    "observed recording sampling cadence in frames per sample",
+    "measured/native-matched motion and rest-pose observations linked to the document/import; "
+    "declared source hashes alone do not establish this match",
+)
+OBSERVATION_LIMITS = (
+    "animation frame getters and GetAnimationLayerFrameRange report timeline/layer ranges, "
+    "not recording mode",
+    "an unqualified Qt/UIA action_RecordAnimation checked flag remains recording_armed; "
+    "recording mode requires backend equivalence, not proof of live physics activity",
+    "motion_loaded_v1 compares semantic clip/skeleton identity, but its rest_pose_source "
+    "is declared_input",
+    "cache provenance combines observed recording mode, owned start/stop receipts, "
+    "synchronous solver completion and actual exported samples; no native revision ID",
+)
+
+
+class AnimationObservationUnavailable(SimulationError):
+    def __init__(self, missing_native_surfaces=MISSING_NATIVE_SURFACES, *, observation=None):
+        super().__init__("NATIVE_ANIMATION_OBSERVATION_UNAVAILABLE")
+        self.missing_native_surfaces = tuple(missing_native_surfaces)
+        self.observation = deepcopy(observation)
+
+    def refusal(self):
+        result = {
+            "status": "blocked",
+            "reason_code": self.reason_code,
+            "effect_state": "none",
+            "native_started": False,
+            "loaded_verified": False,
+            "animation_complete": False,
+            "recording_state_scope": "recording_mode",
+            "required_observation_adapter": ACTUAL_STATE_OBSERVER,
+            "missing_native_surfaces": list(self.missing_native_surfaces),
+            "observation_limits": list(OBSERVATION_LIMITS),
+        }
+        if self.observation is not None:
+            result["observation"] = deepcopy(self.observation)
+        return result
+
+
+@dataclass(frozen=True)
+class NativeRecordingReadback:
+    """Output of trusted host integration code; never deserialized from caller JSON.
+
+    The document/import fields are code-owned receipt provenance. Motion/pose hashes
+    identify the declared inputs to which a measured host observation was matched;
+    they are not undocumented native hash getters. The provenance fields distinguish
+    that match from merely copying the inputs. recording_scope='recording_mode' means
+    the enabled/disabled mode documented for SetAnimationRecording, not a running
+    solver. A Qt flag may supply recording only with established backend equivalence;
+    otherwise it supplies recording_armed alone. The legacy 'actual_recording' scope
+    is accepted with the same mode semantics, without any live-physics claim.
+    """
+
+    source: object
+    snapshot_sha256: str
+    document_id: str
+    document_generation: int
+    import_request_id: str
+    motion_sha256: str
+    rest_pose_sha256: str
+    clip_identity: str
+    skeleton_identity: str
+    recording: bool | None
+    fps_numerator: int
+    fps_denominator: int
+    sample_every_frames: int
+    evidence_id: str
+    recording_scope: str = "unobserved"
+    recording_armed: bool | None = None
+    motion_hash_provenance: str = "declared_input"
+    rest_pose_hash_provenance: str = "declared_input"
+
+
+class NativeRecordingObserver:
+    """Stable registration template: NativeRecordingObserver(state_reader=None).
+
+    bind(session) returns a separate NativeRecordingContext for each runner. The
+    optional reader is trusted integration code; otherwise the context resolves
+    ACTUAL_STATE_OBSERVER from the bridge registry. Reader calls have the fixed
+    signature reader(session, snapshot) -> RecordingState | NativeRecordingReadback.
+    """
+
+    def __init__(self, *, state_reader=None):
+        self.state_reader = state_reader
+
+    def bind(self, session):
+        return NativeRecordingContext(session, state_reader=self.state_reader)
+
+
+class NativeRecordingContext:
+    """Stable per-run constructor: NativeRecordingContext(session, state_reader=None).
+
+    A combined reader may optionally implement bind_context(context) -> reader.
+    That binding runs once per reader registration and only captures this context;
+    it must not dispatch native operations. The returned reader retains the two-arg
+    (session, snapshot) call signature and can use context.loaded / context.plan to
+    correlate measured observations with the code-owned import/range provenance.
+    Declared hashes in those mappings are never themselves measured-match evidence.
+
+    Lifecycle: bind_loaded_motion(motion, loaded_report, snapshot), then
+    bind_plan(recording_id, range_plan, motion, requested_solver_steps=...), then
+    remember_start, remember_simulation, remember_stop. The animation runner owns
+    these lifecycle calls; the combined reader supplies observations only.
+    """
+
+    def __init__(self, session, *, state_reader=None):
+        self.session = session
+        self.state_reader = state_reader
+        self._reader_source = None
+        self._bound_reader = None
+        self.loaded = None
+        self.plan = None
+        self.started = None
+        self.stopped = None
+        self.last_readback = None
+        self.hash_match_provenance = None
+        self.simulation = None
+
+    def preflight(self):
+        source = self.state_reader
+        if source is None:
+            source = self.session.bridge.observation_adapters.get(ACTUAL_STATE_OBSERVER)
+        if source is not self._reader_source:
+            binder = getattr(source, "bind_context", None)
+            reader = binder(self) if callable(binder) else source
+            self._reader_source, self._bound_reader = source, reader
+        reader = self._bound_reader
+        if not callable(reader):
+            raise AnimationObservationUnavailable()
+        # An integration can declare its observation scope without invoking MD. Qt
+        # checked/armed readers retain their limited scope unless their integration
+        # establishes equivalence to the native recording MODE. No running-solver
+        # observation is required. Original RecordingState readers need no new flag.
+        scope = getattr(reader, "recording_scope", None)
+        if scope is not None and scope not in RECORDING_MODE_SCOPES:
+            raise AnimationObservationUnavailable(
+                (MISSING_NATIVE_SURFACES[0],), observation={"recording_scope": scope}
+            )
+        # A delegate's own dependency refusal must also happen before motion import.
+        preflight = getattr(reader, "preflight", None)
+        if preflight is not None:
+            preflight(self.session)
+        return reader
+
+    def _snapshot_scope(self, snapshot):
+        session = self.session
+        if (
+            not isinstance(snapshot, ObservedSnapshot)
+            or snapshot.source is not session
+            or snapshot.value.get("document_id") != session.document_id
+            or snapshot.value.get("instance") != session.instance.to_dict()
+        ):
+            raise SimulationError("NATIVE_RECORDING_SNAPSHOT_SCOPE_MISMATCH")
+        return snapshot_hash(snapshot.value)
+
+    def bind_loaded_motion(self, motion, loaded, snapshot):
+        seal = self._snapshot_scope(snapshot)
+        result = loaded.get("result") or {}
+        if (
+            loaded.get("loaded_verified") is not True
+            or loaded.get("source_sha256") != motion.source_sha256
+            or not all(
+                type(loaded.get(key)) is str and loaded[key]
+                for key in ("clip_identity", "skeleton_identity", "evidence_id")
+            )
+        ):
+            raise SimulationError("NATIVE_RECORDING_LOADED_MOTION_REQUIRED")
+        strict_uuid(result.get("request_id"))
+        motion.validate_file()
+        detail = loaded.get("observation")
+        detail = detail if isinstance(detail, dict) else {}
+        load_provenance = detail.get("provenance")
+        load_provenance = load_provenance if isinstance(load_provenance, dict) else {}
+        self.loaded = {
+            "instance": deepcopy(self.session.instance.to_dict()),
+            "document_id": self.session.document_id,
+            "document_generation": self.session.document_generation,
+            "import_request_id": result["request_id"],
+            "import_receipt": deepcopy(result),
+            "motion_sha256": motion.source_sha256,
+            "rest_pose_sha256": motion.rest_pose_sha256,
+            "clip_identity": loaded["clip_identity"],
+            "skeleton_identity": loaded["skeleton_identity"],
+            "motion_evidence_id": loaded["evidence_id"],
+            "snapshot_sha256": seal,
+            "declared_source_hashes": {
+                "motion_sha256": motion.source_sha256,
+                "rest_pose_sha256": motion.rest_pose_sha256,
+            },
+            "loaded_motion_match": {
+                "scope": "trusted_loaded_motion_observation",
+                "evidence_id": loaded["evidence_id"],
+                "clip_identity": loaded["clip_identity"],
+                "skeleton_identity": loaded["skeleton_identity"],
+                **({'motion': {
+                    'scope': 'native_matched', 'evidence_id': loaded['evidence_id'],
+                    'matched_declared_source_sha256': motion.source_sha256,
+                }} if isinstance(detail.get('comparison'), dict)
+                    and detail['comparison'].get('matches') is True else {}),
+                **({'rest_pose': {
+                    'scope': 'native_matched', 'evidence_id': loaded['evidence_id'],
+                    'matched_declared_source_sha256': motion.rest_pose_sha256,
+                }} if load_provenance.get('rest_pose_source') == 'native_matched_motion_source_bind_pose'
+                    and motion.rest_pose_sha256 == motion.source_sha256
+                    and isinstance(detail.get('comparison'), dict)
+                    and detail['comparison'].get('matches') is True else {}),
+            },
+            "load_rest_pose_provenance": load_provenance.get("rest_pose_source", "unspecified"),
+        }
+        self.plan = self.started = self.stopped = self.last_readback = None
+        self.hash_match_provenance = None
+        self.simulation = None
+
+    def bind_plan(self, recording_id, range_plan, motion, *, requested_solver_steps=None):
+        strict_uuid(recording_id)
+        if self.loaded is None or any(
+            self.loaded[key] != value
+            for key, value in (
+                ("motion_sha256", motion.source_sha256),
+                ("rest_pose_sha256", motion.rest_pose_sha256),
+            )
+        ):
+            raise SimulationError("NATIVE_RECORDING_MOTION_CONTEXT_REQUIRED")
+        self.plan = {
+            "recording_id": recording_id, "range": deepcopy(range_plan),
+            "requested_solver_steps": requested_solver_steps,
+        }
+        self.started = self.stopped = None
+        self.simulation = None
+
+    def __call__(self, session, snapshot):
+        if session is not self.session:
+            raise SimulationError("NATIVE_RECORDING_SESSION_MISMATCH")
+        seal = self._snapshot_scope(snapshot)
+        if self.loaded is None:
+            raise SimulationError("NATIVE_RECORDING_LOADED_MOTION_REQUIRED")
+        if (
+            self.loaded["instance"] != session.instance.to_dict()
+            or self.loaded["document_id"] != session.document_id
+            or self.loaded["document_generation"] != session.document_generation
+        ):
+            raise SimulationError("NATIVE_RECORDING_READBACK_SCOPE_MISMATCH")
+        observed = self.preflight()(session, snapshot)
+        if (
+            not isinstance(observed, (RecordingState, NativeRecordingReadback))
+            or observed.source is not session
+            or observed.snapshot_sha256 != seal
+            or any(
+                getattr(observed, key) != self.loaded[key]
+                for key in ("motion_sha256", "rest_pose_sha256")
+            )
+            or type(observed.evidence_id) is not str
+            or not observed.evidence_id
+        ):
+            raise SimulationError("NATIVE_RECORDING_READBACK_SCOPE_MISMATCH")
+        if isinstance(observed, NativeRecordingReadback):
+            if (
+                type(observed.document_generation) is not int
+                or any(
+                    getattr(observed, key) != self.loaded[key]
+                    for key in (
+                        "document_id", "document_generation", "import_request_id",
+                        "clip_identity", "skeleton_identity",
+                    )
+                )
+            ):
+                raise SimulationError("NATIVE_RECORDING_READBACK_SCOPE_MISMATCH")
+            if observed.recording_scope not in RECORDING_MODE_SCOPES:
+                raise AnimationObservationUnavailable(
+                    (MISSING_NATIVE_SURFACES[0],), observation={
+                        "recording_scope": observed.recording_scope,
+                        "recording_armed": observed.recording_armed,
+                        "recording_mode": None,
+                    },
+                )
+            if any(
+                provenance not in {"measured", "native_matched"}
+                for provenance in (
+                    observed.motion_hash_provenance, observed.rest_pose_hash_provenance
+                )
+            ):
+                raise AnimationObservationUnavailable(
+                    (MISSING_NATIVE_SURFACES[2],), observation={
+                        "motion_hash_provenance": observed.motion_hash_provenance,
+                        "rest_pose_hash_provenance": observed.rest_pose_hash_provenance,
+                    },
+                )
+        if type(observed.recording) is not bool:
+            raise AnimationObservationUnavailable((MISSING_NATIVE_SURFACES[0],))
+        if any(
+            type(value) is not int or value <= 0
+            for value in (
+                observed.fps_numerator, observed.fps_denominator, observed.sample_every_frames
+            )
+        ):
+            raise AnimationObservationUnavailable((MISSING_NATIVE_SURFACES[1],))
+        sha256(observed.motion_sha256)
+        sha256(observed.rest_pose_sha256)
+        rate = Fraction(observed.fps_numerator, observed.fps_denominator)
+        if rate > 1000:
+            raise SimulationError("NATIVE_RECORDING_TIMEBASE_INVALID")
+        self.last_readback = observed
+        self.hash_match_provenance = {
+            "motion": {
+                "scope": observed.motion_hash_provenance
+                if isinstance(observed, NativeRecordingReadback)
+                else "trusted_RecordingState_observation",
+                "matched_declared_source_sha256": observed.motion_sha256,
+            },
+            "rest_pose": {
+                "scope": observed.rest_pose_hash_provenance
+                if isinstance(observed, NativeRecordingReadback)
+                else "trusted_RecordingState_observation",
+                "matched_declared_source_sha256": observed.rest_pose_sha256,
+            },
+            "evidence_id": observed.evidence_id,
+            "native_source_hash_getter_assumed": False,
+        }
+        return RecordingState(
+            session, seal, observed.motion_sha256, observed.rest_pose_sha256,
+            observed.recording, rate.numerator, rate.denominator,
+            observed.sample_every_frames, observed.evidence_id,
+        )
+
+    def source_provenance(self):
+        if self.loaded is None:
+            raise SimulationError("NATIVE_RECORDING_LOADED_MOTION_REQUIRED")
+        return deepcopy({
+            "declared_source_hashes": self.loaded["declared_source_hashes"],
+            "loaded_motion_match": self.loaded["loaded_motion_match"],
+            "load_rest_pose_provenance": self.loaded["load_rest_pose_provenance"],
+            "recording_observer_hash_matches": self.hash_match_provenance,
+            "instance": self.loaded["instance"],
+            "document_id": self.loaded["document_id"],
+            "document_generation": self.loaded["document_generation"],
+            "import_request_id": self.loaded["import_request_id"],
+            "recording_state_scope": "recording_mode",
+            "solver_scope": "synchronous_completion_receipts; no live physics flag assumed",
+        })
+
+    def _receipt(self, recording_id, receipt, state, active):
+        if (
+            self.plan is None or recording_id != self.plan["recording_id"]
+            or not settled_result(receipt)
+            or not isinstance(state, RecordingState) or state.source is not self.session
+            or state.recording is not active or self.last_readback is None
+            or state.evidence_id != self.last_readback.evidence_id
+            or state.snapshot_sha256 != self.last_readback.snapshot_sha256
+        ):
+            raise SimulationError("NATIVE_RECORDING_LIFECYCLE_UNOBSERVED")
+        strict_uuid(receipt.get("request_id"))
+        return self.last_readback
+
+    def remember_start(self, recording_id, receipt, state):
+        observed = self._receipt(recording_id, receipt, state, True)
+        if self.started is not None or self.stopped is not None:
+            raise SimulationError("NATIVE_RECORDING_LIFECYCLE_ALREADY_CLAIMED")
+        self.started = {
+            "recording_id": recording_id,
+            "request_id": receipt["request_id"],
+            "evidence_id": observed.evidence_id,
+            "snapshot_sha256": state.snapshot_sha256,
+            "import_request_id": self.loaded["import_request_id"],
+            "receipt": deepcopy(receipt),
+            "recording_mode": True,
+        }
+
+    def remember_simulation(self, recording_id, report):
+        """Use the runner's actual synchronous receipts; mode alone proves no solver work."""
+        if (
+            self.plan is None or self.started is None or self.stopped is not None
+            or recording_id != self.plan["recording_id"]
+            or self.started["recording_id"] != recording_id
+            or type(report) is not dict
+        ):
+            raise SimulationError("NATIVE_RECORDING_SOLVER_RECEIPT_SCOPE_MISMATCH")
+        requested, completed = report.get("requested_steps"), report.get("completed_steps")
+        if (
+            type(requested) is not int or requested <= 0
+            or type(completed) is not int or not 0 <= completed <= requested
+            or self.plan["requested_solver_steps"] not in (None, requested)
+            or type(report.get("attempted_chunks")) is not list
+        ):
+            raise SimulationError("NATIVE_RECORDING_SOLVER_BUDGET_MISMATCH")
+        receipts, confirmed_steps, all_confirmed = [], 0, True
+        seen = {self.started["request_id"]}
+        for chunk in report["attempted_chunks"]:
+            count, receipt = chunk.get("requested_steps"), chunk.get("result")
+            if type(count) is not int or count <= 0 or type(receipt) is not dict:
+                raise SimulationError("NATIVE_RECORDING_SOLVER_RECEIPT_SCOPE_MISMATCH")
+            strict_uuid(receipt.get("request_id"))
+            if receipt["request_id"] in seen:
+                raise SimulationError("NATIVE_RECORDING_SOLVER_RECEIPT_REUSED")
+            seen.add(receipt["request_id"])
+            observed_count = completed_step_count(receipt, count)
+            if observed_count is None:
+                all_confirmed = False
+            elif not all_confirmed:
+                raise SimulationError("NATIVE_RECORDING_SOLVER_RECEIPT_ORDER_INVALID")
+            else:
+                confirmed_steps += observed_count
+            receipts.append({"requested_steps": count, "receipt": deepcopy(receipt)})
+        if completed != confirmed_steps or (
+            report.get("status") == "completed"
+            and (not all_confirmed or completed != requested)
+        ):
+            raise SimulationError("NATIVE_RECORDING_SOLVER_COMPLETION_UNOBSERVED")
+        self.simulation = {
+            "recording_id": recording_id,
+            "import_request_id": self.loaded["import_request_id"],
+            "start_request_id": self.started["request_id"],
+            "requested_steps": requested, "completed_steps": completed,
+            "status": report.get("status"), "receipts": receipts,
+            "synchronous_calls_returned": report.get("native_inflight") is False
+            and report.get("native_inflight_possible") is False
+            and report.get("effect_state") != "unknown",
+        }
+
+    def remember_stop(self, recording_id, receipt, state):
+        observed = self._receipt(recording_id, receipt, state, False)
+        if (
+            self.started is None or self.stopped is not None
+            or self.started["recording_id"] != recording_id
+            or self.started["import_request_id"] != self.loaded["import_request_id"]
+            or receipt["request_id"] == self.started["request_id"]
+            or self.simulation is not None and any(
+                receipt["request_id"] == chunk["receipt"]["request_id"]
+                for chunk in self.simulation["receipts"]
+            )
+        ):
+            raise SimulationError("NATIVE_RECORDING_STOP_RECEIPT_SCOPE_MISMATCH")
+        self.stopped = {
+            "recording_id": recording_id,
+            "request_id": receipt["request_id"],
+            "evidence_id": observed.evidence_id,
+            "snapshot_sha256": state.snapshot_sha256,
+            "import_request_id": self.loaded["import_request_id"],
+            "start_request_id": self.started["request_id"],
+            "receipt": deepcopy(receipt),
+            "recording_mode": False,
+        }
+
+    def require_owned_mode(self, recording_id, state):
+        """The workflow owns enabled recording mode; this says nothing about live physics."""
+        observed = self.last_readback
+        if (
+            self.plan is None or self.started is None or observed is None
+            or recording_id != self.plan["recording_id"]
+            or not isinstance(state, RecordingState) or state.source is not self.session
+            or state.evidence_id != observed.evidence_id
+            or state.snapshot_sha256 != observed.snapshot_sha256
+            or state.recording is not True
+            or self.stopped is not None
+            or self.started["recording_id"] != recording_id
+            or self.started["import_request_id"] != self.loaded["import_request_id"]
+        ):
+            raise SimulationError("NATIVE_RECORDING_OWNERSHIP_CHANGED")
+
+    def require_owned_active(self, recording_id, state):
+        """Compatibility spelling; 'active' refers to recording mode only."""
+        return self.require_owned_mode(recording_id, state)
+
+    def require_stopped(self, recording_id, stop_request_id):
+        strict_uuid(recording_id)
+        strict_uuid(stop_request_id)
+        if (
+            self.plan is None or self.started is None or self.stopped is None
+            or recording_id != self.plan["recording_id"]
+            or recording_id != self.stopped["recording_id"]
+            or stop_request_id != self.stopped["request_id"]
+            or self.stopped["start_request_id"] != self.started["request_id"]
+            or self.stopped["import_request_id"] != self.loaded["import_request_id"]
+        ):
+            raise SimulationError("NATIVE_STOPPED_CACHE_CONTEXT_REQUIRED")
+        if (
+            self.simulation is None
+            or self.simulation["recording_id"] != recording_id
+            or self.simulation["import_request_id"] != self.loaded["import_request_id"]
+            or self.simulation["start_request_id"] != self.started["request_id"]
+            or not self.simulation["synchronous_calls_returned"]
+            or self.simulation["completed_steps"] <= 0
+        ):
+            raise SimulationError("NATIVE_STOPPED_CACHE_SOLVER_COMPLETION_UNOBSERVED")
+        snapshot = self.session.inspect()
+        state = self(self.session, snapshot)
+        if (
+            state.recording is not False
+            or any(
+                getattr(state, key) != self.plan["range"][key]
+                for key in ("fps_numerator", "fps_denominator", "sample_every_frames")
+            )
+        ):
+            raise SimulationError("NATIVE_STOPPED_RECORDING_CACHE_CHANGED")
+        return digest({
+            "loaded": self.loaded, "plan": self.plan,
+            "started": self.started, "simulation": self.simulation, "stopped": self.stopped,
+        })

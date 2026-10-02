@@ -1,5 +1,74 @@
 # MarvD MCP — v2 compatibility / v3 alpha
 
+API and workflow calls now use a resident Win32 message-only bridge in MD.
+The first connection starts the plug-in once; subsequent requests post a
+wake-up message to its hidden window and run on MD's main thread without
+bringing the application forward or clicking its menus. The timer yields
+between requests, pauses for modal dialogs, and preserves signed receipts,
+exact process/session identity and one-time native entry. An unavailable pump
+does not trigger a UI fallback or replay a possibly completed mutation.
+
+Install a bundle built from this source to use the resident v3/v4 bridge.
+Existing immutable bundles retain their original implementation. UI-only
+features still use their explicitly requested reviewed UI routes.
+
+The installer-bound native startup helper loads only the registered immutable
+wrapper on MD's GUI thread. With the matching Qt 6.10.3 SDK-built starter, a
+cold Python engine is initialized by MD's own registered plug-in action,
+without desktop input. The helper never calls Python's initialization API,
+and a pending native operation is never replayed during startup recovery.
+
+`scripts/install_background_bridge.py` installs a probe bundle, or the reviewed
+domain bindings when given `--runtime <captured runtime_api_manifest.json>`.
+Use the returned deployment path with `python -m marvd_mcp --deployment <path>
+--allow-local-edits`. The installer preserves other plug-ins and keeps each
+installed bundle and its state in a separate directory.
+
+The fixed `qt_retopology` route uses MD's own action and captured numeric/Apply
+controls without desktop mouse or keyboard input. The
+`advanced/native_retopology` profile additionally checks native before/after
+OBJ connectivity, quad faces, UV/material regions and boundaries for explicitly
+selected patterns. The native export must uniquely map every pattern to its
+observed name; ambiguous mappings are refused before Apply. Nonselected
+patterns are checked for changes too. The Apply receipt alone does not
+establish a verified mesh.
+
+Retopology includes native Convert Replace after generation. This replaces the
+selected patterns and removes their sewing; the original checkpoint and observed
+old/new pattern mapping are returned. A document-wide conversion is permitted
+only when the explicit selection covers the entire document. Native progress
+windows are observed without clicking or closing them.
+
+`md_status` lists installed domain profile IDs separately from runtime verification.
+The `animation/record_current` profile accepts `start_frame`, `end_frame`, optional
+`fps` and `timeout`. It records the current garment and exports a cloth animation
+USD through the runtime-observed `bCreateClothCacheAnimation` option. Completion
+requires the actual authored sample grid and changing mesh positions; this profile
+does not claim that an external avatar motion or rest pose was matched.
+
+Use `md_api_invoke(..., as_job=true)` for a long API call, then `md_job_get`
+to read its result. Cancelling a queued job prevents submission; cancelling
+a native call already running does not replay it or pretend it was interrupted.
+
+For broker jobs, `md_broker_status(job_id)` retains the terminal state even when
+the result is large. A `result_ref` supplies its SHA-256 and byte length; call
+`md_broker_result(job_id, offset=0, sha256=...)` and follow `next_offset` until
+`eof`. Concatenate base64-decoded `data` bytes and parse the UTF-8 JSON. Retrieving
+results never resubmits the native job.
+
+On Windows the broker starts through local WMI with the caller's user and
+session identity, outside the MCP transport's process-lifetime group. Closing
+the MCP connection therefore leaves submitted jobs running. Startup is hidden,
+bounded, and fixed to the installed Python/module/state root. An unconfirmed
+process creation blocks another launch; it never falls back to a second start.
+
+`final.integrated` accepts optional `simulation`, `animation` and `retopology` stages as
+`{profile_id, payload}`, followed by `exports` (profile IDs or
+`{profile_id, payload}`). Set `result_mode` to `retain_result` to keep the
+finished garment in MD; the default `restore_checkpoint` preserves existing
+qualification behavior. Explicit `dimensions` map pattern IDs to
+`{width_mm, height_mm}` within the existing bounded point-edit contract.
+
 > **현재 작업 (2026-09-27, 구현 우선):** 사용자 지시 패키지 `MD-MCP-IMPLEMENTATION-FIRST-20260927-r3`가
 > 활성 계약입니다. 기준 커밋 `34e8024`, 브랜치 `codex/md-mcp-full-completion-20260927`.
 > 활성 규칙 교체는 `docs/AUTONOMOUS_EXECUTION_AUTHORITY.md` 상단에, 남은 실제 기능과 바로 다음 동작은
@@ -98,12 +167,11 @@ clear quarantine, or mark an operation successful.
 `marvd-mcp` is a Windows-only, local stdio MCP server for Marvelous Designer.
 It uses two execution routes:
 
-1. a one-shot Python plug-in dispatcher for the official `*_api` modules; and
+1. a resident main-thread dispatcher for the official `*_api` modules; and
 2. Microsoft UI Automation for controls that the Python API does not expose.
 
-Unlike the legacy listener on this PC, the dispatcher handles exactly one signed
-request and returns. It never blocks the Marvelous Designer GUI in a socket
-`accept()` loop and it does not expose arbitrary Python execution.
+The dispatcher handles one signed request per event-loop turn and returns to
+Marvelous Designer between calls. It does not expose arbitrary Python execution.
 
 ## Development
 

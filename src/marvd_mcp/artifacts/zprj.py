@@ -265,6 +265,7 @@ def inspect_zprj(path: Path, limits: InspectionLimits) -> FormatInspection:
                 references=tuple(sorted(references)),
                 reference_state="passed",
                 details=details,
+                reference_scope="embedded_archive",
             )
         return FormatInspection(
             "passed",

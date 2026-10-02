@@ -310,9 +310,21 @@ class InstanceCoordinator:
                 raise StateConflict("Receipt contradicts native-start journal")
             if result["native_started"] and not row["native_started"]:
                 raise StateConflict("Receipt has no native-start journal")
+            operation = request["operation"]
+            returned_qt_read = (
+                operation.get("kind") == "workflow"
+                and operation.get("workflow") in {
+                    "qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta"
+                }
+                and result["effect_state"] == "none"
+                and result["transport_state"] == "responded"
+                and result["native_started"] is True
+                and result.get("reason_code") == "RESULT_ENCODING_FAILED"
+            )
             state = (
                 "unknown"
-                if result["effect_state"] == "unknown" or result["api_outcome"] == "unknown"
+                if result["effect_state"] == "unknown"
+                or (result["api_outcome"] == "unknown" and not returned_qt_read)
                 else "responded"
             )
             db.execute(

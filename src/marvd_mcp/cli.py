@@ -7,6 +7,7 @@ import json
 import sys
 
 from .broker import control
+from .broker.named_pipe import BrokerUnavailable
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -31,6 +32,8 @@ def main(argv: list[str] | None = None) -> int:
         "broker-serve", help="run the resident broker (pipe + sequential worker)"
     )
     broker_serve.add_argument("--poll-seconds", type=float, default=0.25)
+    broker_serve.add_argument("--expected-user-sid", help=argparse.SUPPRESS)
+    broker_serve.add_argument("--expected-session-id", type=int, help=argparse.SUPPRESS)
     sub.add_parser("broker-status", help="report the live broker for this state root, if any")
     sub.add_parser("broker-stop", help="ask the live broker to stop")
     args = parser.parse_args(argv)
@@ -59,6 +62,15 @@ def main(argv: list[str] | None = None) -> int:
                 job_worker.loop(poll_seconds=args.poll_seconds, max_jobs=args.max_jobs)
                 result = {"status": "stopped"}
         elif args.command == "broker-serve":
+            if args.expected_user_sid is not None or args.expected_session_id is not None:
+                if (not args.expected_user_sid or args.expected_session_id is None
+                        or args.expected_session_id < 0):
+                    raise ValueError("BROKER_WMI_IDENTITY_REQUIRED")
+                from .broker.store import broker_root
+                from .broker.wmi_launch import prepare_broker_process
+
+                prepare_broker_process(root_path or broker_root(), args.expected_user_sid,
+                                       args.expected_session_id)
             from .broker.service import BrokerService
 
             service = BrokerService(root_path, poll_seconds=args.poll_seconds)
@@ -91,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         else:
             result = control.cancel(args.job_id, root=root_path)
-    except (ValueError, LookupError) as error:
+    except (ValueError, LookupError, BrokerUnavailable) as error:
         print(json.dumps({"error": str(error)}))
         return 2
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))

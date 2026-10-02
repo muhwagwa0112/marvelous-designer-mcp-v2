@@ -59,6 +59,9 @@ EXPORT_FIELD_TYPES = {
     "axisY": "int",
     "axisZ": "int",
 }
+# Runtime descriptor observed on MD 2026.1; its value is separately probed
+# before an installer may bind it. It does not change static profile defaults.
+CACHE_EXPORT_FIELD_TYPES = {'bCreateClothCacheAnimation': 'bool'}
 LEVELS = ("presence", "structure", "dependency_closure", "consumer")
 # ExportUSDOption is absent from the documented option list. These ten fields were
 # observed on MD2026 by reading the pybind11 class dictionary and then one constructed
@@ -136,6 +139,7 @@ class ExportProfile:
     usd_options: dict[str, Any] | None = None
     consumer_id: str | None = None
     consumer_expectation: dict | None = None
+    animation_scope: str = 'none'
 
     def __post_init__(self):
         if not self.id or self.format not in FORMATS or self.required_level not in LEVELS:
@@ -144,6 +148,10 @@ class ExportProfile:
             raise ExportError("EXPORT_PROFILE_INVALID")
         if self.material_scope != "current_colorway":
             raise ExportError("MATERIAL_SCOPE_ADAPTER_REQUIRED")
+        if self.animation_scope not in ('none', 'cloth_cache'):
+            raise ExportError('ANIMATION_EXPORT_SCOPE_INVALID')
+        if self.animation_scope == 'cloth_cache' and self.format != 'usd':
+            raise ExportError('ANIMATION_EXPORT_FORMAT_UNSUPPORTED')
         if not self.expected_files or len(set(self.expected_files)) != len(self.expected_files):
             raise ExportError("EXPECTED_ARTIFACTS_REQUIRED")
         if self.required_level == "consumer" and not self.consumer_id:
@@ -231,7 +239,7 @@ def profile_from_mapping(value: dict[str, Any]) -> ExportProfile:
         "material_scope",
         "expected_files",
     }
-    optional = {"usd_options", "consumer_id", "consumer_expectation"}
+    optional = {"usd_options", "consumer_id", "consumer_expectation", "animation_scope"}
     if not required <= set(value) or set(value) - required - optional:
         raise ExportError("EXPORT_PROFILE_FIELDS_MISMATCH")
     for name in ("id", "format", "required_level", "material_scope"):
@@ -272,7 +280,7 @@ def profile_from_mapping(value: dict[str, Any]) -> ExportProfile:
             raise ExportError("COORDINATE_MAPPING_INVALID", name)
         coordinate[name] = tuple(items)
     for name, item in value["options"].items():
-        annotation = EXPORT_FIELD_TYPES.get(name)
+        annotation = {**EXPORT_FIELD_TYPES, **CACHE_EXPORT_FIELD_TYPES}.get(name)
         kind = {"bool": bool, "int": int, "float": float}.get(annotation)
         if kind is None or type(item) is not kind:
             raise ExportError("EXPORT_OPTION_TYPE_MISMATCH", name)

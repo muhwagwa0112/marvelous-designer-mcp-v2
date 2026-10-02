@@ -6,6 +6,8 @@ client process. Nothing in this module knows how to talk to MD.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import sqlite3
@@ -13,7 +15,67 @@ import time
 import uuid
 from pathlib import Path
 
+from .named_pipe import MAX_FRAME_BYTES
+
 TERMINAL_STATES = {"completed", "failed", "cancelled", "unknown"}
+RESULT_CHUNK_BYTES = 32 * 1024
+PUBLIC_CONTENT_FIELDS = ("result", "request", "settled_receipts", "kind")
+CONTENT_SERIALIZATION = "json-sort-keys-compact-v1"
+
+
+def _json_bytes(value) -> bytes:
+    # Matches the pipe's JSON encoding. Chunk offsets address these bytes, not
+    # characters or the SQLite text's incidental whitespace.
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def _response_budget(max_bytes: int) -> int:
+    if type(max_bytes) is not int or max_bytes <= 0:
+        raise ValueError("PUBLIC_RESPONSE_LIMIT_INVALID")
+    return min(max_bytes, MAX_FRAME_BYTES)
+
+
+def _content_reference(job_id: str, field: str, content: bytes) -> dict:
+    return {"job_id": job_id, "field": field, "sha256": hashlib.sha256(content).hexdigest(),
+            "byte_length": len(content), "serialization": CONTENT_SERIALIZATION,
+            "retrieval": "md_broker_result", "chunk_max_bytes": RESULT_CHUNK_BYTES}
+
+
+def _result_summary(result) -> dict:
+    if type(result) is not dict:
+        return {}
+    return {key: result[key] for key in
+            ("status", "reason_code", "reason", "error", "effect_state", "api_outcome",
+             "postcondition_state", "native_started", "execution_state")
+            if key in result and type(result[key]) in (str, bool, int, float, type(None))
+            and len(_json_bytes(result[key])) <= 512}
+
+
+def public_job_status(value: dict, *, max_bytes: int = MAX_FRAME_BYTES) -> dict:
+    """Bound the public envelope without changing the store's full status/result."""
+    budget = _response_budget(max_bytes)
+    if len(_json_bytes(value)) <= budget:
+        return value  # Preserve the existing small-response contract exactly.
+    projected = dict(value)
+    contents = {field: _json_bytes(value[field]) for field in PUBLIC_CONTENT_FIELDS
+                if field in value and value[field] is not None}
+    for field in sorted(contents, key=lambda name: len(contents[name]), reverse=True):
+        projected[field + "_ref"] = _content_reference(value["job_id"], field, contents[field])
+        projected[field] = _result_summary(value[field]) if field == "result" else None
+        if field == "result" and "reason_code" in projected[field]:
+            projected.setdefault("reason_code", projected[field]["reason_code"])
+        if len(_json_bytes(projected)) <= budget:
+            return projected
+    # Only summary scalars may be omitted for a smaller configured frame budget;
+    # every omitted payload still has its complete durable content reference.
+    summary = projected.get("result")
+    if "result_ref" in projected and type(summary) is dict:
+        for key in ("execution_state", "native_started", "postcondition_state", "api_outcome",
+                    "effect_state", "error"):
+            summary.pop(key, None)
+            if len(_json_bytes(projected)) <= budget:
+                return projected
+    raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
 
 
 class DuplicateJob(ValueError):
@@ -194,6 +256,66 @@ class JobStore:
                 "result": json.loads(row["result_json"]) if row["result_json"] else None,
                 "settled_receipts": self.settled_receipts(job_id, connection=connection),
             }
+
+    def public_status(self, job_id: str, *, max_bytes: int = MAX_FRAME_BYTES) -> dict:
+        return public_job_status(self.status(job_id), max_bytes=max_bytes)
+
+    def result_chunk(
+        self, job_id: str, *, offset: int = 0, limit: int = RESULT_CHUNK_BYTES,
+        field: str = "result", sha256: str | None = None, max_bytes: int = MAX_FRAME_BYTES,
+    ) -> dict:
+        """Read one bounded JSON byte chunk from this store, never a caller path."""
+        self._validate(job_id)
+        if (type(field) is not str or field not in PUBLIC_CONTENT_FIELDS
+                or type(offset) is not int or offset < 0
+                or type(limit) is not int or not 1 <= limit <= RESULT_CHUNK_BYTES
+                or (sha256 is not None and (type(sha256) is not str or len(sha256) != 64
+                    or any(char not in "0123456789abcdef" for char in sha256)))):
+            raise ValueError("JOB_RESULT_ARGUMENT_INVALID")
+        budget = _response_budget(max_bytes)
+        with self.connect() as connection:
+            connection.execute("BEGIN")
+            row = self._row(connection, job_id)
+            if field in {"result", "request"}:
+                text = row[field + "_json"]
+                available = text is not None
+                value = json.loads(text) if available else None
+            elif field == "settled_receipts":
+                available = True
+                value = self.settled_receipts(job_id, connection=connection)
+            else:
+                available, value = True, row["kind"]
+            state = row["state"]
+        if not available:
+            if offset or sha256 is not None:
+                raise ValueError("JOB_RESULT_NOT_AVAILABLE")
+            return {"job_id": job_id, "state": state, "field": field,
+                    "status": "unavailable" if state in TERMINAL_STATES else "pending",
+                    "available": False, "sha256": None, "byte_length": 0}
+        content = _json_bytes(value)
+        content_hash = hashlib.sha256(content).hexdigest()
+        if sha256 is not None and sha256 != content_hash:
+            raise ValueError("JOB_CONTENT_CHANGED")
+        if offset > len(content):
+            raise ValueError("JOB_RESULT_OFFSET_OUT_OF_RANGE")
+        answer = {"job_id": job_id, "state": state, "status": "ok", "available": True,
+                  "field": field, "encoding": "base64", "content_encoding": "utf-8",
+                  "content_type": "application/json", "serialization": CONTENT_SERIALIZATION,
+                  "sha256": content_hash, "byte_length": len(content), "offset": offset,
+                  "length": 0, "next_offset": offset, "eof": offset == len(content), "data": ""}
+        # Base64 expands three bytes to four. Reserve metadata digit growth too,
+        # respecting a smaller configured frame without increasing the global cap.
+        frame_chunk_limit = max(0, (budget - len(_json_bytes(answer)) - 64) // 4 * 3)
+        size = min(limit, frame_chunk_limit, len(content) - offset)
+        if size == 0 and offset != len(content):
+            raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
+        chunk = content[offset:offset + size]
+        answer.update(length=len(chunk), next_offset=offset + len(chunk),
+                      eof=offset + len(chunk) == len(content),
+                      data=base64.b64encode(chunk).decode("ascii"))
+        if len(_json_bytes(answer)) > budget:
+            raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
+        return answer
 
     def events(self, job_id: str, *, after: int = 0) -> list[dict]:
         self._validate(job_id)

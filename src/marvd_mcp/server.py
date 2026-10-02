@@ -112,6 +112,15 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
 
     mcp = FastMCP(SERVER_NAME, instructions=INSTRUCTIONS, log_level="WARNING", lifespan=lifespan)
 
+    def installed_broker_root():
+        # Submission and control must address the same installation-owned store.
+        # Selecting that store grants no policy and does not touch MD.
+        return getattr(context.bridge, 'authority_root', None)
+
+    def broker_submission_target():
+        root = installed_broker_root()
+        return {} if root is None else {'root': root}
+
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_status() -> dict[str, Any]:
         """Return running MD instances, dispatcher registration, dependencies, and coverage."""
@@ -183,8 +192,16 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         confirmation_token: str | None = None,
         timeout: float = 120.0,
         checkpoint: bool = True,
+        as_job: bool = False,
     ) -> dict[str, Any]:
-        """Invoke one runtime-catalogued MD API callable; arbitrary Python is never accepted."""
+        """Invoke an MD API through the resident bridge, optionally returning a job handle."""
+        if as_job:
+            job = engine.jobs.create(f"api.{module}.{function}")
+            executor.submit(
+                _run_api_job, job.id, module, function, args, kwargs, pid,
+                confirmation_token, timeout, checkpoint,
+            )
+            return {"status": "working", "job": job.model_dump(mode="json")}
         return engine.api_invoke(
             module,
             function,
@@ -195,6 +212,23 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             timeout=timeout,
             checkpoint=checkpoint,
         )
+
+    def _run_api_job(
+        job_id, module, function, args, kwargs, pid, confirmation_token, timeout, checkpoint
+    ) -> None:
+        if not engine.jobs.start(job_id):
+            return
+        try:
+            result = engine.api_invoke(
+                module, function, args, kwargs, pid=pid,
+                confirmation_token=confirmation_token, timeout=timeout, checkpoint=checkpoint,
+            )
+        except Exception as error:
+            result = {
+                "status": "unknown_outcome", "effect_state": "unknown",
+                "error": f"API job interrupted: {type(error).__name__}: {error}",
+            }
+        engine.jobs.complete(job_id, result)
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
     def md_ui_invoke(
@@ -244,6 +278,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             ]
             return submit_domain_job(
                 kind="domain.recipe",
+                **broker_submission_target(),
                 request={
                     "deployment": deployment_anchor(context),
                     "domain": "recipe",
@@ -347,6 +382,11 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             "save_project",
             "list_patterns",
             "list_fabrics",
+            "qt_snapshot",
+            "qt_animation_state",
+            "qt_action_state",
+            "qt_object_meta",
+            "qt_retopology",
             "rest_callback_request",
             "rest_callback_multi_request",
         ],
@@ -665,6 +705,7 @@ catalog."""
             return {"status": "precondition_failed", "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED"}
         return submit_domain_job(
             kind="domain.read",
+            **broker_submission_target(),
             request={
                 "deployment": deployment,
                 "pid": pid,
@@ -794,7 +835,7 @@ catalog."""
             request["execution_policy_id"] = execution_policy_id
         if owned_fixture_ref is not None:
             request["owned_fixture_ref"] = owned_fixture_ref
-        return submit_domain_job(kind="domain.plan", request=request)
+        return submit_domain_job(kind="domain.plan", request=request, **broker_submission_target())
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_plan_status(plan_id: str, pid: int | None = None) -> dict[str, Any]:
@@ -831,6 +872,7 @@ catalog."""
 
             return submit_domain_job(
                 kind="domain.plan",
+                **broker_submission_target(),
                 request={
                     "deployment": deployment_anchor(context),
                     "domain": "plan",
@@ -940,7 +982,8 @@ changes."""
                 request["execution_policy_id"] = execution_policy_id
             if owned_fixture_ref is not None:
                 request["owned_fixture_ref"] = owned_fixture_ref
-            return submit_domain_job(kind=f"domain.{domain}", request=request)
+            return submit_domain_job(kind=f"domain.{domain}", request=request,
+                                     **broker_submission_target())
         return run_domain(context, domain, profile_id, payload, pid)
 
     mcp.marvd_engine = engine
@@ -957,7 +1000,7 @@ changes."""
         from .broker.store import DuplicateJob
 
         try:
-            return BrokerClient().submit(kind, request)
+            return BrokerClient(installed_broker_root()).submit(kind, request)
         except DuplicateJob as error:
             return {
                 "status": "rejected",
@@ -975,13 +1018,34 @@ changes."""
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_broker_status(job_id: str) -> dict[str, Any]:
-        """Durable job state; answers without MD, bootstrap or a writer claim."""
+        """Bounded durable job state; large payloads carry md_broker_result references."""
         from .broker.client import BrokerClient
 
         try:
-            return BrokerClient().control("status", job_id=job_id)
+            return BrokerClient(installed_broker_root()).control("status", job_id=job_id)
         except (LookupError, ValueError) as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
+
+    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    def md_broker_result(
+        job_id: str, offset: int = 0, limit: int = 32768,
+        field: str = "result", sha256: str | None = None,
+    ) -> dict[str, Any]:
+        """Read durable JSON as base64 byte chunks, up to 32 KiB per request.
+
+        Fields are result, request, settled_receipts or kind. Concatenate decoded
+        bytes until eof, then parse UTF-8 JSON. Pass a reference's sha256 to pin
+        its content across reads; changed content is refused. No MD call or path input.
+        """
+        from .broker.client import BrokerClient
+
+        try:
+            return BrokerClient(installed_broker_root()).result(
+                job_id, offset=offset, limit=limit, field=field, sha256=sha256)
+        except LookupError as error:
+            return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
+        except (TypeError, ValueError) as error:
+            return {"status": "rejected", "job_id": job_id, "reason_code": str(error)}
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_broker_events(job_id: str, after: int = 0) -> dict[str, Any]:
@@ -989,7 +1053,7 @@ changes."""
         from .broker.client import BrokerClient
 
         try:
-            return BrokerClient().control("events", job_id=job_id, after=after)
+            return BrokerClient(installed_broker_root()).control("events", job_id=job_id, after=after)
         except (LookupError, ValueError) as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
 
@@ -999,7 +1063,7 @@ changes."""
         from .broker.client import BrokerClient
 
         try:
-            return BrokerClient().control("cancel", job_id=job_id)
+            return BrokerClient(installed_broker_root()).control("cancel", job_id=job_id)
         except (LookupError, ValueError) as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
 

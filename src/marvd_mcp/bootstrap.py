@@ -19,7 +19,7 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
         raise RuntimeError("Windows runtime requires Windows; use offline planning explicitly")
     from .config import STATE_ROOT
     from .ipc import DispatcherClient
-    from .process import dependency_status, find_md_instances, launch_md
+    from .process import dependency_status, find_md_instances, launch_md, select_instance
     from .security import load_or_create_secret
 
     root = Path(state_root or STATE_ROOT)
@@ -30,9 +30,14 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
         return UIAutomation(pid)
 
     def dispatcher_factory(pid):
-        ui = ui_factory(pid)
+        target_pid = int(select_instance(pid)["pid"])
+
+        def bootstrap(request_id):
+            ui_factory(target_pid).invoke_dispatcher(request_id)
+
         return DispatcherClient(
-            trigger=ui.invoke_dispatcher,
+            pid=target_pid,
+            bootstrap=bootstrap,
             requests_dir=root / "requests",
             responses_dir=root / "responses",
             secret=load_or_create_secret(root / "secret.bin"),

@@ -136,6 +136,7 @@ def window_responsive(pid: int, timeout_ms: int = 2000) -> bool:
         import win32con
         import win32gui
         import win32process
+        import pywintypes
 
         handles: list[int] = []
 
@@ -148,17 +149,18 @@ def window_responsive(pid: int, timeout_ms: int = 2000) -> bool:
         win32gui.EnumWindows(collect, None)
         if not handles:
             return False
-        return any(
-            win32gui.SendMessageTimeout(
-                hwnd,
-                0,
-                0,
-                0,
-                win32con.SMTO_ABORTIFHUNG,
-                timeout_ms,
-            )[0]
-            for hwnd in handles
-        )
+        for hwnd in handles:
+            try:
+                if win32gui.SendMessageTimeout(
+                    hwnd, 0, 0, 0, win32con.SMTO_ABORTIFHUNG, timeout_ms
+                )[0]:
+                    return True
+            except pywintypes.error as error:
+                # A startup/busy window or a window destroyed during enumeration
+                # is an unavailable response, not an exception from the caller.
+                if error.winerror not in {1400, 1460}:
+                    raise
+        return False
     except (ImportError, OSError, AttributeError):
         return False
 

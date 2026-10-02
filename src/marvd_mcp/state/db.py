@@ -47,6 +47,20 @@ class StateDatabase:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.migration_backup: Path | None = None
+        if self.path.is_file():
+            # A resident dispatcher opens this store for successive requests.
+            # An already committed v4/WAL schema needs no writer transaction
+            # merely to construct another accessor. Keep the fail-fast/bounded
+            # timeout selected by its caller; migrations still use the path below.
+            existing = sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True,
+                                       timeout=self.busy_timeout)
+            try:
+                ready = (existing.execute('PRAGMA user_version').fetchone()[0] == 4
+                         and existing.execute('PRAGMA journal_mode').fetchone()[0].lower() == 'wal')
+            finally:
+                existing.close()
+            if ready:
+                return
         # Two processes share this file: the broker reads it while a v4 command is in flight and
         # the kernel writes its entry. In rollback-journal mode every reader blocks that write,
         # which is how a transient lock silently skipped commands (measured 2026-09-23). WAL is

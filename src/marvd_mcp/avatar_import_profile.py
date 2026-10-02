@@ -95,7 +95,17 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
     if type(rows) is not list or any(type(row) is not dict for row in rows):
         raise ValueError('AVATAR_IMPORT_OPTION_SCHEMA_CHANGED')
     observed = {row.get('name'): row for row in rows}
-    if len(observed) != len(rows) or set(observed) != set(_FIELD_TYPES) | {'bExportAnimation'}:
+    from .presets.export_profiles import CACHE_EXPORT_FIELD_TYPES
+
+    field_types = dict(_FIELD_TYPES)
+    for name, kind in CACHE_EXPORT_FIELD_TYPES.items():
+        if name in observed:
+            # This observed extension is disabled for avatar-only imports.
+            # All other unexpected schema changes still refuse the binding.
+            if observed[name].get('value') is not False:
+                raise ValueError('AVATAR_IMPORT_OPTION_SCHEMA_CHANGED:' + name)
+            field_types[name] = kind
+    if len(observed) != len(rows) or set(observed) != set(field_types) | {'bExportAnimation'}:
         raise ValueError('AVATAR_IMPORT_OPTION_SCHEMA_CHANGED')
     unavailable = observed['bExportAnimation']
     if (
@@ -108,7 +118,7 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
         raise ValueError('AVATAR_IMPORT_OPTION_SCHEMA_CHANGED')
     values = {}
     python_types = {'bool': bool, 'int': int, 'float': float}
-    for name, kind in _FIELD_TYPES.items():
+    for name, kind in field_types.items():
         row = observed[name]
         if (
             row.get('default_observed') is not True
@@ -139,7 +149,7 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
         # No observed/documented pattern-topology effect justifies advancing the
         # pattern reference epoch. Avatar presence still requires native readback.
         'invalidates_topology': False,
-        'option_fields': {'ImportExportOption': dict(_FIELD_TYPES)},
+        'option_fields': {'ImportExportOption': field_types},
         'runtime_fingerprint': fingerprint,
         'source': 'https://developer.marvelousdesigner.com/list.html',
         'options_source': 'https://developer.marvelousdesigner.com/optiontype.html',

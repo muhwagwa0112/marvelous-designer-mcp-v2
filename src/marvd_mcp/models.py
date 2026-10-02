@@ -91,6 +91,8 @@ class DispatchRequest(BaseModel):
     protocol_version: int = 2
     request_id: str
     session_id: str
+    target_pid: int | None = Field(default=None, gt=0, strict=True)
+    target_instance: dict[str, Any] | None = None
     created_at: datetime = Field(default_factory=utc_now)
     deadline_at: datetime
     operation: DispatchOperation

@@ -20,6 +20,7 @@ class FormatInspection:
     reference_state: str = "passed"
     details: dict = field(default_factory=dict)
     reason_code: str | None = None
+    reference_scope: str = "filesystem"
 
 
 def _tokens(line: str) -> list[str]:

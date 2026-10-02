@@ -111,8 +111,44 @@ def _local_metadata(layer) -> dict:
     return metadata
 
 
+def _local_material_connection(layer, prim, prop, maximum):
+    """Admit inert, local shading links; never resolve or evaluate their values."""
+    def material(node):
+        for _ in range(256):
+            if node is None:
+                return None
+            if node.typeName == 'Material':
+                return node.path
+            node = node.nameParent
+        return None
+
+    if (prim.typeName not in ('Material', 'Shader')
+            or type(prop).__name__ != 'AttributeSpec'
+            or not str(prop.name).startswith(('inputs:', 'outputs:'))):
+        return False
+    scope = material(prim)
+    links = prop.GetInfo('connectionPaths')
+    if scope is None or not links.isExplicit:
+        return False
+    paths = list(links.explicitItems)
+    if not paths or len(paths) > maximum:
+        return False
+    for path in paths:
+        if (not path.IsAbsolutePath() or not path.IsPropertyPath()
+                or path.ContainsPrimVariantSelection() or not path.HasPrefix(scope)):
+            return False
+        target = layer.GetPropertyAtPath(path)
+        if (target is None or type(target).__name__ != 'AttributeSpec'
+                or target.owner.typeName not in ('Material', 'Shader')
+                or material(target.owner) != scope
+                or not str(target.name).startswith(('inputs:', 'outputs:'))):
+            return False
+    return True
+
+
 def _inspect_specs(
-    layer, requested: tuple[str, ...], limits: InspectionLimits, max_samples: int
+    layer, requested: tuple[str, ...], limits: InspectionLimits, max_samples: int,
+    allow_local_material_connections=False,
 ) -> dict:
     """Bounded iterative traversal, including unrequested branches for hazards."""
     found = {}
@@ -136,14 +172,18 @@ def _inspect_specs(
             raise ExportError("USD_CACHE_COMPOSITION_UNSUPPORTED", str(prim.path))
         if "active" in fields and not prim.GetInfo("active"):
             raise ExportError("USD_CACHE_INACTIVE_PRIM_UNSUPPORTED", str(prim.path))
-        # Relations cannot contribute geometry here; still bound their traversal
-        # and reject any connection metadata anywhere in the local layer.
+        # Geometry connections remain forbidden. Native MD exports may include
+        # local shading graphs even when material export is disabled; callers
+        # can admit only those inert links, without composing a stage.
         for prop in prim.properties.values():
             records += 1
             if records > limits.max_records:
                 raise ExportError("USD_CACHE_SPEC_LIMIT")
             if "connectionPaths" in prop.ListInfoKeys():
-                raise ExportError("USD_CACHE_CONNECTIONS_UNSUPPORTED", str(prop.path))
+                if not (allow_local_material_connections
+                        and _local_material_connection(layer, prim, prop, limits.max_records - records)):
+                    raise ExportError("USD_CACHE_CONNECTIONS_UNSUPPORTED", str(prop.path))
+                records += len(prop.GetInfo('connectionPaths').explicitItems)
         for attr in prim.attributes.values():
             name = str(attr.name)
             if name.startswith("clips:"):
@@ -260,6 +300,7 @@ def read_usd_cache(
     max_samples=10000,
     max_points=1000000,
     max_total_values=10000000,
+    allow_local_material_connections=False,
 ) -> dict:
     """Return JSON primitives for exactly the requested explicit Mesh prims.
 
@@ -273,6 +314,8 @@ def read_usd_cache(
     """
     if not isinstance(limits, InspectionLimits):
         raise ExportError("USD_CACHE_LIMIT_INVALID")
+    if type(allow_local_material_connections) is not bool:
+        raise ExportError('USD_CACHE_MATERIAL_CONNECTION_MODE_INVALID')
     for value in (
         max_samples,
         max_points,
@@ -319,7 +362,10 @@ def read_usd_cache(
         if layer is None:
             raise ExportError("USD_CACHE_LAYER_OPEN_FAILED", str(source))
         metadata = _local_metadata(layer)
-        prims = _inspect_specs(layer, mesh_paths, limits, max_samples)
+        prims = _inspect_specs(layer, mesh_paths, limits, max_samples,
+                               allow_local_material_connections)
+        if allow_local_material_connections:
+            metadata['material_connection_scope'] = 'local_shading_links_only_not_evaluated'
         budget = [max_total_values]
         common_times = None
         per_mesh = {}

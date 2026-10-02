@@ -48,7 +48,8 @@ NATIVE_MODULES = frozenset(
     {"export_api", "import_api", "pattern_api", "fabric_api", "utility_api", "rest_api"}
 )
 SAFE_LEGACY_WORKFLOWS = frozenset(
-    {"scene_info", "list_patterns", "list_fabrics", "save_project", "checkpoint"}
+    {"scene_info", "list_patterns", "list_fabrics", "save_project", "checkpoint",
+     "qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta"}
 )
 _REFUSAL_CODES = frozenset(
     {
@@ -196,7 +197,7 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
     else:
         build_text = ""  # Insufficient identity intentionally keeps contracts unresolved.
     from .adapters.project import ZPRJ_FIELDS
-    from .presets.export_profiles import EXPORT_FIELD_TYPES
+    from .presets.export_profiles import EXPORT_FIELD_TYPES, CACHE_EXPORT_FIELD_TYPES
 
     option_types = []
     try:
@@ -204,14 +205,22 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
     except ImportError:
         api_types = None
     # Only two reviewed, needed option constructors and their documented fields.
-    # No discovery by dir/getattr-all, arbitrary constructor, or native mutation.
+    # Read class descriptor names without invoking unknown getters. Only the
+    # documented fields below are read from the constructed option object.
     for type_name, field_types in (
         ("ImportZPRJOption", ZPRJ_FIELDS),
-        ("ImportExportOption", EXPORT_FIELD_TYPES),
+        ("ImportExportOption", {**EXPORT_FIELD_TYPES, **CACHE_EXPORT_FIELD_TYPES}),
     ):
-        fields, error = [], None
+        fields, members, error = [], [], None
         try:
             constructor = getattr(api_types, type_name)
+            members = [
+                {"name": name, "descriptor_kind": type(descriptor).__name__}
+                for name, descriptor in sorted(vars(constructor).items())
+                if not name.startswith('_')
+            ]
+            if len(members) > 1024:
+                raise ValueError('OPTION_DESCRIPTOR_INVENTORY_LIMIT')
             option = constructor()
             for field_name, documented_type in field_types.items():
                 observation = {
@@ -230,7 +239,8 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
                 fields.append(observation)
         except Exception as exception:
             error = type(exception).__name__
-        option_types.append({"name": type_name, "fields": fields, "error": error})
+        option_types.append({"name": type_name, "fields": fields,
+                             "members": members, "error": error})
     # Documentation-only probe for the USD option types. The reviewed pair above is
     # constructed because its fields are documented; an undocumented option type is never
     # constructed or guessed - only its availability and its own docstring are recorded.
@@ -316,9 +326,9 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
         "scene": helpers["_scene_snapshot"](),
         "modules": modules,
         "option_types": option_types,
-        "option_probe_scope": "two_reviewed_types_documented_fields_only",
+        "option_probe_scope": "two_reviewed_types_class_descriptors_and_explicit_field_values",
         "usd_option_probe": usd_option_probe,
-        "usd_option_probe_scope": "availability_and_runtime_doc_only_no_constructor",
+        "usd_option_probe_scope": "availability_descriptors_and_reviewed_ExportUSDOption_default_values",
     }
 
 
@@ -434,6 +444,9 @@ def _binding(request: dict[str, Any], bindings: dict[str, Any], profile: str) ->
         elif operation["workflow"] not in SAFE_LEGACY_WORKFLOWS | {
             "runtime_manifest",
             "internal_shape_records",
+            "qt_snapshot", "qt_animation_state", "qt_action_state",
+            "qt_object_meta",
+            "qt_retopology",
         }:
             raise ValueError("WORKFLOW_ADAPTER_NOT_REVIEWED")
         if operation["args"]:
@@ -444,9 +457,14 @@ def _binding(request: dict[str, Any], bindings: dict[str, Any], profile: str) ->
             "list_patterns",
             "list_fabrics",
             "internal_shape_records",
+            "qt_snapshot", "qt_animation_state", "qt_action_state",
+            "qt_object_meta",
         }:
             if set(effects) != {"scene_read"}:
                 raise ValueError("WORKFLOW_EFFECT_CONTRACT_MISMATCH")
+        elif operation['workflow'] == 'qt_retopology':
+            if set(effects) != {'scene_read', 'scene_write'}:
+                raise ValueError('WORKFLOW_EFFECT_CONTRACT_MISMATCH')
         elif not external_callback and "file_write" not in effects:
             raise ValueError("WORKFLOW_EFFECT_CONTRACT_MISMATCH")
     return binding
@@ -462,6 +480,11 @@ def _validate_bound_arguments(operation: dict[str, Any], binding: dict[str, Any]
             "save_project": {"path", "thumbnail"},
             "checkpoint": {"path", "thumbnail"},
             "internal_shape_records": {"query_index"},
+            "qt_snapshot": {"offset", "limit", "query"},
+            "qt_animation_state": set(),
+            "qt_action_state": {"object_name"},
+            "qt_object_meta": {"object_name"},
+            "qt_retopology": {"pattern_index", "pattern_indices", "polygon_count", "inspect_only"},
         }[operation["workflow"]]
         kwargs = operation["kwargs"]
         if operation["args"] or set(kwargs) - allowed:
@@ -477,6 +500,25 @@ def _validate_bound_arguments(operation: dict[str, Any], binding: dict[str, Any]
             type(kwargs.get('query_index')) is not int or not 0 <= kwargs['query_index'] < 16384
         ):
             raise ValueError('INTERNAL_SHAPE_QUERY_CONTEXT_UNQUALIFIED')
+        if operation['workflow'] in {'qt_action_state', 'qt_object_meta'} and (
+            type(kwargs.get('object_name')) is not str
+            or not kwargs['object_name'] or len(kwargs['object_name']) > 128
+        ):
+            raise ValueError('QT_ACTION_OBJECT_NAME_INVALID')
+        if operation['workflow'] == 'qt_snapshot' and (
+            type(kwargs.get('offset', 0)) is not int or kwargs.get('offset', 0) < 0
+            or type(kwargs.get('limit', 512)) is not int
+            or not 1 <= kwargs.get('limit', 512) <= 1024
+            or type(kwargs.get('query', '')) is not str or len(kwargs.get('query', '')) > 128
+        ):
+            raise ValueError('QT_SNAPSHOT_PAGE_INVALID')
+        if operation['workflow'] == 'qt_retopology':
+            from .qt_native_operations import retopology_indices
+
+            retopology_indices(kwargs)
+            if (type(kwargs.get('polygon_count')) is not int or not 1 <= kwargs['polygon_count'] <= 100000
+                    or type(kwargs.get('inspect_only', False)) is not bool):
+                raise ValueError('QT_RETOPOLOGY_ARGUMENT_INVALID')
         return
     signature = parse_signature(binding.get("signature", ""))
     if signature.status != "parsed" or signature.name != operation["function"]:
@@ -524,10 +566,28 @@ def _prepare_call(request: dict[str, Any], binding: dict[str, Any], helpers: dic
         # Call exactly the approved function once, without legacy TypeError retry.
         return lambda: function(*args, **kwargs), codec
     workflow = operation["workflow"]
+    if workflow == 'qt_retopology':
+        from .qt_native_operations import prepare_retopology
+
+        module = helpers.get('V3_QT_OBSERVATION')
+        if module is None:
+            raise ValueError(helpers.get('V3_QT_UNAVAILABLE') or 'QT_OBSERVATION_UNAVAILABLE')
+        return prepare_retopology(module, kwargs, binding), codec
     if workflow == "runtime_manifest":
         if kwargs:
             raise ValueError("PROBE_ARGUMENTS_NOT_ALLOWED")
         return lambda: _runtime_manifest(helpers), codec
+    if workflow in {"qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta"}:
+        module = helpers.get("V3_QT_OBSERVATION")
+        if module is None:
+            raise ValueError(helpers.get("V3_QT_UNAVAILABLE") or "QT_OBSERVATION_UNAVAILABLE")
+        getter = {
+            "qt_snapshot": module.GetQtSnapshot,
+            "qt_animation_state": module.GetAnimationState,
+            "qt_action_state": module.GetActionState,
+            "qt_object_meta": module.GetObjectMeta,
+        }[workflow]
+        return lambda: getter(**kwargs), codec
     if workflow == 'internal_shape_records':
         from .shared.internal_shape import approved_internal_records
 
@@ -567,6 +627,7 @@ def _prepare_postcondition(
     binding: dict[str, Any],
     config: dict[str, Any],
     execution_guard: dict | None = None,
+    helpers: dict | None = None,
 ):
     """Resolve a small reviewed readback before mutation; never dynamic import paths.
 
@@ -579,6 +640,42 @@ def _prepare_postcondition(
         adapter = required[0]
     if adapter is None:
         return None
+    if adapter == 'qt_recording_mode_matches':
+        if (operation['kind'], operation['module'], operation['function']) != (
+            'api', 'utility_api', 'SetAnimationRecording'
+        ):
+            raise ValueError('READBACK_CONTRACT_MISMATCH')
+        expected = _argument(operation, 0, 'arg0')
+        module = (helpers or {}).get('V3_QT_OBSERVATION')
+        if type(expected) is not bool or module is None:
+            raise ValueError('QT_RECORDING_OBSERVER_UNAVAILABLE')
+        before = module.GetAnimationState()
+
+        def recording_readback(value):
+            after = module.GetAnimationState()
+            action = after.get('controls', {}).get('record', {})
+            matched = (
+                value is None and after.get('available') is True
+                and after.get('recording_armed') is expected
+                and action.get('object_name') == 'action_RecordAnimation'
+                and action.get('parent_object_name') == 'CLO'
+                and action.get('class_name') == 'QAction'
+            )
+            return {'matched': matched,
+                    'changed': before.get('recording_armed') != after.get('recording_armed'),
+                    'observation': {'adapter': adapter, 'requested_mode': expected,
+                                    'recording_mode': after.get('recording_armed') if matched else None,
+                                    'scope': 'SetAnimationRecording mode plus same-call QAction readback',
+                                    'solver_running_observed': False, 'qt': after},
+                    'artifacts': []}
+
+        return recording_readback
+    if adapter == 'qt_route_completed':
+        if operation['kind'] != 'workflow' or operation['workflow'] != 'qt_retopology':
+            raise ValueError('READBACK_CONTRACT_MISMATCH')
+        from .qt_native_operations import route_readback
+
+        return route_readback
     if adapter == 'fabric_material_properties_changed':
         from .shared.fabric_readback import prepare_replace_readback
 
@@ -1450,14 +1547,53 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
     expected_path = guard.get("project_path")
     scene = helpers["_scene_snapshot"]()
     actual_path = scene.get("project_path")
+    operation = request['operation']
+    # MD returns the literal NULL for an unsaved recovered document. Resolve
+    # absence only for an explicit project save/load; ordinary scene mutations
+    # still require a real document path. Comparing NULL through Path.resolve
+    # compared the broker and host working directories instead of the document.
+    project_transition = operation['capability_id'] in {
+        'workflow.checkpoint', 'workflow.save_project',
+        'api.export_api.ExportZPrjW', 'api.import_api.ImportZprjW',
+    }
+    unsaved_transition = project_transition and expected_path == actual_path and expected_path == 'NULL'
     if (
-        type(expected_path) is not str
+        not unsaved_transition and (type(expected_path) is not str
         or not expected_path
         or type(actual_path) is not str
-        or Path(actual_path).resolve() != Path(expected_path).resolve()
+        or Path(actual_path).resolve() != Path(expected_path).resolve())
     ):
         raise ValueError("DOCUMENT_TARGET_STALE")
     operation = request["operation"]
+    if operation['capability_id'] == 'workflow.qt_retopology':
+        from .qt_native_operations import retopology_indices
+
+        indices = retopology_indices(operation['kwargs'])
+        if 'pattern_indices' in operation['kwargs']:
+            targets = guard.get('patterns')
+            if (type(targets) is not list or len(targets) != len(indices)
+                    or any(type(row) is not dict for row in targets)):
+                raise ValueError('TARGET_PRECONDITION_REQUIRED')
+            if [row.get('index') for row in targets] != indices:
+                raise ValueError('TARGET_STALE')
+            rows = helpers['_workflow']('list_patterns', {'details': True})
+            current = {row['index']: row for row in rows}
+            for target in targets:
+                actual = current.get(target['index'])
+                if (actual is None or any(
+                    actual.get('field_errors', {}).get(field)
+                    or actual.get(field) != target.get(field)
+                    or type(actual.get(field)) is not type(target.get(field))
+                    for field in ('name', 'fabric_index')
+                ) or type(target.get('information_sha256')) is not str
+                        or actual.get('information') is None
+                        or digest(actual['information']) != target['information_sha256']):
+                    raise ValueError('TARGET_STALE')
+        else:
+            if not isinstance(guard.get('pattern'), dict):
+                raise ValueError('TARGET_PRECONDITION_REQUIRED')
+            if indices[0] != guard['pattern'].get('index'):
+                raise ValueError('TARGET_STALE')
     if operation["capability_id"] in {
         "api.pattern_api.SetPatternPieceName",
         "api.fabric_api.AssignFabricToPattern",
@@ -1762,6 +1898,7 @@ def dispatch_one(
                 binding,
                 config,
                 execution_guard=request["operation"]["kwargs"].get("__marvd_guard_v3"),
+                helpers=helpers,
             )
             validate_request(request, secret, instance=instance, now=time.time())
             guard_request = {
@@ -1950,6 +2087,7 @@ def dispatch_one_v4(
                         binding,
                         config,
                         execution_guard=request["operation"]["kwargs"].get("__marvd_guard_v3"),
+                        helpers=helpers,
                     )
                     _assert_execution_guard(request, binding, helpers)
                     started = True
@@ -2059,7 +2197,9 @@ def _pending_bootstrap_ticket(
         return None
 
 
-def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any] | None:
+def main(
+    sidecar_path: str, bundle_id: str, wrapper_path: str, *, resident: bool = False
+) -> dict[str, Any] | None:
     _main_thread()
     root = Path(__file__).resolve().parent
     manifest = verify_bundle(root, bundle_id)
@@ -2095,6 +2235,23 @@ def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any]
             "helpers": _legacy_helpers(root / "marvd_mcp_dispatcher.py", config),
         }
         _SESSIONS[key] = session
+    if "qt_observation.py" in manifest["files"] and "qt_initialized" not in session:
+        session["qt_initialized"] = True
+        try:
+            from .qt_observation import create_qt_observation_module
+
+            session["helpers"]["V3_QT_OBSERVATION"] = create_qt_observation_module(
+                root / "dependencies" / "qt", host_executable=sys.executable
+            )
+        except Exception as error:
+            session["helpers"]["V3_QT_UNAVAILABLE"] = (
+                getattr(error, "reason_code", None) or "QT_BINDING_INITIALIZATION_FAILED"
+            )
+            record_kernel_fault(
+                config['state_root'], pid=os.getpid(), phase='qt_binding_initialization',
+                error=error,
+                detail={'reason_code': session['helpers']['V3_QT_UNAVAILABLE']},
+            )
     if session["config_sha256"] != configuration_digest:
         raise ValueError("CONFIG_CHANGED_NEW_SESSION_REQUIRED")
     if any(
@@ -2140,11 +2297,56 @@ def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any]
         secret=secret,
         challenge=bootstrap_ticket["challenge"] if bootstrap_ticket else None,
     )
+    from .shared.pump_protocol import pump_path
+    from .shared.ui_pump import ensure_pump
+
+    instance = InstanceIdentity.from_mapping(session["instance"])
+
+    def pending() -> bool:
+        if bootstrap_trigger_path(sidecar_path, actual["pid"]).exists():
+            return False
+        if profile["version"] == CANDIDATE_PROFILE_VERSION:
+            from .ipc_v4 import CommandPaths
+
+            directory = CommandPaths(Path(config["state_root"]) / "queue", instance).commands
+        else:
+            directory = QueuePaths(Path(config["state_root"]) / "queue", instance).inbox
+        return directory.is_dir() and next(directory.glob("*.json"), None) is not None
+
+    def drain() -> dict[str, Any] | None:
+        if compute_config_digest(load_bridge_config(sidecar_path)) != configuration_digest:
+            raise ValueError("CONFIG_CHANGED_NEW_SESSION_REQUIRED")
+        verify_bundle(root, bundle_id)
+        return _dispatch_session(config, profile, instance, secret, session, root)
+
+    if resident:
+        ensure_pump(
+            key,
+            state_path=pump_path(Path(config["state_root"]), actual["pid"]),
+            secret=secret,
+            identity=session["instance"],
+            bundle_id=bundle_id,
+            drain=drain,
+            pending=pending,
+        )
     if bootstrap_ticket is not None:
         # This explicit action MUST NOT process an inbox, including a concurrently
         # published request for an already known plugin session.
-        bootstrap_trigger_path(sidecar_path, actual["pid"]).unlink()
+        try:
+            bootstrap_trigger_path(sidecar_path, actual["pid"]).unlink()
+        except OSError as error:
+            # The native starter holds this exact authenticated challenge
+            # without delete sharing until it observes the signed receipt.
+            # Preserve it for that observer; never turn bootstrap into dispatch.
+            if os.name != 'nt' or getattr(error, 'winerror', None) != 32:
+                raise
         return None
+    return _dispatch_session(config, profile, instance, secret, session, root)
+
+
+def _dispatch_session(config, profile, instance, secret, session, root):
+    """One native entry shared by the menu bootstrap and resident UI pump."""
+    _main_thread()
     bindings = loads((root / "native_bindings.json").read_bytes())
     if not isinstance(bindings, dict):
         raise ValueError("INVALID_NATIVE_BINDINGS")
@@ -2172,13 +2374,12 @@ def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any]
     except BaseException as error:  # noqa: BLE001 - the host swallows this otherwise
         record_kernel_fault(
             str(config["state_root"]),
-            pid=actual["pid"],
+            pid=instance.pid,
             phase="state_database_open",
             error=error,
             detail={"database_path": str(database_path)},
         )
         raise
-    instance = InstanceIdentity.from_mapping(session["instance"])
     if profile["version"] == CANDIDATE_PROFILE_VERSION:
         # The candidate profile dispatches only the v4 wire (CD-016); the legacy v3 inbox is never
         # scanned here and the authority root comes from the installed profile record (CD-017).
@@ -2195,7 +2396,7 @@ def main(sidecar_path: str, bundle_id: str, wrapper_path: str) -> dict[str, Any]
             )
         except BaseException as error:  # noqa: BLE001 - the host swallows this otherwise
             record_kernel_fault(
-                str(config["state_root"]), pid=actual["pid"], phase="dispatch_one_v4", error=error
+                str(config["state_root"]), pid=instance.pid, phase="dispatch_one_v4", error=error
             )
             raise
     return dispatch_one(

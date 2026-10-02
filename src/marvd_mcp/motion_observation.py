@@ -148,6 +148,19 @@ def host_timebase(session):
     value carrying the evidence of the control that measured it; nothing is assumed from the
     source file or from documentation.
     """
+    # The resident Qt integration reads the host's actual FPS control and
+    # timeline origin. A source clip's rate is never used as the host rate.
+    if 'workflow.qt_animation_state' in getattr(session.bridge, 'bindings', {}):
+        from .shared.codec import digest
+
+        observed = session.read('qt_animation_state')
+        numerator, denominator = observed.get('fps_numerator'), observed.get('fps_denominator')
+        if (observed.get('available') is True and type(numerator) is int and numerator > 0
+                and type(denominator) is int and denominator > 0
+                and type(observed.get('start_frame')) is int):
+            return {'fps': numerator / denominator, 'frame_start': observed['start_frame'],
+                    'evidence_id': 'native-qt-timebase:' + digest(observed),
+                    'source': 'in_process_md_qt_controls'}
     profiles = getattr(session.bridge, 'domain_profiles', None) or {}
     entry = (profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {}
     value = entry.get('host_timebase')
@@ -509,7 +522,11 @@ def observe_loaded_motion(session, snapshot, result):
             'source_path': str(source),
             'source_sha256': motion['source_sha256'],
             'rest_pose_sha256': motion['rest_pose_sha256'],
-            'rest_pose_source': 'declared_input',
+            'rest_pose_source': (
+                'native_matched_motion_source_bind_pose'
+                if motion['rest_pose_sha256'] == motion['source_sha256']
+                else 'declared_input'
+            ),
             'import_request_id': request_id,
         },
         'timebase': {

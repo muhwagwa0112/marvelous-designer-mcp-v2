@@ -170,10 +170,15 @@ def verify_bundle(
             )
             if not isinstance(result, FormatInspection):
                 raise ExportError("FORMAT_INSPECTOR_CONTRACT_INVALID")
+            if result.reference_scope not in {"filesystem", "embedded_archive"}:
+                raise ExportError("FORMAT_REFERENCE_SCOPE_INVALID")
+            if result.reference_scope == "embedded_archive" and kind != "zprj":
+                raise ExportError("FORMAT_REFERENCE_SCOPE_INVALID")
             inspections[path] = result
             report["format_details"][str(path)] = {
                 "structure": result.structure,
                 "reference_state": result.reference_state,
+                "reference_scope": result.reference_scope,
                 "details": result.details,
             }
             if result.structure == "unavailable":
@@ -211,6 +216,18 @@ def verify_bundle(
             records[path]["verification_level"] = "structure"
             active_level = "dependency_closure"
             for reference in result.references:
+                if result.reference_scope == "embedded_archive":
+                    # The ZPRJ reader has checked these members and nested ZIP
+                    # CRCs inside this exact archive. They are not sibling files
+                    # and must never be resolved as host filesystem paths.
+                    report["references"].append({
+                        "from": str(path), "reference": reference,
+                        "to": str(path), "scope": "embedded_archive",
+                        "container_sha256": records[path]["sha256"],
+                    })
+                    if len(report["references"]) > limits.max_records:
+                        raise ExportError("ARTIFACT_REFERENCE_COUNT_LIMIT")
+                    continue
                 target = resolve_reference(path, reference, roots)
                 record(target)
                 report["references"].append(

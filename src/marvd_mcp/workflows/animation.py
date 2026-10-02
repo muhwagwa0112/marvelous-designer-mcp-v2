@@ -1,4 +1,4 @@
-"""Frame setup -> recording start -> bounded simulation -> recording stop -> cache evidence."""
+"""Recording mode on -> synchronous solver receipts -> mode off -> actual cache samples."""
 
 from __future__ import annotations
 
@@ -56,6 +56,8 @@ def export_animation_bundle(
         "completed_solver_steps": record.get("completed_steps", 0),
         "requested_solver_steps": record.get("simulation", {}).get("requested_steps"),
         "resume_supported": False,
+        "recording_state_scope": "recording_mode",
+        "solver_scope": "synchronous_completion_receipts",
     }
     if profile.get("required_level") not in {"structure", "dependency_closure", "consumer"}:
         raise SimulationError("ANIMATION_EXPORT_REQUIRES_STRUCTURE_VERIFICATION")
@@ -111,6 +113,7 @@ class AnimationRunner:
         exporter: Any = None,
         export_operation_factory: Callable | None = None,
         export_cache_reader: Callable | None = None,
+        recording_context: Any = None,
     ):
         if simulation.session is not session or adapter.bindings is not simulation.bindings:
             raise SimulationError("ANIMATION_SESSION_OR_BINDING_MISMATCH")
@@ -124,9 +127,18 @@ class AnimationRunner:
             export_operation_factory,
             export_cache_reader,
         )
+        self.recording_context = recording_context
         self._plans, self._lock = {}, Lock()
 
     def _validate_state(
+        self, motion: MotionSource, range_plan: dict, snapshot: Any
+    ) -> RecordingState:
+        state = self._observe_state(motion, range_plan, snapshot)
+        if state.recording is not False:
+            raise SimulationError("RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED")
+        return state
+
+    def _observe_state(
         self, motion: MotionSource, range_plan: dict, snapshot: Any
     ) -> RecordingState:
         state = self.recording_observer(snapshot)
@@ -137,12 +149,8 @@ class AnimationRunner:
             or state.snapshot_sha256 != snapshot_hash(snapshot.value)
         ):
             raise SimulationError("RECORDING_OBSERVATION_STALE")
-        if state.recording is not False:
-            raise SimulationError(
-                "RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED"
-                if state.recording is True
-                else "RECORDING_STATE_UNOBSERVED"
-            )
+        if type(state.recording) is not bool:
+            raise SimulationError("RECORDING_STATE_UNOBSERVED")
         if (
             state.motion_sha256 != motion.source_sha256
             or state.rest_pose_sha256 != motion.rest_pose_sha256
@@ -204,6 +212,13 @@ class AnimationRunner:
             "resume_supported": False,
         }
         record["recording_continuity_verified"] = continuity
+        record["recording_state_scope"] = "recording_mode"
+        if self.recording_context is not None:
+            self.recording_context.bind_plan(
+                record["id"], range_plan, motion,
+                requested_solver_steps=simulation_profile.total_steps,
+            )
+            record["source_provenance"] = self.recording_context.source_provenance()
         with self._lock:
             self._plans[record["id"]] = {
                 "public": deepcopy(record),
@@ -236,7 +251,12 @@ class AnimationRunner:
             "motion_sha256": motion.source_sha256,
             "rest_pose_sha256": motion.rest_pose_sha256,
             "lifecycle": [],
-            "recording_active": False,
+            "recording_active": None,
+            "recording_state_scope": ("recording_mode" if self.recording_context is not None
+                                      else "accepted_start_stop_receipts"),
+            "recording_active_scope": "workflow start/stop state; not solver activity",
+            "solver_scope": "synchronous_completion_receipts",
+            "recording_start_attempted": False,
             "cache_verification": None,
             "completed_steps": 0,
             "effect_state": "none",
@@ -262,7 +282,12 @@ class AnimationRunner:
                 live = self.session.inspect()
                 if snapshot_hash(live.value) != plan["simulation"]["snapshot_sha256"]:
                     raise SimulationError("ANIMATION_PLAN_STALE")
-                self._validate_state(motion, plan["range"], live)
+                state = self._observe_state(motion, plan["range"], live)
+                report["recording_active"] = state.recording
+                if self.recording_context is not None:
+                    report["source_provenance"] = self.recording_context.source_provenance()
+                if state.recording is not False:
+                    raise SimulationError("RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED")
                 validate_arrangement(
                     avatar,
                     self.simulation.arrangement_observer(live),
@@ -285,6 +310,7 @@ class AnimationRunner:
                         # Mark uncertain BEFORE entering the recording start call.
                         if role == "record_start":
                             report["recording_active"] = None
+                            report["recording_start_attempted"] = True
                         report["effect_state"] = "unknown"
                         last_result = self.session.call(
                             operation,
@@ -300,7 +326,20 @@ class AnimationRunner:
                             report["status"] = "recovery_required"
                             break
                         if role == "record_start":
-                            report["recording_active"] = True
+                            if self.recording_context is not None:
+                                state = self._observe_state(
+                                    motion, plan["range"], self.session.inspect()
+                                )
+                                report["recording_active"] = state.recording
+                                report["recording_start_evidence_id"] = state.evidence_id
+                                if state.recording is not True:
+                                    raise SimulationError("RECORDING_START_NOT_OBSERVED")
+                                self.recording_context.remember_start(plan_id, last_result, state)
+                            else:
+                                # The original injected observer is a preflight
+                                # contract. Its state is not a live post-start
+                                # getter; retain the accepted-receipt lifecycle.
+                                report["recording_active"] = True
                     else:
                         simulation = run_step_chunks(
                             self.session,
@@ -320,6 +359,8 @@ class AnimationRunner:
                         report["lifecycle"].append({"phase": "simulation", "report": simulation})
                         if simulation["attempted_chunks"]:
                             last_result = simulation["attempted_chunks"][-1]["result"]
+                        if self.recording_context is not None:
+                            self.recording_context.remember_simulation(plan_id, simulation)
                     if report["recording_active"] is True:
                         normal = report["status"] == "completed"
                         safe = (
@@ -329,6 +370,14 @@ class AnimationRunner:
                             and (normal or self.adapter.contract.safe_stop_on_failure)
                         )
                         if safe:
+                            if self.recording_context is not None:
+                                state = self._observe_state(
+                                    motion, plan["range"], self.session.inspect()
+                                )
+                                report["recording_active"] = state.recording
+                                if state.recording is not True:
+                                    raise SimulationError("RECORDING_MODE_DISABLED_BEFORE_WORKFLOW_STOP")
+                                self.recording_context.require_owned_mode(plan_id, state)
                             role, stop = plan["operations"][-1]
                             report.update(recording_active=None, effect_state="unknown")
                             stopped = self.session.call(
@@ -341,8 +390,18 @@ class AnimationRunner:
                             )
                             report["lifecycle"].append({"phase": role, "result": stopped})
                             if settled_result(stopped):
-                                report["recording_active"] = False
                                 report["effect_state"] = "applied"
+                                if self.recording_context is not None:
+                                    state = self._observe_state(
+                                        motion, plan["range"], self.session.inspect()
+                                    )
+                                    report["recording_active"] = state.recording
+                                    report["recording_stop_evidence_id"] = state.evidence_id
+                                    if state.recording is not False:
+                                        raise SimulationError("RECORDING_STOP_NOT_OBSERVED")
+                                    self.recording_context.remember_stop(plan_id, stopped, state)
+                                else:
+                                    report["recording_active"] = False
                                 observed = self.cache_observer(plan_id, stopped["request_id"])
                                 report["cache_verification"] = verify_time_samples(
                                     plan["range"],
@@ -376,20 +435,31 @@ class AnimationRunner:
             report.update(
                 status="recovery_required"
                 if report["lifecycle"]
-                or report["recording_active"] is not False
+                or report["recording_start_attempted"]
                 or report["effect_state"] == "unknown"
                 else "blocked",
                 reason_code=error.reason_code
                 if isinstance(error, SimulationError)
                 else "ANIMATION_ADAPTER_ERROR",
-                cleanup_required=report["recording_active"] is not False,
+                cleanup_required=report["recording_start_attempted"]
+                and report["recording_active"] is not False,
             )
+            if getattr(error, "missing_native_surfaces", None):
+                report["missing_native_surfaces"] = list(error.missing_native_surfaces)
+            if getattr(error, "observation", None) is not None:
+                report["recording_observation"] = deepcopy(error.observation)
+            if hasattr(error, "cache_export_result"):
+                report["cache_export_result"] = error.cache_export_result
+                report["cache_export_directory"] = error.cache_export_directory
+                report["effect_state"] = error.effect_state
+                report["cleanup_required"] = True
         if report["status"] == "completed" and (
             report["recording_active"] is not False
             or not report["cache_verification"]
             or not report["cache_verification"]["complete"]
         ):
             report.update(status="recovery_required", reason_code="RECORDED_CACHE_NOT_VERIFIED")
+        report["recording_mode"] = report["recording_active"]
         with self._lock:
             stored["public"].update(status=report["status"], report=deepcopy(report))
         return report
@@ -409,6 +479,12 @@ class AnimationRunner:
         with self.session.writer():
             verification = record["cache_verification"]
             fresh = self.cache_observer(plan_id, verification["stop_request_id"])
+            verify_time_samples(
+                record["range"], fresh, source=self.session,
+                recording_id=plan_id, stop_request_id=verification["stop_request_id"],
+                topology_policy=self.adapter.contract.topology_policy,
+                allow_partial=not verification["complete"],
+            )
             if fresh.cache_sha256 != verification["cache_sha256"]:
                 raise SimulationError("RECORDING_CACHE_CHANGED")
             return export_animation_bundle(

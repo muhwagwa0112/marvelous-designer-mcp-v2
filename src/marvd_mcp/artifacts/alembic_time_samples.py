@@ -82,6 +82,7 @@ class AlembicTimeSampleReader:
         evidence_root,
         timeout=180,
         sample_count=SAMPLE_COUNT,
+        frame_plan=None,
     ):
         sha256(executable_sha256)
         if type(sample_count) is not int or sample_count < 2 or not 0 < float(timeout) <= 600:
@@ -92,6 +93,7 @@ class AlembicTimeSampleReader:
             float(timeout),
             sample_count,
         )
+        self.frame_plan = frame_plan
 
     def __call__(self, source):
         identifier = str(uuid4())
@@ -109,6 +111,8 @@ class AlembicTimeSampleReader:
         directory = self.evidence_root / identifier
         directory.mkdir(parents=True, exist_ok=False)
         request_path, response_path = directory / "request.json", directory / "response.json"
+        if self.frame_plan is not None and not 1 <= len(self.frame_plan["frames"]) <= 4096:
+            return {**base, "reason_code": "ALEMBIC_REQUESTED_SAMPLE_LIMIT"}
         request_path.write_bytes(
             canonical_bytes(
                 {
@@ -116,6 +120,7 @@ class AlembicTimeSampleReader:
                     "source": str(source),
                     "source_sha256": before,
                     "sample_count": self.sample_count,
+                    "frame_plan": self.frame_plan,
                 }
             )
         )

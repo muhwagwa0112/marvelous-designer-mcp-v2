@@ -199,7 +199,7 @@ def route_profiles(fingerprint: str, captures: Any) -> tuple[dict[str, Any], dic
         if (
             type(capture) is not dict
             or not set(capture) >= CAPTURE_KEYS
-            or not set(capture) <= CAPTURE_KEYS | {"cache_mesh_paths"}
+            or not set(capture) <= CAPTURE_KEYS | {"cache_mesh_paths", "cache_range"}
         ):
             raise ValueError("REVIEWED_ROUTE_CAPTURE_INVALID")
         name = capture["profile"]
@@ -244,6 +244,14 @@ def route_profiles(fingerprint: str, captures: Any) -> tuple[dict[str, Any], dic
         }
         if capture.get("cache_mesh_paths"):
             binding["cache_mesh_paths"] = list(capture["cache_mesh_paths"])
+        if capture.get("cache_range") is not None:
+            from .adapters.animation import compile_animation_range
+
+            range_fields = capture["cache_range"]
+            if type(range_fields) is not dict:
+                raise ValueError("REVIEWED_CACHE_RANGE_INVALID")
+            compile_animation_range(**range_fields)
+            binding["cache_range"] = dict(range_fields)
         binding["contract_sha256"] = digest(binding)
         validate_reviewed_route(
             {"route": capture["route"]},

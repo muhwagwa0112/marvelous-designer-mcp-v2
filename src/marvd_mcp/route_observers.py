@@ -14,6 +14,7 @@ rather than reporting a completed edit from a closed dialog.
 from __future__ import annotations
 
 import uuid
+import math
 from pathlib import Path
 
 from .adapters.advanced import SemanticObservation
@@ -80,11 +81,52 @@ def _reader(session, contract, suffix: str):
     if suffix in readers:
         return readers[suffix]
     if suffix == ".abc":
-        return _alembic_reader(session)
+        reader = _alembic_reader(session)
+        if reader is not None and contract.binding.get("cache_range"):
+            reader.frame_plan = _range_plan(contract)
+        return reader
     if suffix in {".usd", ".usdc", ".usda"}:
         mesh_paths = tuple(contract.binding.get("cache_mesh_paths") or ())
         return (lambda path: _usd_reader(path, mesh_paths)) if mesh_paths else None
     return None
+
+
+def _range_plan(contract) -> dict | None:
+    from .adapters.animation import compile_animation_range
+
+    value = contract.binding.get("cache_range")
+    return compile_animation_range(**value) if value is not None else None
+
+
+def _range_matches(plan: dict, measured: dict) -> dict:
+    """Require every requested sample, with its declared frame-zero time origin."""
+    samples = measured.get("time_samples_seconds")
+    rate = (measured.get("metadata") or {}).get("stage_metadata", {}).get("timeCodesPerSecond")
+    if samples is None and "sample_frames" in measured:
+        rate = measured.get("fps")
+        samples = [frame / rate for frame in measured["sample_frames"]] if rate else []
+    expected = plan["time_samples_seconds"]
+    expected_rate = plan["fps_numerator"] / plan["fps_denominator"]
+    valid = (
+        type(samples) in (list, tuple)
+        and len(samples) == len(expected)
+        and type(rate) in (int, float)
+        and math.isfinite(rate)
+        and abs(rate - expected_rate) <= 1e-9
+        and all(
+            type(actual) in (int, float)
+            and math.isfinite(actual)
+            and abs(actual - wanted) <= 1e-6
+            for actual, wanted in zip(samples, expected, strict=True)
+        )
+    )
+    return {
+        "passed": valid,
+        "expected": plan,
+        "observed_samples_seconds": samples,
+        "observed_fps": rate,
+        "reason_code": None if valid else "CACHE_REQUESTED_SAMPLE_SCHEDULE_MISMATCH",
+    }
 
 
 def cache_export_observed(session, contract, values, request_id, delivery) -> SemanticObservation:
@@ -115,6 +157,18 @@ def cache_export_observed(session, contract, values, request_id, delivery) -> Se
             measurements["time_sample_reason_code"] = measured.get("reason_code")
             measurements["time_samples"] = measured.get("measurements")
             passed = measured.get("state") == "passed"
+            plan = _range_plan(contract)
+            if passed and plan is not None:
+                matched = _range_matches(plan, measured.get("measurements") or {})
+                measurements["requested_range"] = matched
+                passed = matched["passed"]
+            # File presence and a reader result are correlated with this exact
+            # completed route, rather than an earlier export to the same name.
+            measurements["export_request_id"] = request_id
+            if sha256_file(target) != measurements["cache_sha256"]:
+                passed = False
+                measurements["time_sample_reason_code"] = "CACHE_CHANGED_DURING_OBSERVATION"
+    passed = passed and delivered
     return SemanticObservation(
         source=session,
         request_id=request_id,
