@@ -260,6 +260,35 @@ class JobStore:
     def public_status(self, job_id: str, *, max_bytes: int = MAX_FRAME_BYTES) -> dict:
         return public_job_status(self.status(job_id), max_bytes=max_bytes)
 
+    def record_progress(self, job_id: str, phase: str, payload: dict) -> dict:
+        """Persist a code-owned phase prefix without settling or replaying the job."""
+        self._validate(job_id)
+        if type(phase) is not str or not phase.strip():
+            raise ValueError("JOB_PROGRESS_PHASE_INVALID")
+        if type(payload) is not dict:
+            raise ValueError("JOB_PROGRESS_PAYLOAD_INVALID")
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._row(connection, job_id)
+                if row["state"] != "running":
+                    raise ValueError("JOB_PROGRESS_NOT_RUNNING")
+                result = json.loads(row["result_json"]) if row["result_json"] else {}
+                if type(result) is not dict or type(result.get("progress", {})) is not dict:
+                    raise ValueError("JOB_PROGRESS_RESULT_INVALID")
+                progress = dict(result.get("progress", {}))
+                progress[phase] = payload
+                result.update(status="running", progress=progress)
+                connection.execute(
+                    "UPDATE jobs SET result_json=?, updated_at=? WHERE id=? AND state='running'",
+                    (json.dumps(result, sort_keys=True), self.clock(), job_id),
+                )
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return {"recorded": True, "job_id": job_id, "phase": phase, "state": "running"}
+
     def result_chunk(
         self, job_id: str, *, offset: int = 0, limit: int = RESULT_CHUNK_BYTES,
         field: str = "result", sha256: str | None = None, max_bytes: int = MAX_FRAME_BYTES,
@@ -488,13 +517,19 @@ class JobStore:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 rows = connection.execute(
-                    "SELECT id FROM jobs WHERE state='running' ORDER BY created_at"
+                    "SELECT id, result_json FROM jobs WHERE state='running' ORDER BY created_at"
                 ).fetchall()
                 for row in rows:
+                    result = json.loads(row["result_json"]) if row["result_json"] else {}
+                    # Phase receipts describe completed native work. Losing the leader
+                    # makes the overall job unknown; it does not erase that prefix.
+                    if type(result) is not dict:
+                        raise ValueError("JOB_PROGRESS_RESULT_INVALID")
+                    result.update(status="unknown", error=reason_code)
                     connection.execute(
                         "UPDATE jobs SET state='unknown', result_json=?, updated_at=? WHERE id=?",
                         (
-                            json.dumps({"status": "unknown", "error": reason_code}),
+                            json.dumps(result, sort_keys=True),
                             self.clock(),
                             row["id"],
                         ),

@@ -114,6 +114,17 @@ def main():
         raise ValueError('MOTION_SOURCE_FORMAT_UNSUPPORTED')
     bpy.ops.wm.read_factory_settings(use_empty=True)
     _import_motion(bpy, source)
+    # File units are read from FBX metadata, not inferred from a person's size or
+    # from armature matrices (which can carry an additional object transform).
+    from io_scene_fbx import parse_fbx
+
+    tree, _ = parse_fbx.parse(str(source))
+    unit_values = [row.props[4] for settings in tree.elems
+                   if settings.id == b'GlobalSettings'
+                   for properties in settings.elems if properties.id == b'Properties70'
+                   for row in properties.elems if row.id == b'P' and len(row.props) >= 5
+                   and row.props[0] == b'UnitScaleFactor']
+    file_unit_cm = unit_values[0] if len(unit_values) == 1 else None
     # A source that cannot carry a motion is a measured refusal, so the parent can name it.
     try:
         armatures = [obj for obj in bpy.context.scene.objects if obj.type == 'ARMATURE']
@@ -164,6 +175,38 @@ def main():
         }
         for bone in sorted(armature.data.bones, key=lambda bone: bone.name)
     ]
+    bpy.context.scene.frame_set(frames[0])
+    graph = bpy.context.evaluated_depsgraph_get()
+    unit_length = float(bpy.context.scene.unit_settings.scale_length)
+    minimum, maximum, vertex_count, surface_area = [math.inf] * 3, [-math.inf] * 3, 0, 0.0
+    for obj in bpy.context.scene.objects:
+        if obj.type != 'MESH':
+            continue
+        evaluated = obj.evaluated_get(graph)
+        vertex_count += len(evaluated.data.vertices)
+        if vertex_count > 250_000:
+            raise ValueError('MOTION_SOURCE_MESH_VERTEX_LIMIT')
+        points = []
+        for vertex in evaluated.data.vertices:
+            point = evaluated.matrix_world @ vertex.co
+            points.append(tuple(float(v) * unit_length for v in point))
+            for axis in range(3):
+                value = float(point[axis]) * unit_length
+                if not math.isfinite(value):
+                    raise ValueError('MOTION_SOURCE_WORLD_COORDINATE_NONFINITE')
+                minimum[axis], maximum[axis] = min(minimum[axis], value), max(maximum[axis], value)
+        evaluated.data.calc_loop_triangles()
+        for triangle in evaluated.data.loop_triangles:
+            a, b, c = (points[i] for i in triangle.vertices)
+            u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
+            cross = (u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0])
+            surface_area += math.sqrt(sum(value*value for value in cross)) / 2
+    world_geometry = (None if not vertex_count else {
+        'frame': frames[0], 'vertex_count': vertex_count, 'minimum_m': minimum, 'maximum_m': maximum,
+        'extents_m': [b - a for a, b in zip(minimum, maximum)],
+        'surface_area_m2': surface_area,
+        'scope': 'Blender FBX importer world coordinates times scene unit scale; Z-up',
+    })
     if hashlib.sha256(source.read_bytes()).hexdigest() != before_hash:
         raise ValueError('MOTION_SOURCE_INPUT_CHANGED')
     result = {
@@ -172,6 +215,8 @@ def main():
         'format': 'fbx',
         'blender_version': bpy.app.version_string,
         'import_axes': 'auto_detected_by_importer',
+        'file_unit_cm': file_unit_cm,
+        'world_geometry': world_geometry,
         'mode': request.get('mode') or 'clip',
         'armature': armature.name,
         'bone_count': len(bones),

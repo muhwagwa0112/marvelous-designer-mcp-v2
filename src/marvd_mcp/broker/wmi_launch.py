@@ -200,6 +200,11 @@ def prepare_broker_process(root: Path, sid: str, session_id: int) -> None:
     log = (root / "broker.out.log").open("a", encoding="utf-8", buffering=1)
     sys.stdout = log
     sys.stderr = log
+    # Native consumers can fail outside Python's exception machinery. Keep
+    # fatal thread traces in the existing broker log as well as Python output.
+    import faulthandler
+
+    faulthandler.enable(file=log, all_threads=True)
 
 
 def validate_ready_service(descriptor: dict, launched: dict) -> None:

@@ -602,11 +602,19 @@ class NativeCurrentAnimationRunner:
                                  "CURRENT_ANIMATION_NATIVE_RECORDING_RANGE_MISMATCH")
                         before, after = observed.get("layer_ranges_before"), observed.get("layer_ranges_after")
                         _require(type(before) is list and type(after) is list and 0 < len(after) <= 16
-                                 and before != after and any(
+                                 and before != after, "CURRENT_ANIMATION_COMPLETED_LAYER_RANGE_UNOBSERVED")
+                        unmatched = list(before)
+                        changed_ranges = []
+                        for pair in after:
+                            if pair in unmatched:
+                                unmatched.remove(pair)
+                            else:
+                                changed_ranges.append(pair)
+                        _require(any(
                                      type(pair) in (list, tuple) and len(pair) == 2
                                      and all(type(value) in (int, float) and math.isfinite(value) for value in pair)
                                      and 0 <= pair[0] <= start <= end <= pair[1]
-                                     for pair in after
+                                     for pair in changed_ranges
                                  ), "CURRENT_ANIMATION_COMPLETED_LAYER_RANGE_UNOBSERVED")
                         report["recording_observation"] = observed
                         report["signed_recording_receipt"] = signed

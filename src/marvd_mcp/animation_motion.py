@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from copy import deepcopy
+import math
 
 from .adapters.animation import MotionSource
 from .adapters.simulation import settled_result
@@ -41,6 +43,21 @@ def motion_load_profile(
     from .avatar_import_profile import avatar_import_binding
 
     schema, options = avatar_import_binding(runtime, profile_id=profile_id)
+    joint_field = 'bCreateAvatarJointAnimation'
+    import_fields = schema['option_fields'].get('ImportExportOption', {})
+    if import_fields.get(joint_field) == 'bool':
+        if any(import_fields.get(name) != 'bool'
+               for name in ('bAdd', 'bMoveGarment')):
+            raise ValueError('MOTION_IMPORT_OPTION_SCHEMA_CHANGED')
+        # Only this freshly observed native field enables skeletal motion.
+        # Cloth-cache export flags and the unavailable bExportAnimation do not.
+        options['fields'][joint_field] = True
+        options['fields']['bAdd'] = True
+        options['fields']['bMoveGarment'] = False
+        if import_fields.get('bAddArrangementPoints') == 'bool':
+            # Preserve the garment's prepared world placement. Generated avatar
+            # points do not establish a matching garment arrangement.
+            options['fields']['bAddArrangementPoints'] = False
     # Each route requires only its own import. A runtime without the Alembic import keeps the
     # FBX route; an .abc source is then refused by route selection, before any side effect.
     try:
@@ -67,13 +84,14 @@ def motion_load_profile(
         'return_rule': 'BooleanSuccess',
         'paths': [{'position': 0, 'name': 'arg0', 'direction': 'input'}],
         'preconditions': ['checkpoint_valid', 'motion_source_validated'],
-        'required_postconditions': [],
+        'required_postconditions': ['motion_avatar_import_observed'],
+        'info_dialog_policy': 'bind_pose_generated_notice_v1',
         'invalidates_topology': True,
         'option_fields': schema['option_fields'],
         'runtime_fingerprint': schema['runtime_fingerprint'],
         'scope': (
-            'native FBX import acceptance only; loaded clip, skeleton and timebase require '
-            'semantic observation'
+            'native FBX avatar presence and preserved garment count; loaded clip, '
+            'skeleton, rest pose and timebase still require semantic observation'
         ),
     }
     binding['contract_sha256'] = digest(binding)
@@ -84,6 +102,7 @@ def motion_load_profile(
         'runtime_fingerprint': schema['runtime_fingerprint'],
         'timeout': 120,
         'motion_observer': motion_observer,
+        'import_scale_policy': 'fbx_source_unit_to_native_mm',
     }
     # The Alembic route travels with the profile: the same job kind, a source format whose own
     # import is the only surface this runtime offers for an animation-carrying archive.
@@ -244,8 +263,8 @@ def _native_boolean(result):
     """The host's own return value of an api receipt, read without the effect axes.
 
     The shared settled reader requires effect_state in {none, applied}, which a mutating call
-    only carries when a same-call postcondition passed - and this import has none, by design.
-    The boolean is therefore read from the native return itself; it stays an acceptance, never a
+    only carries when a same-call postcondition passed. The boolean is read from
+    the native return, including a same-call readback envelope; it stays acceptance, never a
     loaded-motion claim, because only the semantic observation below can produce that.
     """
     from .shared.codec import NativeCodec
@@ -253,7 +272,8 @@ def _native_boolean(result):
     if not isinstance(result, dict) or 'result' not in result:
         return None
     try:
-        return NativeCodec().decode(result['result'])
+        value = NativeCodec().decode(result['result'])
+        return value.get('native_return') if isinstance(value, dict) else value
     except Exception:  # noqa: BLE001 - an undecodable return is not an acceptance
         return None
 
@@ -273,7 +293,7 @@ class LoadedMotionObservation:
     observation: object = None
 
 
-def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
+def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False, avatar=None):
     if config.get('kind') != 'motion_load' or config.get('capability_id') != CAPABILITY:
         raise ValueError('MOTION_LOAD_PROFILE_INVALID')
     suffix = motion_route(motion.path)
@@ -283,6 +303,32 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
     # The observer is resolved before the writer, the checkpoint and the import: a run that
     # cannot observe the loaded motion must not change the document at all.
     observer = resolve_motion_observer(session, config)
+    measured_source = None
+    source_scale = None
+    multiplier = 1.0
+    if suffix == '.fbx' and config.get('import_scale_policy') == 'fbx_source_unit_to_native_mm':
+        from .motion_observation import _sampler
+        from .adapters.avatar import METERS_PER_UNIT, validate_source_files
+
+        measured_source = _sampler(session, mode='clip',
+            evidence_root=Path(session.bridge.output_roots[0]) / 'motion-source-preflight')(
+                motion.path, {})
+        if measured_source.get('state') != 'passed':
+            raise ValueError('MOTION_SOURCE_PREFLIGHT_FAILED:' + str(measured_source.get('reason_code')))
+        unit_cm = measured_source['measurements'].get('file_unit_cm')
+        if type(unit_cm) not in (int, float) or not math.isfinite(unit_cm) or unit_cm <= 0:
+            raise ValueError('MOTION_SOURCE_FILE_UNIT_UNOBSERVED')
+        multiplier = 1.0
+        if avatar is not None:
+            validate_source_files(avatar)
+            if (Path(avatar.path).resolve() != Path(motion.path).resolve()
+                    or avatar.source_sha256 != motion.source_sha256
+                    or METERS_PER_UNIT[avatar.unit] != unit_cm / 100):
+                raise ValueError('MOTION_AVATAR_SOURCE_UNIT_MISMATCH')
+            multiplier = avatar.scale
+        source_scale = float(unit_cm * 10 * multiplier)
+        if not math.isfinite(source_scale) or source_scale <= 0:
+            raise ValueError('MOTION_NATIVE_IMPORT_SCALE_INVALID')
     with session.writer():
         runtime = session.read('runtime_manifest')
         expected = motion_load_profile(runtime, profile_id='motion-live')['profile']
@@ -322,9 +368,11 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
             'module': 'import_api',
             'function': FUNCTIONS[suffix],
             'workflow': None,
-            'args': [motion.path, sealed['options']],
+            'args': [motion.path, deepcopy(sealed['options'])],
             'kwargs': {},
         }
+        if source_scale is not None:
+            operation['args'][1]['fields']['scale'] = source_scale
         result = session.call(
             operation,
             timeout=config['timeout'],
@@ -343,6 +391,8 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
             'native_started': result.get('native_started'),
             'frame_observations': [],
             'avatar_inventory_before': avatars_before,
+            'source_preflight': measured_source,
+            'native_import_scale': source_scale,
         }
         try:
             accepted = _native_boolean(result)
@@ -405,7 +455,11 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False):
                     entry['unreadable_reason'] = str(error)[:200]
                 report['frame_observations'].append(entry)
             snapshot = session.inspect()
-            observed = observer(session, snapshot, result)
+            if getattr(observer, 'accepts_source_measurement', False):
+                observed = observer(session, snapshot, result, source_measurement=measured_source,
+                                    source_scale_multiplier=multiplier)
+            else:
+                observed = observer(session, snapshot, result)
             if (
                 not isinstance(observed, LoadedMotionObservation)
                 or observed.source is not session

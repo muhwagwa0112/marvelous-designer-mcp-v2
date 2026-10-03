@@ -14,6 +14,7 @@ import math
 
 from .contracts import runtime_fingerprint
 from .shared.codec import digest
+from .shared.import_options import FBX_IMPORT_FIELD_TYPES
 
 SIGNATURE = 'ImportAvatar(arg0: str, arg1: Marvelous::ImportExportOption) -> bool'
 OBSERVED_SOURCE = 'artifacts/host-fixtures/export-runtime-manifest.json'
@@ -64,7 +65,6 @@ _FIELD_TYPES = {
     'axisZ': 'int',
 }
 
-
 def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict]:
     """Return the binding and explicit native-codec options from observations.
 
@@ -98,6 +98,8 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
     from .presets.export_profiles import CACHE_EXPORT_FIELD_TYPES
 
     field_types = dict(_FIELD_TYPES)
+    field_types.update({name: kind for name, kind in FBX_IMPORT_FIELD_TYPES.items()
+                        if name in observed})
     for name, kind in CACHE_EXPORT_FIELD_TYPES.items():
         if name in observed:
             # This observed extension is disabled for avatar-only imports.

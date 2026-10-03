@@ -24,6 +24,59 @@ Use the returned deployment path with `python -m marvd_mcp --deployment <path>
 --allow-local-edits`. The installer preserves other plug-ins and keeps each
 installed bundle and its state in a separate directory.
 
+With `--runtime`, omitting `--consumers` runs the existing bounded Blender/OpenUSD
+discovery once. To use previously captured discovery data, pass
+`--consumers <consumers.json>`. An explicit `{"consumers": {}}` disables discovery
+and records both consumers as missing; a partial map preserves supplied entries.
+Malformed input, including an explicit JSON `null`, is rejected before registration.
+The installation anchor's `policy-inventory.json` records installed profile IDs
+and missing dependencies. Its `resolved` state describes configuration, not native
+execution or external-motion verification.
+
+On the observed MD 2026.1 build, FBX skeletal motion uses the native
+`bCreateAvatarJointAnimation` field. The runtime probe records its actual type
+and value; the motion profile enables it and preserves garments with `bAdd`.
+This import requires an empty avatar scene and observes one imported avatar.
+`loaded_verified` still requires source/native skeleton, rest-pose and sampled
+pose comparison. Sampling uses the imported animation layer's range, which can
+be longer than the current playback window; motion inspection does not start
+garment recording. The richer external-motion garment lifecycle remains separate
+from `record_current` and requires its arrangement, recording and cache observers.
+
+`animation/external_motion` connects the matched FBX import, initial-frame garment
+and avatar OBJ observations, native recording, and the reviewed USD cache reader.
+It preserves the garment's prepared world placement. Missing placement or real
+surface intersections stop recording and retain the successful import evidence.
+FBX source-unit metadata determines native import scale; source/native world
+surface area also checks the imported unit class. This does not certify garment fit.
+
+`simulation/settle_current` runs bounded solver chunks and observes native OBJ
+geometry after each chunk. Its calibrated geometric-rest result is separate from
+native step completion, collision clearance and solver-state continuity. Pattern
+area calibration uses closed straight outlines in measured millimetres; unsupported
+outlines leave calibration unavailable. Neither profile registration nor a successful
+fixed-step call certifies a complete external-motion garment lifecycle.
+
+Project append readback distinguishes garment-only append into empty geometry
+from opening a replacement project. Append keeps the active project path and
+checks new garment presence with no avatar; other merge scopes are refused.
+Translation and garment geometry still require the actual exported mesh checks.
+Recording readback requires a newly added or changed layer range; an existing
+avatar animation layer cannot certify a new cloth recording.
+
+The external-motion runner uses the synchronous native frame-range operation
+when that reviewed binding is installed. It observes recording mode off before
+and after that operation; it does not manufacture an intermediate mode-on state.
+The existing signed `host_cadence` measurement format can be supplied to the
+local install function to reuse actual cache sampling measurements and avoid a
+second cadence recording. Runtime fingerprint, Qt version and observed FPS must match.
+
+Completed import, recording and cache-export phases are committed to the existing
+broker job result before subsequent consumer work. Leader loss keeps those phase
+results under an unknown overall outcome, without replay or promotion to success.
+Native cache files remain available for read-only recovery. Fixed USD topology
+is validated once per point-count change while every authored point sample is checked.
+
 The fixed `qt_retopology` route uses MD's own action and captured numeric/Apply
 controls without desktop mouse or keyboard input. The
 `advanced/native_retopology` profile additionally checks native before/after

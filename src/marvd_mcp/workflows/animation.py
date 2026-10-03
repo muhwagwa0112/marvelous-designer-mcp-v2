@@ -1,4 +1,4 @@
-"""Recording mode on -> synchronous solver receipts -> mode off -> actual cache samples."""
+"""Owned recording lifecycle -> synchronous native receipts -> actual cache samples."""
 
 from __future__ import annotations
 
@@ -56,8 +56,9 @@ def export_animation_bundle(
         "completed_solver_steps": record.get("completed_steps", 0),
         "requested_solver_steps": record.get("simulation", {}).get("requested_steps"),
         "resume_supported": False,
-        "recording_state_scope": "recording_mode",
-        "solver_scope": "synchronous_completion_receipts",
+        "recording_backend": record.get("recording_backend", "recording_mode"),
+        "recording_state_scope": record.get("recording_state_scope", "recording_mode"),
+        "solver_scope": record.get("solver_scope", "synchronous_completion_receipts"),
     }
     if profile.get("required_level") not in {"structure", "dependency_closure", "consumer"}:
         raise SimulationError("ANIMATION_EXPORT_REQUIRES_STRUCTURE_VERIFICATION")
@@ -185,8 +186,12 @@ class AnimationRunner:
         )
         # Solver iterations are a separate user/fixture budget, never fps-derived.
         sim = self.simulation.prepare(simulation_profile, avatar)
+        synchronous_range = "record_range" in self.adapter.bindings.roles
+        if synchronous_range and self.recording_context is None:
+            raise SimulationError("NATIVE_RECORDING_RANGE_CONTEXT_REQUIRED")
         continuity = (
-            self.adapter.contract.continuous_chunks_verified
+            not synchronous_range
+            and self.adapter.contract.continuous_chunks_verified
             and self.adapter.contract.continuity_scope_sha256
             == recording_scope_sha256(range_plan, motion, simulation_profile)
         )
@@ -194,7 +199,19 @@ class AnimationRunner:
             if simulation_profile.total_steps > simulation_profile.max_call_steps:
                 raise SimulationError("RECORDING_CONTINUITY_UNVERIFIED_SINGLE_CALL_BUDGET_EXCEEDED")
             sim["chunks"] = [simulation_profile.total_steps]
-        operations = self.adapter.operations(range_plan)
+        if synchronous_range:
+            roles = [
+                ("set_start_frame", {"frame": float(range_plan["start_frame"])}),
+                ("set_end_frame", {"frame": float(range_plan["end_frame"])}),
+                ("set_current_frame", {"frame": float(range_plan["start_frame"])}),
+                ("record_range", {"start": float(range_plan["start_frame"]),
+                                  "end": float(range_plan["end_frame"])}),
+            ]
+            operations = [(role, self.adapter.bindings.operation(role, values))
+                          for role, values in roles]
+            self.recording_context.require_range_binding(operations[-1][1])
+        else:
+            operations = self.adapter.operations(range_plan)
         snapshot = self.session.inspect()
         if snapshot_hash(snapshot.value) != sim["snapshot_sha256"]:
             raise SimulationError("ANIMATION_PLAN_STALE")
@@ -209,10 +226,11 @@ class AnimationRunner:
             "rest_pose_sha256": motion.rest_pose_sha256,
             "recording_evidence_id": state.evidence_id,
             "recording_fixture_id": self.adapter.contract.fixture_id,
+            "recording_backend": "synchronous_range" if synchronous_range else "recording_mode",
             "resume_supported": False,
         }
         record["recording_continuity_verified"] = continuity
-        record["recording_state_scope"] = "recording_mode"
+        record["recording_state_scope"] = "synchronous_range" if synchronous_range else "recording_mode"
         if self.recording_context is not None:
             self.recording_context.bind_plan(
                 record["id"], range_plan, motion,
@@ -244,6 +262,7 @@ class AnimationRunner:
             stored["motion"],
             stored["profile"],
         )
+        synchronous_range = plan.get("recording_backend") == "synchronous_range"
         report = {
             "recording_id": plan_id,
             "status": "blocked",
@@ -255,8 +274,10 @@ class AnimationRunner:
             "recording_state_scope": ("recording_mode" if self.recording_context is not None
                                       else "accepted_start_stop_receipts"),
             "recording_active_scope": "workflow start/stop state; not solver activity",
+            "recording_backend": plan.get("recording_backend", "recording_mode"),
             "solver_scope": "synchronous_completion_receipts",
             "recording_start_attempted": False,
+            "recording_range_attempted": False,
             "cache_verification": None,
             "completed_steps": 0,
             "effect_state": "none",
@@ -264,6 +285,14 @@ class AnimationRunner:
             "cleanup_required": False,
             "reason_code": None,
         }
+        if synchronous_range:
+            report.update(
+                recording_state_scope="synchronous_range",
+                recording_active_scope="observed recording mode before/after synchronous range; no transient mode assumed",
+                solver_scope="bounded_preparation_completion_receipts; range solver continuity unobserved",
+                recording_continuity_verified=False,
+                cache_receipt_scope="synchronous_range_request; no separate stop call",
+            )
         last_result = None
         try:
             with self.session.writer():
@@ -307,6 +336,11 @@ class AnimationRunner:
                         if cancel():
                             report["status"] = "cancelled"
                             break
+                        if synchronous_range:
+                            state = self._observe_state(motion, plan["range"], self.session.inspect())
+                            report["recording_active"] = state.recording
+                            if state.recording is not False:
+                                raise SimulationError("RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED")
                         # Mark uncertain BEFORE entering the recording start call.
                         if role == "record_start":
                             report["recording_active"] = None
@@ -318,6 +352,7 @@ class AnimationRunner:
                             observed_preconditions=(
                                 "recording_preconditions_observed",
                                 "motion_rest_pose_validated",
+                                "owned_fixture_checkpoint",
                             ),
                         )
                         report["lifecycle"].append({"phase": role, "result": last_result})
@@ -341,12 +376,23 @@ class AnimationRunner:
                                 # getter; retain the accepted-receipt lifecycle.
                                 report["recording_active"] = True
                     else:
+                        def preparation_cancel():
+                            if cancel():
+                                return True
+                            # This observation is at each synchronous call boundary;
+                            # it makes no claim about mode or solver state inside a call.
+                            state = self._observe_state(motion, plan["range"], self.session.inspect())
+                            report["recording_active"] = state.recording
+                            if state.recording is not False:
+                                raise SimulationError("RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED")
+                            return False
+
                         simulation = run_step_chunks(
                             self.session,
                             self.simulation.bindings,
                             profile,
                             plan["simulation"]["chunks"],
-                            cancel=cancel,
+                            cancel=preparation_cancel if synchronous_range else cancel,
                             observed_preconditions=(
                                 "simulation_preconditions_observed",
                                 "recording_preconditions_observed",
@@ -360,8 +406,60 @@ class AnimationRunner:
                         if simulation["attempted_chunks"]:
                             last_result = simulation["attempted_chunks"][-1]["result"]
                         if self.recording_context is not None:
-                            self.recording_context.remember_simulation(plan_id, simulation)
-                    if report["recording_active"] is True:
+                            if synchronous_range and simulation["effect_state"] != "unknown":
+                                before_range = self.session.inspect()
+                                state = self._observe_state(motion, plan["range"], before_range)
+                                report["recording_active"] = state.recording
+                                if state.recording is not False:
+                                    raise SimulationError("RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED")
+                                self.recording_context.remember_simulation(
+                                    plan_id, simulation, preparation_state=state)
+                                report["preparation_recording_evidence_id"] = state.evidence_id
+                            elif not synchronous_range:
+                                self.recording_context.remember_simulation(plan_id, simulation)
+                        if simulation['status'] == 'completed' and synchronous_range and not cancel():
+                            # Recording a source clip is a native frame-range operation,
+                            # separate from the explicit preparation solver-step budget.
+                            report.update(effect_state="unknown", recording_active=None,
+                                          recording_range_attempted=True)
+                            last_result = self.session.call(
+                                plan["operations"][-1][1],
+                                timeout=profile.timeout,
+                                observed_preconditions=('owned_fixture_checkpoint',))
+                            report['native_animation_range'] = last_result
+                            report['lifecycle'].append({'phase': 'record_range', 'result': last_result})
+                            report['effect_state'] = last_result.get('effect_state', 'unknown')
+                            if not settled_result(last_result):
+                                report.update(status="recovery_required", cleanup_required=True,
+                                              reason_code=last_result.get("reason_code"))
+                            else:
+                                state = self._observe_state(motion, plan["range"], self.session.inspect())
+                                report["recording_active"] = state.recording
+                                report["recording_range_evidence_id"] = state.evidence_id
+                                self.recording_context.remember_range(
+                                    plan_id, last_result, state,
+                                    operation=plan["operations"][-1][1],
+                                    before_snapshot=before_range,
+                                )
+                                range_record = self.recording_context.range_recording
+                                report["recording_observation"] = deepcopy(range_record["observation"])
+                                report["signed_recording_receipt"] = deepcopy(range_record["signed_receipt"])
+                                report["signed_recording_request"] = deepcopy(range_record["signed_request"])
+                                report["recording_generation_proof_scope"] = range_record["generation_proof_scope"]
+                                report["native_recording_verified"] = True
+                                publish = getattr(getattr(self.session, 'bridge', None),
+                                                  'record_job_progress', None)
+                                if callable(publish):
+                                    publish('recorded_native_range', report)
+                                observed = self.cache_observer(plan_id, last_result["request_id"])
+                                report["cache_verification"] = verify_time_samples(
+                                    plan["range"], observed, source=self.session,
+                                    recording_id=plan_id, stop_request_id=last_result["request_id"],
+                                    topology_policy=self.adapter.contract.topology_policy,
+                                )
+                        elif synchronous_range and simulation["status"] == "completed":
+                            report["status"] = "cancelled"
+                    if report["recording_active"] is True and not synchronous_range:
                         normal = report["status"] == "completed"
                         safe = (
                             last_result is not None
@@ -386,6 +484,7 @@ class AnimationRunner:
                                 observed_preconditions=(
                                     "recording_owned_by_workflow",
                                     "safe_recording_stop",
+                                    "owned_fixture_checkpoint",
                                 ),
                             )
                             report["lifecycle"].append({"phase": role, "result": stopped})
@@ -424,7 +523,7 @@ class AnimationRunner:
                                 cleanup_required=True,
                                 reason_code="SAFE_RECORDING_STOP_UNAVAILABLE",
                             )
-                    elif report["recording_active"] is None:
+                    elif report["recording_active"] is None or (synchronous_range and report["recording_active"] is True):
                         report.update(
                             status="recovery_required",
                             cleanup_required=True,
@@ -436,12 +535,13 @@ class AnimationRunner:
                 status="recovery_required"
                 if report["lifecycle"]
                 or report["recording_start_attempted"]
+                or report["recording_range_attempted"]
                 or report["effect_state"] == "unknown"
                 else "blocked",
                 reason_code=error.reason_code
                 if isinstance(error, SimulationError)
                 else "ANIMATION_ADAPTER_ERROR",
-                cleanup_required=report["recording_start_attempted"]
+                cleanup_required=(report["recording_start_attempted"] or report["recording_range_attempted"])
                 and report["recording_active"] is not False,
             )
             if getattr(error, "missing_native_surfaces", None):

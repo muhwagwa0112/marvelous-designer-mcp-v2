@@ -74,12 +74,13 @@ class NativeUsdRecordingCacheReader:
 
     def __init__(self, session, *, mesh_paths, recording):
         if (
-            type(mesh_paths) not in (list, tuple) or not mesh_paths
+            mesh_paths is not None and (type(mesh_paths) not in (list, tuple) or not mesh_paths
             or any(type(path) is not str or not path for path in mesh_paths)
-            or len(set(mesh_paths)) != len(mesh_paths)
+            or len(set(mesh_paths)) != len(mesh_paths))
         ):
             raise SimulationError("USD_CACHE_MESH_SCOPE_REQUIRED")
-        self.session, self.mesh_paths, self.recording = session, tuple(mesh_paths), recording
+        self.session, self.mesh_paths, self.recording = (
+            session, None if mesh_paths is None else tuple(mesh_paths), recording)
 
     def preflight(self):
         try:
@@ -96,7 +97,14 @@ class NativeUsdRecordingCacheReader:
         source = checked_path(
             Path(path), tuple(Path(root).resolve() for root in session.bridge.output_roots)
         )
-        value = read_usd_cache(source, mesh_paths=self.mesh_paths,
+        mesh_paths = self.mesh_paths
+        if mesh_paths is None:
+            # Reuse record_current's bounded authored-mesh discovery. The linked
+            # export profile is garment-only; no paths or samples are fabricated.
+            from .current_animation import _mesh_paths
+
+            mesh_paths = _mesh_paths(source)
+        value = read_usd_cache(source, mesh_paths=mesh_paths,
                                allow_local_material_connections=True)
         plan = self.recording.plan["range"]
         rate = value["metadata"]["stage_metadata"]["timeCodesPerSecond"]
@@ -187,8 +195,13 @@ class NativeStoppedCacheContext:
         if len(options) != 1:
             raise SimulationError("NATIVE_ANIMATION_EXPORT_OPTIONS_REQUIRED")
         fields = options[0].get("fields") or {}
+        cloth_cache = (
+            self.profile.get('format') in {'usd', 'usda', 'usdc'}
+            and fields.get('bCreateClothCacheAnimation') is True
+            and binding.get('option_fields', {}).get('ImportExportOption', {}).get(
+                'bCreateClothCacheAnimation') == 'bool')
         if (
-            fields.get("bExportAnimation") is not True
+            not (cloth_cache or fields.get("bExportAnimation") is True)
             or fields.get("bExportGarment") is not True
             or fields.get("bExportAvatar") is not False
         ):
@@ -222,7 +235,7 @@ class NativeStoppedCacheContext:
             self.output_root.mkdir(parents=True, exist_ok=True)
             self.preflight()
             directory = Path(mkdtemp(prefix="animation-cache-", dir=self.output_root))
-            dispatched, settled = False, False
+            dispatched = False
             try:
                 target = directory / self.filename
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -269,7 +282,6 @@ class NativeStoppedCacheContext:
                     failure = NativeCacheExportUnsettled(receipt, directory)
                     self.unsettled_exports[key] = failure
                     raise failure
-                settled = True
                 strict_uuid(receipt.get("request_id"))
                 artifacts = returned(receipt)
                 if (
@@ -278,6 +290,13 @@ class NativeStoppedCacheContext:
                     or target.resolve() not in {Path(path).resolve() for path in artifacts}
                 ):
                     raise SimulationError("NATIVE_STOPPED_CACHE_EXPORT_TARGET_UNOBSERVED")
+                publish = getattr(session.bridge, 'record_job_progress', None)
+                if callable(publish):
+                    publish('native_cache_export', {
+                        'recording_id': recording_id, 'completion_request_id': stop_request_id,
+                        'native_result': receipt, 'path': str(target),
+                        'recording_scope': scope, 'cache_verified': False,
+                    })
                 observed = self.reader(session, target, recording_id, stop_request_id)
                 verify_time_samples(
                     self.recording.plan["range"], observed, source=session,
@@ -299,7 +318,8 @@ class NativeStoppedCacheContext:
                     observed.cache_sha256, observed.recorded_frame_count,
                 )
             finally:
-                # Preserve a possibly live native output for recovery; do not delete or replay it.
-                if not dispatched or settled:
+                # Keep every dispatched native export for read-only recovery,
+                # including one whose later consumer observation failed.
+                if not dispatched:
                     shutil.rmtree(directory, ignore_errors=True)
             return observed

@@ -532,6 +532,18 @@ def default_runner(job: dict) -> dict:
         deployment, allow_local_edits=mutation_allowed(job), allow_local_restore=False
     )
     try:
+        # The worker supplies this store separately from the serialized request.
+        # No caller can select another job or install a progress callback.
+        store = job.get("_store")
+        if store is not None:
+            if not isinstance(store, JobStore):
+                raise ValueError("JOB_PROGRESS_STORE_INVALID")
+            progress_job_id = JobStore._validate(job["job_id"])
+
+            def record_job_progress(phase, payload):
+                return store.record_progress(progress_job_id, phase, payload)
+
+            runtime.bridge.record_job_progress = record_job_progress
         # The broker binds the job and its broker-owned grant: a candidate install needs it to
         # issue one v4 command, while a legacy install ignores it (04.F).
         with runtime.bridge.job(job_binding(job)):
@@ -1160,6 +1172,7 @@ class JobWorker:
             "job_id": job_id,
             "kind": claimed["kind"],
             "request": claimed["request"],
+            "_store": self.store,
             "cancel": lambda: bool(self.store.status(job_id)["cancel_requested"]),
         }
         policy = self._resolve_policy(job_id, claimed["kind"], claimed["request"])

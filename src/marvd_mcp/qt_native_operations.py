@@ -23,6 +23,69 @@ WHOLE_DOCUMENT_MAPPING_SOURCE = 'unique_unchanged_native_name_and_fabric_complet
 RETOPOLOGY_DIALOG = {
     'object_name': 'DialogInputPolygonCountForRetopology', 'class_name': 'MVDialog'}
 
+_BIND_POSE_NOTICE = 'The bind pose data is missing. It will be generated automatically.'
+
+
+def prepare_fbx_import_call(module, native_call, request_id):
+    """Acknowledge one known informational notice during this exact import.
+
+    No desktop input, general dialog confirmation, retry or caller selectors.
+    Unknown messages remain untouched and cannot be turned into successful imports.
+    """
+    observer = module._observer
+    app = observer._application()
+    qt = observer._binding
+    if app.activeModalWidget() is not None:
+        raise QtObservationError('FBX_IMPORT_EXISTING_MODAL')
+
+    def invoke():
+        prior = {observer._id(w) for w in app.topLevelWidgets() if w.isVisible()}
+        report = {'request_id': request_id, 'acknowledged': [], 'scope': 'known_information_notice_only'}
+        observer.last_import_notice = report
+        timer = qt.qt_core.QTimer(app)
+        timer.setInterval(100)
+
+        def inspect_notice():
+            if report['acknowledged']:
+                return
+            try:
+                for dialog in app.topLevelWidgets():
+                    if not dialog.isVisible() or observer._id(dialog) in prior:
+                        continue
+                    try:
+                        rows = _controls(observer, dialog)
+                    except QtObservationError:
+                        # A newly opened render/progress window is not the small
+                        # information box. Do not let its inventory mask the box.
+                        continue
+                    messages = [' '.join(row.get('message', row.get('label', '')).split()) for row in rows]
+                    if _BIND_POSE_NOTICE not in messages:
+                        continue
+                    buttons = [w for w in dialog.findChildren(qt.qt_widgets.QAbstractButton)
+                               if w.isVisible() and w.isEnabled() and w.text().replace('&', '').strip()]
+                    accepts = [w for w in buttons if w.text().replace('&', '').strip() in {'OK', '확인'}]
+                    if len(accepts) != 1 or any(w not in accepts and w.text().strip() not in {'x', 'X', '×'}
+                                                for w in buttons):
+                        report['refused'] = 'FBX_IMPORT_NOTICE_BUTTONS_UNEXPECTED'
+                        timer.stop()
+                        return
+                    report['acknowledged'].append({'dialog': _selector(dialog), 'message': _BIND_POSE_NOTICE})
+                    accepts[0].click()
+                    return
+            except (RuntimeError, QtObservationError) as error:
+                report['observation_error'] = str(error)
+                timer.stop()
+
+        timer.timeout.connect(inspect_notice)
+        timer.start()
+        try:
+            return native_call()
+        finally:
+            timer.stop()
+            timer.deleteLater()
+
+    return invoke
+
 
 def _controls(observer, dialog):
     binding = observer._binding

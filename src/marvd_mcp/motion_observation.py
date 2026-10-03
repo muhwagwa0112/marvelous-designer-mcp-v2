@@ -21,7 +21,6 @@ REQUIRED_BINDINGS = (
     'api.utility_api.GetCurrentAnimationFrame',
     'api.utility_api.GetAnimationLayerFrameRange',
     'api.utility_api.MoveAnimationFrame',
-    'api.utility_api.RunAnimationRecording',
     'api.utility_api.SetCurrentAnimationFrame',
     'api.export_api.ExportFBXW',
 )
@@ -65,6 +64,14 @@ def _job_motion(session):
     row = JobStore(Path(session.bridge.verify_authority_root())).status(str(job_id))
     payload = ((row or {}).get('request') or {}).get('payload') or {}
     motion = payload.get('motion') or {}
+    request = (row or {}).get('request') or {}
+    if not motion and request.get('domain') == 'simulation':
+        installed = session.bridge.domain_profiles.get('simulation', {}).get(request.get('profile_id'), {})
+        grant = (session.bridge.job_context or {}).get('policy_grant') or {}
+        if installed.get('motion_load_profile') and grant.get('mutation') is True and grant.get('fixture_ref'):
+            avatar = payload.get('avatar') or {}
+            motion = {'path': avatar.get('path'), 'source_sha256': avatar.get('source_sha256'),
+                      'rest_pose_sha256': avatar.get('pose_sha256'), 'authorized_local_source': True}
     if motion.get('authorized_local_source') is not True:
         raise ValueError('MOTION_OBSERVE_AUTHORIZED_SOURCE_REQUIRED')
     for key in ('path', 'source_sha256', 'rest_pose_sha256'):
@@ -348,7 +355,7 @@ def export_alembic_evidence(session, directory, *, document_start, document_end,
     return evidence
 
 
-def observe_loaded_motion(session, snapshot, result):
+def observe_loaded_motion(session, snapshot, result, *, source_measurement=None, source_scale_multiplier=1.0):
     """Semantic observation of the motion this job imported (see module docstring)."""
     from .animation_motion import LoadedMotionObservation
     from .atomic import sha256_file
@@ -382,17 +389,29 @@ def observe_loaded_motion(session, snapshot, result):
         / request_id
         / 'source-read',
     )
-    measured_source = source_sampler(str(source), {})
+    measured_source = source_measurement if source_measurement is not None else source_sampler(str(source), {})
     if measured_source.get('state') != 'passed':
         raise ValueError(
             'MOTION_OBSERVE_SOURCE_READ_FAILED:' + str(measured_source.get('reason_code'))
         )
+    if (measured_source.get('measurements') or {}).get('source_sha256') != motion['source_sha256']:
+        raise ValueError('MOTION_OBSERVE_SOURCE_CHANGED')
     host = host_timebase(session)
+    # Playback controls can retain a short prior range after a long FBX import.
+    # The native imported layer provides its own bounds and origin; do not
+    # mistake a playback window for the available clip or invent a new range.
+    sampling_start, sampling_end = document_start, document_end
+    if layer is not None:
+        sampling_start, sampling_end = layer['frame_start'], layer['frame_end']
+        if host is not None:
+            host = {**host, 'frame_start': sampling_start,
+                    'evidence_id': 'native-layer-timebase:' + digest({'fps': host, 'layer': layer}),
+                    'origin_request_id': layer['request_id']}
     samples = _sample_frames(
         measured_source['measurements'].get('timebase'),
         host,
-        document_start=document_start,
-        document_end=document_end,
+        document_start=sampling_start,
+        document_end=sampling_end,
     )
     range_source = 'source_clip_seconds_mapped_to_host_frames'
     host_frames = [sample['host_frame'] for sample in samples]
@@ -408,9 +427,9 @@ def observe_loaded_motion(session, snapshot, result):
         document_end=document_end,
         timeout=timeout,
     )
-    # The host exposes no clip-range getter, so the reviewed recording entry point is what turns
-    # the loaded motion into a host-side artifact with its own native range readback.
-    recorded = _record_animation(session, host_frames[0], host_frames[-1], timeout=timeout)
+    # Imported avatar poses establish motion identity before garment recording.
+    # Recording belongs to AnimationRunner after bind_loaded_motion/prepare;
+    # an identity observation must not silently bake or repeat a cloth cache.
     exports, receipts = [], []
     for frame in host_frames:
         moved = session.call(
@@ -421,6 +440,8 @@ def observe_loaded_motion(session, snapshot, result):
         receipts.append(moved)
         if moved.get('transport_state') != 'responded':
             raise ValueError('MOTION_OBSERVE_FRAME_MOVE_UNSETTLED:' + str(frame))
+        if abs(_frame(session, 'GetCurrentAnimationFrame', timeout=timeout) - frame) > FRAME_TOLERANCE:
+            raise ValueError('MOTION_OBSERVE_FRAME_MOVE_READBACK_MISMATCH:' + str(frame))
         target = directory / ('pose-{}.fbx'.format((f'{frame:g}').replace('.', '_')))
         if target.exists():
             raise ValueError('MOTION_OBSERVE_EXPORT_TARGET_EXISTS')
@@ -434,7 +455,7 @@ def observe_loaded_motion(session, snapshot, result):
             raise ValueError('MOTION_OBSERVE_EXPORT_UNSETTLED:' + str(frame))
         exports.append({'frame': frame, 'path': str(target), 'sha256': sha256_file(target)})
     restored = session.call(
-        _operation('utility_api', FRAME_SET_FUNCTION, [float(original)]),
+        _operation('utility_api', FRAME_MOVE_FUNCTION, [float(original)]),
         timeout=timeout,
         observed_preconditions=FRAME_SET_PRECONDITIONS,
     )
@@ -443,6 +464,7 @@ def observe_loaded_motion(session, snapshot, result):
     frame_restore = {
         'original': original,
         'restored': observed_back,
+        'operation': FRAME_MOVE_FUNCTION,
         'verified': abs(observed_back - original) <= FRAME_TOLERANCE,
     }
     if frame_restore['verified'] is not True:
@@ -484,6 +506,25 @@ def observe_loaded_motion(session, snapshot, result):
     }
     combined['samples'] = combined['pose_samples']
     comparison = compare_motion(measured_source['measurements'], combined)
+    # Skeleton comparison deliberately fits local coordinate units. Separately
+    # check the physical unit class using the same existing area calibration on
+    # actual consumer-world geometry, so a ten-times-small avatar cannot pass as
+    # a correctly scaled external-motion target.
+    from .settling_observation import identify_unit
+
+    source_world = measured_source['measurements'].get('world_geometry') or {}
+    host_world = first.get('world_geometry') or {}
+    source_area = source_world.get('surface_area_m2')
+    expected_area = (source_area * source_scale_multiplier**2 * 1_000_000
+                     if type(source_area) in (float, int) else None)
+    unit_observation = identify_unit(host_world.get('surface_area_m2'), expected_area)
+    comparison['world_unit_observation'] = unit_observation
+    comparison['world_unit_class_verified'] = unit_observation['unit'] == 'm'
+    comparison['world_geometry'] = {'source': source_world, 'native_export': host_world,
+                                    'requested_scale_multiplier': source_scale_multiplier,
+                                    'scope': 'meter unit class, not world vertex correspondence'}
+    if source_measurement is not None and not comparison['world_unit_class_verified']:
+        comparison.update(matches=False, reason_code='MOTION_IMPORTED_WORLD_UNIT_MISMATCH')
     # The comparison is written beside the sampler responses: a refusal has to be readable as
     # measurements (deltas, bone names, ranges), not only as a reason code.
     (directory / 'comparison.json').write_text(
@@ -521,6 +562,7 @@ def observe_loaded_motion(session, snapshot, result):
         'provenance': {
             'source_path': str(source),
             'source_sha256': motion['source_sha256'],
+            'source_file_unit_cm': measured_source['measurements'].get('file_unit_cm'),
             'rest_pose_sha256': motion['rest_pose_sha256'],
             'rest_pose_source': (
                 'native_matched_motion_source_bind_pose'
@@ -544,11 +586,8 @@ def observe_loaded_motion(session, snapshot, result):
             'animation_layer': layer,
         },
         'recording': {
-            'requested_range': recorded['requested_range'],
-            'layer_after_recording': recorded['layer_after_recording'],
-            'request_id': recorded['receipt'].get('request_id'),
-            'evidence': recorded['evidence'],
-            'observation': ((recorded['receipt'].get('operation_result') or {}).get('result')),
+            'attempted': False,
+            'scope': 'loaded avatar pose observation before garment recording',
         },
         'alembic_export': alembic,
         'comparison': comparison,
@@ -576,6 +615,7 @@ def observe_loaded_motion(session, snapshot, result):
 
 
 observe_loaded_motion.required_bindings = REQUIRED_BINDINGS
+observe_loaded_motion.accepts_source_measurement = True
 
 
 STANDARD_RATES = (23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 120.0)

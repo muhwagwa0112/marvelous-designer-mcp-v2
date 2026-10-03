@@ -197,6 +197,7 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
     else:
         build_text = ""  # Insufficient identity intentionally keeps contracts unresolved.
     from .adapters.project import ZPRJ_FIELDS
+    from .shared.import_options import FBX_IMPORT_FIELD_TYPES
     from .presets.export_profiles import EXPORT_FIELD_TYPES, CACHE_EXPORT_FIELD_TYPES
 
     option_types = []
@@ -209,7 +210,8 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
     # documented fields below are read from the constructed option object.
     for type_name, field_types in (
         ("ImportZPRJOption", ZPRJ_FIELDS),
-        ("ImportExportOption", {**EXPORT_FIELD_TYPES, **CACHE_EXPORT_FIELD_TYPES}),
+        ("ImportExportOption", {**EXPORT_FIELD_TYPES, **CACHE_EXPORT_FIELD_TYPES,
+                                **FBX_IMPORT_FIELD_TYPES}),
     ):
         fields, members, error = [], [], None
         try:
@@ -563,6 +565,15 @@ def _prepare_call(request: dict[str, Any], binding: dict[str, Any], helpers: dic
         function = getattr(module, operation["function"], None)
         if not callable(function):
             raise ValueError("NATIVE_BINDING_UNAVAILABLE")
+        if (operation['capability_id'] == 'api.import_api.ImportFBXW'
+                and binding.get('info_dialog_policy') == 'bind_pose_generated_notice_v1'):
+            from .qt_native_operations import prepare_fbx_import_call
+
+            module = helpers.get('V3_QT_OBSERVATION')
+            if module is None:
+                raise ValueError('QT_OBSERVATION_REQUIRED_FOR_FBX_NOTICE')
+            return prepare_fbx_import_call(module, lambda: function(*args, **kwargs),
+                                           request['request_id']), codec
         # Call exactly the approved function once, without legacy TypeError retry.
         return lambda: function(*args, **kwargs), codec
     workflow = operation["workflow"]
@@ -688,6 +699,29 @@ def _prepare_postcondition(
 
     if adapter in ADAPTERS:
         return prepare_advanced_readback(operation, adapter, importlib.import_module)
+    if adapter == 'arrangement_position_matches':
+        if (operation['kind'], operation['module'], operation['function']) != (
+                'api', 'pattern_api', 'SetArrangementPosition'):
+            raise ValueError('READBACK_CONTRACT_MISMATCH')
+        module = importlib.import_module('pattern_api')
+        index = _argument(operation, 0, 'arg0')
+        keys = ('ArrangementOffsetX', 'ArrangementOffsetY', 'ArrangementOffsetZ')
+        expected = [_argument(operation, i + 1, 'arg' + str(i + 1)) for i in range(3)]
+        before, count = module.GetArrangementOfPattern(index), module.GetPatternCount()
+        if type(before) is not dict or not all(k in before for k in keys):
+            raise ValueError('PATTERN_ARRANGEMENT_SCHEMA_CHANGED')
+
+        def readback(value):
+            after = module.GetArrangementOfPattern(index)
+            matched = (type(after) is dict and all(k in after for k in keys)
+                       and all(after.get(k) == value for k, value in before.items() if k not in keys)
+                       and all(float(after[k]) == wanted for k, wanted in zip(keys, expected)))
+            return {'matched': value is None and matched and module.GetPatternCount() == count,
+                    'changed': after != before, 'artifacts': [],
+                    'observation': {'adapter': adapter, 'pattern_index': index,
+                                    'before': before, 'after': after,
+                                    'world_position_verified': False, 'collision_verified': False}}
+        return readback
     if adapter == 'arrangement_selection_observed':
         if (operation['kind'], operation['module'], operation['function']) != (
             'api',
@@ -737,11 +771,13 @@ def _prepare_postcondition(
             }
 
         return readback
-    if adapter == 'avatar_import_observed':
+    if adapter in {'avatar_import_observed', 'motion_avatar_import_observed'}:
+        function = ('ImportFBXW' if adapter == 'motion_avatar_import_observed'
+                    else 'ImportAvatar')
         if (operation['kind'], operation['module'], operation['function']) != (
             'api',
             'import_api',
-            'ImportAvatar',
+            function,
         ):
             raise ValueError('READBACK_CONTRACT_MISMATCH')
         exports = importlib.import_module('export_api')
@@ -768,6 +804,10 @@ def _prepare_postcondition(
                     'placement_verified': False,
                     'fit_verified': False,
                     'geometry_verified': False,
+                    'import_notice': (getattr(helpers.get('V3_QT_OBSERVATION')._observer,
+                                              'last_import_notice', None)
+                                      if adapter == 'motion_avatar_import_observed'
+                                      and helpers.get('V3_QT_OBSERVATION') is not None else None),
                 },
                 'artifacts': [],
             }
@@ -1027,6 +1067,7 @@ def _prepare_postcondition(
         getter = getattr(importlib.import_module("utility_api"), getters[operation["function"]])
         before = getter()
 
+
         def readback(value):
             after = getter()
             return {
@@ -1105,9 +1146,18 @@ def _prepare_postcondition(
 
         def readback(value):
             after = ranges()
+            # Imported avatar layers may already cover the whole requested
+            # span. Only a newly added or changed range can attest this call.
+            unchanged = list(before)
+            changed_ranges = []
+            for row in after:
+                if row in unchanged:
+                    unchanged.remove(row)
+                else:
+                    changed_ranges.append(row)
             covering = [
                 row
-                for row in after
+                for row in changed_ranges
                 if row[0] > -1e30
                 and row[1] > -1e30
                 and row[0] <= start + 0.5
@@ -1122,6 +1172,7 @@ def _prepare_postcondition(
                     "requested_range": [start, end],
                     "layer_ranges_before": before,
                     "layer_ranges_after": after,
+                    "changed_layer_ranges": changed_ranges,
                     "covering_layers": covering,
                     "scope": (
                         "animation layer range readback in the same call; recorded sample "
@@ -1176,6 +1227,42 @@ def _prepare_postcondition(
         if not callable(getter):
             raise ValueError("PROJECT_PATH_READBACK_UNAVAILABLE")
         before = getter()
+
+        options = _argument(operation, 1, 'loadOption')
+        fields = options.get('fields', {}) if isinstance(options, dict) else {}
+        if fields.get('bAppend') is True:
+            # Appending does not make the source project the active document.
+            # Qualify only garment-only import into an empty geometry scene;
+            # general scene merges require a separate inventory observer.
+            if (fields.get('bLoadGarment') is not True
+                    or any(fields.get(key) is not False for key in (
+                        'bLoadAvatar', 'bLoadSceneAndProps',
+                        'bLoadRenderProperties', 'bLoadCustomView'))):
+                raise ValueError('PROJECT_APPEND_SCOPE_UNQUALIFIED')
+            patterns = importlib.import_module('pattern_api')
+            exports = importlib.import_module('export_api')
+            if patterns.GetPatternCount() != 0 or exports.GetAvatarCount() != 0:
+                raise ValueError('PROJECT_APPEND_REQUIRES_EMPTY_GEOMETRY')
+
+            def append_readback(value):
+                after = getter()
+                count, avatars = patterns.GetPatternCount(), exports.GetAvatarCount()
+                matched = (value is True and after == before
+                           and type(count) is int and count > 0 and avatars == 0)
+                return {
+                    'matched': matched, 'changed': count != 0 or avatars != 0,
+                    'observation': {
+                        'adapter': adapter, 'mode': 'garment_only_append',
+                        'active_path': after, 'source_path': str(expected),
+                        'pattern_count': count, 'avatar_count': avatars,
+                        'target_objects_verified': False,
+                        'geometry_verified': False, 'translation_verified': False,
+                        'scope': 'native import success and garment presence; active document preserved',
+                    },
+                    'artifacts': [],
+                }
+
+            return append_readback
 
         def readback(value):
             after = getter()
@@ -1285,7 +1372,7 @@ def _prepare_postcondition(
                 (
                     operation["module"] == "export_api"
                     and operation["function"]
-                    in {"ExportOBJW", "ExportFBXW", "ExportUSDW", "ExportAlembicW", "ExportZPrjW"}
+                    in {"ExportOBJW", "ExportFBXW", "ExportUSDW", "ExportAlembicW", "ExportZPrjW", "ExportZPacW"}
                 )
                 or (operation['module'] == 'fabric_api' and operation['function'] == 'ExportZFabW')
             ):
@@ -1599,6 +1686,7 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
         "api.fabric_api.AssignFabricToPattern",
         "api.pattern_api.CreateInternalShapeWithPoints",
         "api.pattern_api.SetArrangement",
+        "api.pattern_api.SetArrangementPosition",
         "api.pattern_api.MovePatternPoint",
     }:
         if not isinstance(guard.get("pattern"), dict):

@@ -1,4 +1,128 @@
-# r4 잔여 작업 상태 (MD-MCP-REMAINING-IMPLEMENTATION-20260928-r4, 2026-09-29)
+# 현재 작업 — Final Candidate Work Order, 2026-10-03
+
+기준 소스는 `f5d1c9b7f36c4bbe8dfe56d5a54d551096748b62`이다. T01 consumer 입력
+정규화와 자동 발견 경계를 수정했고, 직접 검사 13건 및 consumer 생략 실제 설치가 통과했다.
+T02 외부 모션 전체 경로는 아직 완료로 판정하지 않는다.
+
+현재 native 설치: `background-goal\deployments\712dda37-3ffe-454e-90bf-ba895510fd48\deployment.json`.
+T01 consumer 생략 설치는 `c6e0d659-fd1e-4eec-bb53-18a84375c1e8`에서 실행했고,
+Blender 4.5.8/OpenUSD 0.25.11 발견 결과를 후속 옵션 수정 설치에 재사용했다.
+각 anchor의 `policy-inventory.json`은 설치 구성과 누락을 나타내며 native 검증은 아니다.
+
+사용자 제공 `Downloads\11_clean_final_v8.fbx`의 SHA-256은
+`ba7ffb0ce8b42d30213d5762552618111570954965f19fb7282c9ff39e28d7c3`이다.
+실제 DTO의 `bCreateAvatarJointAnimation`은 bool/기본 false였고, 이를 true로 설정한
+import 요청 `2a26099d-6734-4dc9-bbbf-953cdce61cea`는 avatar 1개 생성 readback을 통과했다.
+원 job `497d83a3-76b1-4d2d-9e2d-46b7087db764`는 이전 playback 범위 판정으로 unverified로
+남아 있다. 동일 import를 재전송하지 않고 기존 서명 응답에서 관측만 재개했다.
+`fixture-authority\outputs\motion-observation\2a26099d-6734-4dc9-bbbf-953cdce61cea\comparison.json`
+및 실제 pose FBX 3개에서 source 116 bones/rest pose/동작이 MD 결과와 일치했다(matches=true).
+source 1/494/986 frames는 native layer 0/493/985, 30fps로 대응했고 최대 pose rotation delta는
+4.0531158447265625e-06이었다. playback 범위 0–12는 clip 범위 0–985를 대신하지 않는다.
+이것은 외부 모션 로딩/관측 근거이며, 아직 의복 배치·record/cache 전체 여정 근거는 아니다.
+
+`simulation/settle_current`, `external_motion_preview`, `animation/external_motion`의
+factory/profile 연결과 실제 OBJ 배치 관측 및 기존 USD cache reader 연결을 구현했다.
+남은 항목은 맞는 의복 시작 배치에서 외부 모션 녹화/캐시 여정 실증과 최종 패키징이다.
+solver-state continuity와 의복 피팅은 아직 검증되지 않았다.
+모션 관측은 더 이상 식별 전에 RunAnimationRecording을 실행하지 않는다.
+
+실제 224단계 job `4f8c4c24-9835-450f-80d7-f690d6e4420c`는 모든 native chunk와
+16개 OBJ export를 완료했다. 원 broker 결과는 postcondition 전달 누락으로 unknown이며
+수정하지 않았다. 반환 형식을 잘못 사용한 면적 계산과 native receipt 전달을 수정했다.
+수정 후 관련 직접 검사 명령은
+`python -m pytest tests/test_simulation_export_geometry.py tests/test_settling_observation.py tests/test_background_install_consumers.py -q --tb=short`이며 55 passed다.
+이 검사는 native convergence 또는 외부 모션 전체 성공을 뜻하지 않는다.
+
+사용자 승인에 따라 `fixture-authority\outputs\fixtures\external-skirt-v8\staging\skirt-draft.zpac`
+치마형 초안을 만들었다. export 요청 `3193c48b-9deb-4921-bfaa-8a32bfb04726`이 성공했다.
+의복 높이는 조정했으나 아바타에 맞는 깊이 배치와 충돌 해소는 미완료다.
+이 입력의 모션 load job `5c598ee9-f316-49c2-838d-c3c1f3fe33b0`는
+`loaded_verified=true`, native effect applied였다. 원 broker 상태는 기존 `imported`
+상태 전달 누락으로 unknown이며 보존했다. factory에서 실제 확인된 import receipt를
+completed 결과로 전달하도록 수정했으며, 이 수정 때문에 native import를 반복하지 않았다.
+설치 가능한 wheel은 `background-goal\packages\candidate-20261003-skirt`에 있다.
+
+후속 입력 `external-skirt-start-v8/staging/source.zprj`는 아바타 첫 자세에 맞춰
+의복 깊이를 -145mm 이동한 결과다. 원본 ZPRJ 교체와 garment-only append의
+active path 의미를 구분하도록 native readback을 수정했다. 실제 append 요청
+`7c711af4-8a49-4f67-b154-7d1a92a39808`은 2패턴/0아바타를 관측했다.
+OBJ `export-8bae97c5-fe40-4630-925c-962534466855`와 원 아바타 메시 비교에서
+2,042 정점 모두 외부, thin surface intersection 없음이 확인됐다. 의복 패키지는
+`fixture-authority/outputs/fixtures/external-skirt-start-v8/staging/garment.zpac`다.
+
+외부 job `924cfe50-6c10-4d21-bad5-e775b1656af8`는 모션 비교와 초기 배치 검사를 통과했다.
+하지만 cadence 요청 0–2의 USD에는 time 0 샘플 1개만 있었고 전체 여정은 중단됐다.
+`export-17142727-cf21-4064-816c-e204966c83c4/current_animation.usd` 및 원 응답을
+보존했으며 녹화를 재전송하지 않았다. 기존 avatar layer 0–985가 새 cloth layer
+0–0.99999의 완료 증거로 오인되던 native/host 판정을 수정했다.
+직접 검사: `tests/test_project_append_observation.py` 8 passed,
+`tests/test_animation_layer_readback.py` 3 passed. 전체 회귀는 실행하지 않았다.
+
+이후 simulation jobs `3bffac3e-d198-4eac-87a4-7531e1408c48`과
+`c092b240-aa0c-4759-bc9b-201e947ef218`은 각각 224단계 및 native OBJ 관측을
+완료했고 broker state도 completed다. 실제 면적 기준은 430,000 mm²이며 OBJ 단위 m을
+식별했다. 두 번째 결과의 마지막 16단계 변위는 L∞ 0.044mm이고 기존 정착 기준에는
+미달한다(settled=false). 연속성, 최종 충돌/피팅, 외부 모션 전체 녹화/캐시는 미완료다.
+
+세 번째 simulation job `63cff532-8dfd-4fc5-969e-5b0808cff949`도 224단계를 완료했다.
+누적 672단계 뒤 마지막 구간 변위는 L∞ 0.008mm로 정착 기준 미달이며 같은 시도는 멈췄다.
+첫 프레임으로 이동하면 기존 기록 캐시가 의복 형상을 다시 적용하므로, 이후 분리한
+`external-skirt-fitted-v8`라는 개발 입력 이름은 최종 피팅/672단계 형상 보존의 증명이 아니다.
+
+외부 경로에 기존 16단계 시뮬레이션 준비를 cadence 녹화 앞에 연결했다.
+job `ffb32e39-3456-4ca0-9508-0e581c6c53f3`의 로딩/준비/3프레임 녹화는 완료됐고,
+`export-9aa3b943-33bc-46d0-bd8e-d72c2c3f3ac4/current_animation.usd`에서 실제 샘플 3개를 확인했다.
+그러나 호출자가 현재 의복 runner의 외부 여정 플래그 `animation_complete=false`를 실패로
+처리해 남은 전체 구간을 실행하지 않았다. 현재 소스는 cadence의 실제 보장인
+`recording_complete`, `native_recording_verified`, `exported_cache_geometry_verified`를
+확인하며, 전체 외부 완료는 별도로 판정한다. 기존 결과를 읽은 직접 검사에서 이 성공을
+인정하고 세 보장 중 하나라도 없는 경우를 거부했다. native 호출은 재전송하지 않았다.
+전체 성공 응답의 broker carrier와 중간 실패 응답의 준비/배치 결과 보존도 수정했다.
+미저장 프로젝트의 NULL 경로는 원본 파일로 해석하지 않으며 기존 저장 전 보호 경계를 유지한다.
+
+현재 설치는 v3라 worker 종료 후 Save As alias/문서 generation 연결이 영속되지 않는다.
+동일 native instance와 기존 세 서명 응답은 확인됐으나 새 세션의 document id/generation은
+원 job과 달랐다. 이를 덮어쓰거나 가짜 이어가기로 처리하지 않았다. 성공 호출 반복 금지
+조건 때문에 수정 후보의 새 전체 여정 1회 실행을 요청했고 사용자가 승인했다.
+
+승인 후 native 시작 API의 Qt 상태 불일치를 확인했다. 해당 응답은 보존하고 판정을
+완화하지 않았다. 기존 record_range가 있는 경우 동기 구간 녹화를 사용하도록 기존
+AnimationRunner/NativeRecordingContext를 연결했다. 기존 녹화 모드 방식도 유지한다.
+실제 샘플 3개의 서명 응답과 USD를 확인한 host_cadence를 기존 설치 형식으로 재사용했다.
+
+job `65e42130-41fb-4629-88f5-e56e76436f27`에서 모션 import
+`756a7927-dd44-4f1a-9b25-44a9eeac5f57`, 구간 녹화
+`cf72cf70-7f7d-4dee-8236-3f51787d274d`, USD export
+`143dea2d-d4e1-427c-8a87-20879912142a`의 서명을 확인했다. 동일 native session이며,
+녹화와 export는 동일한 import 이후 document id를 갖는다. 원 모션 comparison은
+matches=true/world_unit_class_verified=true다.
+`fixture-authority/outputs/animation-cache-n9cprtmi/current_animation.usd`의 SHA-256은
+`d10509d0a57c9739b743f199f2919b8958c99aa3eeb6f019b345fa38cc286c45`로 native 응답과 일치한다.
+실제 authored grid 0–985, 30fps, 986샘플을 확인했다. 두 패널은 각각 1,021정점과
+986개의 다른 위치 샘플을 갖고, 고정 토폴로지와 유한 좌표 판독을 통과했다.
+
+이 native 성공과 달리 broker PID 2852는 최종 job 저장 전에 종료됐고, 재시작 복구는
+원 job을 LEADER_LOST/unknown으로 남겼다. 종료 원인은 미확정이며 cache 판독은 별도
+메인/작업 스레드에서 모두 성공했다. 전체 녹화/내보내기는 반복하지 않았다.
+후속 코드에서 기존 job result에 완료 phase를 보존하고 leader loss 때 지우지 않게 했으며,
+native cache 파일 보존과 기존 broker 로그의 fatal thread trace를 추가했다.
+이 복구 보강은 원 job의 결과를 성공으로 바꾸지 않는다. 최종 broker 응답 실증과
+정착/숨겨진 solver 상태 연속성은 여전히 미완료다.
+직접 검사: 변경된 녹화/시뮬레이션 18 passed, USD 판독 5+2 passed,
+phase 보존/leader loss 2 passed, broker worker 9 passed. 전체 회귀는 미실행이다.
+
+기존 결과를 2026-10-03 로컬에서 다시 읽었다. 배포 anchor는
+`C:\Users\lufth\AppData\Local\MarvD\MCP\background-goal\deployments\c1508d81-f7b2-4fb1-b0d7-7cccc2f2144d\deployment.json`,
+원래 broker job은 `69c60593-d1fb-4e23-98e1-2c925aa3ef11`이며 `completed`다.
+이 결과는 기존 candidate의 생성·편집·128 step 시뮬레이션·현재 의복 녹화·OBJ/FBX/ZPRJ
+내보내기와 결과 유지의 근거다. 녹화 및 캐시 검증은 true지만 `loaded_motion_verified=false`,
+`SIMULATION_SETTLING_NOT_OBSERVED`가 명시되어 있다. 따라서 외부 모션 로딩과 물리 정착의
+완료 근거로 재사용하지 않는다. 이 과거 bundle에는 `animation/motion_load`, `record_current`가
+있지만 simulation 도메인 profile은 비어 있으며 external full lifecycle profile도 없다.
+원본 DB·서명·instance·request는 수정하지 않았다. 아래 9월 29일 내용은 과거 이력이다.
+
+# 과거 r4 잔여 작업 상태 (MD-MCP-REMAINING-IMPLEMENTATION-20260928-r4, 2026-09-29)
 
 제품 상태: **NOT_READY**. 브랜치 `claude/md-mcp-r4-remaining-20260928`(기준 2c7cb93 이후).
 - 완료(커밋): R00 실행기 가드(같은 run 재launch·unknown fixture 재생성·후속 제출 차단, bootstrap 미준비 시 native stage 거부,

@@ -133,6 +133,8 @@ def evaluate_motion_source_response(response, *, nonce, source_sha256):
     }
     return {
         'source_sha256': source_sha256,
+        'file_unit_cm': response.get('file_unit_cm'),
+        'world_geometry': response.get('world_geometry'),
         'blender_version': response['blender_version'],
         'import_axes': response.get('import_axes'),
         'skeleton': skeleton,
@@ -229,6 +231,7 @@ def evaluate_pose_response(response, *, nonce, source_sha256):
     return {
         'source_sha256': source_sha256,
         'mode': 'pose',
+        'world_geometry': response.get('world_geometry'),
         'blender_version': response['blender_version'],
         'action': response.get('action'),
         'fps': {'numerator': fps.numerator, 'denominator': fps.denominator, 'fps': float(fps)},

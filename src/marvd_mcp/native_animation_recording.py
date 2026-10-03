@@ -13,13 +13,18 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from fractions import Fraction
+import math
 
 from .adapters.animation import RecordingState
 from .adapters.simulation import completed_step_count, settled_result
 from .presets.simulation_profiles import SimulationError
+from .ipc_files import QueuePaths, read_envelope
+from .ipc_v4 import CommandPaths
 from .scene.snapshots import ObservedSnapshot, snapshot_hash
-from .shared.codec import digest
-from .shared.protocol import sha256, strict_uuid
+from .shared.call_binding import normalize_call
+from .shared.codec import NativeCodec, digest
+from .shared.command_v4 import COMMAND_VERSION, parse_command, validate_receipt_v4
+from .shared.protocol import sha256, strict_uuid, validate_receipt, validate_request
 
 RECORDING_OBSERVER = "native_animation_recording_v1"
 ACTUAL_STATE_OBSERVER = "native_animation_recording_state_v1"
@@ -138,7 +143,8 @@ class NativeRecordingContext:
 
     Lifecycle: bind_loaded_motion(motion, loaded_report, snapshot), then
     bind_plan(recording_id, range_plan, motion, requested_solver_steps=...), then
-    remember_start, remember_simulation, remember_stop. The animation runner owns
+    remember_start, remember_simulation, remember_stop, or off-mode preparation
+    followed by remember_range for a synchronous native range. The animation runner owns
     these lifecycle calls; the combined reader supplies observations only.
     """
 
@@ -151,6 +157,7 @@ class NativeRecordingContext:
         self.plan = None
         self.started = None
         self.stopped = None
+        self.range_recording = None
         self.last_readback = None
         self.hash_match_provenance = None
         self.simulation = None
@@ -247,6 +254,7 @@ class NativeRecordingContext:
             "load_rest_pose_provenance": load_provenance.get("rest_pose_source", "unspecified"),
         }
         self.plan = self.started = self.stopped = self.last_readback = None
+        self.range_recording = None
         self.hash_match_provenance = None
         self.simulation = None
 
@@ -265,6 +273,7 @@ class NativeRecordingContext:
             "requested_solver_steps": requested_solver_steps,
         }
         self.started = self.stopped = None
+        self.range_recording = None
         self.simulation = None
 
     def __call__(self, session, snapshot):
@@ -392,7 +401,7 @@ class NativeRecordingContext:
 
     def remember_start(self, recording_id, receipt, state):
         observed = self._receipt(recording_id, receipt, state, True)
-        if self.started is not None or self.stopped is not None:
+        if self.started is not None or self.stopped is not None or self.range_recording is not None:
             raise SimulationError("NATIVE_RECORDING_LIFECYCLE_ALREADY_CLAIMED")
         self.started = {
             "recording_id": recording_id,
@@ -404,12 +413,23 @@ class NativeRecordingContext:
             "recording_mode": True,
         }
 
-    def remember_simulation(self, recording_id, report):
+    def remember_simulation(self, recording_id, report, *, preparation_state=None):
         """Use the runner's actual synchronous receipts; mode alone proves no solver work."""
+        preparation = preparation_state is not None
         if (
-            self.plan is None or self.started is None or self.stopped is not None
+            self.plan is None or self.stopped is not None or self.range_recording is not None
             or recording_id != self.plan["recording_id"]
-            or self.started["recording_id"] != recording_id
+            or (not preparation and (self.started is None
+                                     or self.started["recording_id"] != recording_id))
+            or (preparation and (
+                self.started is not None
+                or not isinstance(preparation_state, RecordingState)
+                or preparation_state.source is not self.session
+                or preparation_state.recording is not False
+                or self.last_readback is None
+                or preparation_state.evidence_id != self.last_readback.evidence_id
+                or preparation_state.snapshot_sha256 != self.last_readback.snapshot_sha256
+            ))
             or type(report) is not dict
         ):
             raise SimulationError("NATIVE_RECORDING_SOLVER_RECEIPT_SCOPE_MISMATCH")
@@ -422,7 +442,7 @@ class NativeRecordingContext:
         ):
             raise SimulationError("NATIVE_RECORDING_SOLVER_BUDGET_MISMATCH")
         receipts, confirmed_steps, all_confirmed = [], 0, True
-        seen = {self.started["request_id"]}
+        seen = set() if preparation else {self.started["request_id"]}
         for chunk in report["attempted_chunks"]:
             count, receipt = chunk.get("requested_steps"), chunk.get("result")
             if type(count) is not int or count <= 0 or type(receipt) is not dict:
@@ -447,12 +467,172 @@ class NativeRecordingContext:
         self.simulation = {
             "recording_id": recording_id,
             "import_request_id": self.loaded["import_request_id"],
-            "start_request_id": self.started["request_id"],
+            "start_request_id": None if preparation else self.started["request_id"],
             "requested_steps": requested, "completed_steps": completed,
             "status": report.get("status"), "receipts": receipts,
             "synchronous_calls_returned": report.get("native_inflight") is False
             and report.get("native_inflight_possible") is False
             and report.get("effect_state") != "unknown",
+        }
+        if preparation:
+            self.simulation.update(
+                scope="synchronous_range_preparation",
+                recording_mode=False,
+                evidence_id=preparation_state.evidence_id,
+                snapshot_sha256=preparation_state.snapshot_sha256,
+                solver_continuity_verified=False,
+            )
+
+    def require_range_binding(self, operation):
+        """Only the installed native range contract can supply this backend."""
+        bridge = self.session.bridge
+        if bridge.profile_version not in (3, COMMAND_VERSION):
+            raise SimulationError("NATIVE_RECORDING_RANGE_RECEIPT_PROTOCOL_UNSUPPORTED")
+        binding = self.session.binding(operation)
+        if (
+            operation.get("capability_id") != "api.utility_api.RunAnimationRecording"
+            or operation.get("module") != "utility_api"
+            or operation.get("function") != "RunAnimationRecording"
+            or "animation_layer_recorded" not in binding.get("required_postconditions", ())
+        ):
+            raise SimulationError("NATIVE_RECORDING_RANGE_CONTRACT_REQUIRED")
+        return binding
+
+    def _signed_range_receipt(self, result, operation, before_snapshot):
+        """Authenticate the returned range only; never reconcile/replay an unknown call."""
+        session, bridge = self.session, self.session.bridge
+        binding = self.require_range_binding(operation)
+        expected = normalize_call(operation, binding)
+        values = [float(self.plan["range"][key]) for key in ("start_frame", "end_frame")]
+        if expected["args"] != values or expected["kwargs"]:
+            raise SimulationError("NATIVE_RECORDING_RANGE_ARGUMENTS_MISMATCH")
+        self._snapshot_scope(before_snapshot)
+        document = before_snapshot.value.get("document_observation") or {}
+        if (
+            document.get("document_id") != self.loaded["document_id"]
+            or document.get("document_generation") != self.loaded["document_generation"]
+            or type(document.get("active_path")) is not str or not document["active_path"]
+            or self.loaded["document_id"] != session.document_id
+            or self.loaded["document_generation"] != session.document_generation
+            or self.loaded["instance"] != session.instance.to_dict()
+        ):
+            raise SimulationError("NATIVE_RECORDING_RANGE_DOCUMENT_CHANGED")
+        request_id = strict_uuid(result.get("request_id"))
+        if bridge.profile_version == 3:
+            paths = QueuePaths(bridge.root / "queue", session.instance)
+            signed_request = validate_request(
+                session.coordinator.get_request(request_id)["payload"], bridge.secret,
+                instance=session.instance,
+            )
+            request = signed_request
+            signed_receipt = validate_receipt(
+                read_envelope(paths.file("responses", request_id)), signed_request, bridge.secret,
+            )
+        else:
+            paths = CommandPaths(bridge.root / "queue", session.instance)
+            command = parse_command(
+                read_envelope(paths.file("commands", request_id)), bridge.secret,
+                instance=session.instance, authority_root=str(bridge.authority_root),
+                authorize_entry=False, accepted_versions=bridge.accepted_command_versions,
+            )
+            signed_request, request = dict(command.raw_envelope), command.request_view
+            signed_receipt = validate_receipt_v4(
+                read_envelope(paths.file("receipts", request_id)), command, secret=bridge.secret,
+                physical_instance_key=session.instance.key,
+                plugin_nonce=session.instance.plugin_session_nonce,
+            )
+            if (
+                signed_receipt["document_generation"] != self.loaded["document_generation"]
+                or signed_receipt["native_entry_state"] != "returned"
+                or signed_receipt["return_kind"] != "synchronous"
+            ):
+                raise SimulationError("NATIVE_RECORDING_RANGE_SIGNED_SCOPE_MISMATCH")
+        actual = request["operation"]
+        if (
+            request["document_id"] != signed_receipt["document_id"]
+            or request["document_id"] != self.loaded["document_id"]
+            or request["session_id"] != bridge.session_id
+            or request["instance"] != self.loaded["instance"]
+            or request["config_sha256"] != bridge.config_sha256
+            or request["contract_sha256"] != binding["contract_sha256"]
+            or any(actual.get(key) != expected[key] for key in (
+                "kind", "capability_id", "module", "function", "workflow", "args"))
+            or {key: value for key, value in actual.get("kwargs", {}).items()
+                if key != "__marvd_guard_v3"} != expected["kwargs"]
+            or actual.get("kwargs", {}).get("__marvd_guard_v3", {}).get("project_path")
+                != document["active_path"]
+        ):
+            raise SimulationError("NATIVE_RECORDING_RANGE_SIGNED_SCOPE_MISMATCH")
+        native = signed_receipt["operation_result"]
+        if (
+            not settled_result(native) or native.get("native_started") is not True
+            or native.get("evidence_origin") != "md_native"
+            or native.get("postcondition_state") != "passed"
+            or native.get("effect_state") != "applied"
+            or any(result.get(key) != native.get(key) for key in (
+                "request_id", "native_started", "transport_state", "api_outcome",
+                "postcondition_state", "effect_state", "result", "artifacts", "evidence_origin"))
+        ):
+            raise SimulationError("NATIVE_RECORDING_RANGE_SIGNED_RESULT_MISMATCH")
+        return signed_receipt, signed_request
+
+    def remember_range(self, recording_id, receipt, state, *, operation, before_snapshot):
+        """Own one completed synchronous range without inventing a recording-mode start."""
+        observed = self._receipt(recording_id, receipt, state, False)
+        if (
+            self.started is not None or self.stopped is not None or self.range_recording is not None
+            or self.simulation is None
+            or self.simulation.get("scope") != "synchronous_range_preparation"
+            or self.simulation["recording_id"] != recording_id
+            or self.simulation["import_request_id"] != self.loaded["import_request_id"]
+            or self.simulation["status"] != "completed"
+            or not self.simulation["synchronous_calls_returned"]
+            or not 0 < self.simulation["completed_steps"] == self.simulation["requested_steps"]
+            or self.simulation["snapshot_sha256"] != snapshot_hash(before_snapshot.value)
+            or any(receipt.get("request_id") == chunk["receipt"]["request_id"]
+                   for chunk in self.simulation["receipts"])
+            or receipt.get("request_id") == self.loaded["import_request_id"]
+            or any(getattr(state, key) != self.plan["range"][key]
+                   for key in ("fps_numerator", "fps_denominator", "sample_every_frames"))
+        ):
+            raise SimulationError("NATIVE_RECORDING_RANGE_RECEIPT_SCOPE_MISMATCH")
+        signed_receipt, signed_request = self._signed_range_receipt(receipt, operation, before_snapshot)
+        value = NativeCodec().decode(receipt["result"])
+        observation = value.get("postcondition") if type(value) is dict else None
+        start, end = (self.plan["range"][key] for key in ("start_frame", "end_frame"))
+        if (
+            type(observation) is not dict
+            or observation.get("adapter") != "animation_layer_recorded"
+            or observation.get("requested_range") != [float(start), float(end)]
+        ):
+            raise SimulationError("NATIVE_RECORDING_RANGE_POSTCONDITION_MISMATCH")
+        before, after = observation.get("layer_ranges_before"), observation.get("layer_ranges_after")
+        if (type(before) is not list or type(after) is not list
+                or not 0 < len(after) <= 16 or len(before) > 16 or before == after):
+            raise SimulationError("NATIVE_RECORDING_RANGE_NEW_LAYER_UNOBSERVED")
+        unmatched, changed = list(before), []
+        for pair in after:
+            if pair in unmatched:
+                unmatched.remove(pair)
+            else:
+                changed.append(pair)
+        if not any(
+            type(pair) in (list, tuple) and len(pair) == 2
+            and all(type(frame) in (int, float) and math.isfinite(frame) for frame in pair)
+            and 0 <= pair[0] <= start <= end <= pair[1]
+            for pair in changed
+        ):
+            raise SimulationError("NATIVE_RECORDING_RANGE_NEW_LAYER_UNOBSERVED")
+        self.range_recording = {
+            "scope": "synchronous_range", "recording_id": recording_id,
+            "request_id": receipt["request_id"], "import_request_id": self.loaded["import_request_id"],
+            "evidence_id": observed.evidence_id, "snapshot_sha256": state.snapshot_sha256,
+            "receipt": deepcopy(receipt), "signed_receipt": signed_receipt,
+            "signed_request": signed_request, "observation": deepcopy(observation),
+            "recording_mode": False, "transient_recording_mode": "unobserved",
+            "solver_continuity_verified": False,
+            "generation_proof_scope": "same_session_snapshots" if self.session.bridge.profile_version == 3
+                                      else "signed_receipt_and_snapshots",
         }
 
     def remember_stop(self, recording_id, receipt, state):
@@ -502,7 +682,25 @@ class NativeRecordingContext:
     def require_stopped(self, recording_id, stop_request_id):
         strict_uuid(recording_id)
         strict_uuid(stop_request_id)
-        if (
+        if self.range_recording is not None:
+            # stop_request_id is the existing cache interface's correlation token.
+            # For this backend it names the native range, never a fabricated stop.
+            if (
+                self.plan is None or recording_id != self.plan["recording_id"]
+                or recording_id != self.range_recording["recording_id"]
+                or stop_request_id != self.range_recording["request_id"]
+                or self.range_recording["import_request_id"] != self.loaded["import_request_id"]
+                or self.started is not None or self.stopped is not None
+                or self.simulation is None
+                or self.simulation.get("scope") != "synchronous_range_preparation"
+                or self.simulation["recording_id"] != recording_id
+                or self.simulation["import_request_id"] != self.loaded["import_request_id"]
+                or self.simulation["status"] != "completed"
+                or not self.simulation["synchronous_calls_returned"]
+                or not 0 < self.simulation["completed_steps"] == self.simulation["requested_steps"]
+            ):
+                raise SimulationError("NATIVE_STOPPED_CACHE_CONTEXT_REQUIRED")
+        elif (
             self.plan is None or self.started is None or self.stopped is None
             or recording_id != self.plan["recording_id"]
             or recording_id != self.stopped["recording_id"]
@@ -511,7 +709,7 @@ class NativeRecordingContext:
             or self.stopped["import_request_id"] != self.loaded["import_request_id"]
         ):
             raise SimulationError("NATIVE_STOPPED_CACHE_CONTEXT_REQUIRED")
-        if (
+        if self.range_recording is None and (
             self.simulation is None
             or self.simulation["recording_id"] != recording_id
             or self.simulation["import_request_id"] != self.loaded["import_request_id"]
@@ -530,7 +728,10 @@ class NativeRecordingContext:
             )
         ):
             raise SimulationError("NATIVE_STOPPED_RECORDING_CACHE_CHANGED")
-        return digest({
+        provenance = {
             "loaded": self.loaded, "plan": self.plan,
             "started": self.started, "simulation": self.simulation, "stopped": self.stopped,
-        })
+        }
+        if self.range_recording is not None:
+            provenance["synchronous_range"] = self.range_recording
+        return digest(provenance)

@@ -26,7 +26,15 @@ from scripts.build_win32_bootstrap import build_native_bootstrap
 
 
 def install(*, destination, qt_dependencies, executable, registration, runtime=None,
-            retopology_dialog=None, consumers=None, qt_sdk_path=None):
+            retopology_dialog=None, consumers=None, qt_sdk_path=None, host_cadence=None):
+    from scripts.prepare_final_policy import _consumers, _normalize_consumers, build_policy
+
+    resolved_consumers = None
+    if runtime is not None:
+        resolved_consumers = _normalize_consumers(
+            _consumers() if consumers is None else consumers)
+    elif consumers is not None:
+        _normalize_consumers(consumers)
     root = Path(destination).resolve()
     executable, registration = Path(executable).resolve(strict=True), Path(registration).resolve(strict=True)
     anchor = root / 'deployments' / str(uuid.uuid4())
@@ -45,10 +53,9 @@ def install(*, destination, qt_dependencies, executable, registration, runtime=N
         qt_sdk_path = sdk if (sdk / 'lib/Qt6Core.lib').is_file() else None
     output_roots = [outputs]
     if runtime is not None:
-        from scripts.prepare_final_policy import build_policy
         from marvd_mcp.qt_profiles import native_qt_bindings
 
-        compiled = build_policy(runtime, root, consumers or {'consumers': {}})
+        compiled = build_policy(runtime, root, resolved_consumers)
         bindings, profiles = compiled['bindings'], compiled['domain_profiles']
         bindings.update(native_qt_bindings(runtime, profile_id='final-candidate',
                                           retopology_dialog=retopology_dialog))
@@ -99,6 +106,36 @@ def install(*, destination, qt_dependencies, executable, registration, runtime=N
         if retopology_dialog is not None and 'obj_export' in profiles['export']:
             profiles['advanced']['native_retopology'] = {
                 'kind': 'native_retopology', 'export_profile_id': 'obj_export'}
+        from scripts.prepare_final_policy import _refresh_lifecycle_inventory
+        from marvd_mcp.native_motion_profiles import install_external_motion_profiles
+
+        install_external_motion_profiles(runtime, bindings, profiles)
+        if host_cadence is not None:
+            from fractions import Fraction
+            from marvd_mcp.contracts import runtime_fingerprint
+            from marvd_mcp.qt_recording_observer import NativeQtRecordingReader
+            from marvd_mcp.shared.protocol import signed, sha256
+
+            # This is the existing signed prior-measurement profile format.
+            # The local installer caller supplies a measurement, never a native
+            # success flag. Actual runtime readers revalidate cadence and rate.
+            prior = loads(json.dumps(host_cadence))
+            measurement = prior.get('measurement', {})
+            sha256(measurement.get('cache_sha256'))
+            rate = Fraction(prior['fps_numerator'], prior['fps_denominator'])
+            step = NativeQtRecordingReader._sample_cadence(
+                measurement.get('time_samples_seconds'), rate)
+            if (prior.get('scope') != 'measured_host_recording_cadence'
+                    or prior.get('runtime_fingerprint') != runtime_fingerprint(runtime)
+                    or prior.get('qt_version') != '6.10.3' or rate <= 0
+                    or step is None or prior.get('sample_every_frames') != step
+                    or not prior.get('evidence_id')):
+                raise ValueError('HOST_CADENCE_MEASUREMENT_MISMATCH')
+            profiles['animation']['motion_load']['host_cadence'] = signed(
+                prior, load_or_create_secret(secret))
+            profiles['animation']['external_motion'].pop('cadence_profile', None)
+        _refresh_lifecycle_inventory(compiled['inventory'], profiles)
+        atomic_write_json(anchor / 'policy-inventory.json', compiled['inventory'])
     record = install_plugin_bundle(
         root / 'bundles', sidecar_path=anchor / 'bridge-v3.json', state_root=state,
         artifact_roots=output_roots, secret_ref='file:' + str(secret),
@@ -149,11 +186,19 @@ def main():
     parser.add_argument('--consumers', type=Path)
     parser.add_argument('--qt-sdk', type=Path)
     args = parser.parse_args()
+    consumers = None
+    if args.consumers is not None:
+        from scripts.prepare_final_policy import _normalize_consumers
+
+        provided = loads(args.consumers.read_bytes())
+        if provided is None:
+            raise ValueError('CONSUMER_INPUT_INVALID: explicit JSON null is not omission')
+        consumers = _normalize_consumers(provided)
     record = install(destination=args.destination, qt_dependencies=args.qt_dependencies,
                      executable=args.executable, registration=args.registration,
                      runtime=loads(args.runtime.read_bytes()) if args.runtime else None,
                      retopology_dialog=loads(args.retopology_dialog.read_bytes()) if args.retopology_dialog else None,
-                     consumers=loads(args.consumers.read_bytes()) if args.consumers else None,
+                     consumers=consumers,
                      qt_sdk_path=args.qt_sdk)
     print(record['deployment_path'])
 

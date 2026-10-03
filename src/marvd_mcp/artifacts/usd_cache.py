@@ -235,6 +235,7 @@ def _mesh_samples(
     elif count_times != times or index_times != times:
         raise ExportError("USD_CACHE_TOPOLOGY_SCHEDULE_UNSUPPORTED", str(prim.path))
     hashes, first = [], None
+    topology_point_count, topology_hash = None, None
     for time in times:
         vertices = layer.QueryTimeSample(points.path, time)
         face_counts = (
@@ -252,20 +253,21 @@ def _mesh_samples(
         point_count = len(vertices)
         if not 0 < point_count <= max_points:
             raise ExportError("USD_CACHE_POINT_LIMIT_OR_EMPTY", str(prim.path))
-        budget[0] -= 3 * point_count + len(face_counts) + len(face_indices)
+        reuse_topology = static_topology and topology_point_count == point_count
+        budget[0] -= 3 * point_count + (0 if reuse_topology else len(face_counts) + len(face_indices))
         if budget[0] < 0:
             raise ExportError("USD_CACHE_TOTAL_VALUES_LIMIT")
         for point in vertices:
             if len(point) != 3 or any(not math.isfinite(float(value)) for value in point):
                 raise ExportError("USD_CACHE_POINTS_INVALID", str(prim.path))
-        if any(type(count) is not int or count < 3 for count in face_counts):
-            raise ExportError("USD_CACHE_FACE_COUNTS_INVALID", str(prim.path))
-        if sum(face_counts) != len(face_indices):
-            raise ExportError("USD_CACHE_FACE_INDEX_COUNT_MISMATCH", str(prim.path))
-        if any(type(index) is not int or not 0 <= index < point_count for index in face_indices):
-            raise ExportError("USD_CACHE_FACE_INDEX_OUT_OF_RANGE", str(prim.path))
-        hashes.append(
-            _digest(
+        if not reuse_topology:
+            if any(type(count) is not int or count < 3 for count in face_counts):
+                raise ExportError("USD_CACHE_FACE_COUNTS_INVALID", str(prim.path))
+            if sum(face_counts) != len(face_indices):
+                raise ExportError("USD_CACHE_FACE_INDEX_COUNT_MISMATCH", str(prim.path))
+            if any(type(index) is not int or not 0 <= index < point_count for index in face_indices):
+                raise ExportError("USD_CACHE_FACE_INDEX_OUT_OF_RANGE", str(prim.path))
+            topology_hash = _digest(
                 {
                     "schema": "usd-authored-polygon-topology-v1",
                     "point_count": point_count,
@@ -273,7 +275,8 @@ def _mesh_samples(
                     "face_vertex_indices": list(face_indices),
                 }
             )
-        )
+            topology_point_count = point_count
+        hashes.append(topology_hash)
         if motion is not None:
             # R03: a structurally valid cache that repeats one pose is not an animation cache.
             rows = [tuple(float(value) for value in point) for point in vertices]
@@ -305,8 +308,11 @@ def read_usd_cache(
     """Return JSON primitives for exactly the requested explicit Mesh prims.
 
     max_samples bounds each authored schedule; max_points bounds each mesh's
-    sample. max_total_values counts XYZ scalars and topology integers across all
-    requested mesh samples (defaults count again at each sample). max_records
+    sample. max_total_values counts inspected XYZ scalars and topology integers.
+    Authored static topology is validated once for each change in point count;
+    its validated hash is reused when the point count is unchanged.
+    Every authored point sample is still inspected in full across all
+    requested mesh samples. max_records
     bounds traversed prim/property specs and requested paths; file/total byte
     limits bound the source file. Text/line limits do not apply to native Sdf.
     Topology hashes are aligned with actual, possibly nonconsecutive times.

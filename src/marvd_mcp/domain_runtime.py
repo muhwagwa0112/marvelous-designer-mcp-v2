@@ -7,6 +7,13 @@ from pathlib import Path
 from .contracts import runtime_fingerprint
 
 
+def _current_cadence_complete(result):
+    # The current-document runner deliberately cannot certify external motion.
+    # Its actual recording/cache guarantees qualify cadence, not the complete journey.
+    return result.get('status') == 'completed' and all(result.get(key) is True for key in (
+        'native_recording_verified', 'recording_complete', 'exported_cache_geometry_verified'))
+
+
 def build_domain_factories(bridge):
     def configuration(domain, profile_id):
         profiles = bridge.domain_profiles.get(domain, {})
@@ -59,8 +66,14 @@ def build_domain_factories(bridge):
         root = Path(config["output_root"]).resolve()
         if root not in tuple(path.resolve() for path in bridge.output_roots):
             raise ValueError("EXPORT_ROOT_NOT_APPROVED")
-        session.inspect()
-        protected = (Path(session.original_path),) if session.original_path else ()
+        observed = session.inspect()
+        if observed.value.get('document_observation', {}).get('active_path') == 'NULL':
+            # Unsaved MD documents require the existing owned checkpoint
+            # transition before ordinary export. Never resolve the sentinel
+            # against the broker's working directory as an original file.
+            raise ValueError('EXPORT_UNSAVED_PROJECT_REQUIRES_CHECKPOINT')
+        protected = ((Path(session.original_path),)
+                     if session.original_path and session.original_path != 'NULL' else ())
         consumer = None
         if config.get('consumer') is not None:
             consumer_config = dict(config['consumer'])
@@ -127,6 +140,10 @@ def build_domain_factories(bridge):
                 profile, filename=profile.expected_files[0], timeout=payload.get("timeout", 120)
             )
 
+        # The animation factory can reuse this exact installed runner/compiler;
+        # callers still receive only the existing bounded export handler.
+        execute.export_runner = runner
+        execute.export_profile = profile
         return execute
 
     def recipe_factory(session, profile_id):
@@ -200,9 +217,26 @@ def build_domain_factories(bridge):
             bridge.bindings,
             config["roles"],
         )
-        observation = bridge.observation_adapters.get(config["arrangement_observer"])
-        if observation is None:
-            raise ValueError("ARRANGEMENT_OBSERVER_UNAVAILABLE")
+        arrangement_context = None
+        arrangement_config = config['arrangement_observer']
+        if isinstance(arrangement_config, dict) and arrangement_config.get('kind') == 'matched_motion_obj':
+            from .native_arrangement import NativeMotionArrangementObserver
+            from .simulation_geometry import NativeObjGeometryObserver
+
+            def mesh_reader(key, kind):
+                name = arrangement_config[key]
+                return NativeObjGeometryObserver(session, export_factory(session, name),
+                    profile_config=configuration('export', name), target_kind=kind)
+
+            arrangement_context = NativeMotionArrangementObserver(
+                session, mesh_reader('garment_export_profile', 'garment'),
+                mesh_reader('avatar_export_profile', 'avatar'))
+            arrangement_observer = arrangement_context
+        else:
+            observation = bridge.observation_adapters.get(arrangement_config)
+            if observation is None:
+                raise ValueError("ARRANGEMENT_OBSERVER_UNAVAILABLE")
+            arrangement_observer = lambda snapshot: observation(session, snapshot)
         continuity = None
         if config.get('continuity_evidence') is not None:
             from .presets.simulation_profiles import ContinuityEvidence
@@ -250,11 +284,12 @@ def build_domain_factories(bridge):
             session,
             roles,
             runtime,
-            arrangement_observer=lambda snapshot: observation(session, snapshot),
+            arrangement_observer=arrangement_observer,
             geometry_observer=geometry_observer,
             settings_observer=bridge.observation_adapters.get(config.get("settings_observer")),
             continuity=continuity,
         )
+        runner.arrangement_context = arrangement_context
 
         return runner, SimulationProfile(**config["profile"])
 
@@ -262,13 +297,30 @@ def build_domain_factories(bridge):
         from .adapters.avatar import AvatarSource
 
         config = configuration("simulation", profile_id)
+        if config.get('kind') == 'native_settling':
+            from .native_settling import NativeSettlingRunner
+
+            return NativeSettlingRunner(session, config, export_factory=export_factory).handler()
         runner, profile = make_simulation(session, config)
 
         def execute(payload, *, cancel=lambda: False):
             if set(payload) != {"avatar"}:
                 raise ValueError("SIMULATION_PAYLOAD_FIELDS_INVALID")
-            plan = runner.prepare(profile, AvatarSource(**payload["avatar"]))
-            return runner.run(plan["id"], cancel=cancel)
+            avatar = AvatarSource(**payload['avatar'])
+            loaded = None
+            if runner.arrangement_context is not None:
+                from .adapters.animation import MotionSource
+                from .animation_motion import load_motion
+
+                motion = MotionSource(avatar.path, avatar.source_sha256, avatar.pose_sha256, True)
+                loaded = load_motion(session, configuration('animation', config['motion_load_profile']),
+                                     motion, cancel=cancel, avatar=avatar)
+                if loaded.get('loaded_verified') is not True:
+                    return loaded
+                runner.arrangement_context.bind_loaded_motion(avatar, motion, loaded)
+            plan = runner.prepare(profile, avatar)
+            result = runner.run(plan['id'], cancel=cancel)
+            return {**result, 'motion_load': loaded} if loaded is not None else result
 
         return execute
 
@@ -299,9 +351,18 @@ def build_domain_factories(bridge):
             def execute_load(payload, *, cancel=lambda: False):
                 if type(payload) is not dict or set(payload) != {'motion'}:
                     raise ValueError('ANIMATION_MOTION_LOAD_PAYLOAD_FIELDS_INVALID')
-                return load_motion(
+                result = load_motion(
                     session, config, MotionSource(**payload['motion']), cancel=cancel
                 )
+                if result.get('status') == 'imported' and result.get('loaded_verified') is True:
+                    receipt = result.get('result') or {}
+                    from .adapters.simulation import settled_result
+
+                    if settled_result(receipt):
+                        return {**result, 'status': 'completed',
+                                'native_started': receipt.get('native_started'),
+                                'postcondition_state': receipt.get('postcondition_state')}
+                return result
 
             return execute_load
         recording_observer = bridge.observation_adapters.get(config["recording_observer"])
@@ -332,11 +393,64 @@ def build_domain_factories(bridge):
             **configuration("simulation", config["simulation_profile"]),
             "roles": config["roles"],
         }
-        simulation, simulation_profile = make_simulation(session, simulation_config)
+        from .presets.simulation_profiles import SimulationError
+        try:
+            simulation, simulation_profile = make_simulation(session, simulation_config)
+        except SimulationError as error:
+            # Constructor contract checks precede load_motion and all native
+            # mutations. Do not classify a pure profile mismatch as an unknown
+            # import/recording outcome; preserve the concrete missing contract.
+            reason = error.reason_code
+
+            def execute_profile_unavailable(payload, *, cancel=lambda: False):
+                if type(payload) is not dict or set(payload) != {'avatar', 'motion', 'range'}:
+                    raise ValueError('ANIMATION_PAYLOAD_FIELDS_INVALID')
+                return {'status': 'cancelled' if cancel() else 'blocked',
+                        'reason_code': reason, 'effect_state': 'none',
+                        'native_mutation_started': False, 'animation_complete': False,
+                        'scope': 'profile_preflight'}
+
+            return execute_profile_unavailable
+        linked_export = 'export_profile_id' in config
+        if linked_export:
+            if set(config) & {'export', 'export_capability', 'export_options', 'output_root'}:
+                raise ValueError('ANIMATION_EXPORT_PROFILE_AMBIGUOUS')
+            from .adapters.export import compile_export_options, export_operation as compiled_export_operation
+
+            handler = export_factory(session, config['export_profile_id'])
+            exporter = getattr(handler, 'export_runner', None)
+            export_profile = getattr(handler, 'export_profile', None)
+            if (exporter is None or export_profile is None
+                    or export_profile.animation_scope != 'cloth_cache'
+                    or export_profile.format != 'usd'
+                    or export_profile.options.get('bCreateClothCacheAnimation') is not True
+                    or export_profile.options.get('bExportGarment') is not True
+                    or export_profile.options.get('bExportAvatar') is not False
+                    or (export_profile.usd_options or {}).get('m_bExportSimulationData') is not False
+                    or export_profile.usd_options.get('m_bAssignGarment') is not True
+                    or export_profile.usd_options.get('m_bAssignAvatar') is not False
+                    or export_profile.usd_options.get('m_bAssignSceneNProp') is not False):
+                raise ValueError('ANIMATION_GARMENT_CACHE_PROFILE_REQUIRED')
+            output_root = exporter.output_root.resolve()
+            export_config = {
+                'format': export_profile.format, 'filename': export_profile.expected_files[0],
+                'expected_files': list(export_profile.expected_files),
+                'required_level': export_profile.required_level,
+                'require_uv': export_profile.require_uv,
+                'require_materials': export_profile.require_materials,
+                'consumer_id': export_profile.consumer_id,
+            }
+            native_options = compile_export_options(
+                export_profile, exporter.binding, runtime_fingerprint=exporter.runtime_fingerprint)
+
+            def export_operation(path, metadata):
+                return compiled_export_operation(export_profile, Path(path), native_options)
+        else:
+            export_config = config['export']
         if config['export_cache_reader'] in {'usd_authored_mesh_cache', USD_CACHE_READER}:
             from .adapters.usd_cache import UsdExportCacheReader
 
-            if config['export']['format'] not in {'usd', 'usda', 'usdc'}:
+            if export_config['format'] not in {'usd', 'usda', 'usdc'}:
                 raise ValueError('USD_CACHE_READER_FORMAT_MISMATCH')
             try:
                 import importlib
@@ -346,7 +460,8 @@ def build_domain_factories(bridge):
                 raise ValueError('OPENUSD_CACHE_DEPENDENCY_UNAVAILABLE') from error
             if recording_context is not None:
                 cache_reader = NativeUsdRecordingCacheReader(
-                    session, mesh_paths=config['cache_mesh_paths'], recording=recording_context
+                    session, mesh_paths=(config.get('cache_mesh_paths') if linked_export
+                                         else config['cache_mesh_paths']), recording=recording_context
                 )
             else:
                 if config['export_cache_reader'] == USD_CACHE_READER:
@@ -361,35 +476,35 @@ def build_domain_factories(bridge):
             cache_reader = bridge.observation_adapters.get(config["export_cache_reader"])
         if recording_observer is None or cache_observer is None or cache_reader is None:
             raise ValueError("RECORDING_CACHE_OBSERVER_UNAVAILABLE")
-        output_root = Path(config["output_root"]).resolve()
+        output_root = output_root if linked_export else Path(config["output_root"]).resolve()
         if output_root not in tuple(root.resolve() for root in bridge.output_roots):
             raise ValueError("ANIMATION_OUTPUT_ROOT_NOT_APPROVED")
-        export_config = config["export"]
-        format_inspector = bridge.format_inspectors.get(export_config["format"])
-        if format_inspector is None and export_config['format'] in {'usd', 'usda', 'usdc'}:
-            from .artifacts.formats import OpenUSDInspector
+        if not linked_export:
+            format_inspector = bridge.format_inspectors.get(export_config["format"])
+            if format_inspector is None and export_config['format'] in {'usd', 'usda', 'usdc'}:
+                from .artifacts.formats import OpenUSDInspector
 
-            format_inspector = OpenUSDInspector()
-        if format_inspector is None:
-            raise ValueError("ANIMATION_FORMAT_INSPECTOR_UNAVAILABLE")
-        exporter = ExportRunner(
-            session,
-            output_root=output_root,
-            inspectors={export_config["format"]: format_inspector},
-            protected_paths=(Path(session.original_path),) if session.original_path else (),
-        )
+                format_inspector = OpenUSDInspector()
+            if format_inspector is None:
+                raise ValueError("ANIMATION_FORMAT_INSPECTOR_UNAVAILABLE")
+            exporter = ExportRunner(
+                session,
+                output_root=output_root,
+                inspectors={export_config["format"]: format_inspector},
+                protected_paths=(Path(session.original_path),) if session.original_path else (),
+            )
 
-        def export_operation(path, metadata):
-            binding = bridge.bindings[config["export_capability"]]
-            return {
-                "kind": "api",
-                "capability_id": config["export_capability"],
-                "module": binding["module"],
-                "function": binding["function"],
-                "workflow": None,
-                "args": [str(path), *config["export_options"]],
-                "kwargs": {},
-            }
+            def export_operation(path, metadata):
+                binding = bridge.bindings[config["export_capability"]]
+                return {
+                    "kind": "api",
+                    "capability_id": config["export_capability"],
+                    "module": binding["module"],
+                    "function": binding["function"],
+                    "workflow": None,
+                    "args": [str(path), *config["export_options"]],
+                    "kwargs": {},
+                }
 
         if isinstance(cache_observer, NativeStoppedCacheObserver):
             if recording_context is None:
@@ -419,7 +534,7 @@ def build_domain_factories(bridge):
             recording_context=recording_context,
         )
 
-        def execute(payload, *, cancel=lambda: False):
+        def run_external(payload, progress, *, cancel=lambda: False):
             if type(payload) is not dict or set(payload) != {"avatar", "motion", "range"}:
                 raise ValueError("ANIMATION_PAYLOAD_FIELDS_INVALID")
             motion = MotionSource(**payload['motion'])
@@ -440,11 +555,83 @@ def build_domain_factories(bridge):
                 if cache_preflight is not None:
                     cache_preflight()
             load_config = configuration('animation', config['motion_load_profile'])
-            loaded = load_motion(session, load_config, motion, cancel=cancel)
+            loaded = load_motion(session, load_config, motion, cancel=cancel, avatar=avatar)
+            progress['motion_load'] = loaded
+            publish = getattr(bridge, 'record_job_progress', None)
+            if callable(publish):
+                publish('motion_load', loaded)
             if loaded.get('loaded_verified') is not True:
                 return loaded
+            samples = ((loaded.get('observation') or {}).get('frame_range') or {}).get('sample_frames')
+            if (not samples or payload['range']['start_frame'] < samples[0]['host_frame']
+                    or payload['range']['end_frame'] > samples[-1]['host_frame']):
+                raise ValueError('ANIMATION_REQUESTED_RANGE_OUTSIDE_OBSERVED_SOURCE')
+            initial_frame = session.call({
+                'kind': 'api', 'capability_id': 'api.utility_api.MoveAnimationFrame',
+                'module': 'utility_api', 'function': 'MoveAnimationFrame', 'workflow': None,
+                'args': [float(payload['range']['start_frame'])], 'kwargs': {},
+            }, observed_preconditions=('owned_fixture_checkpoint',))
+            from .adapters.simulation import settled_result
+            progress['initial_frame'] = initial_frame
+            if not settled_result(initial_frame):
+                return {**progress, 'status': 'recovery_required', 'animation_complete': False,
+                        'effect_state': initial_frame.get('effect_state', 'unknown')}
             if recording_context is not None:
                 recording_context.bind_loaded_motion(motion, loaded, session.inspect())
+            if simulation.arrangement_context is not None:
+                simulation.arrangement_context.bind_loaded_motion(avatar, motion, loaded)
+            cadence = None
+            if recording_context is not None and config.get('cadence_profile'):
+                from .current_animation import NativeCurrentAnimationRunner
+
+                # Initialize the imported garment through the installed bounded
+                # solver profile before asking MD to record cadence samples.
+                # Loading a prepared mesh does not initialize native solver state.
+                preparation = simulation.prepare(simulation_profile, avatar)
+                prepared = simulation.run(preparation['id'], cancel=cancel)
+                progress['simulation_preparation'] = prepared
+                if prepared.get('status') != 'completed':
+                    return {**progress, 'status': prepared.get('status', 'failed'),
+                            'reason_code': prepared.get('reason_code'),
+                            'effect_state': prepared.get('effect_state', 'unknown'),
+                            'animation_complete': False}
+                start = payload['range']['start_frame']
+                end = min(start + 2, payload['range']['end_frame'])
+                cadence = NativeCurrentAnimationRunner(
+                    session, configuration('animation', config['cadence_profile']),
+                    export_factory=export_factory).handler()(
+                        {'start_frame': start, 'end_frame': end, 'fps': payload['range']['fps']},
+                        cancel=cancel)
+                progress['cadence_measurement'] = cadence
+                if callable(publish):
+                    publish('cadence_measurement', cadence)
+                if not _current_cadence_complete(cadence):
+                    status = cadence.get('status', 'failed')
+                    return {'status': 'failed' if status in {'completed', 'ok'} else status,
+                            'motion_load': loaded,
+                            'cadence_measurement': cadence, 'animation_complete': False,
+                            'reason_code': cadence.get('reason_code') or 'CADENCE_RECORDING_INCOMPLETE',
+                            'effect_state': cadence.get('effect_state', 'unknown')}
+                bound = recording_context.loaded
+                recording_context.loaded['recording_cache'] = {
+                    **{k: bound[k] for k in ('instance', 'document_id', 'document_generation',
+                                            'import_request_id')},
+                    'path': cadence['cache_artifact']['path'],
+                    'cache_sha256': cadence['cache_artifact']['sha256'],
+                    'mesh_paths': cadence['cache_observation']['mesh_paths'],
+                    'export_receipt': cadence['export']['native_result'],
+                }
+                # Return to the requested initial sample before preparation.
+                moved = session.call({
+                    'kind': 'api', 'capability_id': 'api.utility_api.MoveAnimationFrame',
+                    'module': 'utility_api', 'function': 'MoveAnimationFrame', 'workflow': None,
+                    'args': [float(start)], 'kwargs': {},
+                }, observed_preconditions=('owned_fixture_checkpoint',))
+                from .adapters.simulation import settled_result
+                if not settled_result(moved):
+                    return {'status': 'recovery_required', 'motion_load': loaded,
+                            'cadence_measurement': cadence, 'initial_frame_result': moved,
+                            'animation_complete': False, 'effect_state': moved.get('effect_state', 'unknown')}
             plan = runner.prepare(
                 avatar=avatar,
                 motion=motion,
@@ -452,16 +639,59 @@ def build_domain_factories(bridge):
                 **payload["range"],
             )
             recorded = runner.record_animation(plan["id"], cancel=cancel)
+            progress['recording'] = recorded
             if recorded["status"] != "completed":
-                return {**recorded, 'motion_load': loaded}
+                return {**recorded, 'motion_load': loaded, 'cadence_measurement': cadence}
             exported = runner.export(plan["id"], profile=export_config)
+            progress['export'] = exported
+            imported_receipt = loaded.get('result') or {}
+            exported_receipt = exported.get('native_result') or {}
+            complete = (loaded.get('loaded_verified') is True
+                        and recorded.get('status') == 'completed'
+                        and exported.get('animation_complete') is True
+                        and all(settled_result(receipt) and receipt.get('native_started') is True
+                                for receipt in (imported_receipt, exported_receipt)))
             return {
-                "status": "completed" if exported.get("animation_complete") else "failed",
+                "status": "completed" if complete else "failed",
+                "animation_complete": complete,
+                "native_started": imported_receipt.get('native_started'),
+                "postcondition_state": 'passed' if complete else 'unavailable',
+                "reason_code": None if complete else exported.get('reason_code') or 'EXTERNAL_ANIMATION_INCOMPLETE',
                 "recording": recorded,
                 "export": exported,
                 "motion_load": loaded,
+                "cadence_measurement": cadence,
                 "effect_state": exported.get("effect_state", "unknown"),
             }
+
+        def execute(payload, *, cancel=lambda: False):
+            progress = {}
+            try:
+                result = run_external(payload, progress, cancel=cancel)
+            except (ValueError, OSError, KeyError, TypeError) as error:
+                if not progress:
+                    raise
+                arrangement = simulation.arrangement_context
+                exports = ([] if arrangement is None else
+                           [*arrangement.garment.records, *arrangement.avatar.records])
+                unknown = (getattr(session, 'recovery_required', False)
+                           or any(v.get('effect_state') == 'unknown' for v in progress.values())
+                           or any(row.get('export', {}).get('effect_state') == 'unknown'
+                                  for row in exports))
+                return {**progress, 'status': 'recovery_required' if unknown else 'failed',
+                        'reason_code': getattr(error, 'reason_code', None) or str(error),
+                        'error_type': type(error).__name__, 'animation_complete': False,
+                        'effect_state': 'unknown' if unknown else 'applied',
+                        'automatic_replay_allowed': False,
+                        'arrangement_observation': getattr(arrangement, 'last', None),
+                        'arrangement_exports': exports}
+            if progress:
+                arrangement = simulation.arrangement_context
+                return {**progress, **result, 'automatic_replay_allowed': False,
+                        'arrangement_observation': getattr(arrangement, 'last', None),
+                        'arrangement_exports': ([] if arrangement is None else
+                            [*arrangement.garment.records, *arrangement.avatar.records])}
+            return result
 
         return execute
 

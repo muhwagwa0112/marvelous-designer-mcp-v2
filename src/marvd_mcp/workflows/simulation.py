@@ -437,21 +437,11 @@ def _settling_area_reference(session, sample):
     if (
         not isinstance(patterns, list)
         or not patterns
-        or value.get("pattern_count") != len(patterns)
-        or any(
-            type(pattern.get("area")) not in (int, float)
-            or not math.isfinite(pattern["area"])
-            or pattern["area"] <= 0
-            or (pattern.get("field_errors") or {}).get("area")
-            for pattern in patterns
-        )
+        or value.get('patterns_count', value.get('pattern_count')) != len(patterns)
+        or ('pattern_count' in value and value['pattern_count'] != len(patterns))
     ):
         reference["limits"].append("SETTLING_PATTERN_AREA_UNOBSERVED")
         return reference
-    reference["pattern_areas"] = [
-        {"ref": pattern.get("ref"), "index": pattern["index"], "area": pattern["area"]}
-        for pattern in patterns
-    ]
     runtime = getattr(session, "_runtime_snapshot", None)
     try:
         if not isinstance(runtime, dict) or runtime_fingerprint(runtime) != value["runtime_fingerprint"]:
@@ -462,10 +452,36 @@ def _settling_area_reference(session, sample):
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         reference["limits"].append(getattr(error, "reason_code", str(error)))
         return reference
+    # The installed unit experiment qualifies linear native coordinates, not
+    # GetPatternPieceArea's undocumented unit. Derive mm² from fully observed
+    # closed straight outlines; holes/curves require their own qualified reader.
     try:
-        area = math.fsum(pattern["area"] for pattern in patterns)
-    except OverflowError:
-        area = math.inf
+        from ..geometry.outline_observer import OutlinePatternObserver
+
+        observer = session.bridge.observation_adapters.get('straight_paths_v1')
+        if not isinstance(observer, OutlinePatternObserver):
+            raise SimulationError('SETTLING_OUTLINE_AREA_OBSERVER_UNAVAILABLE')
+        for pattern in patterns:
+            observed = observer.observe_pattern(session, snapshot, pattern['index'])
+            if (observed.source is not session or not observed.complete or len(observed.paths) != 1
+                    or observed.paths[0].child_index is not None or not observed.paths[0].closed):
+                raise SimulationError('SETTLING_SIMPLE_OUTLINE_AREA_REQUIRED')
+            boundary = observed.paths[0]
+            area_mm2 = abs(math.fsum(
+                edge.points_mm[0].x * edge.points_mm[-1].y
+                - edge.points_mm[-1].x * edge.points_mm[0].y
+                for edge in boundary.edges
+            )) / 2.0
+            if not math.isfinite(area_mm2) or area_mm2 <= 0:
+                raise SimulationError('SETTLING_PATTERN_AREA_UNOBSERVED')
+            reference['pattern_areas'].append({
+                'ref': pattern.get('ref'), 'index': pattern['index'], 'area': area_mm2,
+                'observation_id': observed.observation_id,
+                'scope': 'closed straight native outline in measured millimetres'})
+        area = math.fsum(row['area'] for row in reference['pattern_areas'])
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
+        reference['limits'].append(getattr(error, 'reason_code', str(error)))
+        return reference
     if not math.isfinite(area):
         reference["limits"].append("SETTLING_PATTERN_AREA_UNOBSERVED")
         return reference

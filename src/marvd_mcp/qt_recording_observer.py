@@ -189,7 +189,8 @@ class NativeQtRecordingReader:
                 ))
                 if file_digest(path) != cache["cache_sha256"]:
                     raise ValueError("EXPORTED_CACHE_CHANGED")
-                value = read_usd_cache(path, mesh_paths=cache["mesh_paths"])
+                value = read_usd_cache(path, mesh_paths=cache["mesh_paths"],
+                                       allow_local_material_connections=True)
                 if value["cache_sha256"] != cache["cache_sha256"]:
                     raise ValueError("EXPORTED_CACHE_CHANGED")
                 step = self._sample_cadence(value["time_samples_seconds"], rate)

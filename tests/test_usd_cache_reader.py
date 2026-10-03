@@ -76,6 +76,24 @@ def test_authored_gap_is_not_filled_with_interpolation(tmp_path):
         )
 
 
+@pytest.mark.parametrize('change,reason', [
+    ('shrink', 'USD_CACHE_FACE_INDEX_OUT_OF_RANGE'),
+    ('nonfinite', 'USD_CACHE_POINTS_INVALID'),
+])
+def test_static_topology_reuse_still_checks_later_point_samples(tmp_path, change, reason):
+    path = tmp_path / 'later-invalid.usda'
+    layer = fixture(path)
+    values = [Gf.Vec3f(0, 0, 2), Gf.Vec3f(1, 0, 2), Gf.Vec3f(0, 1, 2)]
+    if change == 'shrink':
+        values.pop()
+    else:
+        values[0] = Gf.Vec3f(float('nan'), 0, 2)
+    layer.SetTimeSample(Sdf.Path('/Cloth.points'), 2, Vt.Vec3fArray(values))
+    layer.Save()
+    with pytest.raises(ExportError, match=reason):
+        read_usd_cache(path, mesh_paths=('/Cloth',))
+
+
 def test_rate_must_be_authored_and_external_layers_are_not_composed(tmp_path):
     path = tmp_path / 'no-rate.usda'
     layer = fixture(path, rate=None)

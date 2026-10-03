@@ -78,6 +78,24 @@ def test_broker_start_reconciles_a_running_row_left_behind(tmp_path):
         broker.stop()
 
 
+def test_leader_loss_keeps_committed_phase_data_without_resurrecting_job(tmp_path):
+    store = JobStore(tmp_path)
+    job_id = store.submit('broker.selftest', {'sleep_seconds': 0})['job_id']
+    assert store.claim_next()['job_id'] == job_id
+    prefix = {'request_id': 'observed-request', 'effect_state': 'applied',
+              'path': 'owned-cache.usd', 'cache_verified': False}
+    store.record_progress(job_id, 'native_cache_export', prefix)
+    assert store.status(job_id)['state'] == 'running'
+    assert store.reconcile_running() == [job_id]
+    result = store.status(job_id)['result']
+    assert result['status'] == 'unknown' and result['error'] == 'LEADER_LOST'
+    assert result['progress']['native_cache_export'] == prefix
+    with pytest.raises(ValueError, match='JOB_PROGRESS_NOT_RUNNING'):
+        store.record_progress(job_id, 'native_cache_export', {'cache_verified': True})
+    assert store.status(job_id)['result'] == result
+    assert store.claim_next() is None
+
+
 def test_leader_epoch_increments_per_start(tmp_path):
     store = JobStore(tmp_path)
     assert store.claim_epoch() == 1
