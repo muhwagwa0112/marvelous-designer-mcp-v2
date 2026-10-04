@@ -28,7 +28,12 @@ API_MODULES = {
     "rest_api",
 }
 OPTION_MODULE = "ApiTypes"
-STATE_ROOT = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "MarvD" / "MCP" / "v2"
+STATE_ROOT = Path(
+    os.environ.get(
+        "MARVD_MCP_STATE",
+        Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "MarvD" / "MCP" / "v2",
+    )
+)
 REQUESTS_DIR = STATE_ROOT / "requests"
 PROCESSING_DIR = STATE_ROOT / "processing"
 RESPONSES_DIR = STATE_ROOT / "responses"
@@ -355,19 +360,39 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
     raise ValueError(f"Unknown workflow: {name}")
 
 
+def _request_deadline(request: dict[str, Any]) -> datetime:
+    deadline = datetime.fromisoformat(str(request["deadline_at"]).replace("Z", "+00:00"))
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(tzinfo=UTC)
+    return deadline
+
+
 def _claim_request() -> tuple[Path, dict[str, Any]] | None:
     for directory in (REQUESTS_DIR, PROCESSING_DIR, RESPONSES_DIR, FAILED_DIR):
         directory.mkdir(parents=True, exist_ok=True)
     candidates = sorted(REQUESTS_DIR.glob("*.json"), key=lambda item: item.stat().st_mtime_ns)
-    if not candidates:
-        return None
-    source = candidates[0]
-    if source.stat().st_size > MAX_REQUEST_BYTES:
-        os.replace(source, FAILED_DIR / source.name)
-        return None
-    claimed = PROCESSING_DIR / source.name
-    os.replace(source, claimed)
-    return claimed, json.loads(claimed.read_text(encoding="utf-8"))
+    # A request left behind by a dropped trigger has expired by the next call; claiming it
+    # instead of the live request would leave every later call one request behind.
+    for source in candidates:
+        if source.stat().st_size > MAX_REQUEST_BYTES:
+            os.replace(source, FAILED_DIR / source.name)
+            continue
+        claimed = PROCESSING_DIR / source.name
+        os.replace(source, claimed)
+        try:
+            request = json.loads(claimed.read_text(encoding="utf-8"))
+        except ValueError:
+            os.replace(claimed, FAILED_DIR / claimed.name)
+            continue
+        try:
+            expired = datetime.now(UTC) > _request_deadline(request)
+        except (KeyError, TypeError, ValueError):
+            expired = False  # main() reports the malformed request to its client
+        if expired:
+            os.replace(claimed, FAILED_DIR / claimed.name)
+            continue
+        return claimed, request
+    return None
 
 
 def main() -> None:
@@ -401,10 +426,7 @@ def main() -> None:
             raise PermissionError("Request signature verification failed")
         if int(request.get("protocol_version", 0)) != PROTOCOL_VERSION:
             raise ValueError("Unsupported protocol version")
-        deadline = datetime.fromisoformat(str(request["deadline_at"]).replace("Z", "+00:00"))
-        if deadline.tzinfo is None:
-            deadline = deadline.replace(tzinfo=UTC)
-        if datetime.now(UTC) > deadline:
+        if datetime.now(UTC) > _request_deadline(request):
             raise TimeoutError("Request deadline expired before dispatch")
 
         expected = request.get("expected_scene_fingerprint")

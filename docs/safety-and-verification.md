@@ -9,6 +9,18 @@
   replayed.
 - Mutating and destructive API calls create a `.zprj` checkpoint unless an
   explicit transaction is active.
+- `new_project` and `open_project` replace the open scene, so they are
+  destructive workflows: they need a token and take the same automatic
+  checkpoint first. Transaction rollback is confirmed by its own token and
+  reloads the checkpoint without a second prompt.
+- UI hotkeys, pointer gestures, and caller-supplied selectors can reach any
+  control in the window, so they always need a token regardless of the
+  capability they are filed under. `ui.snapshot` and `ui.catalog` accept only
+  `action=snapshot`.
+- Runtime UI controls are classified from both their localized title and their
+  automation id, so Korean-titled delete/reset controls stay destructive.
+- REST callback confirmation is bound to the caller's arguments; the per-call
+  callback id is added after confirmation.
 - Authentication, password entry, cloud publication, and external submission
   are never inferred from a generic UI call.
 
@@ -32,8 +44,11 @@ state therefore does not obscure whether the MCP has an execution route.
 Discovery is not behavioral verification. The strict gate requires a current
 live result for API/workflow behavior, a current selector match for UI actions,
 or an explicit observed/configuration precondition for conditional behavior.
-Unavailable hardware is accepted only when a named dependency probe currently
-reports it absent. The doctor distinguishes operational and strict readiness.
+Unavailable hardware is accepted only when its named dependency record reports
+it absent. The `fabric_scanner` record is a static installation-audit
+observation, not a live device probe. A UI selector match proves that a control
+exists in the current UI, not that its action behaves as intended. The doctor
+distinguishes operational and strict readiness.
 
 ## Evidence
 

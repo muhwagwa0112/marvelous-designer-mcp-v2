@@ -39,6 +39,13 @@ API_ALIASES = {
     ("pattern_api", "GetPatternSize"): ("pattern_api", "GetPatternCount"),
 }
 
+READ_ONLY_WORKFLOWS = {"ping", "scene_info", "runtime_manifest", "list_patterns", "list_fabrics"}
+# These replace the open scene, so unsaved work is lost without a checkpoint.
+SCENE_REPLACING_WORKFLOWS = {"new_project", "open_project"}
+# These actions can reach any control in the window, whatever capability they are filed under.
+GESTURE_ACTIONS = {"hotkey", "pointer_click", "pointer_drag"}
+SNAPSHOT_ONLY_CAPABILITIES = {"ui.catalog", "ui.snapshot"}
+
 
 class Engine:
     def __init__(self) -> None:
@@ -168,13 +175,7 @@ class Engine:
         confirmation_token: str | None,
         timeout: float,
         expected_scene_fingerprint: str | None = None,
-        skip_guard: bool = False,
     ) -> dict[str, Any]:
-        arguments = operation.model_dump(mode="json", exclude={"capability_id"})
-        if not skip_guard:
-            guarded = self._guard(capability, arguments, confirmation_token)
-            if guarded:
-                return guarded
         try:
             return self._dispatcher(pid).submit(
                 operation,
@@ -222,20 +223,17 @@ class Engine:
         confirmation_token: str | None = None,
         timeout: float = 120.0,
         risk: Risk | None = None,
+        checkpoint: bool = True,
+        skip_guard: bool = False,
+        dispatch_kwargs: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         arguments = arguments or {}
-        default_risk = (
-            Risk.READ_ONLY
-            if workflow
-            in {
-                "ping",
-                "scene_info",
-                "runtime_manifest",
-                "list_patterns",
-                "list_fabrics",
-            }
-            else Risk.MUTATING
-        )
+        if workflow in READ_ONLY_WORKFLOWS:
+            default_risk = Risk.READ_ONLY
+        elif workflow in SCENE_REPLACING_WORKFLOWS:
+            default_risk = Risk.DESTRUCTIVE
+        else:
+            default_risk = Risk.MUTATING
         capability = self._workflow_capability(workflow, risk or default_risk)
         if workflow in {"checkpoint", "save_project"} and arguments.get("path"):
             path_decision = analyze_output_path("ExportZPrj", [arguments["path"]], {})
@@ -249,14 +247,38 @@ class Engine:
             if path_decision.requires_confirmation:
                 capability = capability.model_copy(update={"risk": Risk.DESTRUCTIVE})
                 arguments = {**arguments, "path_policy_reason": path_decision.reason}
+        operation = DispatchOperation(
+            kind="probe" if workflow == "runtime_manifest" else "workflow",
+            capability_id=capability.id,
+            workflow=workflow,
+            kwargs=arguments,
+        )
+        if not skip_guard:
+            guarded = self._guard(
+                capability,
+                operation.model_dump(mode="json", exclude={"capability_id"}),
+                confirmation_token,
+            )
+            if guarded:
+                return guarded
+        if (
+            workflow in SCENE_REPLACING_WORKFLOWS
+            and checkpoint
+            and self.transactions.active() is None
+        ):
+            checkpoint_result = self._automatic_checkpoint(pid, timeout)
+            if checkpoint_result.get("status") != "ok":
+                checkpoint_result.setdefault("warnings", []).append(
+                    f"Original operation {capability.id} was not dispatched "
+                    "because checkpointing failed"
+                )
+                return checkpoint_result
+        if dispatch_kwargs:
+            # Per-dispatch values (such as a fresh callback id) stay out of the confirmed hash.
+            operation = operation.model_copy(update={"kwargs": {**arguments, **dispatch_kwargs}})
         result = self._dispatch_operation(
             capability,
-            DispatchOperation(
-                kind="probe" if workflow == "runtime_manifest" else "workflow",
-                capability_id=capability.id,
-                workflow=workflow,
-                kwargs=arguments,
-            ),
+            operation,
             pid=pid,
             confirmation_token=confirmation_token,
             timeout=timeout,
@@ -344,7 +366,6 @@ class Engine:
             pid=pid,
             confirmation_token=confirmation_token,
             timeout=timeout,
-            skip_guard=True,
         )
 
     def ui_invoke(
@@ -367,6 +388,13 @@ class Engine:
                 capability_id=capability_id,
                 route=Route.UI_AUTOMATION,
                 error=str(error),
+            )
+        if capability.id in SNAPSHOT_ONLY_CAPABILITIES and action != "snapshot":
+            return self._result(
+                status=ResultStatus.PRECONDITION_FAILED,
+                capability_id=capability.id,
+                route=Route.UI_AUTOMATION,
+                error=f"{capability.id} only supports action=snapshot",
             )
         payload = {"action": action, "selector": selector, "arguments": arguments}
         if capability.dependency:
@@ -392,6 +420,14 @@ class Engine:
                         dependency.get("required") or "Complete the dependency setup and retry"
                     ),
                 )
+        escalation = None
+        if action in GESTURE_ACTIONS:
+            escalation = f"{action} can reach any control in the Marvelous Designer window"
+        elif selector and selector != (capability.selector or {}):
+            escalation = "caller-supplied selector replaces the catalogued control"
+        if escalation and capability.risk not in {Risk.DESTRUCTIVE, Risk.EXTERNAL}:
+            capability = capability.model_copy(update={"risk": Risk.DESTRUCTIVE})
+            payload["risk_escalation"] = escalation
         guarded = self._guard(capability, payload, confirmation_token)
         if guarded:
             return guarded
@@ -568,11 +604,14 @@ class Engine:
                 capability_id=capability.id,
                 error="Transaction checkpoint is missing",
             )
+        # The rollback token above already confirmed replacing the scene with the checkpoint.
         loaded = self.workflow(
             "open_project",
             {"path": transaction.checkpoint_path},
             pid=pid,
             timeout=120.0,
+            checkpoint=False,
+            skip_guard=True,
         )
         if loaded.get("status") == "ok":
             self.transactions.set_status(transaction_id, "rolled_back")

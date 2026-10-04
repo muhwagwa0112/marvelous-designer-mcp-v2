@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import asyncio
 
+from marvd_mcp import server
+from marvd_mcp.jobs import JobStore
+from marvd_mcp.security import ConfirmationStore
 from marvd_mcp.server import mcp, md_workflow_execute
 
 
@@ -60,3 +63,40 @@ def test_rest_callback_workflow_is_guarded_before_network_dispatch():
     )
     assert result["status"] == "input_required"
     assert result["confirmation_token"]
+
+
+def test_rest_callback_confirmation_dispatches_with_fresh_callback_id(tmp_path, monkeypatch):
+    dispatched = []
+    monitors = []
+
+    class Dispatcher:
+        def submit(self, operation, risk, **kwargs):
+            dispatched.append(operation)
+            return {"status": "ok", "result": {"accepted": True}}
+
+    class Executor:
+        def submit(self, *args):
+            monitors.append(args)
+
+    monkeypatch.setattr(
+        server.engine,
+        "confirmations",
+        ConfirmationStore(path=tmp_path / "confirmations.json", secret=b"k" * 32),
+    )
+    monkeypatch.setattr(server.engine, "jobs", JobStore(tmp_path / "jobs"))
+    monkeypatch.setattr(server.engine, "_dispatcher", lambda pid: Dispatcher())
+    monkeypatch.setattr(server, "callback_executor", Executor())
+    arguments = {"request": {"url": "https://example.invalid", "method": 0}}
+
+    planned = md_workflow_execute("rest_callback_request", arguments=arguments, as_job=True)
+    confirmed = md_workflow_execute(
+        "rest_callback_request",
+        arguments=arguments,
+        as_job=True,
+        confirmation_token=planned["confirmation_token"],
+    )
+
+    assert confirmed["status"] == "working"
+    assert len(dispatched) == 1
+    callback_id = dispatched[0].kwargs["callback_id"]
+    assert monitors[0][2] == callback_id

@@ -35,7 +35,9 @@ Marvelous Designer event loop.
 
 An inter-process file lock serializes all dispatches from every stdio server
 process. Each request has a UUID and deadline. A missing response is
-`unknown_outcome`, not an automatic retry. The caller must inspect the scene
+`unknown_outcome`, not an automatic retry. The dispatcher moves expired or
+unreadable requests to `failed/` without running them, so a dropped trigger
+cannot leave later calls one request behind. The caller must inspect the scene
 fingerprint or project state before deciding whether another mutation is safe.
 
 ## Version drift

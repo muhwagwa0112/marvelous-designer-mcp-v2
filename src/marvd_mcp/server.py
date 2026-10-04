@@ -14,7 +14,7 @@ from mcp.types import ToolAnnotations
 from .atomic import read_json
 from .config import CALLBACKS_DIR, EVIDENCE_DIR, SERVER_NAME
 from .engine import Engine
-from .manifest import infer_domain, infer_risk
+from .manifest import infer_domain, infer_ui_risk
 from .marshalling import audit_marshalling_contract
 from .models import Capability, CapabilityState, Risk, Route
 from .process import dependency_status
@@ -32,6 +32,8 @@ INSTRUCTIONS = (
 mcp = FastMCP(SERVER_NAME, instructions=INSTRUCTIONS, log_level="WARNING")
 engine = Engine()
 executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="marvd-job")
+# Callback monitors only poll local files; keep them off the single MD job worker.
+callback_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="marvd-callback")
 
 READ_ONLY = ToolAnnotations(
     readOnlyHint=True,
@@ -275,14 +277,14 @@ def md_workflow_execute(
                 "error": "REST callback workflows require as_job=true",
             }
         callback_id = str(uuid.uuid4())
-        callback_arguments = {**arguments, "callback_id": callback_id}
         accepted = engine.workflow(
             workflow,
-            callback_arguments,
+            arguments,
             pid=pid,
             confirmation_token=confirmation_token,
             timeout=timeout,
             risk=Risk.EXTERNAL,
+            dispatch_kwargs={"callback_id": callback_id},
         )
         if accepted.get("status") != "ok":
             return accepted
@@ -290,7 +292,7 @@ def md_workflow_execute(
         job.status = "waiting_external"
         job.result = accepted
         engine.jobs.put(job)
-        executor.submit(
+        callback_executor.submit(
             _monitor_callback,
             job.id,
             callback_id,
@@ -349,7 +351,7 @@ def md_ui_catalog(
             title=name,
             domain=infer_domain(name, selector_id),
             route=Route.UI_AUTOMATION,
-            risk=infer_risk(name, selector_id),
+            risk=infer_ui_risk(title, auto_id),
             state=CapabilityState.PRESENT,
             selector={
                 "title": title or None,

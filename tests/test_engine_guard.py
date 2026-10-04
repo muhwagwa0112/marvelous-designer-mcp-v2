@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import pytest
+
 from marvd_mcp.engine import Engine
 from marvd_mcp.security import ConfirmationStore
+from marvd_mcp.transactions import TransactionStore
 
 
 class FakeDispatcher:
@@ -162,3 +165,91 @@ def test_deprecated_pattern_size_uses_non_modal_adapter(monkeypatch):
     assert result["status"] == "ok"
     assert dispatcher.calls == 1
     assert dispatcher.last_operation.function == "GetPatternCount"
+
+
+def _ui_must_not_be_reached(pid):
+    raise AssertionError("UI must not be reached")
+
+
+def test_snapshot_capability_rejects_input_actions(monkeypatch):
+    engine = Engine()
+    monkeypatch.setattr("marvd_mcp.engine.UIAutomation", _ui_must_not_be_reached)
+    result = engine.ui_invoke("ui.snapshot", "hotkey", arguments={"keys": "^n"})
+    assert result["status"] == "precondition_failed"
+
+
+@pytest.mark.parametrize(
+    ("capability_id", "action", "selector"),
+    [
+        ("ui.canvas.pointer", "pointer_click", None),
+        ("ui.toolbar.sculpt", "hotkey", None),
+        ("ui.toolbar.sculpt", "click", {"automation_id": "actionDelete", "control_type": "Button"}),
+    ],
+)
+def test_ui_actions_that_can_reach_other_controls_require_confirmation(
+    tmp_path, monkeypatch, capability_id, action, selector
+):
+    engine = Engine()
+    engine.confirmations = ConfirmationStore(
+        path=tmp_path / "confirmations.json",
+        secret=b"u" * 32,
+    )
+    monkeypatch.setattr("marvd_mcp.engine.UIAutomation", _ui_must_not_be_reached)
+    result = engine.ui_invoke(capability_id, action, selector, {"keys": "^n", "x": 0.5, "y": 0.5})
+    assert result["status"] == "input_required"
+    assert result["result"]["arguments"]["risk_escalation"]
+
+
+def test_scene_replacing_workflow_requires_confirmation_then_checkpoints(tmp_path, monkeypatch):
+    engine = Engine()
+    engine.confirmations = ConfirmationStore(
+        path=tmp_path / "confirmations.json",
+        secret=b"n" * 32,
+    )
+    engine.transactions = TransactionStore(tmp_path / "transactions.json")
+    dispatcher = FakeDispatcher()
+    checkpoints = []
+    monkeypatch.setattr(engine, "_dispatcher", lambda pid: dispatcher)
+    monkeypatch.setattr(
+        engine,
+        "_automatic_checkpoint",
+        lambda pid, timeout: checkpoints.append(pid) or {"status": "ok"},
+    )
+
+    planned = engine.workflow("new_project")
+    assert planned["status"] == "input_required"
+    assert dispatcher.calls == 0
+
+    executed = engine.workflow("new_project", confirmation_token=planned["confirmation_token"])
+    assert executed["status"] == "ok"
+    assert len(checkpoints) == 1
+    assert dispatcher.last_operation.workflow == "new_project"
+
+
+def test_transaction_rollback_reloads_checkpoint_with_its_own_confirmation(tmp_path, monkeypatch):
+    engine = Engine()
+    engine.confirmations = ConfirmationStore(
+        path=tmp_path / "confirmations.json",
+        secret=b"r" * 32,
+    )
+    engine.transactions = TransactionStore(tmp_path / "transactions.json")
+    checkpoint = tmp_path / "checkpoint.zprj"
+    checkpoint.write_bytes(b"zprj")
+    transaction = engine.transactions.begin(str(checkpoint), None)
+    dispatcher = FakeDispatcher()
+    monkeypatch.setattr(engine, "_dispatcher", lambda pid: dispatcher)
+    monkeypatch.setattr(
+        engine,
+        "_automatic_checkpoint",
+        lambda pid, timeout: pytest.fail("rollback must not checkpoint"),
+    )
+
+    planned = engine.transaction_rollback(transaction.id)
+    assert planned["status"] == "input_required"
+
+    rolled_back = engine.transaction_rollback(
+        transaction.id, confirmation_token=planned["confirmation_token"]
+    )
+    assert rolled_back["status"] == "ok"
+    assert dispatcher.last_operation.workflow == "open_project"
+    assert engine.transactions.get(transaction.id).status == "rolled_back"

@@ -41,11 +41,16 @@ without modifying the legacy repository's two user-edited files.
   (`05ab3bb53f4f4f4690c28cf0500e181057166464fe33e7b69f7fbad87eb5c92b`).
 - Support classification: `implemented=684`, `conditional=161`,
   `unavailable_dependency=1` (Fabric Scanner hardware not detected).
-- Verification: 447 live API/workflow capabilities, 229 current UI selectors,
-  153 explicit conditional preconditions, 0 unverified required capabilities.
+- Verification: 447 live API/workflow capabilities, 229 current UI selectors
+  (control presence, not action behavior), 153 explicit conditional
+  preconditions, 0 unverified required capabilities. The single
+  `unavailable_dependency` (fabric scanner) is a recorded audit observation,
+  not a live device probe.
 - Marshalling contract: all 509 documented functions / 587 definitions and all
-  596 runtime functions / 776 signatures are assigned to 588 generic adapters,
-  3 dedicated adapters, or 5 in-process conditional paths.
+  596 runtime functions / 776 signatures are classified as 588 generic routes
+  (the shared JSON/`ApiTypes` decoder, not per-function adapters), 3 dedicated
+  adapters, or 5 in-process conditional paths. This is a classification count,
+  not per-function behavioral verification.
 - Strict coverage and operational doctor are green.
 - Final regression: Ruff and format checks passed, 27 tests passed, wheel and
   sdist built, stdio live ping succeeded, and the current MD scene reconciled
@@ -89,6 +94,25 @@ without modifying the legacy repository's two user-edited files.
   `C:\Users\lufth\AppData\Local\MarvD\MCP\v2\evidence\goz-license-input-required-ed7e5a71-f7c0-41ee-8b02-5bc375d94aca.json`.
   After license activation, resume with
   `uv run python scripts/verify_goz_roundtrip.py <fixture.zprj> --dependency-ready`.
+
+## Post-review fixes (2026-10-04)
+
+Code-level fixes, covered by unit tests only; the live receipts above predate
+them:
+
+- UI hotkeys, pointer gestures, and selector overrides now require a token;
+  `ui.snapshot`/`ui.catalog` accept only `snapshot`.
+- REST callback confirmation no longer hashes the per-call callback id, which
+  had made the confirmed second call impossible.
+- The dispatcher skips expired or unreadable requests instead of claiming the
+  oldest file, which had left every call after a dropped trigger one behind.
+- `new_project`/`open_project` require a token and take an automatic
+  checkpoint; rollback keeps working through its own token.
+- Runtime UI risk also uses the automation id, so localized destructive
+  controls are no longer classified as merely mutating.
+
+Pending on the Windows PC: `uv run pytest` and `uv run python
+scripts/live_smoke.py`, because the dispatcher changed.
 
 ## Evidence policy
 

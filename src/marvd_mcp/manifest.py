@@ -20,6 +20,7 @@ from .process import dependency_status
 READ_PREFIXES = ("Get", "Is", "Has", "Find", "List", "Count", "Query")
 DESTRUCTIVE_WORDS = ("delete", "remove", "clear", "reset", "newproject")
 EXTERNAL_WORDS = ("rest", "connect", "publish", "upload", "download", "goz", "ai")
+RISK_SEVERITY = (Risk.READ_ONLY, Risk.MUTATING, Risk.DESTRUCTIVE, Risk.EXTERNAL)
 
 SPECIAL_SUPPORT = {
     "api.pattern_api.GetPatternSize": {
@@ -92,6 +93,14 @@ def infer_risk(name: str, module: str = "") -> Risk:
     if name.startswith(READ_PREFIXES):
         return Risk.READ_ONLY
     return Risk.MUTATING
+
+
+def infer_ui_risk(title: str, automation_id: str = "") -> Risk:
+    """Classify a UI control by its localized title and its automation id, keeping the higher."""
+    names = [name for name in (title, automation_id.rsplit(".", 1)[-1]) if name]
+    if not names:
+        return Risk.MUTATING
+    return max((infer_risk(name) for name in names), key=RISK_SEVERITY.index)
 
 
 def capability_id(module: str, function: str) -> str:
@@ -179,6 +188,14 @@ class CapabilityRegistry:
             ui_catalog = read_json(catalog_path, {}) or {}
             for item in ui_catalog.get("capabilities", []):
                 capability = Capability.model_validate(item)
+                if catalog_path == self.runtime_ui_path and capability.selector:
+                    # Catalogs persisted before automation-id classification could under-rate
+                    # localized destructive controls; only ever raise the stored risk.
+                    inferred = infer_ui_risk(
+                        str(capability.selector.get("title") or ""),
+                        str(capability.selector.get("automation_id") or ""),
+                    )
+                    capability.risk = max(capability.risk, inferred, key=RISK_SEVERITY.index)
                 capabilities[capability.id] = capability
 
         workflows = (
