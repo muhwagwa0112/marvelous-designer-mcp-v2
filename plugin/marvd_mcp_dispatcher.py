@@ -148,7 +148,7 @@ def _decode(value: Any) -> Any:
         if not isinstance(fields, dict):
             raise ValueError("ApiTypes fields must be an object")
         for key, item in fields.items():
-            if not isinstance(key, str) or key.startswith("_") or not hasattr(instance, key):
+            if not isinstance(key, str) or key.startswith("_") or key not in dir(instance):
                 raise ValueError(f"Invalid {type_name} field: {key}")
             setattr(instance, key, _decode(item))
         return instance
@@ -259,6 +259,24 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
         return _safe_call("utility_api", ("NewProject",))
     if name == "open_project":
         path = str(kwargs["path"])
+        if Path(path).suffix.lower() == ".zprj":
+            options = _decode(
+                {
+                    "$type": "ImportZPRJOption",
+                    "fields": {
+                        "bAppend": False,
+                        "bLoadGarment": True,
+                        "bLoadAvatar": True,
+                        "bLoadSceneAndProps": True,
+                        "bLoadRenderProperties": True,
+                        "bLoadCustomView": True,
+                    },
+                }
+            )
+            loaded = _safe_call("import_api", ("ImportZprjW", "ImportZprj"), path, options)
+            if not loaded:
+                raise RuntimeError(f"Project import failed: {path}")
+            return loaded
         return _safe_call("import_api", ("ImportFileW", "ImportFile"), path)
     if name == "list_patterns":
         pattern_api = importlib.import_module("pattern_api")
@@ -269,12 +287,16 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
         rows = []
         for index in range(count):
             row: dict[str, Any] = {"index": index}
-            for key, candidates in {
-                "name": ("GetPatternNameW", "GetPatternName"),
-                "fabric_index": ("GetFabricIndexForPattern",),
+            for key, (module_name, candidates) in {
+                "name": (
+                    "pattern_api",
+                    ("GetPatternPieceName", "GetPatternNameW", "GetPatternName"),
+                ),
+                "fabric_index": ("fabric_api", ("GetFabricIndexForPattern",)),
             }.items():
+                module = importlib.import_module(module_name)
                 for candidate in candidates:
-                    function = getattr(pattern_api, candidate, None)
+                    function = getattr(module, candidate, None)
                     if callable(function):
                         try:
                             row[key] = function(index)
