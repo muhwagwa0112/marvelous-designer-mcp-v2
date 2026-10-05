@@ -149,6 +149,12 @@ def native():
     utility = SimpleNamespace(
         GetGraphicStyleCount=lambda: len(state["styles"]),
         GetGraphicStyleName=lambda i: state["styles"][i],
+        GetGraphicStyleListWithIndex=lambda: json.dumps(
+            [{"Index": i, "Name": n} for i, n in enumerate(state["styles"])]
+        ),
+        GetTrimStyleListWithIndex=lambda: json.dumps(
+            [{"Index": i, "Name": n} for i, n in enumerate(state["trims"])]
+        ),
         GetTotalGraphicItemQuantity=lambda: state["graphics"],
         GetTrimStyleCount=lambda used: len(state["trims"]),
         GetTrimStyleName=lambda i: state["trims"][i],
@@ -246,6 +252,7 @@ def test_advanced_adapter_calls_real_primitives_with_generated_sources(
     fixtures = generate_advanced_fixtures(tmp_path / "fixtures")
     calls = []
     session = SimpleNamespace(
+        bridge=SimpleNamespace(bindings={}),
         inspect=lambda: SimpleNamespace(
             value={
                 "patterns": [{"ref": "p", "index": 0, "name": "Owned", "resolution": "resolved"}]

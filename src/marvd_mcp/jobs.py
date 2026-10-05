@@ -99,6 +99,11 @@ class JobStore:
             request_id = job.request_id or (job.result or {}).get("request_id")
             if not request_id:
                 return job
+            native = (job.result or {}).get("native_result")
+            if job.capability_id == "workflow.simulation_chunks" and not (
+                isinstance(native, dict) and native.get("request_id")
+            ):
+                return job  # The uncertain chunk has no correlated dispatch to observe.
             result = dispatcher.observe(request_id)
             if not result.get("authenticated_response") or result.get("transport_state") != "responded":
                 return job
@@ -135,9 +140,10 @@ class JobStore:
                     progress["pending_chunk_steps"] = 0
                     job.status = "completed" if confirmed and completed == requested else "interrupted"
                 progress["status"] = "ok" if job.status == "completed" else job.status
+                effect = result.get("effect_state", "unknown")
                 progress["effect_state"] = (
                     "applied" if job.status == "completed"
-                    else "partial" if confirmed else result.get("effect_state", "unknown")
+                    else "partial" if confirmed or (completed and effect == "none") else effect
                 )
                 job.result = progress
                 self._write(job)

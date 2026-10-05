@@ -62,7 +62,7 @@ def normalize_usd_normals(source: Path, *, expected_sha256: str | None = None,
     rows, total_values, changed = [], 0, False
     for prim in sorted(meshes, key=lambda prim: str(prim.path)):
         attrs = prim.attributes
-        require(not any(str(name).startswith('primvars:normals') for name in attrs),
+        require(not any(attr.name.startswith('primvars:normals') for attr in attrs.values()),
                 'NORMAL_PRIMVAR_UNSUPPORTED', str(prim.path))
         required = ('points', 'faceVertexCounts', 'faceVertexIndices', 'normals')
         require(all(name in attrs for name in required), 'ATTRIBUTES_REQUIRED', str(prim.path))
@@ -79,7 +79,8 @@ def normalize_usd_normals(source: Path, *, expected_sha256: str | None = None,
         defaults = [attr.HasDefaultValue() for attr in (points, counts, indices, normals)]
         require(defaults[0] == defaults[3] and (bool(times) or defaults[0])
                 and (not defaults[0] or all(defaults))
-                and all(schedule or default for schedule, default in zip(schedules, defaults)),
+                and all(schedule or default for schedule, default in zip(schedules, defaults,
+                                                                 strict=True)),
                 'DEFAULTS_UNSUPPORTED', str(prim.path))
         for name, allowed in (('orientation', ('rightHanded',)), ('holeIndices', ([],))):
             attr = attrs.get(name)
@@ -89,7 +90,8 @@ def normalize_usd_normals(source: Path, *, expected_sha256: str | None = None,
                 value = attr.default
                 require((not value if name == 'holeIndices' else value in allowed),
                         'GEOMETRY_SEMANTICS_UNSUPPORTED', str(attr.path))
-        interpolation = normals.GetInfo('interpolation') if normals.HasInfo('interpolation') else 'vertex'
+        interpolation = (normals.GetInfo('interpolation') if normals.HasInfo('interpolation')
+                         else 'vertex')
         require(interpolation in ('vertex', 'faceVarying'), 'INTERPOLATION_UNSUPPORTED')
         row = {'mesh': str(prim.path), 'source_interpolation': interpolation,
                'output_interpolation': interpolation,
@@ -102,7 +104,8 @@ def normalize_usd_normals(source: Path, *, expected_sha256: str | None = None,
             require(not cancel(), 'CANCELLED')
             values = [attr.default if time is None or not schedule else
                       layer.QueryTimeSample(attr.path, time)
-                      for attr, schedule in zip((points, counts, indices, normals), schedules)]
+                      for attr, schedule in zip((points, counts, indices, normals), schedules,
+                                                 strict=True)]
             p, c, ix, n = values
             require(all(value is not None for value in values), 'SAMPLE_MISSING')
             total_values += len(p) + len(c) + len(ix) + len(n)
@@ -136,7 +139,8 @@ def normalize_usd_normals(source: Path, *, expected_sha256: str | None = None,
             for key, count in (('point_count_range', len(p)), ('corner_count_range', len(ix)),
                                ('output_normal_count_range', len(ix) if mismatch else len(n))):
                 previous = row[key]
-                row[key] = [min(previous[0], count), max(previous[1], count)] if previous else [count, count]
+                row[key] = ([min(previous[0], count), max(previous[1], count)] if previous
+                            else [count, count])
         if expanded_default is not None:
             normals.default = expanded_default
         if expanded_samples:
@@ -191,7 +195,8 @@ def normalize_usd_normals(source: Path, *, expected_sha256: str | None = None,
             'compatibility_artifact': artifact, 'provenance': provenance}
 
 
-def with_usd_normals_compatibility(native_export: dict, source: Path, *, cancel=lambda: False) -> dict:
+def with_usd_normals_compatibility(native_export: dict, source: Path, *,
+                                   cancel=lambda: False) -> dict:
     """Opt-in decoration; keep native result/verification and raw paths intact."""
     if native_export.get('complete') is not True:
         return native_export
@@ -201,11 +206,13 @@ def with_usd_normals_compatibility(native_export: dict, source: Path, *, cancel=
         matches = [row for row in files if row.get('path') == str(source)]
         require(len(matches) == 1 and bool(matches[0].get('sha256')),
                 'NATIVE_ARTIFACT_HASH_REQUIRED')
-        derivative = normalize_usd_normals(source, expected_sha256=matches[0]['sha256'], cancel=cancel)
+        derivative = normalize_usd_normals(source, expected_sha256=matches[0]['sha256'],
+                                           cancel=cancel)
     except Exception as error:
         # The requested derivative failed, even if the separate native export
         # succeeded. Never replace its signed receipt or upgrade its evidence.
-        status = 'cancelled' if getattr(error, 'reason_code', None) == 'USD_NORMALS_CANCELLED' else 'failed'
+        cancelled = getattr(error, 'reason_code', None) == 'USD_NORMALS_CANCELLED'
+        status = 'cancelled' if cancelled else 'failed'
         return {**native_export, 'status': status, 'complete': False,
                 'native_export': native_export,
                 'reason_code': getattr(error, 'reason_code', 'USD_NORMALS_NORMALIZATION_FAILED'),

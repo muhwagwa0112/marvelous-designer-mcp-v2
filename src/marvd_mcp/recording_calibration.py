@@ -90,7 +90,8 @@ def load_recording_calibration(deployment_path: Path, job_id: str) -> dict:
              and all(candidate.get(k) is True for k in (
         'recording_complete', 'native_recording_verified', 'exported_cache_geometry_verified',
         'exact_sample_coverage_verified')), 'COMPLETED_COMPONENT_REQUIRED')
-    _require(candidate.get('qt_after_cache', {}).get('recording_armed') is False,
+    qt_after_cache = candidate.get('qt_after_cache')
+    _require(type(qt_after_cache) is dict and qt_after_cache.get('recording_armed') is False,
              'RECORDING_STOP_UNOBSERVED')
     native = {}
     bindings = deployment['native_bindings']

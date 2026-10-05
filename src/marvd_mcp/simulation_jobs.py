@@ -55,6 +55,8 @@ def _run(engine, job_id, pid, started, timeout):
                                              "reason_code": "SIMULATION_PROCESS_CHANGED"})
                 return
             pending = min(progress["chunk_steps"], progress["requested_steps"] - progress["completed_steps"])
+            # A previous chunk's receipt must never be correlated with this uncertain chunk.
+            progress.pop("native_result", None)
             result = engine.api_invoke("utility_api", "Simulate", [pending], pid=pid,
                                        timeout=timeout, checkpoint=progress["completed_steps"] == 0)
             progress["native_result"] = result
@@ -65,10 +67,13 @@ def _run(engine, job_id, pid, started, timeout):
             job.result = dict(progress)
             engine.jobs.put(job)
             if result.get("status") != "ok" or result.get("result") is not True:
+                effect = result.get("effect_state", "unknown")
+                if effect == "none" and progress["completed_steps"]:
+                    effect = "partial"  # Earlier confirmed chunks remain applied.
                 engine.jobs.complete(job_id, {
                     **progress, "status": result.get("status") if result.get("status") != "ok" else "error",
                     "pending_chunk_steps": pending if result.get("status") == "unknown_outcome" else 0,
-                    "effect_state": result.get("effect_state", "unknown"),
+                    "effect_state": effect,
                     "reason_code": result.get("reason_code", "SIMULATION_CHUNK_UNCONFIRMED"),
                 })
                 return
@@ -81,4 +86,5 @@ def _run(engine, job_id, pid, started, timeout):
     except Exception as error:
         engine.jobs.complete(job_id, {**progress, "status": "unknown_outcome" if pending else "error",
                                      "pending_chunk_steps": pending, "error": str(error),
-                                     "effect_state": "unknown" if pending else "partial"})
+                                     "effect_state": "unknown" if pending
+                                     else "partial" if progress["completed_steps"] else "none"})

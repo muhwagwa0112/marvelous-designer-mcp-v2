@@ -60,7 +60,10 @@ def _placement(kwargs):
         path = Path(_name(kwargs["image_path"]))
         if not path.is_absolute():
             raise ValueError("GRAPHIC_IMAGE_PATH_MUST_BE_ABSOLUTE")
-        path = path.resolve(strict=True)
+        try:
+            path = path.resolve(strict=True)
+        except (OSError, RuntimeError):
+            raise ValueError("GRAPHIC_IMAGE_FILE_REQUIRED") from None
         if not path.is_file():
             raise ValueError("GRAPHIC_IMAGE_FILE_REQUIRED")
     else:
@@ -103,6 +106,8 @@ def execute(name, kwargs, load_module):
             "native_started": native_started,
             "mutation_started": mutation_started,
             "result": {**details, "phase": phase},
+            # Always present: the dispatcher copies it over its "call_returned" default.
+            "success_scope": "not_confirmed",
         }
         if status == "ok":
             result["success_scope"] = (

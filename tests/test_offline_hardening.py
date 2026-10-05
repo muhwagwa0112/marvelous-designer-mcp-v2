@@ -415,11 +415,12 @@ def test_valid_signed_response_accepted(tmp_path):
         ("protocol_version", 99),
     ],
 )
-def test_signed_wrong_response_is_quarantined(tmp_path, field, value):
+def test_signed_wrong_response_is_rejected(tmp_path, field, value):
+    # Rejected responses stay in place so md_request_status can still observe them (bad86c3).
     client, calls = ipc_case(tmp_path, lambda r: r.update({field: value}))
     result = client.submit(ping(), Risk.MUTATING, timeout=2.0)
     assert result["status"] == "unknown_outcome" and len(calls) == 1
-    assert list((tmp_path / "responses/quarantine").glob("*.json"))
+    assert result["effect_state"] == "unknown" and "Response rejected" in result["error"]
 
 
 def test_trigger_exception_not_treated_as_definitely_unsent(tmp_path):

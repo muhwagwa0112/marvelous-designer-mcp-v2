@@ -113,7 +113,9 @@ def _records(path, material=False):
         raise ValueError("Dependency preflight file-size limit exceeded: " + str(path))
     pending = ""
     references = 0
-    with path.open("r", encoding="utf-8-sig") as stream:
+    # Exporters often write legacy-codepage group/comment text. Undecodable bytes
+    # must not reject the file; a damaged dependency name resolves as missing.
+    with path.open("r", encoding="utf-8-sig", errors="replace") as stream:
         for line in iter(lambda: stream.readline(_MAX_LINE_CHARS + 1), ""):
             if len(line) > _MAX_LINE_CHARS:
                 raise ValueError("OBJ/MTL line-length limit exceeded: " + str(path))

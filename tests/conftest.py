@@ -5,7 +5,16 @@ process behind on the developer machine. Tests that exercise the real start path
 ``MARVD_BROKER_AUTOSTART=1`` themselves.
 """
 
+import sys
+from pathlib import Path
+
 import pytest
+
+# Tests import the repository's ``scripts`` package; make that independent of collection order
+# instead of relying on an earlier module having inserted the repository root.
+_REPO = str(Path(__file__).resolve().parents[1])
+if _REPO not in sys.path:
+    sys.path.insert(0, _REPO)
 
 
 @pytest.fixture(autouse=True)
