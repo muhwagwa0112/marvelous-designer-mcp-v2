@@ -107,15 +107,17 @@ class Engine:
             confirmation_summary=confirmation_summary,
         ).model_dump(mode="json")
 
-    @staticmethod
-    def _plugin_registration() -> dict[str, Any]:
+    def _plugin_registration(self) -> dict[str, Any]:
         try:
             import json
 
-            settings = json.loads(PUBLIC_PLUGIN_SETTINGS.read_text(encoding="utf-8-sig"))
+            deployment = getattr(self.context.bridge, "deployment", {}) or {}
+            registration = Path(deployment.get("registration_path") or PUBLIC_PLUGIN_SETTINGS)
+            title = deployment.get("plugin_title") or PLUGIN_TITLE
+            settings = json.loads(registration.read_text(encoding="utf-8-sig"))
             entries = settings.get("plugins", [])
             match = next(
-                (entry for entry in entries if entry.get("m_PlugInTitle") == PLUGIN_TITLE), None
+                (entry for entry in entries if entry.get("m_PlugInTitle") == title), None
             )
             return {"registered": match is not None, "entry": match}
         except Exception as error:
@@ -126,7 +128,13 @@ class Engine:
             status=ResultStatus.OK,
             capability_id="local.status",
             result={
+                "runtime": {
+                    "mode": self.context.mode,
+                    "ordinary_document_authoring": self.context.mode == "windows_legacy",
+                    "fixture_deployment": self.context.bridge is not None,
+                },
                 "instances": self.context.instances(),
+                "transport": self.transport_status(),
                 "dependencies": self.context.dependencies(),
                 "dispatcher": self._plugin_registration(),
                 "background_bridge": (
@@ -206,6 +214,40 @@ class Engine:
 
     def _dispatcher(self, pid: int | None) -> DispatcherClient:
         return self.context.dispatcher_factory(pid)
+
+    def transport_status(self):
+        if self.context.bridge is not None or self.context.mode != "windows_legacy":
+            return {"status": "not_applicable"}
+        if not (self.context.state_root / "secret.bin").is_file():
+            return {"status": "not_initialized", "pending": []}
+        try:
+            pending = DispatcherClient.observer(self.context.state_root).pending()
+            return {"status": "ok", "pending": pending[:32], "pending_count": len(pending)}
+        except (OSError, ValueError, LookupError) as error:
+            return {"status": "error", "error": str(error)}
+
+    def request_status(self, request_id, pid=None):
+        if self.context.bridge is not None:
+            return {"status": "precondition_failed", "reason_code": "AUTHORING_TRANSPORT_REQUIRED",
+                    "error": "Use md_broker_status or md_job_get for qualified deployment jobs"}
+        try:
+            return DispatcherClient.observer(self.context.state_root, pid=pid).observe(request_id)
+        except (OSError, ValueError, LookupError) as error:
+            return {"status": "precondition_failed", "request_id": request_id,
+                    "error": str(error), "automatic_retry_allowed": False}
+
+    def _active_transaction_for(self, pid):
+        transaction = self.transactions.active()
+        if transaction is None or transaction.target_pid is None or transaction.process_start_time is None:
+            return None
+        try:
+            from .shared.pump_protocol import process_start_time
+            target = self._dispatcher(pid).pid
+            if target == transaction.target_pid and process_start_time(target) == transaction.process_start_time:
+                return transaction
+        except (OSError, ValueError, RuntimeError, LookupError):
+            pass
+        return None
 
     def _guard(
         self,
@@ -378,7 +420,7 @@ class Engine:
             )
             if guarded:
                 return guarded
-        if workflow in SCENE_REPLACING_WORKFLOWS and checkpoint and self.transactions.active() is None:
+        if workflow in SCENE_REPLACING_WORKFLOWS and checkpoint and self._active_transaction_for(pid) is None:
             checkpoint_result = self._automatic_checkpoint(pid, timeout)
             if checkpoint_result.get("status") != "ok":
                 checkpoint_result.setdefault("warnings", []).append(
@@ -477,18 +519,28 @@ class Engine:
     ) -> dict[str, Any]:
         cap_id = f"api.{module}.{function}"
         if self.context.bridge is not None:
+            target_module, target_function = API_ALIASES.get((module, function), (module, function))
             return self._invoke_v3(
                 DispatchOperation(
                     kind="api",
-                    capability_id=cap_id,
-                    module=module,
-                    function=function,
+                    capability_id=f"api.{target_module}.{target_function}",
+                    module=target_module,
+                    function=target_function,
                     args=args or [],
                     kwargs=kwargs or {},
                 ),
                 pid=pid,
                 timeout=timeout,
             )
+        if module == "utility_api" and function == "Simulate":
+            from .shared.simulation_limits import simulation_steps
+
+            try:
+                simulation_steps(args or [], kwargs or {})
+            except ValueError as error:
+                return self._result(status=ResultStatus.PRECONDITION_FAILED,
+                                    capability_id=cap_id, route=Route.PYTHON_API,
+                                    error=str(error))
         try:
             capability = self.registry.get(cap_id)
         except LookupError as error:
@@ -523,7 +575,7 @@ class Engine:
         if (
             capability.risk in {Risk.MUTATING, Risk.DESTRUCTIVE}
             and checkpoint
-            and self.transactions.active() is None
+            and self._active_transaction_for(pid) is None
         ):
             checkpoint_result = self._automatic_checkpoint(pid, timeout)
             if checkpoint_result.get("status") != "ok":
@@ -898,19 +950,35 @@ class Engine:
     def transaction_begin(self, pid: int | None = None) -> dict[str, Any]:
         if self.context.bridge is not None:
             return self.context.bridge.transactions.begin(pid)
-        if self.transactions.active():
+        active = self.transactions.active()
+        if active and active.target_pid is not None and active.process_start_time is not None:
+            state = DispatcherClient._process_state(
+                active.target_pid, {"process_start_time": active.process_start_time})
+            if state in {"exited", "replaced"}:
+                self.transactions.set_status(active.id, "interrupted")
+                active = None
+        if active:
             return self._result(
                 status=ResultStatus.PRECONDITION_FAILED,
                 capability_id="transaction.begin",
                 error="A transaction is already active",
             )
-        checkpoint = self._automatic_checkpoint(pid, 120.0)
+        from .shared.pump_protocol import process_start_time
+        try:
+            target = self._dispatcher(pid).pid
+            started = process_start_time(target)
+        except (OSError, ValueError, RuntimeError, LookupError) as error:
+            return self._result(status=ResultStatus.PRECONDITION_FAILED,
+                                capability_id="transaction.begin", error=str(error))
+        checkpoint = self._automatic_checkpoint(target, 120.0)
         if checkpoint.get("status") != "ok":
             return checkpoint
         result = checkpoint.get("result") if isinstance(checkpoint.get("result"), dict) else {}
         transaction = self.transactions.begin(
             checkpoint_path=str(result.get("path") or ""),
             scene_fingerprint=checkpoint.get("scene_fingerprint"),
+            target_pid=target,
+            process_start_time=started,
         )
         return self._result(
             status=ResultStatus.OK,

@@ -96,11 +96,22 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     CALLBACKS_DIR = STATE_ROOT / "callbacks"
     EVIDENCE_DIR = STATE_ROOT / "evidence"
     closed = False
+    owned_jobs: set[str] = set()
+
+    def create_owned_job(capability_id):
+        job = engine.jobs.create(capability_id)
+        owned_jobs.add(job.id)
+        return job
 
     def close() -> None:
         nonlocal closed
         if not closed:
             closed = True
+            for job_id in tuple(owned_jobs):
+                try:
+                    engine.jobs.cancel(job_id)
+                except (LookupError, ValueError, OSError):
+                    pass
             executor.shutdown(wait=True, cancel_futures=True)
             callback_executor.shutdown(wait=True, cancel_futures=True)
             engine.close()
@@ -127,6 +138,14 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     def md_status() -> dict[str, Any]:
         """Return running MD instances, dispatcher registration, dependencies, and coverage."""
         return engine.status()
+
+    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    def md_request_status(request_id: str, pid: int | None = None) -> dict[str, Any]:
+        """Read a correlated late authoring response, including after MD exits.
+
+        Never bootstraps MD, resumes a job, or repeats the native operation.
+        """
+        return engine.request_status(request_id, pid)
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_usd_normalize_normals(source_path: str) -> dict[str, Any]:
@@ -217,7 +236,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
     ) -> dict[str, Any]:
         """Invoke an MD API through the resident bridge, optionally returning a job handle."""
         if as_job:
-            job = engine.jobs.create(f"api.{module}.{function}")
+            job = create_owned_job(f"api.{module}.{function}")
             executor.submit(
                 _run_api_job, job.id, module, function, args, kwargs, pid,
                 confirmation_token, timeout, checkpoint,
@@ -233,6 +252,25 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             timeout=timeout,
             checkpoint=checkpoint,
         )
+
+    @mcp.tool(annotations=MUTATING, structured_output=True)
+    def md_simulation_run(
+        steps: int,
+        chunk_steps: int = 5,
+        pid: int | None = None,
+        timeout_per_chunk: float = 120.0,
+    ) -> dict[str, Any]:
+        """Start an ordinary-document draping job using at most 10 steps per native call.
+
+        Returns immediately. Observe md_job_get; md_job_cancel stops between calls.
+        An in-flight native call cannot be force-cancelled, and a timeout is not replayed.
+        Solver history continuity across separate calls is not asserted.
+        """
+        from .simulation_jobs import submit_simulation
+
+        return submit_simulation(engine, executor, steps=steps, chunk_steps=chunk_steps,
+                                 pid=pid, timeout_per_chunk=timeout_per_chunk,
+                                 create_job=create_owned_job)
 
     def _run_api_job(
         job_id, module, function, args, kwargs, pid, confirmation_token, timeout, checkpoint
@@ -486,7 +524,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                 confirmation_token=confirmation_token,
                 timeout=timeout,
             )
-        job = engine.jobs.create(f"workflow.{workflow}")
+        job = create_owned_job(f"workflow.{workflow}")
         executor.submit(
             _run_job,
             job.id,
@@ -625,7 +663,14 @@ catalog."""
                     return PreparedJobObserver(context.state_root / "state-v3.sqlite3").get(job_id)
                 except LookupError:
                     pass
-            return engine.jobs.get(job_id).model_dump(mode="json")
+            job = engine.jobs.get(job_id)
+            if context.bridge is None and job.status == "unknown_outcome":
+                from .ipc import DispatcherClient
+                try:
+                    job = engine.jobs.reconcile(job_id, DispatcherClient.observer(context.state_root))
+                except (LookupError, ValueError, OSError) as error:
+                    return {**job.model_dump(mode="json"), "observation_error": str(error)}
+            return job.model_dump(mode="json")
         except Exception as error:
             return {"status": "precondition_failed", "job_id": job_id, "error": str(error)}
 
@@ -1155,6 +1200,10 @@ def main() -> None:
         "--offline", action="store_true", help="planning/search only; no fake native backend"
     )
     parser.add_argument("--state-root", type=Path)
+    parser.add_argument(
+        "--runtime", choices=("authoring", "qualified"),
+        help="authoring edits ordinary MD documents; qualified uses an installed fixture deployment",
+    )
     parser.add_argument("--deployment", type=Path, help="installed v3 deployment receipt")
     parser.add_argument(
         "--allow-local-edits",
@@ -1171,6 +1220,14 @@ def main() -> None:
     args = parser.parse_args()
     if args.offline and args.deployment:
         parser.error("--offline and --deployment are mutually exclusive")
+    if args.offline and args.runtime:
+        parser.error("--offline and --runtime are mutually exclusive")
+    if args.runtime == "authoring" and args.deployment:
+        parser.error("authoring uses the resident Windows dispatcher, not a fixture deployment")
+    if args.runtime == "qualified" and not args.deployment:
+        parser.error("qualified requires --deployment")
+    if args.deployment and args.state_root:
+        parser.error("--deployment selects its own state root; do not also supply --state-root")
     context = (
         create_v3_runtime(
             args.deployment,

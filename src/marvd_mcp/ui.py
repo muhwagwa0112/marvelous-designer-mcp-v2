@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -75,7 +76,7 @@ class UIAutomation:
 
     def _process_controls(self, control_type: str | None = None) -> list[BaseWrapper]:
         selected: list[BaseWrapper] = []
-        for window in Desktop(backend="uia").windows(process=self.pid, visible_only=False):
+        for window in Desktop(backend="uia").windows(process=self.pid, visible_only=True):
             if control_type is None or self._safe_type(window) == control_type:
                 selected.append(window)
             try:
@@ -129,7 +130,9 @@ class UIAutomation:
                     raise
                 time.sleep(0.1)
 
-    def invoke_dispatcher(self, request_id: str) -> None:
+    def invoke_dispatcher(
+        self, request_id: str, *, before_dispatch: Callable[[], None] | None = None
+    ) -> None:
         blocking = self._blocking_dialog_text()
         if blocking:
             raise LookupError(f"Marvelous Designer has a blocking dialog: {blocking}")
@@ -144,14 +147,35 @@ class UIAutomation:
                 f"{PLUGIN_TITLE!r} is not registered in Marvelous Designer; "
                 f"request {request_id} was not run"
             )
+        if before_dispatch is not None:
+            before_dispatch()
         dispatcher.click_input()
+
+    def _menu_items(self, window: BaseWrapper | None = None) -> list[BaseWrapper]:
+        from .ui_worker import _bounded_controls, _menu_bars
+
+        window = window or self._main_window()
+        deadline = time.monotonic() + 5.0
+        roots = _menu_bars(window, deadline=deadline)
+        roots.extend(window.children(control_type="Menu"))
+        # Qt publishes popup menus as separate visible windows in the same process.
+        roots.extend(
+            item for item in Desktop(backend="uia").windows(
+                process=self.pid, visible_only=True
+            ) if self._safe_type(item) == "Menu"
+        )
+        items = []
+        for root in roots:
+            items.extend(
+                item for item in _bounded_controls(root, deadline=deadline)
+                if self._safe_type(item) == "MenuItem" and item.is_visible()
+            )
+        return items
 
     def _locate_dispatcher(self) -> BaseWrapper | None:
         window = self._main_window()
         window.set_focus()
-        top_items = []
-        with suppress(Exception):
-            top_items = window.descendants(control_type="MenuItem")
+        top_items = self._menu_items(window)
         top = next(
             (item for item in top_items if self._safe_text(item) in PLUGIN_MENU_TITLES),
             None,
@@ -162,10 +186,11 @@ class UIAutomation:
         time.sleep(0.15)
 
         # Open the nested registered plug-in submenu, if the title is not already visible.
+        visible_items = self._menu_items(window)
         dispatcher = next(
             (
                 item
-                for item in self._process_controls("MenuItem")
+                for item in visible_items
                 if self._safe_text(item) == PLUGIN_TITLE
             ),
             None,
@@ -173,7 +198,7 @@ class UIAutomation:
         if dispatcher is None:
             submenu_items = [
                 item
-                for item in self._process_controls("MenuItem")
+                for item in visible_items
                 if self._safe_text(item) in PLUGIN_MENU_TITLES and item != top
             ]
             if not submenu_items:
@@ -184,7 +209,7 @@ class UIAutomation:
             dispatcher = next(
                 (
                     item
-                    for item in self._process_controls("MenuItem")
+                    for item in self._menu_items(window)
                     if self._safe_text(item) == PLUGIN_TITLE
                 ),
                 None,
@@ -197,7 +222,7 @@ class UIAutomation:
         top = next(
             (
                 item
-                for item in window.descendants(control_type="MenuItem")
+                for item in self._menu_items(window)
                 if self._safe_text(item) in PLUGIN_MENU_TITLES
             ),
             None,
@@ -206,32 +231,51 @@ class UIAutomation:
             raise LookupError("Marvelous Designer Plugin menu was not found for refresh")
         top.click_input()
         time.sleep(0.15)
-        try:
-            manager = self._find(auto_id="actionPlug_in_Manager", control_type="MenuItem")
-        except LookupError:
-            manager = next(
-                (
-                    item
-                    for item in self._process_controls("MenuItem")
-                    if self._safe_text(item) in {"플러그인 매니저", "Plug-in Manager"}
-                ),
-                None,
-            )
-            if manager is None:
-                raise LookupError(
-                    "Marvelous Designer Plug-in Manager menu item was not found"
-                ) from None
+        manager = next(
+            (item for item in self._menu_items(window)
+             if self._safe_auto_id(item).split(".")[-1] == "actionPlug_in_Manager"
+             or self._safe_text(item) in {"플러그인 매니저", "Plug-in Manager"}),
+            None,
+        )
+        if manager is None:
+            raise LookupError("Marvelous Designer Plug-in Manager menu item was not found")
         manager.click_input()
         time.sleep(0.3)
-        refresh = self._find(auto_id="RefreshPlugin", control_type="Button")
+        from .ui_worker import _bounded_controls
+
+        # Only the manager dialog owns the refresh and confirmation buttons.
+        refresh = None
+        manager_controls = []
+        manager_window = None
+        deadline = time.monotonic() + 5.0
+        for dialog in Desktop(backend="uia").windows(process=self.pid, visible_only=True):
+            if dialog == window or self._safe_type(dialog) != "Window":
+                continue
+            controls = _bounded_controls(dialog, deadline=deadline)
+            refresh = next(
+                (item for item in controls if self._safe_type(item) == "Button"
+                 and self._safe_auto_id(item).split(".")[-1] == "RefreshPlugin"), None
+            )
+            if refresh is not None:
+                manager_controls = controls
+                manager_window = dialog
+                break
+        if refresh is None:
+            raise LookupError("Marvelous Designer Plug-in Manager refresh button was not found")
         refresh.click_input()
         time.sleep(0.3)
-        confirm = self._find(auto_id="pushButton", control_type="Button")
+        manager_controls = _bounded_controls(manager_window, deadline=time.monotonic() + 5.0)
+        confirm = next(
+            (item for item in manager_controls if self._safe_type(item) == "Button"
+             and self._safe_auto_id(item).split(".")[-1] == "pushButton"), None
+        )
+        if confirm is None:
+            raise LookupError("Marvelous Designer Plug-in Manager close button was not found")
         confirm.click_input()
         time.sleep(0.3)
 
     def _blocking_dialog_text(self) -> str | None:
-        for control in self._process_controls("Window"):
+        for control in Desktop(backend="uia").windows(process=self.pid, visible_only=True):
             auto_id = self._safe_auto_id(control)
             if "DialogMessageBox" not in auto_id:
                 continue

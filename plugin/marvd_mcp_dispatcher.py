@@ -13,11 +13,12 @@ import hmac
 import importlib
 import importlib.util
 import json
+import math
 import os
 import sys
 import traceback
 import uuid
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
@@ -104,7 +105,7 @@ def _scene_snapshot() -> dict[str, Any]:
         try:
             if key == "fabric_count":
                 try:
-                    snapshot[key] = _safe_call(module, names, True)
+                    snapshot[key] = _safe_call(module, names, False)
                 except TypeError:
                     snapshot[key] = _safe_call(module, names)
             else:
@@ -214,7 +215,74 @@ def _probe_runtime() -> dict[str, Any]:
     }
 
 
-def _invoke_api(operation: dict[str, Any]) -> Any:
+class NativeInputError(ValueError):
+    pass
+
+
+@contextmanager
+def _native_json_input(path: str):
+    """Keep Windows writers out until the native importer has consumed the file."""
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                      wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel.CreateFileW(path, 0x80000000, 1, None, 3, 0x80, None)
+        if handle == ctypes.c_void_p(-1).value:
+            raise NativeInputError(f"Pattern JSON cannot be opened for stable reading: {ctypes.WinError(ctypes.get_last_error())}")
+        try:
+            descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+        except Exception:
+            kernel.CloseHandle(handle)
+            raise
+        stream = os.fdopen(descriptor, "rb")
+    else:
+        stream = open(path, "rb")
+    with stream:
+        validator = _shared_module("native_pattern_json")
+        raw = stream.read(validator.MAX_BYTES + 1)
+        validator.validate_native_pattern_json(raw)
+        yield
+
+
+def _preflight_pattern_edit(module, function, args, kwargs):
+    validator = _shared_module("native_pattern_json")
+    if function == "CreatePatternWithPoints":
+        points = args[0] if args else kwargs.get("arg0", kwargs.get("_points"))
+        if isinstance(points, (list, tuple)) and all(
+            isinstance(p, (list, tuple)) and len(p) == 3 and p[2] == 0 for p in points
+        ):
+            validator.validate_straight_outline([p[:2] for p in points])
+    elif function == "MovePatternPoint":
+        values = list(args) if args else [kwargs.get(f"arg{i}") for i in range(4)]
+        if len(values) != 4 or type(values[0]) is not int or type(values[1]) is not int:
+            raise NativeInputError("MovePatternPoint requires pattern index, point index and XY coordinates")
+        if values[0] < 0 or values[0] >= module.GetPatternCount() or values[1] < 0:
+            raise NativeInputError("Point-edit target is outside the current pattern list")
+        if any(type(v) not in (int, float) or not math.isfinite(v) for v in values[2:]):
+            raise NativeInputError("Point-edit coordinates must be finite numbers")
+        raw = json.loads(module.GetPatternInputInformation(values[0]))
+        patterns = raw.get("Pattern InputInformation", [])
+        if len(patterns) != 1:
+            raise NativeInputError("Cannot resolve the point-edit outline")
+        source = patterns[0]
+        points, lines = source.get("PointList", [])[1:], source.get("LineList", [])[1:]
+        if points and lines and all(line.get("Line type") == "Straight type" for line in lines):
+            if [int(p["Point index"]) for p in points] != list(range(len(points))):
+                raise NativeInputError("Point-edit outline indices are not consecutive")
+            if not 0 <= values[1] < len(points):
+                raise NativeInputError("Point-edit index is outside the current outline")
+            proposed = [[float(p["Point positionX"]), float(p["Point positionY"])] for p in points]
+            proposed[values[1]] = values[2:]
+            validator.validate_straight_outline(proposed)
+
+
+def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
     module_name = operation.get("module")
     function_name = operation.get("function")
     if module_name not in API_MODULES:
@@ -231,7 +299,31 @@ def _invoke_api(operation: dict[str, Any]) -> Any:
         raise AttributeError(f"{module_name}.{function_name} is not callable")
     args = _decode(operation.get("args", []))
     kwargs = _decode(operation.get("kwargs", {}))
-    value = function(*args, **kwargs)
+    native_entered = False
+    def call():
+        nonlocal native_entered
+        native_entered = True
+        if before_native is not None:
+            before_native()
+        return function(*args, **kwargs)
+
+    try:
+        if module_name == "utility_api" and function_name == "Simulate":
+            _shared_module("simulation_limits").simulation_steps(args, kwargs)
+        if module_name == "pattern_api" and function_name in {"CreatePatternWithPoints", "MovePatternPoint"}:
+            _preflight_pattern_edit(module, function_name, args, kwargs)
+        if module_name == "pattern_api" and function_name == "ImportPatternJSON":
+            path = args[0] if args else kwargs.get("arg0", kwargs.get("_path"))
+            if not isinstance(path, str) or not Path(path).is_absolute():
+                raise NativeInputError("ImportPatternJSON requires an absolute file path")
+            with _native_json_input(path):
+                value = call()
+        else:
+            value = call()
+    except (ValueError, TypeError, KeyError, OSError) as error:
+        if not native_entered:
+            raise NativeInputError(str(error)) from error
+        raise
     if module_name == "export_api" and function_name in {"ExportZPrj", "ExportZPrjW"}:
         expected = args[0] if args and isinstance(args[0], str) else kwargs.get("_filePath")
         _validate_saved_project(value, expected)
@@ -585,6 +677,24 @@ def _claim_request(*, allow_legacy: bool = True) -> tuple[Path, dict[str, Any]] 
         except (KeyError, TypeError, ValueError):
             deadline = None
         if deadline is not None and datetime.now(UTC) > deadline:
+            # A discarded queue item must settle explicitly; otherwise a timed-out
+            # client can never distinguish expiry from a still-running native call.
+            secret = SECRET_PATH.read_bytes() if SECRET_PATH.is_file() else b""
+            if len(secret) >= 32 and _verify(request, secret) and request.get("request_id") == source.stem:
+                operation = request.get("operation") if isinstance(request.get("operation"), dict) else {}
+                response = {
+                    "status": "precondition_failed", "request_id": source.stem,
+                    "session_id": request.get("session_id"), "protocol_version": PROTOCOL_VERSION,
+                    "target_pid": os.getpid(), "target_instance": request.get("target_instance"),
+                    "capability_id": operation.get("capability_id", "unknown"),
+                    "route": "python_api" if operation.get("kind") == "api" else "workflow",
+                    "changed": False, "effect_state": "none", "native_started": False,
+                    "success_scope": "not_executed", "result": None,
+                    "reason_code": "REQUEST_EXPIRED_BEFORE_DISPATCH",
+                    "error": "Request deadline expired before native entry",
+                }
+                response["signature"] = _sign(response, secret)
+                _atomic_write_json(RESPONSES_DIR / source.name, response)
             with suppress(FileNotFoundError):
                 os.replace(source, FAILED_DIR / source.name)
             continue
@@ -623,6 +733,9 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
         "scene_fingerprint": None,
         "error": None,
         "signature": "",
+        "session_id": request.get("session_id"),
+        "protocol_version": PROTOCOL_VERSION,
+        "target_instance": request.get("target_instance"),
     }
     if request.get("target_pid") is not None:
         response["target_pid"] = os.getpid()
@@ -653,7 +766,14 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             if kind == "probe":
                 value = _probe_runtime()
             elif kind == "api":
-                value = _invoke_api(operation)
+                response["changed"] = False
+                response["effect_state"] = "none"
+                response["native_started"] = False
+                def entered():
+                    response["native_started"] = True
+                    response["changed"] = request.get("risk") != "read_only"
+                    response["effect_state"] = "unknown" if response["changed"] else "none"
+                value = _invoke_api(operation, before_native=entered)
             elif kind == "workflow":
                 value = _workflow(str(operation.get("workflow")), operation.get("kwargs", {}))
             else:
@@ -663,6 +783,13 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             if kind == "workflow" and operation.get("workflow") in {"checkpoint", "save_project"}:
                 response["success_scope"] = "artifact_presence"
             response["result"] = _serialize(value)
+    except NativeInputError as error:
+        response["status"] = "precondition_failed"
+        response["error"] = str(error)
+        response["changed"] = False
+        response["effect_state"] = "none"
+        response["native_started"] = False
+        response["reason_code"] = getattr(error.__cause__, "reason_code", "NATIVE_INPUT_INVALID")
     except Exception as error:
         response["error"] = f"{type(error).__name__}: {error}"
         response["warnings"].append(traceback.format_exc(limit=8)[-12000:])
@@ -731,7 +858,7 @@ def _running_in_md() -> bool:
     }
 
 
-def _pump_module() -> Any:
+def _shared_module(module_name: str) -> Any:
     # Both the source checkout and wheel register this standalone script directly;
     # load only stdlib shared helpers, without requiring a host site-packages path.
     script_root = Path(__file__).resolve().parent
@@ -759,7 +886,11 @@ def _pump_module() -> Any:
         except BaseException:
             sys.modules.pop(name, None)
             raise
-    return importlib.import_module(f"{name}.ui_pump")
+    return importlib.import_module(f"{name}.{module_name}")
+
+
+def _pump_module() -> Any:
+    return _shared_module("ui_pump")
 
 
 def main() -> None:

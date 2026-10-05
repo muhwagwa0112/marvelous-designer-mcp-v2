@@ -30,10 +30,15 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
         return UIAutomation(pid)
 
     def dispatcher_factory(pid):
-        target_pid = int(select_instance(pid)["pid"])
+        from .ui_bootstrap import require_matching_state_root
 
-        def bootstrap(request_id):
-            ui_factory(target_pid).invoke_dispatcher(request_id)
+        target_pid = int(select_instance(pid)["pid"])
+        require_matching_state_root(target_pid, root)
+
+        def bootstrap(request_id, timeout=30.0):
+            from .ui_bootstrap import invoke_dispatcher
+
+            invoke_dispatcher(target_pid, request_id, timeout=timeout)
 
         return DispatcherClient(
             pid=target_pid,

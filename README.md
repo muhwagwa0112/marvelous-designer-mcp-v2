@@ -1,5 +1,53 @@
 # MarvD MCP — v2 compatibility / v3 alpha
 
+## Ordinary garment authoring
+
+Use the ordinary document runtime for making garments. Fixture deployments are
+for their explicitly installed workflows and do not grant permission to edit an
+arbitrary open document.
+
+```powershell
+uv run python -m marvd_mcp.install --authoring --name marvd --replace-existing
+uv run python -m marvd_mcp --runtime authoring
+```
+
+The authoring installer backs up the affected configuration, replaces only the
+selected MCP entry, preserves its timeouts and unrelated settings, and keeps
+other MD plug-ins. It uses the shared default dispatcher state directory.
+Restart existing MCP connections and MD after updating this source; resident
+modules already loaded in those processes retain their previous code.
+An MCP-only `--state-root` cannot change the environment of an already running
+MD process; a mismatch is reported before dispatch. Bootstrap UI work runs in
+a bounded subprocess, so an unresponsive accessibility provider does not hold
+the MCP caller indefinitely.
+
+`--runtime qualified --deployment <path>` explicitly selects an installed
+deployment. Existing `--deployment <path>` commands remain supported. The
+status response identifies the selected runtime and its actual registered
+plug-in title.
+
+For longer draping, call `md_simulation_run(steps=120, chunk_steps=5)`. It returns
+a job immediately; use `md_job_get` to observe completed steps and `md_job_cancel`
+to stop between calls. Ordinary raw `Simulate` calls accept 1–10 steps; larger
+requests return `SIMULATION_BATCH_REQUIRED` before native entry. Separate calls
+do not assert continuous solver history. A single native call can still be slow
+or unresponsive and cannot be forcibly cancelled by the bridge.
+
+After an authoring timeout, use `md_request_status(request_id)` rather than
+repeating the operation. Signed original requests and responses remain available
+across client sessions and MD exits. Unsettled requests block fresh dispatch for
+the same process instance. An authenticated late result can settle a job; a
+partially finished simulation remains interrupted without replaying its remaining
+steps. Transactions from exited processes retain their checkpoints and do not
+suppress checkpoints in a newly started MD process.
+
+Native pattern JSON imports receive bounded geometry, reference and sewing
+preflight before MD reads the file. On Windows the input stays open without
+write sharing until import returns. Straight pattern creation and point edits
+also reject definite outline intersections and degeneracies before native entry.
+Curved-path validation is limited; preflight does not guarantee that MD's native
+importer or simulation will not crash.
+
 API and workflow calls now use a resident Win32 message-only bridge in MD.
 The first connection starts the plug-in once; subsequent requests post a
 wake-up message to its hidden window and run on MD's main thread without

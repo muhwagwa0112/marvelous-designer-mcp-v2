@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .atomic import atomic_write_json, read_json
 from .config import JOBS_DIR
 from .lock import InterProcessLock
 from .models import JobRecord, utc_now
 
-TERMINAL = {"completed", "failed", "cancelled", "unknown_outcome", "input_required"}
+if TYPE_CHECKING:
+    from .ipc import DispatcherClient
+
+TERMINAL = {"completed", "failed", "cancelled", "unknown_outcome", "input_required", "interrupted"}
 
 
 class JobStore:
@@ -70,7 +73,80 @@ class JobStore:
                 "ok": "completed",
                 "unknown_outcome": "unknown_outcome",
                 "input_required": "input_required",
+                "cancelled": "cancelled",
+                "interrupted": "interrupted",
             }.get(status, "failed")
+            job.result = result
+            native = result.get("native_result")
+            request_id = result.get("request_id") or (
+                native.get("request_id") if isinstance(native, dict) else None
+            )
+            if request_id:
+                job.request_id = request_id
+            self._write(job)
+            return job
+
+    def reconcile(self, job_id: str, dispatcher: DispatcherClient) -> JobRecord:
+        """Settle a timed-out job only from its authenticated, correlated late response.
+
+        This never invokes native work and never resumes a partially completed workflow.
+        A late simulation chunk can advance its count but never restart remaining work.
+        """
+        with self._lock(job_id):
+            job = self.get(job_id)
+            if job.status != "unknown_outcome":
+                return job
+            request_id = job.request_id or (job.result or {}).get("request_id")
+            if not request_id:
+                return job
+            result = dispatcher.observe(request_id)
+            if not result.get("authenticated_response") or result.get("transport_state") != "responded":
+                return job
+            if result.get("request_id") != request_id:
+                raise ValueError("Late response request does not match the job")
+            if job.capability_id == "workflow.simulation_chunks":
+                progress = dict(job.result or {})
+                native = progress.get("native_result") or {}
+                if (native.get("request_id") != request_id
+                        or native.get("capability_id") != result.get("capability_id")):
+                    raise ValueError("Late response does not match the pending simulation dispatch")
+                pending = progress.get("pending_chunk_steps", 0)
+                completed = progress.get("completed_steps", 0)
+                requested = progress.get("requested_steps", 0)
+                if any(type(value) is not int or value < 0 for value in (pending, completed, requested)):
+                    raise ValueError("Invalid simulation step accounting")
+                if completed + pending > requested:
+                    raise ValueError("Pending simulation chunk exceeds requested steps")
+                confirmed = (
+                    result.get("capability_id") == "api.utility_api.Simulate"
+                    and result.get("status") == "ok" and result.get("result") is True
+                )
+                if confirmed:
+                    completed += pending
+                progress["native_result"] = result
+                progress["completed_steps"] = completed
+                progress["remaining_steps"] = requested - completed
+                progress["late_response_observed"] = True
+                if result.get("status") == "unknown_outcome":
+                    job.status = "unknown_outcome"
+                else:
+                    progress["pending_chunk_steps"] = 0
+                    job.status = "completed" if confirmed and completed == requested else "interrupted"
+                progress["status"] = "ok" if job.status == "completed" else job.status
+                progress["effect_state"] = (
+                    "applied" if job.status == "completed"
+                    else "partial" if confirmed else result.get("effect_state", "unknown")
+                )
+                job.result = progress
+                self._write(job)
+                return job
+            if result.get("capability_id") != job.capability_id:
+                raise ValueError("Late response capability does not match the job")
+            job.status = {
+                "ok": "completed", "unknown_outcome": "unknown_outcome",
+                "input_required": "input_required",
+            }.get(result.get("status"), "failed")
+            job.request_id = request_id
             job.result = result
             self._write(job)
             return job

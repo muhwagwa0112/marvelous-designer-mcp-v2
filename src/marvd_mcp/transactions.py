@@ -20,7 +20,8 @@ class TransactionStore:
         atomic_write_json(self.path, value)
 
     def begin(
-        self, checkpoint_path: str | None, scene_fingerprint: str | None
+        self, checkpoint_path: str | None, scene_fingerprint: str | None,
+        *, target_pid: int | None = None, process_start_time: int | None = None,
     ) -> TransactionRecord:
         with InterProcessLock("transactions", directory=self.path.parent / "locks"):
             transactions = self._load()
@@ -30,6 +31,8 @@ class TransactionStore:
                 id=str(uuid.uuid4()),
                 checkpoint_path=checkpoint_path,
                 scene_fingerprint=scene_fingerprint,
+                target_pid=target_pid,
+                process_start_time=process_start_time,
             )
             transactions[transaction.id] = transaction.model_dump(mode="json")
             self._save(transactions)
@@ -48,6 +51,8 @@ class TransactionStore:
         return None
 
     def set_status(self, transaction_id: str, status: str) -> TransactionRecord:
+        if status not in {"committed", "rolled_back", "interrupted"}:
+            raise ValueError("Unsupported transaction terminal status")
         with InterProcessLock("transactions", directory=self.path.parent / "locks"):
             transactions = self._load()
             value = transactions.get(transaction_id)

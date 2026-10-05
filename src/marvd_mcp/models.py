@@ -138,10 +138,12 @@ class TransactionRecord(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
-    status: Literal["active", "committed", "rolled_back"] = "active"
+    status: Literal["active", "committed", "rolled_back", "interrupted"] = "active"
     created_at: datetime = Field(default_factory=utc_now)
     checkpoint_path: str | None = None
     scene_fingerprint: str | None = None
+    target_pid: int | None = None
+    process_start_time: int | None = None
 
 
 class DraftPoint(BaseModel):

@@ -2274,10 +2274,24 @@ class V3Facade:
         value = operation.model_dump(mode="json")
         if value["kind"] == "probe":
             value["kind"] = "workflow"
-        binding = self.session.binding(value)
+        try:
+            binding = self.session.binding(value)
+        except ValueError as error:
+            if str(error) != "CONTRACT_UNRESOLVED":
+                raise
+            return {"status": "precondition_failed", "capability_id": value["capability_id"],
+                    "changed": False, "effect_state": "none", "transport_state": "not_submitted",
+                    "api_outcome": "not_called", "native_started": False,
+                    "reason_code": "CONTRACT_UNRESOLVED", "error": str(error)}
         from .shared.call_binding import normalize_call
 
-        value = normalize_call(value, binding)
+        try:
+            value = normalize_call(value, binding)
+        except (ValueError, TypeError) as error:
+            return {"status": "precondition_failed", "capability_id": value["capability_id"],
+                    "changed": False, "effect_state": "none", "transport_state": "not_submitted",
+                    "api_outcome": "not_called", "native_started": False,
+                    "reason_code": "CALL_BINDING_INVALID", "error": str(error)}
         effects = set(binding["effects"])
         if effects & {"destructive", "external"}:
             return {

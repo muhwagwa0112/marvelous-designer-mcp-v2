@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import inspect
 import json
 import math
+import os
 import time
 import uuid
 from collections.abc import Callable
@@ -28,12 +30,15 @@ class DispatcherClient:
         requests_dir: Path = REQUESTS_DIR,
         responses_dir: Path = RESPONSES_DIR,
         pid: int | None = None,
-        bootstrap: Trigger | None = None,
+        bootstrap: Callable[..., None] | None = None,
+        read_only: bool = False,
     ) -> None:
         if pid is not None and (type(pid) is not int or pid < 1):
             raise ValueError("A positive target PID is required")
-        if trigger is None and pid is None:
+        if trigger is None and pid is None and not read_only:
             raise ValueError("Resident dispatch requires a target PID")
+        if read_only and (secret is None or trigger is not None or bootstrap is not None):
+            raise ValueError("Observation requires an existing secret and no delivery callbacks")
         self.trigger = trigger
         self.pid = pid
         self.bootstrap = bootstrap
@@ -41,6 +46,260 @@ class DispatcherClient:
         self.secret = secret if secret is not None else load_or_create_secret()
         self.requests_dir = requests_dir
         self.responses_dir = responses_dir
+        self.history_dir = requests_dir.parent / "transport_requests"
+        self.pending_dir = requests_dir.parent / "transport_pending"
+        self.publication_dir = requests_dir.parent / "transport_publication"
+        self.read_only = read_only
+
+    @classmethod
+    def observer(
+        cls, state_root: Path, *, pid: int | None = None, secret: bytes | None = None,
+    ) -> DispatcherClient:
+        """Open existing transport state without discovering MD or creating a secret.
+
+        None observes any recorded PID, including exited processes. All observation
+        methods on this client leave runtime files unchanged; submit is disabled.
+        """
+        root = Path(state_root)
+        existing_secret = secret if secret is not None else (root / "secret.bin").read_bytes()
+        if len(existing_secret) < 32:
+            raise ValueError("Existing dispatcher secret is too short")
+        return cls(
+            pid=pid, secret=existing_secret, requests_dir=root / "requests",
+            responses_dir=root / "responses", read_only=True,
+        )
+
+    def _write_phase(self, request: dict[str, Any], phase: str) -> None:
+        marker = {
+            "request_id": request["request_id"], "request_signature": request["signature"],
+            "phase": phase,
+        }
+        marker["signature"] = sign_mapping(marker, self.secret)
+        directory = self.publication_dir if phase == "not_submitted" else self.pending_dir
+        atomic_write_json(directory / self._request_name(request["request_id"]), marker)
+
+    def _read_phase(self, directory: Path, request: dict[str, Any]) -> str | None:
+        path = directory / self._request_name(request["request_id"])
+        try:
+            with path.open("rb") as stream:
+                raw = stream.read(4097)
+        except FileNotFoundError:
+            return None
+        if len(raw) > 4096:
+            raise ValueError("Publication record too large")
+        value = json.loads(raw)
+        if not isinstance(value, dict) or not verify_mapping(value, self.secret):
+            raise ValueError("Publication record signature rejected")
+        if (value.get("request_id") != request["request_id"]
+                or value.get("request_signature") != request["signature"]):
+            raise ValueError("Publication record identity mismatch")
+        phase = value.get("phase")
+        if phase not in {"publishing", "published", "not_submitted"}:
+            raise ValueError("Unknown publication phase")
+        return phase
+
+    def _retire_pending(self, request_id: str) -> None:
+        if not self.read_only:
+            try:
+                (self.pending_dir / self._request_name(request_id)).unlink(missing_ok=True)
+            except OSError:
+                pass  # A cleanup failure cannot invalidate an authenticated native response.
+
+    @staticmethod
+    def _request_name(request_id: str) -> str:
+        if not isinstance(request_id, str) or str(uuid.UUID(request_id)) != request_id:
+            raise ValueError("Request id must be a canonical UUID")
+        return f"{request_id}.json"
+
+    @staticmethod
+    def _process_state(pid: int | None, instance: dict[str, Any] | None) -> str:
+        """A missing heartbeat is not evidence of process exit or native completion."""
+        if pid is None or os.name != "nt":
+            return "unknown"
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        handle = kernel32.OpenProcess(0x100000 | 0x1000, False, pid)
+        if not handle:
+            return "exited" if ctypes.get_last_error() == 87 else "unknown"
+        try:
+            wait = kernel32.WaitForSingleObject(handle, 0)
+            if wait == 0:
+                return "exited"
+            if wait != 258:
+                return "unknown"
+            if instance and instance.get("process_start_time") is not None:
+                created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
+                if not kernel32.GetProcessTimes(
+                    handle, ctypes.byref(created), ctypes.byref(exited),
+                    ctypes.byref(kernel), ctypes.byref(user),
+                ):
+                    return "unknown"
+                started = (created.dwHighDateTime << 32) | created.dwLowDateTime
+                if started != instance["process_start_time"]:
+                    return "replaced"
+            return "alive"
+        finally:
+            kernel32.CloseHandle(handle)
+
+    def _read_request(self, request_id: str) -> dict[str, Any]:
+        name = self._request_name(request_id)
+        for directory in (
+            self.history_dir, self.requests_dir.parent / "processing",
+            self.requests_dir, self.requests_dir.parent / "failed",
+        ):
+            path = directory / name
+            try:
+                with path.open("rb") as stream:
+                    raw = stream.read(MAX_REQUEST_BYTES + 1)
+            except FileNotFoundError:
+                continue
+            if len(raw) > MAX_REQUEST_BYTES:
+                raise ValueError("Request exceeds dispatcher size limit")
+            request = json.loads(raw)
+            if not isinstance(request, dict) or not verify_mapping(request, self.secret):
+                raise ValueError("Request signature rejected")
+            if request.get("request_id") != request_id:
+                raise ValueError("Request identity mismatch")
+            DispatchRequest.model_validate(request)
+            if self.pid is not None and request.get("target_pid") != self.pid:
+                raise ValueError("Request target PID mismatch")
+            if directory != self.history_dir and not self.read_only:
+                atomic_write_json(self.history_dir / name, request)
+            return request
+        raise LookupError(f"No authenticated request available: {request_id}")
+
+    def _read_response(self, request: dict[str, Any]) -> dict[str, Any] | None:
+        path = self.responses_dir / self._request_name(request["request_id"])
+        try:
+            with path.open("rb") as stream:
+                raw = stream.read(16 * 1024 * 1024 + 1)
+        except FileNotFoundError:
+            return None
+        if len(raw) > 16 * 1024 * 1024:
+            raise ValueError("Response too large")
+        response = json.loads(raw)
+        if not isinstance(response, dict) or not verify_mapping(response, self.secret):
+            raise ValueError("Response signature rejected")
+        operation = request["operation"]
+        route = "python_api" if operation["kind"] == "api" else "workflow"
+        for key, expected in (
+            ("request_id", request["request_id"]),
+            ("capability_id", operation["capability_id"]), ("route", route),
+        ):
+            if response.get(key) != expected:
+                raise ValueError(f"Response {key} mismatch")
+        for key in ("session_id", "protocol_version", "target_instance"):
+            if key in response and response[key] != request.get(key):
+                raise ValueError(f"Response {key} mismatch")
+        if request.get("target_pid") is not None and (
+            type(response.get("target_pid")) is not int
+            or response["target_pid"] != request["target_pid"]
+        ):
+            raise ValueError("Response target PID mismatch")
+        if response.get("status") not in {
+            "ok", "input_required", "unavailable_dependency", "precondition_failed",
+            "unknown_outcome", "cancel_requested", "error",
+        }:
+            raise ValueError("Unknown response status")
+        response.pop("signature", None)
+        response["authenticated_response"] = True
+        response["transport_state"] = "responded"
+        response["request_provenance"] = {
+            key: request.get(key)
+            for key in ("request_id", "session_id", "protocol_version", "target_pid", "target_instance")
+        }
+        self._retire_pending(request["request_id"])
+        return response
+
+    def observe(self, request_id: str) -> dict[str, Any]:
+        """Observe an authenticated request without invoking, replaying or deleting it.
+
+        Observation remains available across client sessions and process restarts.
+        A final response settles transport only; its native effect semantics are preserved.
+        """
+        request = self._read_request(request_id)
+        return self._observe_request(request)
+
+    def _observe_request(self, request: dict[str, Any]) -> dict[str, Any]:
+        rejection = None
+        try:
+            response = self._read_response(request)
+            if response is not None:
+                return response
+        except (OSError, ValueError, TypeError) as error:
+            rejection = f"Response rejected: {error}"
+        process = self._process_state(request.get("target_pid"), request.get("target_instance"))
+        not_submitted = False
+        try:
+            not_submitted = self._read_phase(self.publication_dir, request) == "not_submitted"
+        except (OSError, ValueError, TypeError) as error:
+            rejection = rejection or f"Publication record rejected: {error}"
+        changed = not not_submitted and request["risk"] != Risk.READ_ONLY
+        state = "native_busy" if changed else "pending"
+        if process in {"exited", "replaced"}:
+            state = "target_exited" if process == "exited" else "target_replaced"
+            self._retire_pending(request["request_id"])
+        if not_submitted:
+            state = "not_submitted"
+            self._retire_pending(request["request_id"])
+        operation = request["operation"]
+        return {
+            "status": "precondition_failed" if not_submitted else "unknown_outcome",
+            "request_id": request["request_id"],
+            "capability_id": operation["capability_id"],
+            "route": "python_api" if operation["kind"] == "api" else "workflow",
+            "target_pid": request.get("target_pid"),
+            "target_instance": request.get("target_instance"),
+            "changed": changed, "effect_state": "unknown" if changed else "none",
+            "result": None, "artifacts": [], "evidence": [],
+            "warnings": ["Not submitted"] if not_submitted else [
+                "No authenticated final response; not automatically retried"
+            ],
+            "duration_ms": 0, "scene_fingerprint": None,
+            "error": rejection or (
+                "Request was not published to the native queue" if not_submitted else
+                "Target process ended before an authenticated response was observed"
+                if process in {"exited", "replaced"}
+                else "Native request is unsettled; completion and effects remain unknown"
+            ),
+            "authenticated_response": False, "transport_state": state,
+            "process_state": process,
+        }
+
+    def pending(self) -> list[dict[str, Any]]:
+        """Unsettled requests for this process, including pre-upgrade processing files.
+
+        Dead/reused PIDs are returned for inspection but do not block a new instance.
+        Only incomplete markers and active queue/processing files are scanned.
+        History and responses remain individually inspectable without an ever-growing scan.
+        """
+        active_ids = {
+            path.stem for directory in (self.requests_dir, self.requests_dir.parent / "processing")
+            for path in directory.glob("*.json")
+        }
+        ids = active_ids | {path.stem for path in self.pending_dir.glob("*.json")}
+        result = []
+        for request_id in sorted(ids):
+            try:
+                request = self._read_request(request_id)
+                if request_id not in active_ids and self._read_phase(self.pending_dir, request) not in {
+                    "publishing", "published",
+                }:
+                    continue
+            except (LookupError, OSError, ValueError, TypeError):
+                continue  # Foreign or unauthenticated records cannot assert native activity.
+            observed = self._observe_request(request)
+            if not observed["authenticated_response"] and observed["transport_state"] != "not_submitted":
+                result.append(observed)
+        return result
 
     def _read_pump(self) -> dict[str, Any] | None:
         from .shared.pump_protocol import pump_path, process_start_time, read_pump
@@ -84,6 +343,15 @@ class DispatcherClient:
             raise RuntimeError("BACKGROUND_PUMP_UNAVAILABLE; reconnect the bridge explicitly")
         if self.bootstrap is None:
             raise RuntimeError("Resident dispatcher pump is absent and no bootstrap is configured")
+        # Select the calling convention before entering the callable. A TypeError
+        # from a delivered bootstrap must never cause a second invocation.
+        signature = inspect.signature(self.bootstrap)
+        try:
+            signature.bind(request_id, timeout=max(0.0, deadline - time.monotonic()))
+            accepts_timeout = True
+        except TypeError:
+            signature.bind(request_id)
+            accepts_timeout = False
         start_path = pump_path(self.requests_dir.parent, self.pid).with_suffix(".startup.json")
         physical = {"pid": self.pid, "process_start_time": process_start_time(self.pid)}
         try:
@@ -98,11 +366,26 @@ class DispatcherClient:
         attempted = {"instance": physical, "request_id": request_id}
         attempted["signature"] = sign_mapping(attempted, self.secret)
         atomic_write_json(start_path, attempted)
-        self.bootstrap(request_id)
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                from .ui_bootstrap import BootstrapError
+
+                raise BootstrapError("Bootstrap deadline expired", delivery_uncertain=False)
+            if accepts_timeout:
+                self.bootstrap(request_id, timeout=remaining)
+            else:
+                self.bootstrap(request_id)
+        except Exception as error:
+            if getattr(error, "delivery_uncertain", None) is False:
+                start_path.unlink(missing_ok=True)
+            raise
         while time.monotonic() < deadline:
             info = self._read_pump()
             if info is not None:
                 return info
+            if self._process_state(self.pid, physical) in {"exited", "replaced"}:
+                raise RuntimeError("TARGET_EXITED: MD ended during dispatcher bootstrap")
             time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
         raise TimeoutError("Resident dispatcher pump bootstrap timed out")
 
@@ -115,6 +398,8 @@ class DispatcherClient:
         confirmation_token: str | None = None,
         expected_scene_fingerprint: str | None = None,
     ) -> dict[str, Any]:
+        if self.read_only:
+            raise RuntimeError("Observation-only dispatcher cannot submit native work")
         if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("Timeout must be positive and finite")
         started = time.monotonic()
@@ -127,6 +412,7 @@ class DispatcherClient:
             return {
                 "status": "unknown_outcome" if submitted else "precondition_failed",
                 "request_id": request_id,
+                "target_pid": self.pid,
                 "capability_id": operation.capability_id,
                 "route": route,
                 "changed": changed,
@@ -139,6 +425,27 @@ class DispatcherClient:
                 "scene_fingerprint": None,
                 "error": error,
             }
+
+        def busy_outcome() -> dict[str, Any] | None:
+            unsettled = [
+                item for item in self.pending()
+                if item["transport_state"] not in {"target_exited", "target_replaced"}
+            ]
+            if not unsettled:
+                return None
+            result = outcome("NATIVE_BUSY: observe unsettled requests before fresh dispatch", False)
+            result["transport_state"] = "native_busy"
+            result["pending_request_ids"] = [item["request_id"] for item in unsettled]
+            result["result"] = {"pending": unsettled}
+            return result
+
+        busy = busy_outcome()
+        if busy is not None:
+            return busy
+        if self._process_state(self.pid, None) == "exited":
+            result = outcome("TARGET_EXITED: target process is no longer running", False)
+            result["transport_state"] = "target_exited"
+            return result
 
         request = DispatchRequest(
             request_id=request_id,
@@ -162,16 +469,18 @@ class DispatcherClient:
         self.requests_dir.mkdir(parents=True, exist_ok=True)
         self.responses_dir.mkdir(parents=True, exist_ok=True)
         request_path = self.requests_dir / f"{request_id}.json"
-        response_path = self.responses_dir / f"{request_id}.json"
         submitted = False
         try:
             with InterProcessLock(
                 name=f"dispatcher-{self.pid}" if self.trigger is None else "dispatcher",
-                timeout=max(0.0, deadline - time.monotonic()),
+                timeout=0.0,
                 directory=self.requests_dir.parent / "locks",
             ):
                 if time.monotonic() >= deadline:
                     return outcome("Deadline expired before submission", False)
+                busy = busy_outcome()
+                if busy is not None:
+                    return busy
                 pump = None
                 if self.trigger is None:
                     try:
@@ -182,10 +491,44 @@ class DispatcherClient:
                         )
                     if time.monotonic() >= deadline:
                         return outcome("Deadline expired before submission", False)
+                    if pump.get("busy"):
+                        result = outcome("NATIVE_BUSY: the authenticated dispatcher is executing", False)
+                        result["transport_state"] = "native_busy"
+                        return result
                     payload["target_instance"] = pump["instance"]
                     payload["signature"] = sign_mapping(payload, self.secret)
-                atomic_write_json(request_path, payload)
+                if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > MAX_REQUEST_BYTES:
+                    return outcome("Request exceeds dispatcher size limit", False)
+                # Keep signed provenance independently of the incomplete-request index.
+                try:
+                    atomic_write_json(self.history_dir / request_path.name, payload)
+                except OSError as error:
+                    return outcome(f"Request provenance could not be persisted: {error}", False)
+                staged_path = self.requests_dir / f".{request_id}.unpublished"
+                try:
+                    atomic_write_json(staged_path, payload)
+                    self._write_phase(payload, "publishing")
+                    # No fallible cleanup follows this commit inside the try. If replace
+                    # raises, this request was never made visible to the native queue.
+                    os.replace(staged_path, request_path)
+                except OSError as error:
+                    try:
+                        self._write_phase(payload, "not_submitted")
+                    except OSError:
+                        pass  # Preserve conservative uncertainty if even state persistence fails.
+                    self._retire_pending(request_id)
+                    try:
+                        staged_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    result = outcome(f"Request was not published: {error}", False)
+                    result["transport_state"] = "not_submitted"
+                    return result
                 submitted = True  # A trigger can deliver an input and then raise.
+                try:
+                    self._write_phase(payload, "published")
+                except OSError:
+                    pass  # The signed publishing marker already protects this submitted request.
                 try:
                     if self.trigger is not None:
                         self.trigger(request_id)
@@ -196,56 +539,25 @@ class DispatcherClient:
                 except Exception as error:
                     return outcome(f"Trigger delivery uncertain: {type(error).__name__}", True)
                 while time.monotonic() < deadline:
-                    if response_path.exists():
-                        try:
-                            if response_path.stat().st_size > 16 * 1024 * 1024:
-                                raise ValueError("Response too large")
-                            response = read_json(response_path)
-                            if not isinstance(response, dict) or not verify_mapping(
-                                response, self.secret
-                            ):
-                                raise ValueError("Response signature rejected")
-                            if (
-                                response.get("request_id") != request_id
-                                or response.get("capability_id") != operation.capability_id
-                                or response.get("route") != route
-                            ):
-                                raise ValueError("Response identity mismatch")
-                            if (
-                                "session_id" in response
-                                and response["session_id"] != self.session_id
-                            ):
-                                raise ValueError("Response session mismatch")
-                            if (
-                                "protocol_version" in response
-                                and response["protocol_version"] != request.protocol_version
-                            ):
-                                raise ValueError("Response protocol mismatch")
-                            if self.pid is not None and (
-                                type(response.get("target_pid")) is not int
-                                or response["target_pid"] != self.pid
-                            ):
-                                raise ValueError("Response target PID mismatch")
-                            if response.get("status") not in {
-                                "ok",
-                                "input_required",
-                                "unavailable_dependency",
-                                "precondition_failed",
-                                "unknown_outcome",
-                                "cancel_requested",
-                                "error",
-                            }:
-                                raise ValueError("Unknown response status")
-                        except (ValueError, TypeError, OSError) as error:
-                            quarantine = self.responses_dir / "quarantine"
-                            quarantine.mkdir(exist_ok=True)
-                            if response_path.exists():
-                                response_path.replace(quarantine / response_path.name)
-                            return outcome(f"Response rejected: {error}", True)
-                        response_path.unlink()
-                        response.pop("signature", None)
+                    try:
+                        response = self._read_response(payload)
+                    except (ValueError, TypeError, OSError) as error:
+                        return outcome(f"Response rejected: {error}", True)
+                    if response is not None:
                         return response
+                    if self._process_state(self.pid, payload.get("target_instance")) in {
+                        "exited", "replaced",
+                    }:
+                        result = self._observe_request(payload)
+                        result["duration_ms"] = int((time.monotonic() - started) * 1000)
+                        return result
                     time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
         except TimeoutError:
-            return outcome("Deadline expired while waiting for dispatch lock", submitted)
-        return outcome("Dispatcher response timed out; inspect late receipts before mutation", True)
+            result = outcome("DISPATCH_PENDING: another client owns the dispatch lock", submitted)
+            result["transport_state"] = "pending"
+            return result
+        result = self._observe_request(payload)
+        result["duration_ms"] = int((time.monotonic() - started) * 1000)
+        if not result["authenticated_response"]:
+            result["error"] = "Dispatcher response timed out; observe this request before mutation"
+        return result
