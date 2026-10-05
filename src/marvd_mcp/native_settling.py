@@ -18,6 +18,7 @@ from .settling_observation import (
     chunk_plan_valid, export_sample_data,
 )
 from .simulation_geometry import ExportGeometrySample, NativeObjGeometryObserver
+from .simulation_state_observation import NativeSimulationStateObserver
 from .workflows.simulation import _settling_area_reference, run_step_chunks
 
 SIMULATE = "api.utility_api.Simulate"
@@ -57,6 +58,7 @@ def _native_carrier(report, chunks, *, backend_unacknowledged):
     collect(report.get("native_results", []))
     collect(report.get("attempted_chunks", []))
     collect(report.get("geometry_exports", []))
+    collect(report.get("solver_state_observations", []))
     values = list(receipts.values())
     started = [value.get("native_started") for value in values]
     missing = (conflicting or backend_unacknowledged
@@ -106,13 +108,15 @@ def _native_carrier(report, chunks, *, backend_unacknowledged):
 class _TrajectoryObserver(NativeObjGeometryObserver):
     """Instrument the existing native observer; no substitute files or samples."""
 
-    def __init__(self, native, session, *, steps, maximum):
+    def __init__(self, native, session, *, steps, maximum, state_observer=None):
         self.native, self.session = native, session
         self.steps, self.maximum = steps, maximum
         self.initial_scope = None
         self.area_reference = None
         self.trajectory = None
         self.after = {}
+        self.state_observer = state_observer
+        self.baseline_sample = None
 
     def __getattr__(self, name):
         return getattr(self.native, name)
@@ -137,6 +141,8 @@ class _TrajectoryObserver(NativeObjGeometryObserver):
     def __call__(self, request_id):
         if request_id is None:
             _require(self.trajectory is None, "SETTLING_BASELINE_ALREADY_ACQUIRED")
+            if self.state_observer is not None:
+                self.state_observer.observe('before_noop_exports')
             first = self.native(None)
             first_data = self._accept(first)
             second = self.native(None)
@@ -146,6 +152,11 @@ class _TrajectoryObserver(NativeObjGeometryObserver):
             self.area_reference = _settling_area_reference(self.session, second)
             self.trajectory = ExportSettlingObservation(
                 first_data, second_data, requested_steps=self.steps, max_call_steps=self.maximum)
+            _require(self.trajectory.observation['sample_quantum'] is not None,
+                     'SETTLING_SAMPLE_RESOLUTION_UNOBSERVED')
+            self.baseline_sample = second_data
+            if self.state_observer is not None:
+                self.state_observer.observe('after_noop_exports')
             _require(self.trajectory.observation["noop_control"]["noise_linf"] == 0.0,
                      "SETTLING_NOOP_SAMPLES_DIFFER")
             return second
@@ -156,7 +167,17 @@ class _TrajectoryObserver(NativeObjGeometryObserver):
         _require(taken.request_id == request_id
                  and data.get("simulation_request_id") == request_id,
                  "SETTLING_SIMULATION_RECEIPT_SCOPE_MISMATCH")
+        # Refuse an unusable acquisition before another solver chunk, rather
+        # than discovering its changed indexing/precision after the whole budget.
+        _require(all(data.get(key) == self.baseline_sample.get(key)
+                     for key in ('topology_sha256', 'vertex_count', 'faces')),
+                 'SETTLING_VERTEX_CORRESPONDENCE_UNVERIFIED')
+        _require(data.get('quantum') is not None
+                 and data['quantum'] == self.baseline_sample['quantum'],
+                 'SETTLING_SAMPLE_RESOLUTION_CHANGED')
         self.after[request_id] = data
+        if self.state_observer is not None:
+            self.state_observer.observe('after_chunk_export', simulation_request_id=request_id)
         return taken
 
 
@@ -214,7 +235,7 @@ class NativeSettlingRunner:
                   "full_lifecycle_complete": False,
                   "remaining": ["CONTINUITY_NOT_ESTABLISHED_BY_EXPORT", "COLLISION_OBSERVER_UNAVAILABLE"],
                   "scope": "current-document calibrated geometric rest in solver-step time"}
-        native = observer = None
+        native = observer = state_observer = None
         backend_unacknowledged = False
         try:
             with session.writer():
@@ -234,7 +255,10 @@ class NativeSettlingRunner:
                 _require(type(export_config) is dict, "NATIVE_SETTLING_OBJ_PROFILE_REQUIRED")
                 native = NativeObjGeometryObserver(
                     session, self.export_factory(session, export_id), profile_config=export_config)
-                observer = _TrajectoryObserver(native, session, steps=steps, maximum=maximum)
+                state_observer = NativeSimulationStateObserver(
+                    session, runtime_fingerprint=binding['runtime_fingerprint'], timeout=self.timeout)
+                observer = _TrajectoryObserver(native, session, steps=steps, maximum=maximum,
+                                               state_observer=state_observer)
                 profile = SimulationProfile(
                     id="native_settling", purpose="preview", mode="fixed_steps", total_steps=steps,
                     chunk_steps=max(chunks), max_call_steps=maximum, timeout=self.timeout)
@@ -273,6 +297,7 @@ class NativeSettlingRunner:
                               initial_geometry_scope=deepcopy(observer.initial_scope))
                 report["initial_solver_state"] = {
                     "scope": "same document and current solver; no reset/settings mutation by this runner",
+                    "observed_configuration": deepcopy(state_observer.configuration),
                     "state_identity_observed": None, "continuity_verified": None}
                 admissible = not reference["limits"] and not any(limit not in {
                     "SETTLING_NO_MOTION_BEYOND_RESOLUTION",
@@ -309,6 +334,13 @@ class NativeSettlingRunner:
         finally:
             if native is not None:
                 report["geometry_exports"] = deepcopy(native.records)
+            if state_observer is not None:
+                report['solver_state_observations'] = deepcopy(state_observer.records)
+                report['state_observation_unavailable'] = dict(state_observer.unavailable)
+                if state_observer.pending:
+                    backend_unacknowledged = True
+                    report.update(status='recovery_required', effect_state='unknown', settled=None,
+                                  settling_state='unavailable', native_inflight=None, native_inflight_possible=True)
             # The geometric rest result never supplies these unavailable axes.
             report.update(solver_state_continuity_verified=None, continuous_chunks_verified=None,
                           collisions_clear=None, full_lifecycle_complete=False)

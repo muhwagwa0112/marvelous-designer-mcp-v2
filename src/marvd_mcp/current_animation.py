@@ -106,8 +106,9 @@ class NativeCurrentAnimationRunner:
 
     export_factory(session, profile_id) is the existing installed ExportRunner
     handler factory. handler() returns run(payload, cancel=...), accepting only
-    start_frame, end_frame, timeout? and fps?. FPS must exactly match Qt; there is
-    no caller-provided mesh scope, source motion or inferred rest pose.
+    start_frame, end_frame, timeout?, fps? and usd_normals_compatibility?. FPS
+    must exactly match Qt; there is no caller-provided mesh scope, source motion
+    or inferred rest pose. Compatibility is opt-in and preserves the raw cache.
     """
 
     def __init__(self, session, config, export_factory):
@@ -552,8 +553,11 @@ class NativeCurrentAnimationRunner:
         attempted = False
         try:
             _require(type(payload) is dict and {"start_frame", "end_frame"} <= set(payload)
-                     and not set(payload) - {"start_frame", "end_frame", "timeout", "fps"},
+                     and not set(payload) - {"start_frame", "end_frame", "timeout", "fps",
+                                             "usd_normals_compatibility"},
                      "CURRENT_ANIMATION_PAYLOAD_FIELDS_INVALID")
+            compatibility = payload.get('usd_normals_compatibility', False)
+            _require(type(compatibility) is bool, 'USD_NORMALS_COMPATIBILITY_OPTION_INVALID')
             start, end, timeout = payload["start_frame"], payload["end_frame"], payload.get("timeout", 120.0)
             _require(type(start) is int and type(end) is int and 0 <= start <= end <= _MAX_FRAME,
                      "CURRENT_ANIMATION_FRAME_RANGE_INVALID")
@@ -692,7 +696,10 @@ class NativeCurrentAnimationRunner:
                          'CURRENT_ANIMATION_EXPORT_RANGE_CHANGED')
                 previous_result = report["native_result"]
                 _pending(report)
-                exported = exporter({"timeout": timeout}, cancel=cancel)
+                export_payload = {"timeout": timeout}
+                if compatibility:
+                    export_payload['usd_normals_compatibility'] = True
+                exported = exporter(export_payload, cancel=cancel)
                 report["export"] = exported
                 result = exported.get("native_result")
                 if type(result) is dict:

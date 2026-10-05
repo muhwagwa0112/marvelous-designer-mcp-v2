@@ -91,7 +91,15 @@ def retopology_availability(session) -> dict:
             'installed': native_route,
             'domain': 'advanced', 'profiles': configured,
             'capability_id': 'workflow.qt_retopology',
-            'scope': 'explicit selected patterns with unique native OBJ name and surface-region correspondence',
+            'scope': 'explicit whole-document selection with native OBJ name and surface-region correspondence',
+            'selected_subset_available': False,
+            'selected_subset_reason_code': 'RETOPOLOGY_CONTEXT_TARGET_UNOBSERVED',
+            'selected_subset_requires': (
+                'native topology-point context target bound to the requested pattern; '
+                'pattern selection and QAction enabled state do not establish this target'),
+            'whole_document_route_installed': (
+                native_route and native.get('whole_document_finalize_action')
+                == 'actionTopologyReplacePatternAll'),
             'applied_mesh_verification': 'native before/after OBJ connectivity, UV, material and boundary readback',
         },
     }

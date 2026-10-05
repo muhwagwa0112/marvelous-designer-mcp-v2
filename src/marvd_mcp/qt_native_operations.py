@@ -300,6 +300,10 @@ def prepare_retopology(module, kwargs, binding):
     inventory = [(i, pattern.GetPatternPieceName(i)) for i in range(pattern.GetPatternCount())]
     if any(value >= len(inventory) for value in indices):
         raise ValueError('QT_RETOPOLOGY_TARGET_STALE')
+    if not inspect_only:
+        from .retopology_scope import require_conversion_scope
+
+        require_conversion_scope(binding, indices, len(inventory))
     selected = [pattern.GetSelectedPatternViaIndex(i) for i, _ in inventory]
     if any(type(value) is not bool for value in selected):
         raise ValueError('QT_RETOPOLOGY_SELECTION_UNOBSERVED')

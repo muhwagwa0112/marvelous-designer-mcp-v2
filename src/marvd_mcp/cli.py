@@ -41,13 +41,22 @@ def main(argv: list[str] | None = None) -> int:
     register.add_argument("--project", required=True)
     register.add_argument("--ref", required=True)
     register.add_argument("--allow-installed-outputs", action="store_true")
+    usd_normals = sub.add_parser(
+        "normalize-usd-normals",
+        help="create an explicit USD compatibility copy, preserving the native source",
+    )
+    usd_normals.add_argument("source", help="absolute path to the existing local USD export")
     args = parser.parse_args(argv)
     root = args.root
     from pathlib import Path
 
     root_path = Path(root) if root else None
     try:
-        if args.command == "register-fixture":
+        if args.command == "normalize-usd-normals":
+            from .artifacts.usd_normalization import normalize_usd_normals
+
+            result = normalize_usd_normals(Path(args.source))
+        elif args.command == "register-fixture":
             from .fixture_installation import register_project_copy
 
             result = register_project_copy(Path(args.deployment), Path(args.project), args.ref,

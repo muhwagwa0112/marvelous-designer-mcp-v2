@@ -30,7 +30,8 @@ def native_qt_bindings(runtime, *, profile_id, retopology_dialog=None):
         binding['finalize_action'] = 'actionTopologyReplacePattern'
         binding['whole_document_finalize_action'] = 'actionTopologyReplacePatternAll'
         binding['single_pattern_document_finalize_action'] = 'actionTopologyReplacePatternAll'
-        binding['scope'] = ('checkpoint-backed selected-pattern Convert Replace; '
+        binding['scope'] = ('checkpoint-backed explicit whole-document Convert Replace; '
+                            'subsets require unavailable native topology context targeting; '
                             'replacement identities and exported surfaces require observation; '
                             'selected-pattern sewing is removed by MD')
     binding['contract_sha256'] = digest(binding)

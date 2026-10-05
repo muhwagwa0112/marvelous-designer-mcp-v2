@@ -129,6 +129,25 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         return engine.status()
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
+    def md_usd_normalize_normals(source_path: str) -> dict[str, Any]:
+        """Create a separate compatibility USD beside an existing local native export.
+
+        No MD operation is invoked. Preserves the original and its receipts.
+        Expands misdeclared point normals through face indices only after their
+        directions agree with incident triangle geometry at EVERY authored
+        sample, including the default. Unknown associations fail. Returns both
+        paths and embedded source-hash provenance; does not certify Blender.
+        """
+        from .artifacts.usd_normalization import normalize_usd_normals
+
+        try:
+            return normalize_usd_normals(Path(source_path))
+        except Exception as error:
+            return {'status': 'failed', 'native_mutation_started': False,
+                    'reason_code': getattr(error, 'reason_code', 'USD_NORMALS_NORMALIZATION_FAILED'),
+                    'exception_type': type(error).__name__, 'exception_detail': str(error)[:240]}
+
+    @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_app(action: Literal["status", "launch"] = "status") -> dict[str, Any]:
         """Inspect or explicitly launch the installed Marvelous Designer application."""
         return engine.app(action)

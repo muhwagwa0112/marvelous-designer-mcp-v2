@@ -113,8 +113,10 @@ class NativeCurrentUsdRunner:
                 'snapshot_sha256': snapshot_hash(value), 'runtime_fingerprint': value['runtime_fingerprint']}
 
     def run(self, payload, *, cancel=lambda: False):
-        if set(payload) - {'timeout'}:
+        if set(payload) - {'timeout', 'usd_normals_compatibility'}:
             raise ValueError('EXPORT_PAYLOAD_FIELDS_INVALID')
+        compatibility = payload.get('usd_normals_compatibility', False)
+        require(type(compatibility) is bool, 'USD_NORMALS_COMPATIBILITY_OPTION_INVALID')
         deadline = time.monotonic() + positive_seconds(payload.get('timeout', 120))
         report = {'status': 'failed', 'complete': False, 'profile_id': PROFILE_ID,
                   'reference_exports': [], 'usd_export': None, 'comparison': None,
@@ -264,4 +266,8 @@ class NativeCurrentUsdRunner:
             report.update(status='unknown_outcome' if report['effect_state'] == 'unknown' else 'failed',
                           complete=False, reason_code=getattr(error, 'reason_code', 'CURRENT_USD_EXPORT_FAILED'),
                           exception_type=type(error).__name__, exception_detail=str(error)[:240])
+        if compatibility and report.get('complete') is True:
+            from .artifacts.usd_normalization import with_usd_normals_compatibility
+
+            return with_usd_normals_compatibility(report, Path(report['artifact_path']), cancel=cancel)
         return report

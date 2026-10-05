@@ -252,7 +252,8 @@ def install_plugin_bundle(
             absolute_path(str(source_root)) / "src" / "marvd_mcp"
             if source_root is not None else importlib.resources.files("marvd_mcp")
         )
-        for name in ("qt_dependencies.py", "qt_observation.py", "qt_native_operations.py"):
+        for name in ("qt_dependencies.py", "qt_observation.py", "qt_native_operations.py",
+                     "retopology_scope.py"):
             files[name] = package.joinpath(name).read_bytes()
         selected = select_qt_dependency_files(
             qt_dependency_root, python_stable_abi_dll=python_stable_abi_dll

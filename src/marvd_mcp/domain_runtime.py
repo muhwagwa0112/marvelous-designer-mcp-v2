@@ -133,16 +133,25 @@ def build_domain_factories(bridge):
         )
 
         def execute(payload, *, cancel=lambda: False):
-            if set(payload) - {"timeout"}:
+            if set(payload) - {"timeout", "usd_normals_compatibility"}:
                 raise ValueError(
                     "EXPORT_PAYLOAD_FIELDS_INVALID: choose output options through a reviewed "
                     "profile"
                 )
+            compatibility = payload.get('usd_normals_compatibility', False)
+            if type(compatibility) is not bool or (compatibility and profile.format != 'usd'):
+                raise ValueError('USD_NORMALS_COMPATIBILITY_OPTION_INVALID')
             if cancel():
                 return {"status": "cancelled", "effect_state": "none"}
-            return runner.run(
+            exported = runner.run(
                 profile, filename=profile.expected_files[0], timeout=payload.get("timeout", 120)
             )
+            if compatibility and exported.get('complete') is True:
+                from .artifacts.usd_normalization import with_usd_normals_compatibility
+
+                return with_usd_normals_compatibility(
+                    exported, Path(exported['staging_path']) / profile.expected_files[0], cancel=cancel)
+            return exported
 
         # The animation factory can reuse this exact installed runner/compiler;
         # callers still receive only the existing bounded export handler.

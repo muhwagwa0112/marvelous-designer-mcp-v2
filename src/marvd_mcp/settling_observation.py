@@ -29,6 +29,7 @@ counted in steps; no host wall clock is used as solver time, so no velocity is r
 """
 
 import math
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from .adapters.simulation import completed_step_count, settled_result
@@ -86,6 +87,10 @@ def chunk_plan_valid(steps, chunk_steps, maximum):
 
 
 def _sample_record(sample):
+    if any(type(row) not in (list, tuple) or len(row) != 3
+           or any(type(value) not in (int, float) or not math.isfinite(value) for value in row)
+           for row in sample['positions']):
+        raise ValueError('SETTLING_SAMPLE_COORDINATES_INVALID')
     positions = [tuple(float(c) for c in row) for row in sample['positions']]
     if not positions:
         raise ValueError('SETTLING_SAMPLE_EMPTY')
@@ -98,6 +103,7 @@ def _sample_record(sample):
             'artifact',
             'request_id',
             'simulation_request_id',
+            'quantum',
         )
     }
 
@@ -233,16 +239,45 @@ def _seal(observation, final):
     return observation
 
 
-def obj_quantum(path):
-    """Half of the last printed decimal of the OBJ vertex lines: the export's own resolution."""
-    decimals = 0
-    with Path(path).open(encoding='utf-8', errors='replace') as stream:
-        for line in stream:
-            if line.startswith('v '):
-                for token in line.split()[1:4]:
-                    if '.' in token:
-                        decimals = max(decimals, len(token.split('.')[1].rstrip('\n')))
-    return 0.5 * 10.0**-decimals if decimals else None
+def obj_quantum(path, *, expected_artifact=None):
+    """Uniform printed coordinate quantum, including scientific notation.
+
+    Mixed precision is unqualified: neither selecting the finest token nor
+    increasing the tolerance to the coarsest token establishes exporter noise.
+    """
+    from .artifacts.paths import InspectionLimits, file_record, text_lines
+
+    path, limits = Path(path), InspectionLimits()
+    before = file_record(path, limits)
+    if expected_artifact is not None and before != expected_artifact:
+        raise ValueError('SETTLING_RESOLUTION_ARTIFACT_CHANGED')
+    exponent = None
+    uniform = True
+    count = 0
+    for line in text_lines(path, limits):
+        fields = line.split('#', 1)[0].split()
+        if not fields or fields[0] != 'v':
+            continue
+        if len(fields) != 4:
+            raise ValueError('SETTLING_VERTEX_COORDINATES_INVALID')
+        for token in fields[1:]:
+            try:
+                value = Decimal(token)
+            except InvalidOperation as error:
+                raise ValueError('SETTLING_VERTEX_COORDINATES_INVALID') from error
+            if not value.is_finite():
+                raise ValueError('SETTLING_VERTEX_COORDINATES_INVALID')
+            current = value.as_tuple().exponent
+            if exponent is None:
+                exponent = current
+            uniform = uniform and current == exponent
+            count += 1
+    if file_record(path, limits) != before:
+        raise ValueError('SETTLING_RESOLUTION_ARTIFACT_CHANGED')
+    if not count or not uniform or exponent is None or exponent >= 0:
+        return None
+    quantum = 0.5 * 10.0**exponent
+    return quantum if math.isfinite(quantum) and quantum > 0 else None
 
 
 def obj_sampler(observer):
@@ -263,7 +298,7 @@ def export_sample_data(taken):
         'faces': mesh['faces'],
         'topology_sha256': mesh['topology_sha256'],
         'vertex_count': mesh['vertex_count'],
-        'quantum': obj_quantum(mesh['artifact']['path']),
+        'quantum': obj_quantum(mesh['artifact']['path'], expected_artifact=mesh['artifact']),
         'evidence_id': evidence['evidence_id'],
         'artifact': mesh['artifact'],
         'request_id': evidence['export_request']['request_id'],
@@ -330,7 +365,10 @@ class ExportSettlingObservation:
         ):
             self._quantum = None
         else:
-            self._quantum = max(self._quantum, quantum)
+            # A precision change invalidates calibration; it must never silently
+            # enlarge the rest threshold of a trajectory already in progress.
+            if quantum != self._quantum:
+                self._quantum = None
 
     def append(self, sample, *, steps, result):
         positions, record = _sample_record(sample)
@@ -433,7 +471,16 @@ def calibrate_settling(observation, *, expected_area_mm2):
 
     noise = observation['noop_control']['noise_linf']
     quantum = observation.get('sample_quantum')
-    if quantum is None:
+    if any('quantum' in sample for sample in samples):
+        recorded = [sample.get('quantum') for sample in samples]
+        if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+               for value in recorded):
+            quantum = None
+        elif any(value != quantum for value in recorded):
+            limits.append('SETTLING_SAMPLE_RESOLUTION_CHANGED')
+            quantum = None
+    if type(quantum) not in (int, float) or not math.isfinite(quantum) or quantum <= 0:
+        quantum = None
         limits.append('SETTLING_SAMPLE_RESOLUTION_UNOBSERVED')
     tolerance = max(noise, quantum or 0.0)
     result['rest_tolerance'] = {

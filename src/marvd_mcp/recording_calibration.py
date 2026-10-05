@@ -72,6 +72,7 @@ def load_recording_calibration(deployment_path: Path, job_id: str) -> dict:
                                  (job_id,)).fetchone()
     _require(row is not None and row[0] in {'completed', 'failed'}, 'TERMINAL_JOB_REQUIRED')
     request, result = json.loads(row[1]), json.loads(row[2])
+    _require(type(request) is dict and type(result) is dict, 'JOB_RESULT_INVALID')
     _require(Path(request['deployment']).resolve(strict=True) == anchor, 'JOB_DEPLOYMENT_MISMATCH')
     route = request.get('domain'), request.get('profile_id')
     if route == ('animation', 'record_current'):
@@ -81,10 +82,12 @@ def load_recording_calibration(deployment_path: Path, job_id: str) -> dict:
                  and result.get('animation_complete') is False, 'MEASUREMENT_COMPONENT_REQUIRED')
         candidate = result.get('cadence_measurement', {})
     elif route == ('recipe', 'final.animation'):
-        candidate = result.get('lifecycle', {}).get('cadence_measurement', {})
+        lifecycle = result.get('lifecycle')
+        candidate = lifecycle.get('cadence_measurement') if type(lifecycle) is dict else None
     else:
         raise ValueError('HOST_CADENCE_JOB_PROFILE_UNSUPPORTED')
-    _require(candidate.get('status') == 'completed' and all(candidate.get(k) is True for k in (
+    _require(type(candidate) is dict and candidate.get('status') == 'completed'
+             and all(candidate.get(k) is True for k in (
         'recording_complete', 'native_recording_verified', 'exported_cache_geometry_verified',
         'exact_sample_coverage_verified')), 'COMPLETED_COMPONENT_REQUIRED')
     _require(candidate.get('qt_after_cache', {}).get('recording_armed') is False,

@@ -916,6 +916,10 @@ class NativeRetopologyRunner:
                 report.update(pattern_indices=indices, pattern_names=names,
                               pattern_refs=references, pattern_index=indices[0], pattern_name=names[0])
                 contract, export_config, profile = self._prerequisites(before_snapshot)
+                from .retopology_scope import require_conversion_scope
+
+                require_conversion_scope(self.session.bridge.bindings[CAPABILITY], indices,
+                                         before_snapshot['patterns_count'])
                 checkpoint = self.session.checkpoint({'purpose': 'native_retopology'})
                 report['checkpoint'] = checkpoint
                 _require(checkpoint.get('valid') is True, 'RETOPOLOGY_CHECKPOINT_INVALID')
