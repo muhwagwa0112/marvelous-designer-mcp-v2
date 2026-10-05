@@ -124,6 +124,8 @@ class JobStore:
                 if confirmed:
                     completed += pending
                 progress["native_result"] = result
+                if "viewport_refresh" in result:
+                    progress["viewport_refresh"] = result["viewport_refresh"]
                 progress["completed_steps"] = completed
                 progress["remaining_steps"] = requested - completed
                 progress["late_response_observed"] = True

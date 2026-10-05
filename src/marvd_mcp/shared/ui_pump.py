@@ -166,6 +166,7 @@ def ensure_pump(
         if message == HEARTBEAT_MESSAGE:
             if hwnd == state["hwnd"] and kernel32.GetCurrentThreadId() == thread_id:
                 with contextlib.suppress(OSError):
+                    state["modal"] = modal_open()
                     _heartbeat(state)
             return 0
         if message != WAKE_MESSAGE and not (message == WM_TIMER and wparam == TIMER_ID):
@@ -173,6 +174,12 @@ def ensure_pump(
         if hwnd != state["hwnd"] or kernel32.GetCurrentThreadId() != thread_id:
             return 0
         if registry["busy"]:
+            # A synchronous native import may enter a nested modal event loop.
+            # Observe that loop without dispatching/re-entering any native work.
+            if time.time() - state["last_heartbeat"] >= HEARTBEAT_SECONDS:
+                with contextlib.suppress(OSError):
+                    state["modal"] = modal_open()
+                    _heartbeat(state)
             return 0
         try:
             state["modal"] = modal_open()

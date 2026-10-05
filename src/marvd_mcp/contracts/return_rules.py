@@ -16,6 +16,17 @@ def evaluate_api_return(value: Any, rule: str) -> ReturnEvaluation:
     """False, zero, empty collections and void mean different things per binding."""
     if rule == "GetterValue":
         return ReturnEvaluation("success")
+    if rule == "JSONStatusSuccess":
+        from ..shared.graphic_catalog import graphic_json_status
+
+        status = graphic_json_status(value)
+        if status is None:
+            return ReturnEvaluation("unknown", "RETURN_STATUS_UNRESOLVED")
+        if status.lower() == "success":
+            return ReturnEvaluation("success")
+        if status.lower() in {"error", "failed", "failure"}:
+            return ReturnEvaluation("failed", "API_REPORTED_FAILURE")
+        return ReturnEvaluation("unknown", "RETURN_STATUS_UNRESOLVED")
     if rule == "BooleanSuccess":
         if type(value) is not bool:
             return ReturnEvaluation("unknown", "RETURN_TYPE_MISMATCH")

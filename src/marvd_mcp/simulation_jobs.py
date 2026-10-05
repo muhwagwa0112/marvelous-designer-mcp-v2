@@ -58,6 +58,8 @@ def _run(engine, job_id, pid, started, timeout):
             result = engine.api_invoke("utility_api", "Simulate", [pending], pid=pid,
                                        timeout=timeout, checkpoint=progress["completed_steps"] == 0)
             progress["native_result"] = result
+            if "viewport_refresh" in result:
+                progress["viewport_refresh"] = result["viewport_refresh"]
             job = engine.jobs.get(job_id)
             job.request_id = result.get("request_id")
             job.result = dict(progress)

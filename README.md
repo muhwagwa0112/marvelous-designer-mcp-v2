@@ -33,6 +33,74 @@ requests return `SIMULATION_BATCH_REQUIRED` before native entry. Separate calls
 do not assert continuous solver history. A single native call can still be slow
 or unresponsive and cannot be forcibly cancelled by the bridge.
 
+Successful native simulation calls now request `Refresh3DWindow`; project saves
+and snapshots refresh before capture. `viewport_refresh` is reported separately:
+a redraw failure does not erase solver completion or replay any solver steps.
+This reports a returned redraw call, not a pixel comparison or convergence.
+
+The ordinary authoring runtime also exposes these `md_workflow_execute` routes:
+
+- `list_graphic_styles`: the full indexed Object Browser catalog, including unused
+  styles. `GetGraphicStyleCount`/`GetGraphicStyleName` describe the used subset in
+  the observed build and must not be used to predict a new style index.
+- `place_graphic`: explicit placement with catalog identity and native item-count
+  readback. Reassigning through raw `SetGraphicStyleToGraphic` can reset layout;
+  item insertion order must not be replaced with sorted pattern order.
+- `import_obj_trim`: `arguments={"path":"C:/assets/boots.obj","scale":1.0}` imports
+  local OBJ geometry with `ImportFileW`, `ImportObjectType=1`, and additive options.
+  It checks OBJ/MTL texture dependencies and observes the indexed trim catalog and
+  available avatar getters. Style creation is distinct from verified instance
+  placement. `ImportTrim` on OBJ is rejected before native entry because that
+  binding silently did nothing in the observed build. No fallback import is tried.
+- `arrangement_context`: returns the current native arrangement catalog and avatar
+  observations. An empty catalog is unsupported, not a successful placement.
+- `arrange_pattern`: resolves a unique named arrangement against the current
+  pattern identity, applies orientation/position, then alternates the native
+  shape style before applying the requested shape so metadata changes take effect.
+
+`place_graphic` arguments require `pattern_index`, `expected_pattern_name`,
+`x`, `y`, `width`, `height`, `rotation`, `z_offset`, and either `image_path` or
+`style_index` plus `expected_style_name`. Choose either the explicit native
+`face_raw` integer, or `face="front"|"back"|"both"` together with
+`face_mapping="MD2026.1.149"`. The semantic mapping is restricted to that observed
+build (0 both, 1 front, 2 back); raw integers are never silently remapped.
+Positions describe the graphic centre in the native pattern frame (X right,
+Y down), not its upper-left corner. An asymmetric pattern's native origin need
+not coincide with its geometric bounding-box minimum. Successful item-count
+readback does not certify visual alignment.
+
+`arrange_pattern` requires `pattern_index`, `pattern_name`, `arrangement_name`,
+`position=[positionX,positionY,offset]`, `orientation` and `shape="Flat"|"Curved"`.
+Position/orientation components are native integers. Supply
+`expected_catalog_fingerprint` from `arrangement_context` to reject a changed
+catalog. Body and neck markers have different native coordinate conventions;
+the bridge does not invent a universal front/back offset. Metadata readback and
+pattern identity are returned separately from physical placement, which remains
+unverified until the actual garment is inspected.
+
+OBJ trim scale 1 uses native millimetres. Automatic arrangement-point generation
+is disabled for props; `bAddArrangementPoints` requests generation rather than
+preservation. The native arrangement API was observed to follow the last loaded
+avatar, and selecting another avatar in the UI did not establish API ownership.
+These workflows never reorder or reimport avatars to work around that behavior.
+Cloth pattern counts exclude trims; exported names such as `Mesh` are not stable
+source-object identities.
+
+For the separate Blender MCP dependency, match the addon protocol to its MCP
+server. `uvx --python 3.11 mcp-for-blender addon-paths` lists installations;
+`uvx --python 3.11 mcp-for-blender install-addon --addons-dir <active-version-addons-directory>`
+targets the Blender version actually in use. Do not assume the newest installed
+Blender directory is the running version. Back up its existing addon first, then
+disable/enable it and start its server again. Existing MCP clients may retain a
+dead socket and need reconnection after that reload. This repository does not
+vendor or modify the third-party Blender server.
+
+Native color, graphic dimensions and placement DTOs now return `$type`/`fields`
+instead of only an opaque object representation. Serialization is bounded and
+only reads known fields on the exact installed `ApiTypes` class. Unknown types
+remain diagnostic values. Runtime discovery exposes newer functions and signatures
+without claiming that presence alone establishes a qualified executable binding.
+
 After an authoring timeout, use `md_request_status(request_id)` rather than
 repeating the operation. Signed original requests and responses remain available
 across client sessions and MD exits. Unsettled requests block fresh dispatch for
@@ -40,6 +108,11 @@ the same process instance. An authenticated late result can settle a job; a
 partially finished simulation remains interrupted without replaying its remaining
 steps. Transactions from exited processes retain their checkpoints and do not
 suppress checkpoints in a newly started MD process.
+
+Unsettled responses include the authenticated pump's last busy/modal observation
+and its age when available. A native modal event loop can update that observation
+without re-entering the dispatcher. It neither dismisses dialogs nor retries an
+uncertain operation; use the original request ID to observe its eventual result.
 
 Native pattern JSON imports receive bounded geometry, reference and sewing
 preflight before MD reads the file. On Windows the input stays open without

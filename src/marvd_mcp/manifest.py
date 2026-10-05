@@ -52,6 +52,26 @@ SPECIAL_SUPPORT = {
     },
 }
 
+OBSERVED_API_NOTES = {
+    "api.pattern_api.GetArrangementList": (
+        "Observed runtime behavior: returns arrangement data associated with the last-loaded "
+        "owner; this does not guarantee the entries match the current arrangement dropdown. "
+        "Use workflow.arrangement_context to inspect the available context."
+    ),
+    "api.import_api.ImportTrim": (
+        "Observed runtime limitation: OBJ is unsupported by ImportTrim. "
+        "Use workflow.import_obj_trim for OBJ trim import."
+    ),
+    "api.utility_api.SetGraphicStyleToGraphic": (
+        "Observed runtime behavior: assigning a graphic style can reset the graphic layout. "
+        "Read placement and dimensions before assignment and reapply the intended layout afterward."
+    ),
+    "api.pattern_api.GetPatternCount": (
+        "Counts native cloth patterns only; imported trim objects are excluded. "
+        "An unchanged pattern count does not show that a trim import failed."
+    ),
+}
+
 DOMAIN_RULES = {
     "project": ("project", "zprj", "zpac", "importfile", "exportz"),
     "pattern": ("pattern", "point", "segment", "internalshape", "grading"),
@@ -139,6 +159,8 @@ class CapabilityRegistry:
         runtime_names: set[tuple[str, str]] = set()
         runtime_modules = runtime.get("modules", {}) if isinstance(runtime, dict) else {}
         for module, details in runtime_modules.items():
+            if details.get("available") is False:
+                continue
             for item in details.get("functions", []):
                 runtime_names.add((module, str(item.get("name", ""))))
 
@@ -180,8 +202,12 @@ class CapabilityRegistry:
                 capabilities[cap.id] = cap
 
         for module, details in runtime_modules.items():
+            if details.get("available") is False:
+                continue
             for item in details.get("functions", []):
                 function = str(item.get("name", ""))
+                if not function.isidentifier() or function.startswith("_"):
+                    continue
                 cap_id = capability_id(module, function)
                 if cap_id in capabilities:
                     cap = capabilities[cap_id]
@@ -189,6 +215,8 @@ class CapabilityRegistry:
                     if runtime_signatures and set(runtime_signatures) != set(cap.signatures):
                         cap.state = CapabilityState.VERSION_CHANGED
                         cap.signatures = runtime_signatures
+                    if item.get("doc"):
+                        cap.description = str(item["doc"])[:4000]
                     continue
                 capabilities[cap_id] = Capability(
                     id=cap_id,
@@ -196,13 +224,17 @@ class CapabilityRegistry:
                     domain=infer_domain(function, module),
                     route=Route.PYTHON_API,
                     risk=infer_risk(function, module),
-                    state=CapabilityState.VERSION_CHANGED,
+                    state=CapabilityState.PRESENT,
                     runtime_presence="present",
-                    support=SupportState.IMPLEMENTED,
+                    support=SupportState.CONDITIONAL,
                     module=module,
                     function=function,
                     signatures=list(item.get("signatures", [])),
                     description=str(item.get("doc", ""))[:4000],
+                    preconditions=[
+                        "Runtime discovery establishes presence only; an executable binding "
+                        "must be resolved independently."
+                    ],
                 )
 
         for catalog_path in (self.ui_path, self.runtime_ui_path):
@@ -218,6 +250,55 @@ class CapabilityRegistry:
                 capabilities[capability.id] = capability
 
         workflows = (
+            Capability(
+                id="workflow.list_graphic_styles",
+                title="List graphic styles",
+                domain="trim",
+                route=Route.WORKFLOW,
+                risk=Risk.READ_ONLY,
+                state=CapabilityState.ADAPTED,
+            ),
+            Capability(
+                id="workflow.place_graphic",
+                title="Place a graphic on a pattern",
+                domain="trim",
+                route=Route.WORKFLOW,
+                risk=Risk.MUTATING,
+                state=CapabilityState.ADAPTED,
+                description=(
+                    "Place a graphic using native face values without a universal face remapping. "
+                    "Style assignment can reset layout; preserve the intended placement and dimensions."
+                ),
+            ),
+            Capability(
+                id="workflow.import_obj_trim",
+                title="Import an OBJ as trim",
+                domain="trim",
+                route=Route.WORKFLOW,
+                risk=Risk.MUTATING,
+                state=CapabilityState.ADAPTED,
+                description="Import OBJ trim through the native OBJ route; ImportTrim does not support OBJ.",
+            ),
+            Capability(
+                id="workflow.arrangement_context",
+                title="Read arrangement owner context",
+                domain="avatar",
+                route=Route.WORKFLOW,
+                risk=Risk.READ_ONLY,
+                state=CapabilityState.ADAPTED,
+                description=(
+                    "Inspect arrangement context. The native arrangement list is associated with "
+                    "the last-loaded owner and is not guaranteed to match the current dropdown."
+                ),
+            ),
+            Capability(
+                id="workflow.arrange_pattern",
+                title="Arrange a cloth pattern",
+                domain="pattern",
+                route=Route.WORKFLOW,
+                risk=Risk.MUTATING,
+                state=CapabilityState.ADAPTED,
+            ),
             Capability(
                 id="workflow.scene_info",
                 title="Scene information",
@@ -308,6 +389,16 @@ class CapabilityRegistry:
 
         deps = self.dependency_provider()
         for cap in capabilities.values():
+            note = OBSERVED_API_NOTES.get(cap.id)
+            if cap.module == "export_api" and (cap.function or "").startswith(
+                ("ExportOBJ", "ExportFBX", "ExportUSD", "ExportAlembic", "ExportGLTF")
+            ):
+                note = (
+                    "Exports may contain generic mesh labels such as Mesh; these labels are not "
+                    "stable native object identities and must not be used alone to match source objects."
+                )
+            if note:
+                cap.description = f"{cap.description}\n\n{note}".strip()
             if cap.state == CapabilityState.CONDITIONAL:
                 cap.support = SupportState.CONDITIONAL
             elif cap.state == CapabilityState.UNAVAILABLE:
@@ -359,7 +450,10 @@ class CapabilityRegistry:
         words = [word for word in re.split(r"\s+", query.lower().strip()) if word]
         matches = []
         for capability in self.all():
-            haystack = f"{capability.id} {capability.title} {capability.description}".lower()
+            haystack = (
+                f"{capability.id} {capability.title} {capability.description} "
+                + " ".join(capability.signatures)
+            ).lower()
             if words and not all(word in haystack for word in words):
                 continue
             if domain and capability.domain != domain:

@@ -428,6 +428,7 @@ def _binding(request: dict[str, Any], bindings: dict[str, Any], profile: str) ->
     if binding.get("return_rule") not in {
         "GetterValue",
         "BooleanSuccess",
+        "JSONStatusSuccess",
         "NonNegativeIndex",
         "NonEmptyPath",
         "ArtifactSet",

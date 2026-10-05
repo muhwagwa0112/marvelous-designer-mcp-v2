@@ -449,6 +449,11 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             "save_project",
             "list_patterns",
             "list_fabrics",
+            "import_obj_trim",
+            "arrangement_context",
+            "arrange_pattern",
+            "list_graphic_styles",
+            "place_graphic",
             "qt_snapshot",
             "qt_animation_state",
             "qt_action_state",
@@ -464,7 +469,19 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         as_job: bool = False,
         prepared_action_id: str | None = None,
     ) -> dict[str, Any]:
-        """Execute a vetted multi-call workflow, optionally returning a durable local job handle."""
+        """Execute a multi-call workflow, optionally returning a durable local job handle.
+
+        Ordinary authoring: list_graphic_styles reads the full indexed browser;
+        place_graphic requires pattern_index, expected_pattern_name, x, y, width,
+        height, rotation, z_offset; image_path OR style_index+expected_style_name;
+        face_raw OR face+face_mapping=MD2026.1.149 (never reassigns an existing item).
+        import_obj_trim takes an absolute path and positive scale (1 = native mm).
+        arrangement_context reads the API catalog, which may belong to the last
+        loaded avatar. arrange_pattern takes pattern_index, pattern_name,
+        arrangement_name, position=[int,int,int], orientation=int, shape=Flat|Curved,
+        and optional expected_catalog_fingerprint from arrangement_context.
+        No workflow reorders avatars or retries uncertain native operations.
+        """
         arguments = arguments or {}
         if workflow in {"rest_callback_request", "rest_callback_multi_request"}:
             if not as_job:

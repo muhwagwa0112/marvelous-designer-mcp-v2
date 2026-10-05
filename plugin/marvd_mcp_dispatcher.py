@@ -120,17 +120,7 @@ def _scene_fingerprint() -> str:
 
 
 def _serialize(value: Any, depth: int = 0) -> Any:
-    if depth > 8:
-        return {"$type": type(value).__name__, "$repr": repr(value)[:1000]}
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    if isinstance(value, bytes):
-        return {"$type": "bytes", "hex": value.hex()}
-    if isinstance(value, (list, tuple, set)):
-        return [_serialize(item, depth + 1) for item in value]
-    if isinstance(value, dict):
-        return {str(key): _serialize(item, depth + 1) for key, item in value.items()}
-    return {"$type": type(value).__name__, "$repr": repr(value)[:4000]}
+    return _shared_module("native_dto").serialize(value, depth)
 
 
 def _decode(value: Any) -> Any:
@@ -161,11 +151,10 @@ def _decode(value: Any) -> Any:
 def _public_functions(module_name: str) -> list[dict[str, Any]]:
     module = importlib.import_module(module_name)
     functions: list[dict[str, Any]] = []
-    for name in sorted(dir(module)):
+    for name, value in sorted(vars(module).items()):
         if name.startswith("_") or not name.isidentifier():
             continue
-        value = getattr(module, name, None)
-        if not callable(value):
+        if not callable(value) or isinstance(value, type):
             continue
         doc = getattr(value, "__doc__", None) or ""
         signatures = [line.strip() for line in doc.splitlines() if name in line and "(" in line]
@@ -191,19 +180,22 @@ def _probe_runtime() -> dict[str, Any]:
     option_types: list[dict[str, Any]] = []
     try:
         api_types = importlib.import_module(OPTION_MODULE)
-        for name in sorted(dir(api_types)):
+        dto = _shared_module("native_dto")
+        for name, value in sorted(vars(api_types).items()):
             if name.startswith("_") or not name.isidentifier():
                 continue
-            value = getattr(api_types, name, None)
-            if not callable(value):
+            if not isinstance(value, type):
                 continue
-            fields: list[str] = []
-            try:
-                instance = value()
-                fields = [item for item in dir(instance) if not item.startswith("_")]
-            except Exception:
-                pass
-            option_types.append({"name": name, "fields": fields})
+            fields = list(dto.public_data_fields(value))
+            option_types.append({
+                "name": name,
+                "fields": fields,
+                "constructor_called": False,
+                "field_values_observed": False,
+                "serializable_fields": [
+                    field for field in dto.DTO_FIELDS.get(name, ()) if field in fields
+                ],
+            })
     except Exception as error:
         option_types.append({"name": "$error", "fields": [], "error": str(error)})
     return {
@@ -308,6 +300,13 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
         return function(*args, **kwargs)
 
     try:
+        if module_name == "import_api" and function_name == "ImportTrim":
+            source = args[0] if args else kwargs.get("arg0", kwargs.get("_filePath"))
+            if isinstance(source, str) and Path(source).suffix.lower() == ".obj":
+                raise NativeInputError(
+                    "ImportTrim does not import OBJ geometry in the observed MD binding. "
+                    "Use workflow.import_obj_trim (ImportFileW with ImportObjectType=1)."
+                )
         if module_name == "utility_api" and function_name == "Simulate":
             _shared_module("simulation_limits").simulation_steps(args, kwargs)
         if module_name == "pattern_api" and function_name in {"CreatePatternWithPoints", "MovePatternPoint"}:
@@ -428,6 +427,10 @@ def _commit_pattern_draft(draft: dict[str, Any]) -> dict[str, Any]:
 
 
 def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
+    if name in {"list_graphic_styles", "place_graphic"}:
+        return _shared_module("authoring_graphics").execute(name, kwargs, importlib.import_module)
+    if name in {"import_obj_trim", "arrangement_context", "arrange_pattern"}:
+        return _shared_module("authoring_operations").execute(name, kwargs, importlib.import_module)
     if name == "ping":
         return {"pong": True, "protocol_version": PROTOCOL_VERSION}
     if name == "scene_info":
@@ -707,6 +710,21 @@ def _claim_request(*, allow_legacy: bool = True) -> tuple[Path, dict[str, Any]] 
     return None
 
 
+def _refresh_view() -> dict[str, Any]:
+    """Redraw is separate from solver completion and never retries a mutation."""
+    try:
+        utility = importlib.import_module("utility_api")
+        refresh = getattr(utility, "Refresh3DWindow", None)
+        if not callable(refresh):
+            return {"status": "unavailable", "pixels_verified": False}
+        value = refresh()
+        return {"status": "failed" if value is False else "call_returned",
+                "pixels_verified": False}
+    except Exception as error:
+        return {"status": "failed", "error": f"{type(error).__name__}: {error}",
+                "pixels_verified": False}
+
+
 def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
     started = perf_counter()
     claimed = _claim_request(allow_legacy=allow_legacy)
@@ -761,6 +779,14 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             response["error"] = "Scene fingerprint changed before dispatch"
         else:
             kind = operation.get("kind")
+            saving = (
+                kind == "workflow" and operation.get("workflow") in {"checkpoint", "save_project"}
+            ) or (kind == "api" and operation.get("module") == "export_api"
+                  and operation.get("function") in {"ExportZPrj", "ExportZPrjW", "ExportSnapshot3D"})
+            if saving:
+                response["viewport_refresh"] = _refresh_view()
+                if response["viewport_refresh"]["status"] != "call_returned":
+                    response["warnings"].append("Viewport refresh unavailable or failed; output may use a stale view.")
             response["changed"] = request.get("risk") != "read_only"
             response["effect_state"] = "unknown" if response["changed"] else "none"
             if kind == "probe":
@@ -783,6 +809,30 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             if kind == "workflow" and operation.get("workflow") in {"checkpoint", "save_project"}:
                 response["success_scope"] = "artifact_presence"
             response["result"] = _serialize(value)
+            if kind == "workflow" and operation.get("workflow") in {"import_obj_trim", "arrangement_context", "arrange_pattern", "list_graphic_styles", "place_graphic"}:
+                if isinstance(value, dict):
+                    for field in ("status", "changed", "effect_state", "native_started", "reason_code", "error", "success_scope"):
+                        if field in value:
+                            response[field] = value[field]
+                    if (response["status"] == "ok" and value.get("native_started")
+                            and operation.get("workflow") in {"import_obj_trim", "arrange_pattern", "place_graphic"}):
+                        response["viewport_refresh"] = _refresh_view()
+                        if response["viewport_refresh"]["status"] != "call_returned":
+                            response["warnings"].append("Native workflow returned; viewport refresh failed or is unavailable.")
+            if kind == "api" and operation.get("module") == "utility_api":
+                function = operation.get("function")
+                if function == "Simulate" and value is True:
+                    response["effect_state"] = "applied"
+                    response["success_scope"] = "native_solver_steps_returned"
+                    response["viewport_refresh"] = _refresh_view()
+                    if response["viewport_refresh"]["status"] != "call_returned":
+                        response["warnings"].append("Solver call completed; viewport refresh failed or is unavailable. Do not replay simulation to refresh the view.")
+                elif function == "SetGraphicStyleToGraphic":
+                    response["warnings"].append("Native reassignment can reset graphic dimensions and position. Item indices follow insertion order, not pattern order; layout preservation is not asserted.")
+            if kind == "api" and operation.get("module") == "import_api" and value is False:
+                response["status"] = "error"
+                response["error"] = "Native import returned False; partial effects are unknown. Inspect the scene before any retry."
+                response["reason_code"] = "NATIVE_IMPORT_RETURNED_FALSE"
     except NativeInputError as error:
         response["status"] = "precondition_failed"
         response["error"] = str(error)

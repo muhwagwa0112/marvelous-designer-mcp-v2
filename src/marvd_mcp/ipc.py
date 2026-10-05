@@ -251,6 +251,23 @@ class DispatcherClient:
             state = "not_submitted"
             self._retire_pending(request["request_id"])
         operation = request["operation"]
+        pump = None
+        if not not_submitted and process == "alive" and request.get("target_instance"):
+            from .shared.pump_protocol import pump_path, read_pump
+
+            pump = read_pump(
+                pump_path(self.requests_dir.parent, request["target_pid"]),
+                secret=self.secret, identity=request["target_instance"], bundle_id="v2",
+            )
+        diagnostic = None
+        if pump is not None:
+            age = max(0.0, time.time() - pump["heartbeat"])
+            diagnostic = {
+                "heartbeat_age_seconds": age,
+                "busy_at_heartbeat": bool(pump.get("busy")),
+                "modal_at_heartbeat": bool(pump.get("modal")),
+                "current_modal_state_verified": False,
+            }
         return {
             "status": "precondition_failed" if not_submitted else "unknown_outcome",
             "request_id": request["request_id"],
@@ -272,6 +289,13 @@ class DispatcherClient:
             ),
             "authenticated_response": False, "transport_state": state,
             "process_state": process,
+            "pump_observation": diagnostic,
+            "automatic_retry_allowed": False,
+            "next_action": (
+                "Inspect MD for a dialog and resolve it explicitly, then use md_request_status with this request_id; do not repeat the operation."
+                if diagnostic and diagnostic["modal_at_heartbeat"] else
+                "Use md_request_status with this request_id. A native call may be running or waiting for a dialog; no dialog was confirmed by this observation."
+            ) if not not_submitted else "Correct the submission precondition before issuing a new request.",
         }
 
     def pending(self) -> list[dict[str, Any]]:

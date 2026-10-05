@@ -1,5 +1,15 @@
 """Scalar same-call readbacks for a fixed set of reviewed native primitives."""
 
+import math
+
+from .graphic_catalog import (
+    GRAPHIC_FACE_MAPPINGS,
+    catalog_addition,
+    graphic_face,
+    graphic_json_status,
+    parse_style_catalog,
+)
+
 ADAPTERS = {
     "graphic_style_created",
     "graphic_item_added",
@@ -27,32 +37,29 @@ def prepare_advanced_readback(operation, adapter, load_module):
         "segment_topstitch_added": ("pattern_api", "AddSegmentTopstitch"),
         "trim_style_imported": ("import_api", "ImportTrim"),
     }
+    route = (operation["module"], operation["function"])
     if (
         operation["kind"] != "api"
-        or (operation["module"], operation["function"]) != expected[adapter]
+        or (route != expected[adapter] and not (
+            adapter == "graphic_item_added"
+            and route == ("utility_api", "AddGraphicStyleToPatternV2")
+        ))
     ):
         raise ValueError("READBACK_CONTRACT_MISMATCH")
     utility = load_module("utility_api")
     args = operation["args"]
     if adapter in {"graphic_style_created", "trim_style_imported"}:
         trim = adapter == "trim_style_imported"
-        count = (lambda: utility.GetTrimStyleCount(False)) if trim else utility.GetGraphicStyleCount
-        name = utility.GetTrimStyleName if trim else utility.GetGraphicStyleName
-        before = _count(count())
-        names = [_name(name(i)) for i in range(before)]
+        read_catalog = utility.GetTrimStyleListWithIndex if trim else utility.GetGraphicStyleListWithIndex
+        before = parse_style_catalog(read_catalog())
 
         def observe(value):
-            after = _count(count())
-            current = [_name(name(i)) for i in range(after)]
-            index = before if after == before + 1 else None
-            label = current[index] if index is not None else None
-            reverse = utility.GetTrimStyleIndex(label) if trim and label is not None else index
+            after = parse_style_catalog(read_catalog())
+            change = catalog_addition(before, after)
+            index = change["style_index"]
             matched = (
                 (value is None if trim else value is True)
-                and after == before + 1
-                and current[:before] == names
-                and type(reverse) is int
-                and reverse == index
+                and change["matched"]
             )
             return {
                 "matched": matched,
@@ -60,26 +67,38 @@ def prepare_advanced_readback(operation, adapter, load_module):
                 "observation": {
                     "adapter": adapter,
                     "domain": "trim" if trim else "graphic_style",
-                    "before_count": before,
-                    "after_count": after,
-                    "style_index": index,
-                    "style_name": label,
-                    "style_index_readback": reverse,
+                    "before_count": len(before),
+                    "after_count": len(after),
+                    **{key: item for key, item in change.items() if key != "matched"},
+                    "style_index_readback": index,
+                    "catalog_source": "GetTrimStyleListWithIndex" if trim else "GetGraphicStyleListWithIndex",
+                    "scope": "Object Browser style entry only; placed instance not proven",
+                    "placed_instance_verified": False,
                 },
                 "artifacts": [],
             }
 
         return observe
     if adapter == "graphic_item_added":
+        if len(args) != 9:
+            raise ValueError("GRAPHIC_PLACEMENT_ARGUMENTS_REQUIRED")
         pattern, index = args[:2]
+        catalog = parse_style_catalog(utility.GetGraphicStyleListWithIndex())
         if (
             type(pattern) is not int
             or pattern < 0
             or type(index) is not int
-            or not 0 <= index < _count(utility.GetGraphicStyleCount())
+            or index not in catalog
         ):
             raise ValueError("GRAPHIC_TARGET_INDEX_INVALID")
-        label = _name(utility.GetGraphicStyleName(index))
+        face = graphic_face(args[6])
+        if (
+            any(type(args[i]) not in (int, float) or not math.isfinite(args[i])
+                for i in (2, 3, 4, 5, 7, 8))
+            or args[4] <= 0 or args[5] <= 0
+        ):
+            raise ValueError("GRAPHIC_PLACEMENT_DIMENSIONS_INVALID")
+        label = catalog[index]
         patterns = load_module("pattern_api")
         pattern_count = _count(patterns.GetPatternCount())
         if pattern >= pattern_count:
@@ -89,14 +108,21 @@ def prepare_advanced_readback(operation, adapter, load_module):
 
         def observe(value):
             after = _count(utility.GetTotalGraphicItemQuantity())
-            current = _name(utility.GetGraphicStyleName(index))
+            current_catalog = parse_style_catalog(utility.GetGraphicStyleListWithIndex())
+            current = current_catalog.get(index)
+            v2 = operation["function"] == "AddGraphicStyleToPatternV2"
+            status = graphic_json_status(value) if v2 else None
+            succeeded = (
+                status is not None and status.lower() == "success"
+                if v2 else value is True
+            )
             return {
-                "matched": value is True
+                "matched": succeeded
                 and after == before + 1
-                and current == label
+                and current_catalog == catalog
                 and patterns.GetPatternCount() == pattern_count
                 and patterns.GetPatternPieceName(pattern) == pattern_name,
-                "changed": after != before,
+                "changed": after != before or current_catalog != catalog,
                 "observation": {
                     "adapter": adapter,
                     "domain": "graphic",
@@ -105,7 +131,12 @@ def prepare_advanced_readback(operation, adapter, load_module):
                     "after_count": after,
                     "style_index": index,
                     "style_name": current,
-                    "style_index_readback": index,
+                    "style_index_readback": index if current == label else None,
+                    "native_status": status,
+                    "requested_placement": dict(zip(("x", "y", "width", "height", "face_raw", "z_offset", "angle"), args[2:])),
+                    "face_raw": face,
+                    "known_face_mappings": GRAPHIC_FACE_MAPPINGS,
+                    "placement_verified": False,
                     "scope": "native item quantity and selected style; position not inferred",
                 },
                 "artifacts": [],

@@ -353,6 +353,12 @@ class Engine:
         skip_guard: bool = False,
     ) -> dict[str, Any]:
         arguments = arguments or {}
+        if workflow in {"import_obj_trim", "arrangement_context", "arrange_pattern", "list_graphic_styles", "place_graphic"} and (
+            self.context.bridge is not None or self.context.mode != "windows_legacy"
+        ):
+            return {"status": "precondition_failed", "reason_code": "AUTHORING_RUNTIME_REQUIRED",
+                    "changed": False, "effect_state": "none",
+                    "error": "This workflow uses the ordinary authoring dispatcher; qualified deployments require their own installed binding."}
         if self.context.bridge is not None:
             if workflow == "new_project":
                 return self._new_project_v3(arguments, pid=pid,
@@ -384,6 +390,8 @@ class Engine:
                 "runtime_manifest",
                 "list_patterns",
                 "list_fabrics",
+                "arrangement_context",
+                "list_graphic_styles",
                 "qt_snapshot",
                 "qt_animation_state",
                 "qt_action_state",
@@ -420,7 +428,7 @@ class Engine:
             )
             if guarded:
                 return guarded
-        if workflow in SCENE_REPLACING_WORKFLOWS and checkpoint and self._active_transaction_for(pid) is None:
+        if workflow in SCENE_REPLACING_WORKFLOWS | {"import_obj_trim", "arrange_pattern", "place_graphic"} and checkpoint and self._active_transaction_for(pid) is None:
             checkpoint_result = self._automatic_checkpoint(pid, timeout)
             if checkpoint_result.get("status") != "ok":
                 checkpoint_result.setdefault("warnings", []).append(

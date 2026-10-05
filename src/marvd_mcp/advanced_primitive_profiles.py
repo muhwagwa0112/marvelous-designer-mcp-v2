@@ -1,4 +1,4 @@
-"""Explicit scalar primitive bindings, checked against official AND observed ABI."""
+"""Reviewed primitive bindings pinned to observed ABI and available documentation."""
 
 import re
 
@@ -12,10 +12,16 @@ FAMILIES = {
         "import_api.ImportGraphicStyleFromImage": (("str",), "bool", "graphic_style_created"),
         "utility_api.GetGraphicStyleCount": ((), "int", None),
         "utility_api.GetGraphicStyleName": (("int",), "str", None),
+        "utility_api.GetGraphicStyleListWithIndex": ((), "str", None),
         "utility_api.GetTotalGraphicItemQuantity": ((), "int", None),
         "utility_api.AddGraphicStyleToPattern": (
             ("int", "int", "float", "float", "float", "float", "int", "float", "float"),
             "bool",
+            "graphic_item_added",
+        ),
+        "utility_api.AddGraphicStyleToPatternV2": (
+            ("int", "int", "float", "float", "float", "float", "int", "float", "float"),
+            "str",
             "graphic_item_added",
         ),
     },
@@ -36,8 +42,18 @@ FAMILIES = {
         "utility_api.GetTrimStyleCount": (("bool",), "int", None),
         "utility_api.GetTrimStyleName": (("int",), "str", None),
         "utility_api.GetTrimStyleIndex": (("str",), "int", None),
+        "utility_api.GetTrimStyleListWithIndex": ((), "str", None),
     },
 }
+
+# These concrete signatures are present in the stored native probe but absent
+# from the older shipped documentation. Their exact ABI still must match the
+# current fingerprinted manifest; do not manufacture a documented signature.
+OBSERVED_ONLY = frozenset({
+    "utility_api.GetGraphicStyleListWithIndex",
+    "utility_api.GetTrimStyleListWithIndex",
+    "utility_api.AddGraphicStyleToPatternV2",
+})
 
 
 def advanced_primitive_bindings(official, runtime, *, profile_id="final", family="all"):
@@ -60,6 +76,12 @@ def advanced_primitive_bindings(official, runtime, *, profile_id="final", family
     bindings = {}
     for capability, (types, returns, adapter) in specs.items():
         module, function = capability.split(".")
+        if function == "AddGraphicStyleToPatternV2" and not any(
+            row["name"] == function
+            for row in runtime.get("modules", {}).get(module, {}).get("functions", [])
+        ):
+            # Legacy placement remains available; never retry it after a V2 mutation.
+            continue
 
         def matched(
             manifest,
@@ -123,7 +145,14 @@ def advanced_primitive_bindings(official, runtime, *, profile_id="final", family
                 raise ValueError("ADVANCED_PRIMITIVE_SIGNATURE_UNRESOLVED:" + capability)
             return next(iter(valid.values()))
 
-        documented = matched(official, False)
+        has_documentation = any(
+            row["name"] == function
+            for row in official.get("modules", {}).get(module, {}).get("functions", [])
+        )
+        documented = (
+            None if capability in OBSERVED_ONLY and not has_documentation
+            else matched(official, False)
+        )
         actual = matched(runtime, True)
         binding = {
             "profile_id": profile_id,
@@ -132,20 +161,22 @@ def advanced_primitive_bindings(official, runtime, *, profile_id="final", family
             "function": function,
             "workflow": None,
             "signature": actual.raw,
-            "documented_signature": documented.raw,
+            "documented_signature": documented.raw if documented else None,
             "runtime_fingerprint": fingerprint,
             "effects": ["scene_read", "scene_write"] if adapter else ["scene_read"],
             "return_rule": "VoidReadback"
             if returns == "None"
             else "BooleanSuccess"
-            if adapter
+            if adapter and returns == "bool"
+            else "JSONStatusSuccess"
+            if function == "AddGraphicStyleToPatternV2"
             else "GetterValue",
             "required_postconditions": [adapter] if adapter else [],
             "preconditions": [],
             "paths": [],
             "argument_aliases": {
                 d.name: a.name
-                for d, a in zip(documented.parameters, actual.parameters, strict=False)
+                for d, a in zip(documented.parameters if documented else (), actual.parameters, strict=False)
                 if d.name != a.name
             },
             "validators": [
@@ -162,6 +193,14 @@ def advanced_primitive_bindings(official, runtime, *, profile_id="final", family
         ]
         if adapter:
             binding["postcondition_adapter"] = adapter
+        if function in {"AddGraphicStyleToPattern", "AddGraphicStyleToPatternV2"}:
+            # Raw enum values retain their native meaning. Semantic labels require
+            # an explicitly selected versioned mapping at the workflow boundary.
+            binding["validators"] = [
+                {"argument": p.name, "minimum": 0, "maximum": 2 if i == 6 else 16383}
+                for i, p in enumerate(actual.parameters)
+                if p.type.name == "int"
+            ]
         if function in {"ImportTrim", "ImportGraphicStyleFromImage"}:
             binding["paths"] = [
                 {"position": 0, "name": actual.parameters[0].name, "direction": "input"}

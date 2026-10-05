@@ -14,6 +14,7 @@ RETURN_RULES = frozenset(
     {
         "GetterValue",
         "BooleanSuccess",
+        "JSONStatusSuccess",
         "NonNegativeIndex",
         "NonEmptyPath",
         "ArtifactSet",
