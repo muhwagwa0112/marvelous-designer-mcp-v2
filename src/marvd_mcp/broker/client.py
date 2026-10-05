@@ -15,7 +15,10 @@ from pathlib import Path
 
 from .named_pipe import MAX_FRAME_BYTES, BrokerUnavailable, FrameRejected, call
 from .service import SCHEMA_VERSION, broker_ready, clear_descriptor, read_descriptor
-from .store import RESULT_CHUNK_BYTES, broker_root
+from .store import (
+    DEFAULT_EVENT_LIMIT, MAX_STATUS_WAIT_MS, MAX_SUBMIT_WAIT_MS, READ_FIELDS, RESULT_CHUNK_BYTES,
+    TERMINAL_STATES, JobStore, _bounded_int, _selection, broker_root,
+)
 
 AUTOSTART_ENV = "MARVD_BROKER_AUTOSTART"
 EXPECTED_SERVICE_ENV = "MARVD_BROKER_EXPECTED_SERVICE"
@@ -165,24 +168,37 @@ class BrokerClient:
                 return self.request(op, args, ensure=False, timeout=timeout, wait_ms=wait_ms)
         return answer
 
-    def submit(self, kind: str, request: dict, *, job_id: str | None = None) -> dict:
+    def submit(
+        self, kind: str, request: dict, *, job_id: str | None = None, wait_ms: int = 0,
+    ) -> dict:
+        _bounded_int(wait_ms, 0, MAX_SUBMIT_WAIT_MS, "JOB_WAIT_INVALID")
         args: dict = {"kind": kind, "request": request}
         if job_id is not None:
             args["job_id"] = job_id
-        return self.request("submit", args)
+        # Submit exactly once. A lost acknowledgement is never a reason to replay.
+        answer = self.request("submit", args)
+        identifier = answer.get("job_id")
+        if identifier is None:
+            return answer
+        store = JobStore(self.root)
+        if wait_ms:
+            return store.wait_for_terminal(
+                identifier, wait_ms=wait_ms, max_bytes=self.max_frame_bytes,
+                fields=list(READ_FIELDS) if kind == "domain.read" else None,
+            )
+        if "version" not in answer or any(key in answer for key in ("request", "result", "settled_receipts")):
+            return store.public_status(identifier, max_bytes=self.max_frame_bytes)
+        return answer
 
-    def status(self, job_id: str) -> dict:
-        from . import control as control_plane
-
-        try:
-            answer = self.request("status", {"job_id": job_id})
-        except FrameRejected as error:
-            if error.reason_code != "frame_too_large":
-                raise
-        else:
-            if answer.get("reason_code") != "response_too_large":
-                return answer
-        return control_plane.status(job_id, root=self.root, max_bytes=self.max_frame_bytes)
+    def status(
+        self, job_id: str, *, wait_ms: int = 0, after_version: int | None = None,
+        detail: str = "summary", fields: list[str] | None = None,
+        steps: list[int] | None = None,
+    ) -> dict:
+        return self.control(
+            "status", job_id=job_id, wait_ms=wait_ms, after_version=after_version,
+            detail=detail, fields=fields, steps=steps,
+        )
 
     def result(
         self,
@@ -197,11 +213,14 @@ class BrokerClient:
             "result", job_id=job_id, offset=offset, limit=limit, field=field, sha256=sha256
         )
 
-    def events(self, job_id: str, *, after: int = 0) -> dict:
-        return self.request("events", {"job_id": job_id, "after": after})
+    def events(
+        self, job_id: str, *, after: int = 0, limit: int = DEFAULT_EVENT_LIMIT,
+        cursor: int | None = None,
+    ) -> dict:
+        return self.control("events", job_id=job_id, after=after, limit=limit, cursor=cursor)
 
     def cancel(self, job_id: str) -> dict:
-        return self.request("cancel", {"job_id": job_id})
+        return self.control("cancel", job_id=job_id)
 
     def shutdown(self, *, timeout: float = 5.0) -> dict:
         answer = self.request("shutdown", {}, timeout=timeout)
@@ -220,46 +239,80 @@ class BrokerClient:
         """
         from . import control as control_plane
 
+        deadline = None
+        if op == "status":
+            if set(args) - {"job_id", "wait_ms", "after_version", "detail", "fields", "steps"}:
+                raise ValueError("JOB_STATUS_ARGUMENT_INVALID")
+            wait_ms = _bounded_int(args.get("wait_ms", 0), 0, MAX_STATUS_WAIT_MS, "JOB_WAIT_INVALID")
+            if args.get("after_version") is not None:
+                _bounded_int(args["after_version"], 0, 2**63 - 1, "JOB_VERSION_INVALID")
+            _selection(args.get("detail", "summary"), args.get("fields"), args.get("steps"))
+            deadline = time.monotonic() + wait_ms / 1000
+        wire_args = dict(args)
+        if op == "status":
+            # The broker has a single pipe accept loop. Waiting belongs to this
+            # client so cancellation and other callers can continue to use it.
+            wire_args["wait_ms"] = 0
+
+        def local_status(*, baseline: int | None = None):
+            options = dict(args) if op == "status" else {"job_id": args["job_id"]}
+            if baseline is not None and options.get("after_version") is None:
+                options["after_version"] = baseline
+            if deadline is not None:
+                options["wait_ms"] = max(0, int((deadline - time.monotonic()) * 1000))
+            return control_plane.status(root=self.root, max_bytes=self.max_frame_bytes, **options)
+
         if self.live() is not None:
             try:
-                answer = self.request(op, args, ensure=False)
+                answer = self.request(op, wire_args, ensure=False)
+                if (
+                    op == "status" and answer.get("job_id")
+                    and args.get("wait_ms", 0) and args.get("after_version") is None
+                    and answer.get("state") not in TERMINAL_STATES
+                    and type(answer.get("version")) is int
+                ):
+                    # Carry the pipe snapshot's version into the local wait so a
+                    # change between those reads is returned instead of missed.
+                    return local_status(baseline=answer["version"])
                 # Older resident services may still emit the frame-size refusal
                 # or lack result retrieval. Read the same authenticated root;
                 # never resubmit work or repeat a cancellation to recover a reply.
-                if op in {"status", "cancel"} and answer.get("reason_code") == "response_too_large":
-                    return control_plane.status(
-                        args["job_id"], root=self.root, max_bytes=self.max_frame_bytes
-                    )
-                if not (op == "result" and answer.get("reason_code") == "op_unknown"):
+                if op in {"status", "cancel"} and (
+                    answer.get("reason_code") in {"response_too_large", "frame_too_large"}
+                    or (answer.get("job_id") and (
+                        "version" not in answer
+                        or any(key in answer for key in ("request", "result", "settled_receipts"))
+                        or (op == "status" and answer.get("unchanged") and args.get("wait_ms", 0))
+                    ))
+                ):
+                    return local_status()
+                legacy_events = op == "events" and (
+                    answer.get("reason_code") in {"response_too_large", "frame_too_large"}
+                    or ("events" in answer and "next_cursor" not in answer)
+                )
+                if not legacy_events and not (op == "result" and answer.get("reason_code") == "op_unknown"):
                     return answer
             except BrokerUnavailable:
-                pass
+                if op == "cancel":
+                    return local_status()  # Do not repeat a cancellation after a lost reply.
             except FrameRejected as error:
                 if error.reason_code != "frame_too_large" or op not in {
                     "status",
                     "cancel",
                     "result",
+                    "events",
                 }:
                     raise
                 if op == "cancel":
-                    return control_plane.status(
-                        args["job_id"], root=self.root, max_bytes=self.max_frame_bytes
-                    )
+                    return local_status()
         if op == "status":
-            return control_plane.status(
-                args["job_id"], root=self.root, max_bytes=self.max_frame_bytes
-            )
+            return local_status()
         if op == "result":
             if set(args) - {"job_id", "offset", "limit", "field", "sha256"}:
                 raise ValueError("JOB_RESULT_ARGUMENT_INVALID")
             return control_plane.result(root=self.root, max_bytes=self.max_frame_bytes, **args)
         if op == "events":
-            return {
-                "job_id": args["job_id"],
-                "events": control_plane.events(
-                    args["job_id"], after=int(args.get("after") or 0), root=self.root
-                ),
-            }
+            return control_plane.events(root=self.root, max_bytes=self.max_frame_bytes, **args)
         if op == "cancel":
             return control_plane.cancel(
                 args["job_id"], root=self.root, max_bytes=self.max_frame_bytes

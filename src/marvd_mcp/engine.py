@@ -35,6 +35,16 @@ DOMAIN_ALIASES: dict[str, dict[str, str]] = {
     "settings": {"runtime_manifest": "workflow.runtime_manifest"},
 }
 
+# Shared by dispatch errors and the server's per-domain action schemas.
+DOMAIN_ACTIONS: dict[str, tuple[str, ...]] = {
+    domain: tuple(sorted({"search", "execute", *DOMAIN_ALIASES.get(domain, {})}
+                         | ({"info"} if domain == "retopology" else set())))
+    for domain in (
+        "project", "scene", "pattern", "sewing", "fabric", "avatar", "simulation",
+        "animation", "render", "retopology", "trim", "view", "connect_ai", "goz", "settings",
+    )
+}
+
 API_ALIASES = {
     ("pattern_api", "GetPatternSize"): ("pattern_api", "GetPatternCount"),
 }
@@ -121,42 +131,48 @@ class Engine:
         except Exception as error:
             return {"registered": False, "error": str(error)}
 
-    def status(self) -> dict[str, Any]:
+    def status(self, *, details: bool = False) -> dict[str, Any]:
+        instances = self.context.instances()
+        background = self.background_status()
+        transport = self.transport_status()
+        transaction = self.transactions.active()
+        pending = transport.get("pending", [])
+        active = [row for row in background if row.get("active")]
+        busy = any(
+            item.get("transport_state") not in {"target_exited", "target_replaced"}
+            for item in pending
+        ) or any((row.get("pump") or {}).get("busy") for row in active)
+        result = {
+            "runtime": (
+                "candidate_v4"
+                if getattr(self.context.bridge, "profile_version", None) == 4
+                else self.context.mode
+            ),
+            "connected": bool(active),
+            "pid": (
+                active[0]["pid"] if len(active) == 1
+                else instances[0]["pid"] if len(instances) == 1 else None
+            ),
+            "native_state": (
+                "busy" if busy else "idle" if active
+                else "unknown" if transport.get("status") == "error" else "disconnected"
+            ),
+            "pending_request_id": pending[0].get("request_id") if len(pending) == 1 else None,
+            "pending_count": transport.get("pending_count", len(pending)),
+            "active_transaction_id": transaction.id if transaction else None,
+        }
+        if details:
+            result.update(
+                instances=instances,
+                transport=transport,
+                dispatcher=self._plugin_registration(),
+                background_bridge=background,
+                transaction=transaction.model_dump(mode="json") if transaction else None,
+            )
         return self._result(
             status=ResultStatus.OK,
             capability_id="local.status",
-            result={
-                "runtime": {
-                    "mode": self.context.mode,
-                    "ordinary_document_authoring": self.context.mode == "windows_legacy",
-                    "fixture_deployment": self.context.bridge is not None,
-                },
-                "instances": self.context.instances(),
-                "transport": self.transport_status(),
-                "dependencies": self.context.dependencies(),
-                "dispatcher": self._plugin_registration(),
-                "background_bridge": (self.background_status()),
-                "installed_domain_profiles": {
-                    domain: [
-                        {
-                            "profile_id": profile_id,
-                            "kind": profile.get("kind"),
-                            "availability": "installed",
-                            "runtime_verified": False,
-                        }
-                        for profile_id, profile in sorted(profiles.items())
-                    ]
-                    for domain, profiles in sorted(
-                        getattr(self.context.bridge, "domain_profiles", {}).items()
-                    )
-                },
-                "coverage": self.registry.coverage(),
-                "transaction": (
-                    self.transactions.active().model_dump(mode="json")
-                    if self.transactions.active()
-                    else None
-                ),
-            },
+            result=result,
         )
 
     def background_status(self) -> list[dict[str, Any]]:
@@ -670,6 +686,40 @@ class Engine:
             skip_guard=True,
         )
 
+    def batch_edit(
+        self,
+        steps: list[dict[str, Any]],
+        *,
+        batch_id: str,
+        pid: int | None = None,
+        timeout: float = 120.0,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Apply a bounded setter batch once; repeat its ID only to observe saved progress.
+
+        Steps require step_id, module, function, args=[index, value], expected_name.
+        See batch_edit.BATCH_EDIT_APIS for the explicit permitted native functions.
+        timeout is the total native execution budget, including preflight/checkpoint.
+        """
+        from .batch_edit import execute_batch
+
+        if self.context.bridge is not None or self.context.mode != "windows_legacy":
+            return self._result(
+                status=ResultStatus.PRECONDITION_FAILED,
+                capability_id="authoring.batch_edit",
+                error="AUTHORING_RUNTIME_REQUIRED",
+            )
+        return execute_batch(
+            self, steps, batch_id=batch_id, pid=pid, timeout=timeout,
+            confirmation_token=confirmation_token,
+        )
+
+    def batch_status(self, batch_id: str, *, details: bool = False) -> dict[str, Any]:
+        """Read persisted batch progress or its full native receipts without dispatch."""
+        from .batch_edit import observe_batch
+
+        return observe_batch(self, batch_id, details=details)
+
     def _invoke_v3(self, operation: DispatchOperation, *, pid: int | None, timeout: float):
         try:
             return self._dispatcher(pid).submit(operation, Risk.MUTATING, timeout=timeout)
@@ -824,13 +874,19 @@ class Engine:
                     error=str(error),
                 )
         if action == "search":
-            results = self.registry.search(
-                str(payload.get("query", "")), domain=domain, limit=int(payload.get("limit", 100))
+            runtime = (
+                "candidate_v4"
+                if getattr(self.context.bridge, "profile_version", None) == 4
+                else self.context.mode
+            )
+            results = self.registry.search_summary(
+                str(payload.get("query", "")), domain=domain,
+                limit=int(payload.get("limit", 8)), runtime=runtime,
             )
             return self._result(
                 status=ResultStatus.OK,
                 capability_id=f"domain.{domain}.search",
-                result=[item.model_dump(mode="json") for item in results],
+                result=results,
             )
         if action == "execute":
             cap_id = str(payload.get("capability_id", ""))
@@ -859,7 +915,7 @@ class Engine:
             raise ValueError(f"Use the workflow alias for {capability.id}")
         alias = DOMAIN_ALIASES.get(domain, {}).get(action)
         if not alias:
-            suggestions = sorted(DOMAIN_ALIASES.get(domain, {})) + ["search", "execute"]
+            suggestions = list(DOMAIN_ACTIONS.get(domain, ("execute", "search")))
             return self._result(
                 status=ResultStatus.PRECONDITION_FAILED,
                 capability_id=f"domain.{domain}.{action}",

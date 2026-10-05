@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -8,6 +9,7 @@ from .atomic import atomic_write_json, read_json
 from .config import JOBS_DIR
 from .lock import InterProcessLock
 from .models import JobRecord, utc_now
+from .response_projection import job_version, public_job_status, validate_projection
 
 if TYPE_CHECKING:
     from .ipc import DispatcherClient
@@ -42,6 +44,35 @@ class JobStore:
         if not value:
             raise LookupError(f"Unknown job: {job_id}")
         return JobRecord.model_validate(value)
+
+    def public_status(
+        self,
+        job_id: str,
+        wait_ms: int = 0,
+        after_version: str | None = None,
+        detail: str = "summary",
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Wait for a stored change only; never dispatch or reconcile native work.
+
+        With no cursor, wait for the next change or terminal state. The bounded
+        wait holds no job lock, so worker writes and cancellation can proceed.
+        """
+        validate_projection(detail, fields)
+        if type(wait_ms) is not int or not 0 <= wait_ms <= 30_000:
+            raise ValueError("wait_ms must be an integer between 0 and 30000")
+        deadline = time.monotonic() + wait_ms / 1000
+        job = self.get(job_id)
+        value = job.model_dump(mode="json")
+        baseline = after_version if after_version is not None else job_version(value)
+        while wait_ms and job.status not in TERMINAL and job_version(value) == baseline:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.1, remaining))
+            job = self.get(job_id)
+            value = job.model_dump(mode="json")
+        return public_job_status(value, after_version=after_version, detail=detail, fields=fields)
 
     def put(self, job: JobRecord) -> None:
         with self._lock(job.id):

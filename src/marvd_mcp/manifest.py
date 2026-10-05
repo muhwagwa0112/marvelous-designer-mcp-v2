@@ -15,6 +15,7 @@ from .config import (
     VERIFICATION_PATH,
 )
 from .models import Capability, CapabilityState, Risk, Route, SupportState
+from .docs_api.types import parse_signature
 from .process import dependency_status
 
 READ_PREFIXES = ("Get", "Is", "Has", "Find", "List", "Count", "Query")
@@ -448,13 +449,15 @@ class CapabilityRegistry:
         domain: str | None = None,
         route: Route | None = None,
         state: CapabilityState | None = None,
-        limit: int = 100,
+        limit: int = 8,
+        runtime: str = "offline",
     ) -> list[Capability]:
         words = [word for word in re.split(r"\s+", query.lower().strip()) if word]
         matches = []
         for capability in self.all():
             haystack = (
-                f"{capability.id} {capability.title} {capability.description} "
+                f"{capability.id} {capability.function or ''} {capability.title} "
+                f"{capability.description} "
                 + " ".join(capability.signatures)
             ).lower()
             if words and not all(word in haystack for word in words):
@@ -466,9 +469,101 @@ class CapabilityRegistry:
             if state and capability.state != state:
                 continue
             matches.append(capability)
-            if len(matches) >= max(1, min(limit, 500)):
-                break
-        return matches
+        exact = query.strip().casefold()
+        matches.sort(key=lambda item: (
+            not (exact and exact in {item.id.casefold(), (item.function or '').casefold()}),
+            not self._execution_availability(item, runtime)["executable"],
+            item.route != Route.WORKFLOW,
+            item.id,
+        ))
+        return matches[:max(1, min(limit, 500))]
+
+    def _execution_availability(self, capability: Capability, runtime: str) -> dict[str, Any]:
+        """Describe routing readiness, never claim a connected or verified native session."""
+        status, reason = "available", "Runtime route available; normal guards still apply."
+        authoring_only = {
+            "workflow.import_obj_trim", "workflow.arrangement_context",
+            "workflow.arrange_pattern", "workflow.list_graphic_styles", "workflow.place_graphic",
+        }
+        if capability.state == CapabilityState.UNAVAILABLE or capability.support == SupportState.UNAVAILABLE:
+            status, reason = "unavailable", "Capability or dependency unavailable in the catalog."
+        elif runtime not in {"windows_legacy", "authoring", "windows_v3", "candidate_v4"} and capability.route != Route.LOCAL:
+            status, reason = "unavailable", "A live runtime is required."
+        elif runtime in {"windows_v3", "candidate_v4"} and capability.route != Route.LOCAL:
+            if capability.id in authoring_only:
+                status, reason = "unavailable", "AUTHORING_RUNTIME_REQUIRED"
+            else:
+                status, reason = "conditional", "Installed binding and runtime authority must be resolved; catalog presence is insufficient."
+        elif capability.state == CapabilityState.CONDITIONAL or capability.support == SupportState.CONDITIONAL:
+            status, reason = "conditional", "Capability prerequisites or executable binding remain conditional."
+        elif capability.route == Route.PYTHON_API and capability.runtime_presence != "present":
+            adapter = self._capabilities.get(capability.adapter or "")
+            if adapter is None or adapter.runtime_presence != "present":
+                status, reason = "conditional", "Runtime API presence has not been established."
+        elif capability.preconditions or capability.dependency:
+            status, reason = "conditional", "Runtime prerequisites must be satisfied."
+        return {"status": status, "executable": status == "available", "reason": reason}
+
+    @staticmethod
+    def _required_inputs(capability: Capability) -> dict[str, Any]:
+        workflow_inputs = {
+            "workflow.scene_info": [], "workflow.runtime_manifest": [],
+            "workflow.list_patterns": [], "workflow.list_fabrics": [],
+            "workflow.list_graphic_styles": [], "workflow.arrangement_context": [],
+            "workflow.checkpoint": ["path"],
+            "workflow.import_obj_trim": ["path"],
+            "workflow.arrange_pattern": ["pattern_index", "pattern_name", "arrangement_name", "position", "orientation", "shape"],
+            "workflow.place_graphic": ["pattern_index", "expected_pattern_name", "x", "y", "width", "height", "rotation", "z_offset", "image_path OR (style_index + expected_style_name)", "face_raw OR (face + face_mapping)"],
+        }
+        if capability.id in workflow_inputs:
+            return {"status": "known", "names": workflow_inputs[capability.id]}
+        signatures = [parse_signature(raw) for raw in capability.signatures]
+        if not signatures or any(item.status != "parsed" for item in signatures):
+            return {"status": "unknown", "describe": "md_capability_describe"}
+        alternatives = []
+        for signature in signatures:
+            names = [parameter.name for parameter in signature.parameters if parameter.default_raw is None]
+            if names not in alternatives:
+                alternatives.append(names)
+        if len(alternatives) == 1:
+            return {"status": "known", "names": alternatives[0]}
+        return {"status": "overloads", "alternatives": alternatives[:3], "overload_count": len(alternatives)}
+
+    def search_summary(
+        self,
+        query: str = "",
+        *,
+        domain: str | None = None,
+        route: Route | None = None,
+        state: CapabilityState | None = None,
+        limit: int = 8,
+        runtime: str = "offline",
+    ) -> dict[str, Any]:
+        """Compact discovery; get() retains the full original Capability contract."""
+        matches = self.search(query, domain=domain, route=route, state=state, limit=limit, runtime=runtime)
+        entries = []
+        for capability in matches:
+            entrypoint = {
+                Route.PYTHON_API: "md_api_invoke", Route.WORKFLOW: "md_workflow_execute",
+                Route.UI_AUTOMATION: "md_ui_invoke", Route.LOCAL: "md_capability_describe",
+            }[capability.route]
+            if capability.risk == Risk.READ_ONLY and capability.id in {
+                "workflow.ping", "workflow.scene_info", "workflow.list_patterns",
+                "workflow.list_fabrics", "workflow.arrangement_context",
+                "workflow.list_graphic_styles", "workflow.qt_snapshot",
+                "workflow.qt_animation_state", "workflow.qt_action_state", "workflow.qt_object_meta",
+            }:
+                entrypoint = "md_read"
+            availability = self._execution_availability(capability, runtime)
+            entries.append({
+                "id": capability.id,
+                "description": " ".join((capability.description or capability.title).split())[:200],
+                "execution_availability": availability,
+                "recommended_entrypoint": entrypoint,
+                "required_inputs": self._required_inputs(capability),
+                "risk": capability.risk.value,
+            })
+        return {"count": len(entries), "runtime": runtime, "capabilities": entries}
 
     def coverage(self) -> dict[str, Any]:
         capabilities = self.all()

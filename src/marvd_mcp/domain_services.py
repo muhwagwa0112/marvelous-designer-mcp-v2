@@ -96,7 +96,9 @@ def run_domain(
     return handler(payload, cancel=cancel)
 
 
-def submit_domain_job(*, kind: str, request: dict[str, Any], root=None) -> dict[str, Any]:
+def submit_domain_job(
+    *, kind: str, request: dict[str, Any], root=None, wait_ms: int = 0
+) -> dict[str, Any]:
     """Start one public domain call as a durable broker job (N08 step 1).
 
     This is the single submission path for public mutation tools: the broker owns the runtime, the
@@ -109,7 +111,7 @@ def submit_domain_job(*, kind: str, request: dict[str, Any], root=None) -> dict[
     from .broker.store import DuplicateJob
 
     try:
-        job = BrokerClient(root).submit(kind, dict(request))
+        job = BrokerClient(root).submit(kind, dict(request), wait_ms=wait_ms)
     except DuplicateJob as error:
         return {
             "status": "rejected",
@@ -124,7 +126,16 @@ def submit_domain_job(*, kind: str, request: dict[str, Any], root=None) -> dict[
         }
     except (TypeError, ValueError) as error:
         return {"status": "precondition_failed", "reason_code": str(error)}
-    return {"status": "submitted", "job": job, "job_id": job.get("job_id")}
+    state = job.get("state")
+    return {
+        "status": state if state in {"completed", "failed", "cancelled", "unknown"}
+        else "submitted",
+        "job": job,
+        "job_id": job.get("job_id"),
+        "job_backend": "broker",
+        "survives_disconnect": True,
+        "poll_tool": "md_broker_status",
+    }
 
 
 MUTATION_DOMAINS = frozenset({"recipe", "export", "simulation", "animation", "advanced", "avatar"})

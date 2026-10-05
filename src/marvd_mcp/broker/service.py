@@ -224,6 +224,10 @@ class BrokerService:
                 raise ValueError("PUBLIC_RESPONSE_LIMIT_INVALID")
             response_limit = min(response_limit, self.max_frame_bytes, MAX_FRAME_BYTES)
             if op == "submit":
+                # Waiting is performed by BrokerClient after durable acceptance;
+                # this single pipe loop must remain available to other callers.
+                if args.get("wait_ms", 0) != 0:
+                    raise ValueError("JOB_WAIT_CLIENT_ONLY")
                 return control.submit(
                     args["kind"],
                     args.get("request") or {},
@@ -232,18 +236,19 @@ class BrokerService:
                     max_bytes=response_limit,
                 )
             if op == "status":
-                return control.status(args["job_id"], root=self.root, max_bytes=response_limit)
+                if set(args) - {"job_id", "wait_ms", "after_version", "detail", "fields", "steps"}:
+                    raise ValueError("JOB_STATUS_ARGUMENT_INVALID")
+                if args.get("wait_ms", 0) != 0:
+                    raise ValueError("JOB_WAIT_CLIENT_ONLY")
+                return control.status(root=self.root, max_bytes=response_limit, **args)
             if op == "result":
                 if set(args) - {"job_id", "offset", "limit", "field", "sha256"}:
                     raise ValueError("JOB_RESULT_ARGUMENT_INVALID")
                 return control.result(root=self.root, max_bytes=response_limit, **args)
             if op == "events":
-                return {
-                    "job_id": args["job_id"],
-                    "events": control.events(
-                        args["job_id"], after=int(args.get("after") or 0), root=self.root
-                    ),
-                }
+                if set(args) - {"job_id", "after", "limit", "cursor"}:
+                    raise ValueError("JOB_EVENT_ARGUMENT_INVALID")
+                return control.events(root=self.root, max_bytes=response_limit, **args)
             if op == "cancel":
                 return control.cancel(args["job_id"], root=self.root, max_bytes=response_limit)
         except DuplicateJob as error:

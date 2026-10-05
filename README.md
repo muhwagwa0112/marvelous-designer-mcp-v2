@@ -23,8 +23,58 @@ the MCP caller indefinitely.
 
 `--runtime qualified --deployment <path>` explicitly selects an installed
 deployment. Existing `--deployment <path>` commands remain supported. The
-status response identifies the selected runtime and its actual registered
-plug-in title.
+status response identifies the selected runtime, connection, pending native work
+and active transaction. Full validation coverage is available only through
+`md_coverage_report` or `md://coverage`.
+
+The default `--tool-mode core` exposes tools for the selected runtime.
+`--tool-mode advanced` adds diagnostics and domain aliases; `--tool-mode compat`
+exposes all legacy tools. `MARVD_TOOL_MODE` sets the same default through the
+environment. Domain aliases advertise only their supported actions. These modes
+change discovery, never execution authority. `md_read` provides the read-only
+scene/catalog workflows; mixed API/UI/workflow execution remains guarded.
+
+`md_capability_search` returns eight compact matches by default, prioritizing
+exact IDs/function names, runtime readiness and workflows. Use
+`md_capability_describe` for full signatures. Catalog readiness does not certify
+a live connection or grant authority.
+
+Use `md_batch_edit` for one authoring edit intent, for example:
+
+```python
+md_batch_edit(batch_id="front-properties-001", steps=[
+    {"step_id": "rename", "module": "pattern_api", "function": "SetPatternPieceName",
+     "args": [0, "Front"], "expected_name": "Pattern 1"},
+    {"step_id": "layer", "module": "pattern_api", "function": "SetPatternLayer",
+     "args": [0, 1], "expected_name": "Pattern 1"},
+])
+```
+
+The 1–64 step batch supports pattern names, layers and particle distance, plus
+fabric names. It validates input and target identities, saves one checkpoint,
+then executes in order. Repeated targets use their initial `expected_name`, even
+after a rename. Applied, failed, uncertain and unrun steps remain stored; reusing
+the batch ID observes the same intent and never resumes or replays it. Use
+`md_batch_get(batch_id)` for compact observation and `md://batches/{batch_id}`
+for the stored record. Successful setters mean authenticated native returns,
+not a visual inspection of the garment.
+
+Job status is a summary by default, with original requests/results/receipts
+retained separately. `md_job_get` and `md_broker_status` accept `wait_ms`,
+`after_version`, and `detail="selected"` with explicit `fields`. Pass back the
+returned version unchanged; local versions are strings and broker versions are
+integers. Unchanged responses omit payloads. Local waits are capped at 30 seconds,
+broker waits at 10 seconds. Broker events use `limit` (default 50, maximum 200)
+and `next_cursor`, passed as `after` on the next call. Candidate reads wait up to
+one second by default and return a job handle if still running.
+
+Each job response states `job_backend`, `survives_disconnect`, and `poll_tool`.
+Ordinary executor jobs belong to their MCP server and receive cancellation on
+shutdown; an in-flight native call cannot be forcibly stopped. Broker jobs outlive the client.
+Prepared external observations retain state across disconnects; cancelling
+observation does not cancel the external request. Retrieve local raw results only
+when needed through `md://jobs/{job_id}/result`. `md_broker_result` remains a
+hash-pinned base64 transfer/debugging path, backed by cached canonical bytes.
 
 For longer draping, call `md_simulation_run(steps=120, chunk_steps=5)`. It returns
 a job immediately; use `md_job_get` to observe completed steps and `md_job_cancel`

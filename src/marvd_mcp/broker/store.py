@@ -13,6 +13,7 @@ import os
 import sqlite3
 import time
 import uuid
+from itertools import islice
 from pathlib import Path
 
 from .named_pipe import MAX_FRAME_BYTES
@@ -21,6 +22,64 @@ TERMINAL_STATES = {"completed", "failed", "cancelled", "unknown"}
 RESULT_CHUNK_BYTES = 32 * 1024
 PUBLIC_CONTENT_FIELDS = ("result", "request", "settled_receipts", "kind")
 CONTENT_SERIALIZATION = "json-sort-keys-compact-v1"
+MAX_STATUS_WAIT_MS = 10_000
+MAX_SUBMIT_WAIT_MS = 2_000
+DEFAULT_EVENT_LIMIT = 50
+MAX_EVENT_LIMIT = 200
+SUMMARY_BYTES = 8 * 1024
+SELECTED_BYTES = 24 * 1024
+RESULT_FIELDS = (
+    "status", "reason_code", "reason", "error", "effect_state", "api_outcome",
+    "postcondition_state", "native_started", "execution_state", "applied", "changed",
+    "completed_steps", "failed_steps", "total_steps", "calls", "counts", "path",
+    "output_path", "artifact_path", "format", "artifacts", "cancelled",
+    "budget_exceeded", "duration_ms", "request_id", "document_id", "error_message",
+    "plan_status", "phase", "mutations", "inspection_status",
+)
+STEP_FIELDS = ("index", "id", "step_id", *RESULT_FIELDS)
+READ_FIELDS = (
+    "value", "values", "scene", "snapshot", "patterns", "fabrics", "geometry",
+    "simulation", "result", "observation", "field_errors", "pattern_ref", "pattern",
+    "internal", "mesh_counts", "metrics", "inputs", "plan_id", "plan_path",
+    "unit_binding", "internal_records", "correlation", "pattern_index",
+    "raw_mesh_count_by_type", "avatar_count", "avatar_names", "avatar_properties",
+    "arrangement_points", "pattern_arrangements", "simulation_quality_raw",
+    "animation_frames_raw", "scope", "sewing_verified", "placement_verified",
+    "collision_verified", "recorded_cache_verified", "target_correlation_verified",
+    "mesh_semantics_verified", "native_persistent_ids_verified", "retopology_applied_verified",
+)
+SELECTED_FIELDS = (*RESULT_FIELDS, *READ_FIELDS)
+
+
+def _bounded_int(value, minimum: int, maximum: int, reason: str) -> int:
+    if type(value) is not int or not minimum <= value <= maximum:
+        raise ValueError(reason)
+    return value
+
+
+def _selection(detail: str, fields, steps) -> tuple[list[str], list[int]]:
+    if detail not in ("summary", "selected"):
+        raise ValueError("JOB_DETAIL_INVALID")
+    if fields is not None and (
+        type(fields) is not list or len(fields) > len(SELECTED_FIELDS)
+        or any(type(field) is not str or field not in SELECTED_FIELDS for field in fields)
+    ):
+        raise ValueError("JOB_FIELDS_INVALID")
+    if steps is not None and (
+        type(steps) is not list or len(steps) > 20
+        or any(type(step) is not int or step < 0 for step in steps)
+    ):
+        raise ValueError("JOB_STEPS_INVALID")
+    if detail == "summary" and (fields or steps):
+        raise ValueError("JOB_SELECTION_REQUIRES_SELECTED_DETAIL")
+    return list(dict.fromkeys(fields or [])), list(dict.fromkeys(steps or []))
+
+
+def _lifetime() -> dict:
+    return {
+        "job_backend": "broker", "survives_disconnect": True,
+        "poll_tool": "md_broker_status",
+    }
 
 
 def _json_bytes(value) -> bytes:
@@ -50,59 +109,161 @@ def _content_reference(job_id: str, field: str, content: bytes) -> dict:
 def _result_summary(result) -> dict:
     if type(result) is not dict:
         return {}
-    return {
-        key: result[key]
-        for key in (
-            "status",
-            "reason_code",
-            "reason",
-            "error",
-            "effect_state",
-            "api_outcome",
-            "postcondition_state",
-            "native_started",
-            "execution_state",
-        )
-        if key in result
-        and type(result[key]) in (str, bool, int, float, type(None))
-        and len(_json_bytes(result[key])) <= 512
-    }
+    answer = _project_fields(result, RESULT_FIELDS)
+    for wrapper in ("artifact", "output", "result", "value"):
+        nested = _project_fields(result.get(wrapper), RESULT_FIELDS)
+        if nested:
+            answer[wrapper + "_summary"] = nested
+    for key in ("completed_steps", "failed_steps", "steps", "results"):
+        if type(result.get(key)) is list:
+            answer[key + "_count"] = len(result[key])
+    return answer
 
 
-def public_job_status(value: dict, *, max_bytes: int = MAX_FRAME_BYTES) -> dict:
-    """Bound the public envelope without changing the store's full status/result."""
-    budget = _response_budget(max_bytes)
-    if len(_json_bytes(value)) <= budget:
-        return value  # Preserve the existing small-response contract exactly.
-    projected = dict(value)
-    contents = {
-        field: _json_bytes(value[field])
-        for field in PUBLIC_CONTENT_FIELDS
-        if field in value and value[field] is not None
+def _project_fields(value, fields) -> dict:
+    if type(value) is not dict:
+        return {}
+    answer = {}
+    for key in fields:
+        item = value.get(key)
+        if key not in value:
+            continue
+        if type(item) in (str, bool, int, float, type(None)):
+            # Long error messages and paths stay retrievable in the durable original.
+            answer[key] = item[:512] if type(item) is str else item
+            if type(item) is str and len(item) > 512:
+                answer.setdefault("truncated_fields", []).append(key)
+        elif key == "counts" and type(item) is dict:
+            answer[key] = {
+                name[:80]: count for name, count in islice(item.items(), 20)
+                if type(name) is str and type(count) in (int, float)
+            }
+        elif key == "artifacts" and type(item) is list:
+            answer[key] = [
+                _project_fields(artifact, ("path", "output_path", "format", "status"))
+                for artifact in item[:8] if type(artifact) is dict
+            ]
+    return answer
+
+
+def _selected_value(value, budget: list[int], depth: int = 0):
+    """Bound a caller-selected result subtree, excluding request/receipt carriers."""
+    if budget[0] < 16:
+        return None, True
+    if type(value) in (str, bool, int, float, type(None)):
+        original = value
+        if type(value) is str:
+            value = value[:min(1024, max(0, (budget[0] - 2) // 6))]
+        size = len(_json_bytes(value))
+        if size > budget[0]:
+            return None, True
+        budget[0] -= size
+        return value, value != original
+    if depth >= 6:
+        return None, True
+    budget[0] -= 2
+    if type(value) is list:
+        answer = []
+        truncated = len(value) > 20
+        for item in value[:20]:
+            if budget[0] < 16:
+                truncated = True
+                break
+            projected, clipped = _selected_value(item, budget, depth + 1)
+            answer.append(projected)
+            budget[0] -= 1
+            truncated |= clipped
+        return answer, truncated
+    if type(value) is dict:
+        answer = {}
+        truncated = len(value) > 40
+        for key, item in islice(value.items(), 40):
+            if len(answer) >= 40 or budget[0] < 32:
+                truncated = True
+                break
+            if type(key) is not str or len(key) > 128 or "receipt" in key.lower() or key.lower() in {
+                "request", "requests", "request_json", "raw_request", "settled_requests",
+                "signature", "auth", "native_readbacks", "raw_responses", "signed_request_refs",
+            }:
+                truncated = True
+                continue
+            size = len(_json_bytes(key)) + 2
+            if size + 16 > budget[0]:
+                truncated = True
+                break
+            budget[0] -= size
+            projected, clipped = _selected_value(item, budget, depth + 1)
+            answer[key] = projected
+            truncated |= clipped
+        return answer, truncated
+    return None, True
+
+
+def public_job_status(
+    value: dict, *, max_bytes: int = MAX_FRAME_BYTES, detail: str = "summary",
+    fields: list[str] | None = None, steps: list[int] | None = None,
+) -> dict:
+    """Agent-sized projection; raw requests and receipts never enter this envelope."""
+    fields, steps = _selection(detail, fields, steps)
+    budget = min(_response_budget(max_bytes), SELECTED_BYTES if detail == "selected" else SUMMARY_BYTES)
+    projected = {
+        key: value[key] for key in (
+            "job_id", "state", "cancel_requested", "created_at", "updated_at", "events", "version",
+        ) if key in value
     }
-    for field in sorted(contents, key=lambda name: len(contents[name]), reverse=True):
-        projected[field + "_ref"] = _content_reference(value["job_id"], field, contents[field])
-        projected[field] = _result_summary(value[field]) if field == "result" else None
-        if field == "result" and "reason_code" in projected[field]:
-            projected.setdefault("reason_code", projected[field]["reason_code"])
-        if len(_json_bytes(projected)) <= budget:
-            return projected
-    # Only summary scalars may be omitted for a smaller configured frame budget;
-    # every omitted payload still has its complete durable content reference.
-    summary = projected.get("result")
-    if "result_ref" in projected and type(summary) is dict:
-        for key in (
-            "execution_state",
-            "native_started",
-            "postcondition_state",
-            "api_outcome",
-            "effect_state",
-            "error",
-        ):
-            summary.pop(key, None)
-            if len(_json_bytes(projected)) <= budget:
-                return projected
-    raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
+    projected.update(_lifetime(), detail=detail, unchanged=False)
+    projected["kind"] = str(value.get("kind", ""))[:128]
+    projected["result_summary"] = _result_summary(value.get("result"))
+    for field in PUBLIC_CONTENT_FIELDS:
+        if field in value and value[field] is not None:
+            projected[field + "_ref"] = _content_reference(value["job_id"], field, _json_bytes(value[field]))
+    summary = projected["result_summary"]
+    if "reason_code" in summary:
+        projected["reason_code"] = summary["reason_code"]
+    if detail == "selected":
+        raw = value.get("result")
+        raw = raw if type(raw) is dict else {}
+        selected = {"fields": {}, "steps": [], "truncated_fields": []}
+        remaining = [max(0, budget - len(_json_bytes(projected)) - 4096)]
+        for field in fields:
+            if field not in raw:
+                continue
+            # Reserve bounded space for other requested fields and step summaries.
+            field_budget = [min(8192, remaining[0])]
+            before = field_budget[0]
+            projected_value, clipped = _selected_value(raw[field], field_budget)
+            selected["fields"][field] = projected_value
+            remaining[0] -= before - field_budget[0] + len(_json_bytes(field)) + 2
+            if clipped:
+                selected["truncated_fields"].append(field)
+        source = raw.get("steps", raw.get("results", []))
+        source = source if type(source) is list else []
+        for index in steps:
+            if index >= len(source):
+                selected["steps"].append({"index": index, "available": False})
+                continue
+            step = _project_fields(source[index], STEP_FIELDS)
+            if type(source[index]) is dict:
+                for field in ("detail", "result", "value"):
+                    if field in source[index]:
+                        step_budget = [min(2048, max(0, remaining[0] - len(_json_bytes(step))))]
+                        step[field], clipped = _selected_value(source[index][field], step_budget)
+                        if clipped:
+                            step["truncated"] = True
+            step.update(index=index, available=True)
+            remaining[0] -= len(_json_bytes(step))
+            selected["steps"].append(step)
+        projected["selected"] = selected
+    # Keep all original references. Omit optional summaries before exceeding either
+    # the agent budget or the caller's smaller IPC frame budget.
+    while len(_json_bytes(projected)) > budget and summary:
+        summary.pop(next(reversed(summary)))
+        projected["summary_truncated"] = True
+    if len(_json_bytes(projected)) > budget and "selected" in projected:
+        raise ValueError("JOB_SELECTION_TOO_LARGE")
+    if len(_json_bytes(projected)) > budget:
+        raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
+    return projected
 
 
 class DuplicateJob(ValueError):
@@ -128,6 +289,15 @@ CREATE TABLE IF NOT EXISTS events (
     detail_json TEXT
 );
 CREATE INDEX IF NOT EXISTS events_job ON events(job_id, seq);
+CREATE TABLE IF NOT EXISTS job_content (
+    job_id TEXT NOT NULL,
+    field TEXT NOT NULL,
+    version TEXT NOT NULL,
+    content BLOB NOT NULL,
+    sha256 TEXT NOT NULL,
+    byte_length INTEGER NOT NULL,
+    PRIMARY KEY(job_id, field, version)
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value INTEGER NOT NULL
@@ -267,10 +437,11 @@ class JobStore:
     def status(self, job_id: str) -> dict:
         self._validate(job_id)
         with self.connect() as connection:
+            connection.execute("BEGIN")
             row = self._row(connection, job_id)
-            pending = connection.execute(
-                "SELECT COUNT(*) FROM events WHERE job_id=?", (job_id,)
-            ).fetchone()[0]
+            pending, version = connection.execute(
+                "SELECT COUNT(*), COALESCE(MAX(seq), 0) FROM events WHERE job_id=?", (job_id,)
+            ).fetchone()
             return {
                 "job_id": row["id"],
                 "kind": row["kind"],
@@ -279,13 +450,81 @@ class JobStore:
                 "created_at": row["created_at"],
                 "updated_at": row["updated_at"],
                 "events": pending,
+                "version": version,
                 "request": json.loads(row["request_json"]),
                 "result": json.loads(row["result_json"]) if row["result_json"] else None,
                 "settled_receipts": self.settled_receipts(job_id, connection=connection),
             }
 
-    def public_status(self, job_id: str, *, max_bytes: int = MAX_FRAME_BYTES) -> dict:
-        return public_job_status(self.status(job_id), max_bytes=max_bytes)
+    def public_status(
+        self, job_id: str, *, max_bytes: int = MAX_FRAME_BYTES, wait_ms: int = 0,
+        after_version: int | None = None, detail: str = "summary",
+        fields: list[str] | None = None, steps: list[int] | None = None,
+    ) -> dict:
+        """Wait for a change from after_version, or from the first observed version.
+
+        With no cursor, zero-wait and already-terminal reads return immediately.
+        An unchanged nonterminal snapshot waits up to wait_ms and then returns
+        the same compact unchanged envelope as an explicit cursor read.
+        """
+        self._validate(job_id)
+        _bounded_int(wait_ms, 0, MAX_STATUS_WAIT_MS, "JOB_WAIT_INVALID")
+        if after_version is not None:
+            _bounded_int(after_version, 0, 2**63 - 1, "JOB_VERSION_INVALID")
+        _selection(detail, fields, steps)
+        budget = _response_budget(max_bytes)
+        deadline = time.monotonic() + wait_ms / 1000
+        baseline = after_version
+        while True:
+            with self.connect() as connection:
+                row = connection.execute(
+                    "SELECT state, (SELECT COALESCE(MAX(seq), 0) FROM events WHERE job_id=jobs.id) "
+                    "AS version FROM jobs WHERE id=?", (job_id,),
+                ).fetchone()
+            if row is None:
+                raise LookupError("JOB_NOT_FOUND")
+            if baseline is not None and baseline > row["version"]:
+                raise ValueError("JOB_VERSION_AHEAD")
+            if baseline is None and wait_ms and row["state"] not in TERMINAL_STATES:
+                baseline = row["version"]
+            if baseline is None or row["version"] != baseline:
+                return public_job_status(
+                    self.status(job_id), max_bytes=budget, detail=detail, fields=fields, steps=steps,
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or row["state"] in TERMINAL_STATES:
+                answer = {
+                    "job_id": job_id, "state": row["state"], "version": row["version"],
+                    "unchanged": True, **_lifetime(),
+                    "next_poll": None if row["state"] in TERMINAL_STATES else {
+                        "after_version": row["version"], "wait_ms": MAX_STATUS_WAIT_MS,
+                    },
+                }
+                if len(_json_bytes(answer)) > budget:
+                    raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
+                return answer
+            time.sleep(min(0.05, remaining))
+
+    def wait_for_terminal(
+        self, job_id: str, *, wait_ms: int, max_bytes: int = MAX_FRAME_BYTES,
+        fields: list[str] | None = None,
+    ) -> dict:
+        """Local client wait only: never claim, dispatch or replay the durable job."""
+        _bounded_int(wait_ms, 0, MAX_SUBMIT_WAIT_MS, "JOB_WAIT_INVALID")
+        deadline = time.monotonic() + wait_ms / 1000
+        while True:
+            with self.connect() as connection:
+                row = connection.execute("SELECT state FROM jobs WHERE id=?", (self._validate(job_id),)).fetchone()
+            if row is None:
+                raise LookupError("JOB_NOT_FOUND")
+            remaining = deadline - time.monotonic()
+            if row["state"] in TERMINAL_STATES or remaining <= 0:
+                selected = fields if row["state"] in TERMINAL_STATES else None
+                return self.public_status(
+                    job_id, max_bytes=max_bytes, detail="selected" if selected else "summary",
+                    fields=selected,
+                )
+            time.sleep(min(0.05, remaining))
 
     def record_progress(self, job_id: str, phase: str, payload: dict) -> dict:
         """Persist a code-owned phase prefix without settling or replaying the job."""
@@ -310,11 +549,60 @@ class JobStore:
                     "UPDATE jobs SET result_json=?, updated_at=? WHERE id=? AND state='running'",
                     (json.dumps(result, sort_keys=True), self.clock(), job_id),
                 )
+                self._event(connection, job_id, "progress", {"phase": phase})
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
         return {"recorded": True, "job_id": job_id, "phase": phase, "state": "running"}
+
+    def _content_snapshot(self, job_id: str, field: str) -> dict:
+        """Cache canonical bytes once per durable revision; entries are immutable.
+
+        A cache miss reads a consistent SQLite snapshot, then writes its canonical
+        content after releasing the read transaction. Concurrent worker changes
+        therefore cannot upgrade a stale read transaction or change cached bytes.
+        """
+        with self.connect() as connection:
+            connection.execute("BEGIN")
+            row = connection.execute(
+                "SELECT state, updated_at, result_json IS NOT NULL AS result_available, "
+                "(SELECT COALESCE(MAX(seq), 0) FROM events WHERE job_id=jobs.id) AS version "
+                "FROM jobs WHERE id=?", (job_id,),
+            ).fetchone()
+            if row is None:
+                raise LookupError("JOB_NOT_FOUND")
+            # Include updated_at for a legacy resident writer that saved progress
+            # without appending the progress event used by current writers.
+            version = "0" if field in {"request", "kind"} else f"{row['version']}:{row['updated_at']!r}"
+            if field == "settled_receipts":
+                version = connection.execute(
+                    "SELECT COALESCE(MAX(seq), 0) FROM events WHERE job_id=? AND kind='receipt_settled'",
+                    (job_id,),
+                ).fetchone()[0]
+            metadata = {"job_id": job_id, "field": field, "version": version, "state": row["state"]}
+            if field == "result" and not row["result_available"]:
+                return dict(metadata, available=False)
+            cached = connection.execute(
+                "SELECT sha256, byte_length FROM job_content WHERE job_id=? AND field=? AND version=?",
+                (job_id, field, version),
+            ).fetchone()
+            if cached is not None:
+                return dict(metadata, available=True, sha256=cached["sha256"], byte_length=cached["byte_length"])
+            if field == "settled_receipts":
+                value = self._settled_rows(connection, job_id)
+            else:
+                column = {"request": "request_json", "result": "result_json", "kind": "kind"}[field]
+                raw = connection.execute(f"SELECT {column} FROM jobs WHERE id=?", (job_id,)).fetchone()[0]
+                value = raw if field == "kind" else json.loads(raw)
+        content = _json_bytes(value)
+        digest = hashlib.sha256(content).hexdigest()
+        with self.connect() as connection:
+            connection.execute(
+                "INSERT OR IGNORE INTO job_content(job_id, field, version, content, sha256, byte_length) "
+                "VALUES(?,?,?,?,?,?)", (job_id, field, version, content, digest, len(content)),
+            )
+        return dict(metadata, available=True, sha256=digest, byte_length=len(content))
 
     def result_chunk(
         self,
@@ -346,23 +634,12 @@ class JobStore:
         ):
             raise ValueError("JOB_RESULT_ARGUMENT_INVALID")
         budget = _response_budget(max_bytes)
-        with self.connect() as connection:
-            connection.execute("BEGIN")
-            row = self._row(connection, job_id)
-            if field in {"result", "request"}:
-                text = row[field + "_json"]
-                available = text is not None
-                value = json.loads(text) if available else None
-            elif field == "settled_receipts":
-                available = True
-                value = self.settled_receipts(job_id, connection=connection)
-            else:
-                available, value = True, row["kind"]
-            state = row["state"]
-        if not available:
+        metadata = self._content_snapshot(job_id, field)
+        state = metadata["state"]
+        if not metadata["available"]:
             if offset or sha256 is not None:
                 raise ValueError("JOB_RESULT_NOT_AVAILABLE")
-            return {
+            answer = {
                 "job_id": job_id,
                 "state": state,
                 "field": field,
@@ -371,11 +648,14 @@ class JobStore:
                 "sha256": None,
                 "byte_length": 0,
             }
-        content = _json_bytes(value)
-        content_hash = hashlib.sha256(content).hexdigest()
+            if len(_json_bytes(answer)) > budget:
+                raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
+            return answer
+        content_hash = metadata["sha256"]
+        byte_length = metadata["byte_length"]
         if sha256 is not None and sha256 != content_hash:
             raise ValueError("JOB_CONTENT_CHANGED")
-        if offset > len(content):
+        if offset > byte_length:
             raise ValueError("JOB_RESULT_OFFSET_OUT_OF_RANGE")
         answer = {
             "job_id": job_id,
@@ -388,24 +668,28 @@ class JobStore:
             "content_type": "application/json",
             "serialization": CONTENT_SERIALIZATION,
             "sha256": content_hash,
-            "byte_length": len(content),
+            "byte_length": byte_length,
             "offset": offset,
             "length": 0,
             "next_offset": offset,
-            "eof": offset == len(content),
+            "eof": offset == byte_length,
             "data": "",
         }
         # Base64 expands three bytes to four. Reserve metadata digit growth too,
         # respecting a smaller configured frame without increasing the global cap.
         frame_chunk_limit = max(0, (budget - len(_json_bytes(answer)) - 64) // 4 * 3)
-        size = min(limit, frame_chunk_limit, len(content) - offset)
-        if size == 0 and offset != len(content):
+        size = min(limit, frame_chunk_limit, byte_length - offset)
+        if size == 0 and offset != byte_length:
             raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
-        chunk = content[offset : offset + size]
+        with self.connect() as connection:
+            chunk = connection.execute(
+                "SELECT substr(content, ?, ?) FROM job_content WHERE job_id=? AND field=? AND version=?",
+                (offset + 1, size, job_id, field, metadata["version"]),
+            ).fetchone()[0]
         answer.update(
             length=len(chunk),
             next_offset=offset + len(chunk),
-            eof=offset + len(chunk) == len(content),
+            eof=offset + len(chunk) == byte_length,
             data=base64.b64encode(chunk).decode("ascii"),
         )
         if len(_json_bytes(answer)) > budget:
@@ -430,6 +714,52 @@ class JobStore:
                 }
                 for row in rows
             ]
+
+    def events_page(
+        self, job_id: str, *, after: int = 0, limit: int = DEFAULT_EVENT_LIMIT,
+        cursor: int | None = None, max_bytes: int = MAX_FRAME_BYTES,
+    ) -> dict:
+        """Bounded public event summaries; internal events() keeps full receipts."""
+        self._validate(job_id)
+        _bounded_int(after, 0, 2**63 - 1, "JOB_EVENT_CURSOR_INVALID")
+        _bounded_int(limit, 1, MAX_EVENT_LIMIT, "JOB_EVENT_LIMIT_INVALID")
+        if cursor is not None:
+            _bounded_int(cursor, 0, 2**63 - 1, "JOB_EVENT_CURSOR_INVALID")
+            if after not in (0, cursor):
+                raise ValueError("JOB_EVENT_CURSOR_CONFLICT")
+            after = cursor
+        budget = min(_response_budget(max_bytes), SELECTED_BYTES)
+        with self.connect() as connection:
+            connection.execute("BEGIN")
+            if connection.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone() is None:
+                raise LookupError("JOB_NOT_FOUND")
+            rows = connection.execute(
+                "SELECT seq, at, kind, detail_json FROM events WHERE job_id=? AND seq>? "
+                "ORDER BY seq LIMIT ?", (job_id, after, limit + 1),
+            ).fetchall()
+        answer = {"job_id": job_id, "events": [], "next_cursor": after, "has_more": len(rows) > limit}
+        if len(_json_bytes(answer)) > budget:
+            raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
+        for row in rows[:limit]:
+            raw = json.loads(row["detail_json"]) if row["detail_json"] else None
+            detail = _project_fields(raw, (*RESULT_FIELDS, "state", "phase", "kind", "origin", "observed_by"))
+            if type(raw) is dict:
+                for carrier in ("detail", "projection"):
+                    nested = _project_fields(raw.get(carrier), RESULT_FIELDS)
+                    if nested:
+                        detail[carrier + "_summary"] = nested
+            event = {"seq": row["seq"], "at": row["at"], "kind": row["kind"][:128], "detail": detail or None}
+            previous = answer["next_cursor"]
+            answer["events"].append(event)
+            answer["next_cursor"] = row["seq"]
+            if len(_json_bytes(answer)) > budget:
+                answer["events"].pop()
+                answer["next_cursor"] = previous
+                answer["has_more"] = True
+                if not answer["events"]:
+                    raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
+                break
+        return answer
 
     def cancel(self, job_id: str) -> dict:
         self._validate(job_id)

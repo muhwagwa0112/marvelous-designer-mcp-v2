@@ -3,33 +3,41 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Literal
+from typing import Any, Literal, get_args, get_type_hints
 
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
+from pydantic import BaseModel, ConfigDict, Field
 
 from .atomic import read_json
 from .callbacks import CallbackSubmissionStore, submit_callback
 from .config import SERVER_NAME
-from .engine import Engine
+from .engine import DOMAIN_ALIASES, Engine
 from .manifest import infer_domain, infer_ui_risk
 from .marshalling import audit_marshalling_contract
 from .models import Capability, CapabilityState, Risk, Route
 from .planning import compile_edit_plan
 from .runtime_context import RuntimeContext
+from .response_projection import (
+    TERMINAL_STATUSES, job_version, public_job_status, validate_projection,
+)
 from .security import load_or_create_secret, verify_mapping
+from .tool_surface import tool_visible
 from .verification import CapabilityVerificationStore
 
 INSTRUCTIONS = (
     "Local guarded control for Marvelous Designer. Search or describe capabilities before "
     "invoking unfamiliar actions. Read-only calls run directly; destructive, external, "
     "CONNECT, AI, and GoZ actions return input_required and a one-time confirmation token. "
-    "Never retry unknown_outcome mutations automatically. Use transactions for multi-step edits. "
+    "Never retry unknown_outcome mutations automatically. Use md_batch_edit for an authoring "
+    "edit intent; reuse its batch_id only to observe it. Job responses are summaries; select "
+    "fields explicitly for detail. Use after_version and wait_ms instead of busy polling. "
     "Authentication and external publishing remain user-controlled."
 )
 
@@ -45,6 +53,12 @@ MUTATING = ToolAnnotations(
     idempotentHint=False,
     openWorldHint=False,
 )
+LOCAL_WRITE = ToolAnnotations(
+    readOnlyHint=False,
+    destructiveHint=True,
+    idempotentHint=False,
+    openWorldHint=False,
+)
 GUARDED = ToolAnnotations(
     readOnlyHint=False,
     destructiveHint=True,
@@ -52,17 +66,6 @@ GUARDED = ToolAnnotations(
     openWorldHint=True,
 )
 
-DomainAction = Literal[
-    "search",
-    "execute",
-    "list",
-    "info",
-    "new",
-    "open",
-    "save",
-    "checkpoint",
-    "runtime_manifest",
-]
 UIAction = Literal[
     "snapshot", "click", "toggle", "set_value", "hotkey", "pointer_click", "pointer_drag"
 ]
@@ -84,12 +87,30 @@ ACTIONABLE_CONTROL_TYPES = {
 }
 
 
-def create_server(context: RuntimeContext | None = None) -> FastMCP:
+class BatchEditStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    step_id: str = Field(min_length=1, max_length=64)
+    module: Literal["pattern_api", "fabric_api"]
+    function: Literal[
+        "SetPatternPieceName", "SetPatternLayer", "SetParticleDistanceOfPattern",
+        "SetFabricName", "SetFabricNameW",
+    ]
+    args: list[Any] = Field(min_length=2, max_length=2)
+    expected_name: str = Field(min_length=1, max_length=256)
+
+
+def create_server(
+    context: RuntimeContext | None = None, *, tool_mode: str | None = None
+) -> FastMCP:
     """Create an isolated MCP registration with explicit resource lifetime."""
     if context is None:
         from .bootstrap import create_offline_runtime
 
         context = create_offline_runtime()
+    tool_mode = tool_mode or os.environ.get("MARVD_TOOL_MODE", "core")
+    if tool_mode not in {"core", "advanced", "compat"}:
+        raise ValueError("tool_mode must be core, advanced or compat")
     engine = Engine(context)
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="marvd-job")
     callback_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="marvd-callback")
@@ -103,6 +124,18 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         job = engine.jobs.create(capability_id)
         owned_jobs.add(job.id)
         return job
+
+    def local_job_ack(job_id):
+        job = engine.jobs.public_status(job_id)
+        return {
+            "status": job["status"] if job["status"] in TERMINAL_STATUSES
+            else "working",
+            "job_id": job_id,
+            "job": job,
+            "job_backend": "server_owned",
+            "survives_disconnect": False,
+            "poll_tool": "md_job_get",
+        }
 
     def close() -> None:
         nonlocal closed
@@ -124,6 +157,27 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
 
     mcp = FastMCP(SERVER_NAME, instructions=INSTRUCTIONS, log_level="WARNING", lifespan=lifespan)
 
+    def register_tool(**options):
+        def register(function):
+            if context.bridge is not None and function.__name__ in {
+                "md_read", "md_workflow_execute"
+            }:
+                workflow_type = get_type_hints(function)["workflow"]
+                authoring_only = {
+                    "import_obj_trim", "arrangement_context", "arrange_pattern",
+                    "list_graphic_styles", "place_graphic",
+                }
+                function.__annotations__["workflow"] = Literal[
+                    tuple(item for item in get_args(workflow_type) if item not in authoring_only)
+                ]
+            if tool_visible(
+                function.__name__, mode=tool_mode, runtime=context.mode,
+                qualified=context.bridge is not None,
+            ):
+                mcp.tool(**options)(function)
+            return function
+        return register
+
     def installed_broker_root():
         # Submission and control must address the same installation-owned store.
         # Selecting that store grants no policy and does not touch MD.
@@ -133,12 +187,12 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         root = installed_broker_root()
         return {} if root is None else {'root': root}
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_status() -> dict[str, Any]:
-        """Return running MD instances, dispatcher registration, dependencies, and coverage."""
-        return engine.status()
+        """Return connection and pending work only; use md_coverage_report for coverage."""
+        return {**engine.status(), "tool_mode": tool_mode}
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_request_status(request_id: str, pid: int | None = None) -> dict[str, Any]:
         """Read a correlated late authoring response, including after MD exits.
 
@@ -146,7 +200,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         """
         return engine.request_status(request_id, pid)
 
-    @mcp.tool(annotations=MUTATING, structured_output=True)
+    @register_tool(annotations=MUTATING, structured_output=True)
     def md_usd_normalize_normals(source_path: str) -> dict[str, Any]:
         """Create a separate compatibility USD beside an existing local native export.
 
@@ -169,17 +223,17 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                 'exception_detail': str(error)[:240],
             }
 
-    @mcp.tool(annotations=MUTATING, structured_output=True)
+    @register_tool(annotations=MUTATING, structured_output=True)
     def md_app(action: Literal["status", "launch"] = "status") -> dict[str, Any]:
         """Inspect or explicitly launch the installed Marvelous Designer application."""
         return engine.app(action)
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_dependency_status() -> dict[str, Any]:
         """Report local MD, ZBrush/GoZ, Blender, scanner, and cloud dependency availability."""
         return engine.context.dependencies()
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_capability_search(
         query: str = "",
         domain: str | None = None,
@@ -188,26 +242,28 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             "present", "adapted", "version_changed", "conditional", "unavailable_dependency"
         ]
         | None = None,
-        limit: int = 100,
+        limit: int = 8,
     ) -> dict[str, Any]:
         """Search the documented, runtime-discovered, workflow, and UI capability catalog."""
-        results = engine.registry.search(
+        return engine.registry.search_summary(
             query,
             domain=domain,
             route=Route(route) if route else None,
             state=CapabilityState(state) if state else None,
             limit=limit,
+            runtime="candidate_v4" if getattr(context.bridge, "profile_version", None) == 4
+            else context.mode,
         )
-        return {
-            "count": len(results),
-            "capabilities": [item.model_dump(mode="json") for item in results],
-        }
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_capability_describe(capability_id: str) -> dict[str, Any]:
         """Return the route, risk, signatures, selectors, and availability of one capability."""
         try:
-            return engine.registry.get(capability_id).model_dump(mode="json")
+            result = engine.registry.get(capability_id).model_dump(mode="json")
+            if context.bridge is not None:
+                result["installed_binding"] = context.bridge.bindings.get(capability_id)
+                result["installed_binding_is_native_evidence"] = False
+            return result
         except LookupError as error:
             return {
                 "status": "precondition_failed",
@@ -215,7 +271,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                 "error": str(error),
             }
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_coverage_report() -> dict[str, Any]:
         """Return classification counts and the strict no-unclassified coverage gate."""
         return {
@@ -223,7 +279,28 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             "marshalling": audit_marshalling_contract(),
         }
 
-    @mcp.tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_read(
+        workflow: Literal[
+            "ping", "scene_info", "list_patterns", "list_fabrics", "arrangement_context",
+            "list_graphic_styles", "qt_snapshot", "qt_animation_state", "qt_action_state",
+            "qt_object_meta",
+        ],
+        arguments: dict[str, Any] | None = None,
+        pid: int | None = None,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Read the scene or catalog without offering mutation or external actions."""
+        allowed = {
+            "ping", "scene_info", "list_patterns", "list_fabrics", "arrangement_context",
+            "list_graphic_styles", "qt_snapshot", "qt_animation_state", "qt_action_state",
+            "qt_object_meta",
+        }
+        if workflow not in allowed:
+            return {"status": "precondition_failed", "reason_code": "READ_WORKFLOW_REQUIRED"}
+        return engine.workflow(workflow, arguments, pid=pid, timeout=timeout)
+
+    @register_tool(annotations=GUARDED, structured_output=True)
     def md_api_invoke(
         module: Literal[
             "export_api", "import_api", "pattern_api", "fabric_api", "utility_api", "rest_api"
@@ -252,7 +329,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                 timeout,
                 checkpoint,
             )
-            return {"status": "working", "job": job.model_dump(mode="json")}
+            return local_job_ack(job.id)
         return engine.api_invoke(
             module,
             function,
@@ -264,7 +341,36 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             checkpoint=checkpoint,
         )
 
-    @mcp.tool(annotations=MUTATING, structured_output=True)
+    @register_tool(annotations=MUTATING, structured_output=True)
+    def md_batch_edit(
+        batch_id: str,
+        steps: list[BatchEditStep],
+        pid: int | None = None,
+        timeout: float = 120.0,
+        confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Apply 1–64 authoring setters with one checkpoint and durable per-step outcomes.
+
+        Each step has step_id, module, function, args=[index,value], expected_name.
+        Supported: pattern_api.SetPatternPieceName, SetPatternLayer,
+        SetParticleDistanceOfPattern; fabric_api.SetFabricName and SetFabricNameW.
+        expected_name always identifies the initial catalog, including after a rename.
+        Reuse batch_id only to observe identical saved intent; never replay uncertain edits.
+        timeout covers all native calls. Poll md_batch_get after a disconnected call.
+        """
+        return engine.batch_edit(
+            [step.model_dump(mode="json") if isinstance(step, BatchEditStep) else step
+             for step in steps],
+            batch_id=batch_id, pid=pid, timeout=timeout,
+            confirmation_token=confirmation_token,
+        )
+
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_batch_get(batch_id: str) -> dict[str, Any]:
+        """Observe saved authoring batch outcomes without invoking MD or replaying steps."""
+        return engine.batch_status(batch_id)
+
+    @register_tool(annotations=MUTATING, structured_output=True)
     def md_simulation_run(
         steps: int,
         chunk_steps: int = 5,
@@ -279,7 +385,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         """
         from .simulation_jobs import submit_simulation
 
-        return submit_simulation(
+        submitted = submit_simulation(
             engine,
             executor,
             steps=steps,
@@ -288,6 +394,8 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             timeout_per_chunk=timeout_per_chunk,
             create_job=create_owned_job,
         )
+        job = submitted.get("job")
+        return local_job_ack(job["id"]) if isinstance(job, dict) and job.get("id") else submitted
 
     def _run_api_job(
         job_id, module, function, args, kwargs, pid, confirmation_token, timeout, checkpoint
@@ -313,7 +421,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             }
         engine.jobs.complete(job_id, result)
 
-    @mcp.tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True)
     def md_ui_invoke(
         capability_id: str,
         action: UIAction,
@@ -332,7 +440,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             confirmation_token=confirmation_token,
         )
 
-    @mcp.tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True)
     def md_pattern_from_image(
         action: PatternImageAction,
         payload: dict[str, Any] | None = None,
@@ -464,7 +572,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                 },
             )
 
-    @mcp.tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True)
     def md_workflow_execute(
         workflow: Literal[
             "ping",
@@ -496,7 +604,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         as_job: bool = False,
         prepared_action_id: str | None = None,
     ) -> dict[str, Any]:
-        """Execute a multi-call workflow, optionally returning a durable local job handle.
+        """Execute a workflow, optionally returning a server-owned job handle.
 
         Ordinary authoring: list_graphic_styles reads the full indexed browser;
         place_graphic requires pattern_index, expected_pattern_name, x, y, width,
@@ -548,8 +656,13 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                         "reason_code": "OPERATOR_GRANT_REQUIRED",
                         **prepared,
                     }
-                return service.submit(prepared_action_id, timeout=timeout)
-            return submit_callback(
+                return {
+                    **service.submit(prepared_action_id, timeout=timeout),
+                    "job_backend": "prepared_observation",
+                    "survives_disconnect": True,
+                    "poll_tool": "md_job_get",
+                }
+            submitted = submit_callback(
                 engine=engine,
                 store=CallbackSubmissionStore(STATE_ROOT / "prepared-callbacks.sqlite3"),
                 workflow=workflow,
@@ -562,6 +675,11 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                 monitor=_monitor_callback,
                 external_risk=Risk.EXTERNAL,
             )
+            job = submitted.get("job")
+            if isinstance(job, dict) and job.get("id"):
+                owned_jobs.add(job["id"])
+                return {**submitted, **local_job_ack(job["id"])}
+            return submitted
         if prepared_action_id is not None:
             return {"status": "precondition_failed", "error": "prepared_action_id is REST-only"}
         if not as_job:
@@ -582,9 +700,9 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             confirmation_token,
             timeout,
         )
-        return {"status": "working", "job": job.model_dump(mode="json")}
+        return local_job_ack(job.id)
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=LOCAL_WRITE, structured_output=True)
     def md_edit_plan(
         snapshot: dict[str, Any],
         edits: list[dict[str, Any]],
@@ -596,7 +714,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         except (TypeError, ValueError) as error:
             return {"status": "precondition_failed", "error": str(error)}
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=MUTATING, structured_output=True)
     def md_ui_catalog(
         pid: int | None = None,
         persist: bool = False,
@@ -677,17 +795,17 @@ catalog."""
             verification.mark_many(verified)
         return {"controls": controls, "capabilities": capabilities, "persisted": persist}
 
-    @mcp.tool(annotations=MUTATING, structured_output=True)
+    @register_tool(annotations=MUTATING, structured_output=True)
     def md_transaction_begin(pid: int | None = None) -> dict[str, Any]:
         """Create one guarded project checkpoint and begin a multi-step edit transaction."""
         return engine.transaction_begin(pid)
 
-    @mcp.tool(annotations=MUTATING, structured_output=True)
+    @register_tool(annotations=MUTATING, structured_output=True)
     def md_transaction_commit(transaction_id: str) -> dict[str, Any]:
         """Commit an active transaction while retaining its checkpoint as recovery evidence."""
         return engine.transaction_commit(transaction_id)
 
-    @mcp.tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True)
     def md_transaction_rollback(
         transaction_id: str,
         pid: int | None = None,
@@ -700,15 +818,49 @@ catalog."""
             confirmation_token=confirmation_token,
         )
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_job_get(job_id: str) -> dict[str, Any]:
-        """Return durable state and result for a long-running local job."""
+    def prepared_job_status(observer, job_id, *, wait_ms=0, after_version=None,
+                            detail="summary", fields=None):
+        validate_projection(detail, fields)
+        if type(wait_ms) is not int or not 0 <= wait_ms <= 30_000:
+            raise ValueError("wait_ms must be an integer between 0 and 30000")
+        deadline = time.monotonic() + wait_ms / 1000
+        value = observer.get(job_id)
+        baseline = after_version if after_version is not None else job_version(value)
+        while wait_ms and job_version(value) == baseline:
+            if value.get("status") in TERMINAL_STATUSES and not value.get("observation_allowed"):
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(0.1, remaining))
+            value = observer.get(job_id)
+        return public_job_status(
+            value, after_version=after_version, detail=detail, fields=fields,
+            job_backend="prepared_observation", survives_disconnect=True,
+        )
+
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_job_get(
+        job_id: str,
+        wait_ms: int = 0,
+        after_version: str | None = None,
+        detail: Literal["summary", "selected"] = "summary",
+        fields: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Observe a server-owned/prepared job without replay; wait for a stored version change.
+
+        Selected fields use safe paths such as result.effect_state, completed_steps
+        or artifacts. Full stored results are an explicit md://jobs/{job_id}/result resource.
+        """
         try:
             if context.bridge is not None:
                 from .prepared_jobs import PreparedJobObserver
 
                 try:
-                    return PreparedJobObserver(context.state_root / "state-v3.sqlite3").get(job_id)
+                    return prepared_job_status(
+                        PreparedJobObserver(context.state_root / "state-v3.sqlite3"), job_id,
+                        wait_ms=wait_ms, after_version=after_version, detail=detail, fields=fields,
+                    )
                 except LookupError:
                     pass
             job = engine.jobs.get(job_id)
@@ -720,12 +872,20 @@ catalog."""
                         job_id, DispatcherClient.observer(context.state_root)
                     )
                 except (LookupError, ValueError, OSError) as error:
-                    return {**job.model_dump(mode="json"), "observation_error": str(error)}
-            return job.model_dump(mode="json")
+                    return {
+                        **public_job_status(
+                            job.model_dump(mode="json"), after_version=after_version,
+                            detail=detail, fields=fields,
+                        ),
+                        "observation_error": str(error)[:320],
+                    }
+            return engine.jobs.public_status(
+                job_id, wait_ms=wait_ms, after_version=after_version, detail=detail, fields=fields,
+            )
         except Exception as error:
             return {"status": "precondition_failed", "job_id": job_id, "error": str(error)}
 
-    @mcp.tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True)
     def md_transaction_recover(
         transaction_id: str,
         action: Literal["inspect", "commit", "rollback"] = "inspect",
@@ -737,7 +897,7 @@ catalog."""
             transaction_id, action, preparation=preparation, confirmation_token=confirmation_token
         )
 
-    @mcp.tool(annotations=MUTATING, structured_output=True)
+    @register_tool(annotations=MUTATING, structured_output=True)
     def md_job_cancel(job_id: str) -> dict[str, Any]:
         """Request cooperative cancellation; an in-flight MD call is never force-terminated."""
         try:
@@ -745,18 +905,21 @@ catalog."""
                 from .prepared_jobs import PreparedJobObserver
 
                 try:
-                    return PreparedJobObserver(
+                    value = PreparedJobObserver(
                         context.state_root / "state-v3.sqlite3"
                     ).cancel_observation(job_id)
+                    return public_job_status(
+                        value, job_backend="prepared_observation", survives_disconnect=True,
+                    )
                 except LookupError:
                     pass
-            return engine.jobs.cancel(job_id).model_dump(mode="json")
+            return public_job_status(engine.jobs.cancel(job_id).model_dump(mode="json"))
         except Exception as error:
             return {"status": "precondition_failed", "job_id": job_id, "error": str(error)}
 
     def _make_domain_tool(domain: str):
         def domain_tool(
-            action: DomainAction,
+            action: str,
             payload: dict[str, Any] | None = None,
             pid: int | None = None,
             confirmation_token: str | None = None,
@@ -770,6 +933,10 @@ catalog."""
             )
 
         domain_tool.__name__ = f"md_{domain}"
+        actions = {"search", "execute", *DOMAIN_ALIASES.get(domain, {})}
+        if domain == "retopology" and context.bridge is not None:
+            actions.add("info")
+        domain_tool.__annotations__["action"] = Literal[tuple(sorted(actions))]
         domain_tool.__doc__ = (
             f"Search or execute {domain} capabilities. "
             "Use action=search before unfamiliar actions; "
@@ -794,9 +961,10 @@ catalog."""
         "goz",
         "settings",
     ):
-        mcp.tool(name=f"md_{_domain}", annotations=GUARDED, structured_output=True)(
-            _make_domain_tool(_domain)
-        )
+        if tool_mode == "compat" or (tool_mode == "advanced" and context.mode != "offline"):
+            mcp.tool(name=f"md_{_domain}", annotations=GUARDED, structured_output=True)(
+                _make_domain_tool(_domain)
+            )
 
     @mcp.resource("md://status", mime_type="application/json")
     def status_resource() -> str:
@@ -822,6 +990,23 @@ catalog."""
     def job_resource(job_id: str) -> str:
         return json.dumps(md_job_get(job_id), default=str)
 
+    @mcp.resource("md://jobs/{job_id}/result", mime_type="application/json")
+    def job_result_resource(job_id: str) -> str:
+        """Explicit raw retrieval; reading the retained result never starts native work."""
+        if context.bridge is not None:
+            from .prepared_jobs import PreparedJobObserver
+
+            try:
+                record = PreparedJobObserver(context.state_root / "state-v3.sqlite3").get(job_id)
+                return json.dumps(record.get("result"), ensure_ascii=False, default=str)
+            except LookupError:
+                pass
+        return json.dumps(engine.jobs.get(job_id).result, ensure_ascii=False, default=str)
+
+    @mcp.resource("md://batches/{batch_id}", mime_type="application/json")
+    def batch_resource(batch_id: str) -> str:
+        return json.dumps(engine.batch_status(batch_id, details=True), ensure_ascii=False, default=str)
+
     @mcp.resource("md://pattern-drafts/{draft_id}", mime_type="application/json")
     def pattern_draft_resource(draft_id: str) -> str:
         try:
@@ -839,7 +1024,7 @@ catalog."""
             raise FileNotFoundError(path)
         return path.read_bytes()
 
-    def candidate_inspection(inspection: str, pid, **parameters):
+    def candidate_inspection(inspection: str, pid, *, wait_ms: int = 1000, **parameters):
         """Candidate reads are durable jobs; no bootstrap/session on the client."""
         if context.bridge is None or getattr(context.bridge, "profile_version", None) != 4:
             return None
@@ -850,6 +1035,7 @@ catalog."""
             return {"status": "precondition_failed", "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED"}
         return submit_domain_job(
             kind="domain.read",
+            wait_ms=wait_ms,
             **broker_submission_target(),
             request={
                 "deployment": deployment,
@@ -858,67 +1044,73 @@ catalog."""
             },
         )
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_scene_inspect(pid: int | None = None) -> dict[str, Any]:
-        """Collect managed refs. Candidate v4 returns a durable job acknowledgement."""
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_scene_inspect(pid: int | None = None, wait_ms: int = 1000) -> dict[str, Any]:
+        """Collect managed refs; briefly wait for a candidate read before returning its handle."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
-        submitted = candidate_inspection("scene", pid)
+        submitted = candidate_inspection("scene", pid, wait_ms=wait_ms)
         if submitted is not None:
             return submitted
         from .domain_services import scene_inspection_result
 
         return scene_inspection_result(context.bridge.session(pid).inspect().value)
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_geometry_inspect(pattern_ref: str, pid: int | None = None) -> dict[str, Any]:
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_geometry_inspect(
+        pattern_ref: str, pid: int | None = None, wait_ms: int = 1000
+    ) -> dict[str, Any]:
         """Observe native outlines. Candidate v4 returns a durable job acknowledgement."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
-        submitted = candidate_inspection("geometry", pid, pattern_ref=pattern_ref)
+        submitted = candidate_inspection("geometry", pid, wait_ms=wait_ms, pattern_ref=pattern_ref)
         if submitted is not None:
             return submitted
         from .geometry_inspection import inspect_pattern_geometry
 
         return inspect_pattern_geometry(context.bridge.session(pid), pattern_ref)
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_mesh_counts_inspect(pattern_ref: str, pid: int | None = None) -> dict[str, Any]:
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_mesh_counts_inspect(
+        pattern_ref: str, pid: int | None = None, wait_ms: int = 1000
+    ) -> dict[str, Any]:
         """Acquire the raw native mesh-type map; never confirms applied retopology."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
-        submitted = candidate_inspection("mesh_counts", pid, pattern_ref=pattern_ref)
+        submitted = candidate_inspection("mesh_counts", pid, wait_ms=wait_ms, pattern_ref=pattern_ref)
         if submitted is not None:
             return submitted
         from .mesh_inspection import inspect_mesh_counts
 
         return inspect_mesh_counts(context.bridge.session(pid), pattern_ref)
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_simulation_inspect(pid: int | None = None) -> dict[str, Any]:
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_simulation_inspect(pid: int | None = None, wait_ms: int = 1000) -> dict[str, Any]:
         """Read simulation inputs. Candidate v4 returns a durable read-job acknowledgement."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
-        submitted = candidate_inspection("simulation", pid)
+        submitted = candidate_inspection("simulation", pid, wait_ms=wait_ms)
         if submitted is not None:
             return submitted
         from .simulation_inspection import inspect_simulation_inputs
 
         return inspect_simulation_inputs(context.bridge.session(pid))
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_internal_records(pattern_ref: str, pid: int | None = None) -> dict[str, Any]:
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_internal_records(
+        pattern_ref: str, pid: int | None = None, wait_ms: int = 1000
+    ) -> dict[str, Any]:
         """Read internal-line fields. Candidate v4 returns a durable job acknowledgement."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
-        submitted = candidate_inspection("internal", pid, pattern_ref=pattern_ref)
+        submitted = candidate_inspection("internal", pid, wait_ms=wait_ms, pattern_ref=pattern_ref)
         if submitted is not None:
             return submitted
         from .internal_records_inspection import inspect_internal_records
 
         return inspect_internal_records(context.bridge.session(pid), pattern_ref)
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=LOCAL_WRITE, structured_output=True)
     def md_plan_intent(
         snapshot: dict[str, Any], edits: list[dict[str, Any]], output_path: str | None = None
     ) -> dict[str, Any]:
@@ -947,7 +1139,7 @@ catalog."""
         root = plan_store_root(context, plan_id)
         return WorkflowRunner(None, root, context.bridge.secret)
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_plan_seal(
         edits: list[dict[str, Any]], output_path: str | None = None, pid: int | None = None
     ) -> dict[str, Any]:
@@ -957,7 +1149,7 @@ catalog."""
             return submitted
         return workflow_runner(pid).seal_plan(edits, output_path=output_path)
 
-    @mcp.tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True)
     def md_plan_apply(
         plan_id: str,
         approval_sha256: str,
@@ -995,17 +1187,17 @@ catalog."""
             request["document_session_ref"] = document_session_ref
         return submit_domain_job(kind="domain.plan", request=request, **broker_submission_target())
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_plan_status(plan_id: str, pid: int | None = None) -> dict[str, Any]:
         """Observe a plan without replaying native calls."""
         return stored_plan_runner(plan_id).get(plan_id)
 
-    @mcp.tool(annotations=MUTATING, structured_output=True)
+    @register_tool(annotations=MUTATING, structured_output=True)
     def md_plan_cancel(plan_id: str, pid: int | None = None) -> dict[str, Any]:
         """Request cancellation between native operations; cannot force-stop MD."""
         return stored_plan_runner(plan_id).request_cancel(plan_id)
 
-    @mcp.tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True)
     def md_plan_restore(
         plan_id: str,
         pid: int | None = None,
@@ -1033,7 +1225,7 @@ catalog."""
             request["document_session_ref"] = document_session_ref
         return submit_domain_job(kind="domain.plan", request=request, **broker_submission_target())
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_recovery_inspect(
         request_id: str | None = None, pid: int | None = None
     ) -> dict[str, Any]:
@@ -1047,7 +1239,7 @@ changes."""
             context.state_root, context.bridge.secret, request_id=request_id, pid=pid
         )
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_profile_status(profile: str, current_key: dict[str, Any]) -> dict[str, Any]:
         """Evaluate stored scoped evidence; supplying a hash never records a successful check."""
         if context.bridge is None:
@@ -1057,7 +1249,7 @@ changes."""
         store = EvidenceStore(context.state_root / "profile-evidence", context.bridge.secret)
         return evaluate_profile_gate(profile, store.records(), current_key=current_key)
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_contract_describe(capability_id: str) -> dict[str, Any]:
         """Separate documentation, runtime presence, reviewed binding and verification state."""
         from .contracts import ContractRegistry
@@ -1072,7 +1264,7 @@ changes."""
             value["installed_binding_is_native_evidence"] = False
         return value
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_recipe_compile(
         recipe: dict[str, Any], native_unit: str, approximation_tolerance_mm: float | None = None
     ) -> dict[str, Any]:
@@ -1083,7 +1275,7 @@ changes."""
             recipe, native_unit=native_unit, approximation_tolerance_mm=approximation_tolerance_mm
         )
 
-    @mcp.tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True)
     def md_domain_run(
         domain: Literal["recipe", "export", "simulation", "animation", "advanced", "avatar"],
         profile_id: str,
@@ -1142,8 +1334,10 @@ changes."""
 
     mcp.marvd_engine = engine
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_broker_submit(kind: str, request: dict[str, Any]) -> dict[str, Any]:
+    @register_tool(annotations=GUARDED, structured_output=True)
+    def md_broker_submit(
+        kind: str, request: dict[str, Any], wait_ms: int = 0
+    ) -> dict[str, Any]:
         """Queue one durable broker job. The broker, not this client, owns execution.
 
         Starts the resident broker for this state root when none is running, then returns the
@@ -1154,7 +1348,7 @@ changes."""
         from .broker.store import DuplicateJob
 
         try:
-            return BrokerClient(installed_broker_root()).submit(kind, request)
+            return BrokerClient(installed_broker_root()).submit(kind, request, wait_ms=wait_ms)
         except DuplicateJob as error:
             return {
                 "status": "rejected",
@@ -1170,17 +1364,34 @@ changes."""
         except (TypeError, ValueError) as error:
             return {"status": "precondition_failed", "reason_code": str(error)}
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_broker_status(job_id: str) -> dict[str, Any]:
-        """Bounded durable job state; large payloads carry md_broker_result references."""
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_broker_status(
+        job_id: str,
+        wait_ms: int = 0,
+        after_version: int | None = None,
+        detail: Literal["summary", "selected"] = "summary",
+        fields: list[str] | None = None,
+        steps: list[int] | None = None,
+    ) -> dict[str, Any]:
+        """Compact durable state; wait up to 10000 ms for a version change.
+
+        Use detail=selected with fields such as artifacts, path, counts, patterns,
+        scene, geometry, simulation or result. steps selects up to 20 zero-based
+        result step indices. Truncated data retains an original result reference.
+        """
         from .broker.client import BrokerClient
 
         try:
-            return BrokerClient(installed_broker_root()).control("status", job_id=job_id)
-        except (LookupError, ValueError) as error:
+            return BrokerClient(installed_broker_root()).status(
+                job_id, wait_ms=wait_ms, after_version=after_version, detail=detail,
+                fields=fields, steps=steps,
+            )
+        except LookupError as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
+        except (TypeError, ValueError) as error:
+            return {"status": "rejected", "job_id": job_id, "reason_code": str(error)}
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_broker_result(
         job_id: str,
         offset: int = 0,
@@ -1205,19 +1416,19 @@ changes."""
         except (TypeError, ValueError) as error:
             return {"status": "rejected", "job_id": job_id, "reason_code": str(error)}
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
-    def md_broker_events(job_id: str, after: int = 0) -> dict[str, Any]:
-        """Append-only broker events since a sequence number (no native call)."""
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_broker_events(job_id: str, after: int = 0, limit: int = 50) -> dict[str, Any]:
+        """One bounded event page; pass next_cursor as after on the next call."""
         from .broker.client import BrokerClient
 
         try:
-            return BrokerClient(installed_broker_root()).control(
-                "events", job_id=job_id, after=after
-            )
-        except (LookupError, ValueError) as error:
+            return BrokerClient(installed_broker_root()).events(job_id, after=after, limit=limit)
+        except LookupError as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
+        except (TypeError, ValueError) as error:
+            return {"status": "rejected", "job_id": job_id, "reason_code": str(error)}
 
-    @mcp.tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=MUTATING, structured_output=True)
     def md_broker_cancel(job_id: str) -> dict[str, Any]:
         """Request cancellation of a queued job; finished work is observed, not rewritten."""
         from .broker.client import BrokerClient
@@ -1262,6 +1473,11 @@ def main() -> None:
     )
     parser.add_argument("--state-root", type=Path)
     parser.add_argument(
+        "--tool-mode", choices=("core", "advanced", "compat"),
+        default=os.environ.get("MARVD_TOOL_MODE", "core"),
+        help="core: runtime tools; advanced: add diagnostics/domain wrappers; compat: all tools",
+    )
+    parser.add_argument(
         "--runtime",
         choices=("authoring", "qualified"),
         help="authoring edits ordinary MD documents; qualified uses an installed fixture "
@@ -1302,7 +1518,7 @@ def main() -> None:
         if args.offline
         else create_windows_runtime(args.state_root)
     )
-    server = create_server(context)
+    server = create_server(context, tool_mode=args.tool_mode)
     try:
         server.run(transport="stdio")
     finally:
