@@ -8,6 +8,7 @@ owned by a process-wide registry even after a plug-in script returns.
 from __future__ import annotations
 
 import builtins
+import contextlib
 import os
 import threading
 import time
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .codec import canonical_bytes, sign
-from .pump_protocol import PUMP_SCHEMA, WAKE_MESSAGE, WINDOW_CLASS
+from .pump_protocol import HEARTBEAT_MESSAGE, PUMP_SCHEMA, WAKE_MESSAGE, WINDOW_CLASS
 
 INTERVAL_MS = 150
 HEARTBEAT_SECONDS = 1.0
@@ -162,6 +163,11 @@ def ensure_pump(
 
     @proc_type
     def procedure(hwnd, message, wparam, lparam):
+        if message == HEARTBEAT_MESSAGE:
+            if hwnd == state["hwnd"] and kernel32.GetCurrentThreadId() == thread_id:
+                with contextlib.suppress(OSError):
+                    _heartbeat(state)
+            return 0
         if message != WAKE_MESSAGE and not (message == WM_TIMER and wparam == TIMER_ID):
             return user32.DefWindowProcW(hwnd, message, wparam, lparam)
         if hwnd != state["hwnd"] or kernel32.GetCurrentThreadId() != thread_id:

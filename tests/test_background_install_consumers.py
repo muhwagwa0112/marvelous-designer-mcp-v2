@@ -73,6 +73,18 @@ def test_no_runtime_does_not_discover(installation):
     assert calls == []
 
 
+def test_native_build_failure_restores_registration(installation, monkeypatch):
+    kw, _ = installation
+    before = kw['registration'].read_bytes()
+    def failed_build(**kwargs):
+        raise RuntimeError('native build failed')
+    monkeypatch.setattr(installer, 'build_native_bootstrap', failed_build)
+    with pytest.raises(RuntimeError, match='native build failed'):
+        installer.install(**kw)
+    assert kw['registration'].read_bytes() == before
+    assert (kw['destination'] / 'deployment.json').read_text() == 'existing pointer'
+
+
 @pytest.mark.parametrize('value', [None, [], 'bad', {}, {'consumers': []},
                                   {'consumers': {'blender': None}}])
 def test_cli_invalid_input_preserves_registration_and_pointer(installation, monkeypatch, value):

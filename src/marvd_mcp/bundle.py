@@ -193,6 +193,7 @@ def install_plugin_bundle(
     profile_id: str = "core",
     source_root: str | Path | None = None,
     profile_version: int = LEGACY_PROFILE_VERSION,
+    plugin_title: str | None = None,
     authority_root: str | Path | None = None,
     native_bindings: dict[str, Any] | None = None,
     domain_profiles: dict[str, Any] | None = None,
@@ -212,6 +213,7 @@ def install_plugin_bundle(
         raise ValueError("The isolated sidecar must be named bridge-v3.json")
     if profile_version not in (LEGACY_PROFILE_VERSION, CANDIDATE_PROFILE_VERSION):
         raise ValueError("Only the legacy (3) and candidate (4) install profiles exist")
+    requested_title = plugin_title
     if profile_version == CANDIDATE_PROFILE_VERSION:
         if authority_root is None:
             raise ValueError("The candidate profile requires the installation authority root")
@@ -224,6 +226,17 @@ def install_plugin_bundle(
             raise ValueError("An authority root is a candidate-profile field")
         authority = None
         plugin_title = PLUGIN_TITLE
+    if requested_title is not None:
+        if (
+            not isinstance(requested_title, str)
+            or not requested_title.strip()
+            or len(requested_title) > 120
+            or any(ord(char) < 32 for char in requested_title)
+        ):
+            raise ValueError("Invalid installation plug-in title")
+        if profile_version == CANDIDATE_PROFILE_VERSION and requested_title != plugin_title:
+            raise ValueError("Candidate profile title is fixed by its authority contract")
+        plugin_title = requested_title
     if native_bindings is not None and not isinstance(native_bindings, dict):
         raise ValueError("Native bindings must be a reviewed mapping")
     bindings = dict(native_bindings) if native_bindings is not None else {}
@@ -278,6 +291,13 @@ def install_plugin_bundle(
             "version": CANDIDATE_PROFILE_VERSION,
             "accepted_command_versions": list(CANDIDATE_ACCEPTED_VERSIONS),
             "authority_root": authority,
+            "title": plugin_title,
+        }
+    elif requested_title is not None:
+        manifest["profile"] = {
+            "version": LEGACY_PROFILE_VERSION,
+            "accepted_command_versions": [LEGACY_PROFILE_VERSION],
+            "authority_root": None,
             "title": plugin_title,
         }
     bundled_profile(manifest)  # build-time self-check: the profile record must be readable

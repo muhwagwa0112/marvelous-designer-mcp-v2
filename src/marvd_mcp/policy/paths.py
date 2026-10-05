@@ -160,6 +160,8 @@ def validate_output_path(
         raise ValueError("PATH_OVERWRITE_REQUIRES_APPROVAL")
     if path.exists() and not path.is_file():
         raise ValueError("PATH_NOT_FILE")
+    if not path.parent.is_dir():
+        raise ValueError("PATH_OUTPUT_PARENT_MISSING")
     return {"path": str(path), "host_state": "observed", "exists": path.exists()}
 
 

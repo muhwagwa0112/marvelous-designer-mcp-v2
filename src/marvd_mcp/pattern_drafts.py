@@ -135,10 +135,15 @@ def _scale_points(
 
 
 def scale_draft(draft: PatternDraftV1, measurements: dict[str, float]) -> dict[str, Any]:
-    missing = sorted(REQUIRED_MEASUREMENTS - measurements.keys())
+    uses_avatar_scale = draft.units != "mm" and any(
+        panel.target_width_mm is None and panel.body_anchor != "free" for panel in draft.panels
+    )
+    required = REQUIRED_MEASUREMENTS if uses_avatar_scale else set()
+    missing = sorted(required - measurements.keys())
     if missing:
         raise ValueError(f"avatar measurements are missing: {', '.join(missing)}")
-    if any(float(measurements[key]) <= 0 for key in REQUIRED_MEASUREMENTS):
+    if any(not math.isfinite(float(measurements[key])) or float(measurements[key]) <= 0
+           for key in REQUIRED_MEASUREMENTS & measurements.keys()):
         raise ValueError("avatar measurements must be positive millimetre values")
     panels: list[dict[str, Any]] = []
     cursor_x = 0.0
@@ -332,43 +337,62 @@ class PatternDraftStore:
     def preview(self, draft_id: str, scaled: dict[str, Any]) -> list[dict[str, Any]]:
         directory = self._dir(draft_id)
         all_points = [point for panel in scaled["panels"] for point in panel["points"]]
-        max_x = max(float(point[0]) for point in all_points) + 20
-        max_y = max(float(point[1]) for point in all_points) + 20
+        for panel in scaled["panels"]:
+            for line in panel["internal_lines"]:
+                all_points.extend(line["points"])
+        min_x = min(float(point[0]) for point in all_points)
+        max_x = max(float(point[0]) for point in all_points)
+        min_y = min(float(point[1]) for point in all_points)
+        max_y = max(float(point[1]) for point in all_points)
+        padding_mm = 10.0
+        width_mm = max_x - min_x + 2 * padding_mm
+        height_mm = max_y - min_y + 2 * padding_mm
+
+        def project(point):
+            # MD coordinates are Cartesian (+Y up); SVG/raster coordinates are +Y down.
+            return float(point[0]) - min_x + padding_mm, max_y - float(point[1]) + padding_mm
+
+        def svg_points(points):
+            return " ".join(f"{x:.3f},{y:.3f}" for x, y in map(project, points))
+
         svg_path = directory / "preview.svg"
         paths = []
         for panel in scaled["panels"]:
-            coordinates = " ".join(f"{point[0]:.3f},{point[1]:.3f}" for point in panel["points"])
+            coordinates = svg_points(panel["points"])
             stroke = "#d97706" if float(panel["confidence"]) < 0.6 else "black"
             paths.append(
                 f'<polygon points="{coordinates}" fill="none" stroke="{stroke}" stroke-width="1" />'
             )
             for line in panel["internal_lines"]:
-                line_coordinates = " ".join(
-                    f"{point[0]:.3f},{point[1]:.3f}" for point in line["points"]
-                )
+                line_coordinates = svg_points(line["points"])
+                tag = "polygon" if line["closed"] else "polyline"
                 paths.append(
-                    f'<polyline points="{line_coordinates}" fill="none" stroke="#2563eb" '
+                    f'<{tag} points="{line_coordinates}" fill="none" stroke="#2563eb" '
                     'stroke-width="1" stroke-dasharray="4 2" />'
                 )
         svg_path.write_text(
-            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 {max_x:.3f} {max_y:.3f}">'
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width_mm:.3f} {height_mm:.3f}">'
             + "".join(paths)
             + "</svg>",
             encoding="utf-8",
         )
-        scale = min(1600 / max(max_x, 1), 900 / max(max_y, 1))
-        image = Image.new("RGB", (max(1, int(max_x * scale)), max(1, int(max_y * scale))), "white")
+        scale = min(1600 / width_mm, 900 / height_mm)
+        image = Image.new(
+            "RGB", (math.ceil(width_mm * scale), math.ceil(height_mm * scale)), "white"
+        )
         draw = ImageDraw.Draw(image)
         for panel in scaled["panels"]:
             points = [
-                (float(point[0]) * scale, float(point[1]) * scale) for point in panel["points"]
+                (x * scale, y * scale) for x, y in map(project, panel["points"])
             ]
             color = "#d97706" if float(panel["confidence"]) < 0.6 else "black"
             draw.polygon(points, outline=color)
             for line in panel["internal_lines"]:
                 internal = [
-                    (float(point[0]) * scale, float(point[1]) * scale) for point in line["points"]
+                    (x * scale, y * scale) for x, y in map(project, line["points"])
                 ]
+                if line["closed"] and internal:
+                    internal.append(internal[0])
                 draw.line(internal, fill="#2563eb", width=2)
         png_path = directory / "preview.png"
         image.save(png_path)

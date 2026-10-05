@@ -147,8 +147,11 @@ class TransactionRecord(BaseModel):
 class DraftPoint(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    x: float
-    y: float
+    x: float = Field(description="Pattern-space X, positive to the right; units follow the draft.")
+    y: float = Field(description=(
+        "Pattern-space Y, positive upward, for both normalized and mm drafts. "
+        "Convert source-image downward pixel Y before submitting; preview flips Y only for display."
+    ))
     point_type: int = 0
 
 

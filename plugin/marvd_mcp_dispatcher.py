@@ -150,7 +150,7 @@ def _decode(value: Any) -> Any:
         if not isinstance(fields, dict):
             raise ValueError("ApiTypes fields must be an object")
         for key, item in fields.items():
-            if not isinstance(key, str) or key.startswith("_") or not hasattr(instance, key):
+            if not isinstance(key, str) or key.startswith("_") or key not in dir(instance):
                 raise ValueError(f"Invalid {type_name} field: {key}")
             setattr(instance, key, _decode(item))
         return instance
@@ -375,7 +375,10 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
             function = getattr(import_api, "ImportZprjW", None)
             if function is None:
                 function = import_api.ImportZprj
-            return function(path, option)
+            loaded = function(path, option)
+            if not loaded:
+                raise RuntimeError(f"Project import failed: {path}")
+            return loaded
         return _safe_call("import_api", ("ImportFileW", "ImportFile"), path)
     if name == "list_patterns":
         pattern_api = importlib.import_module("pattern_api")
@@ -555,7 +558,6 @@ def _claim_request(*, allow_legacy: bool = True) -> tuple[Path, dict[str, Any]] 
             if source.stat().st_size > MAX_REQUEST_BYTES:
                 if allow_legacy:
                     os.replace(source, FAILED_DIR / source.name)
-                    return None
                 continue
             request = json.loads(source.read_text(encoding="utf-8"))
             if not isinstance(request, dict):
@@ -566,7 +568,6 @@ def _claim_request(*, allow_legacy: bool = True) -> tuple[Path, dict[str, Any]] 
             if allow_legacy:
                 with suppress(FileNotFoundError):
                     os.replace(source, FAILED_DIR / source.name)
-                return None
             continue
         if not _targets_process(request, allow_legacy=allow_legacy):
             continue
@@ -576,7 +577,17 @@ def _claim_request(*, allow_legacy: bool = True) -> tuple[Path, dict[str, Any]] 
         except ValueError:
             with suppress(FileNotFoundError):
                 os.replace(source, FAILED_DIR / source.name)
-            return None
+            continue
+        try:
+            deadline = datetime.fromisoformat(str(request["deadline_at"]).replace("Z", "+00:00"))
+            if deadline.tzinfo is None:
+                deadline = deadline.replace(tzinfo=UTC)
+        except (KeyError, TypeError, ValueError):
+            deadline = None
+        if deadline is not None and datetime.now(UTC) > deadline:
+            with suppress(FileNotFoundError):
+                os.replace(source, FAILED_DIR / source.name)
+            continue
         claimed = PROCESSING_DIR / source.name
         try:
             os.replace(source, claimed)

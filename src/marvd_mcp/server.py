@@ -16,7 +16,7 @@ from .atomic import read_json
 from .callbacks import CallbackSubmissionStore, submit_callback
 from .config import SERVER_NAME
 from .engine import Engine
-from .manifest import infer_domain, infer_risk
+from .manifest import infer_domain, infer_ui_risk
 from .marshalling import audit_marshalling_contract
 from .models import Capability, CapabilityState, Risk, Route
 from .planning import compile_edit_plan
@@ -91,6 +91,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         context = create_offline_runtime()
     engine = Engine(context)
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="marvd-job")
+    callback_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="marvd-callback")
     STATE_ROOT = context.state_root
     CALLBACKS_DIR = STATE_ROOT / "callbacks"
     EVIDENCE_DIR = STATE_ROOT / "evidence"
@@ -101,6 +102,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         if not closed:
             closed = True
             executor.shutdown(wait=True, cancel_futures=True)
+            callback_executor.shutdown(wait=True, cancel_futures=True)
             engine.close()
 
     @asynccontextmanager
@@ -257,15 +259,20 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         confirmation_token: str | None = None,
         execution_policy_id: str | None = None,
         owned_fixture_ref: str | None = None,
+        document_session_ref: str | None = None,
     ) -> dict[str, Any]:
-        """Analyze an image into PatternDraftV1, preview it, then commit real MD patterns."""
-        if (
-            action == "commit"
-            and context.bridge is not None
-            and getattr(context.bridge, "profile_version", None) == 4
-        ):
+        """Prepare image analysis and preview; installed commits run as durable broker jobs.
+
+        Commit payload contains draft_id, recipe_profile and length_policy. The
+        server pins its stored preview hash; caller geometry/measurements cannot
+        replace that preview at commit time.
+        """
+        if action == "commit" and context.bridge is not None:
             from .domain_services import deployment_anchor, submit_domain_job
 
+            deployment = deployment_anchor(context)
+            if deployment is None:
+                return {"status": "precondition_failed", "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED"}
             value = dict(payload or {})
             if set(value) != {"draft_id", "recipe_profile", "length_policy"}:
                 return {
@@ -276,18 +283,21 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             value["scaled_sha256"] = engine.pattern_drafts.record(value["draft_id"])[
                 "scaled_sha256"
             ]
+            request = {
+                "deployment": deployment,
+                "domain": "recipe",
+                "profile_id": "final.image",
+                "payload": value,
+                "pid": pid,
+                "execution_policy_id": execution_policy_id,
+                "owned_fixture_ref": owned_fixture_ref,
+            }
+            if document_session_ref is not None:
+                request["document_session_ref"] = document_session_ref
             return submit_domain_job(
                 kind="domain.recipe",
                 **broker_submission_target(),
-                request={
-                    "deployment": deployment_anchor(context),
-                    "domain": "recipe",
-                    "profile_id": "final.image",
-                    "payload": value,
-                    "pid": pid,
-                    "execution_policy_id": execution_policy_id,
-                    "owned_fixture_ref": owned_fixture_ref,
-                },
+                request=request,
             )
         return engine.pattern_from_image(
             action,
@@ -407,7 +417,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                 }
             if context.bridge is not None:
                 # v3 never writes the legacy callback DB or treats token echo as consent.
-                service = context.bridge.external_service(pid)
+                from .state.db import StateConflict
                 operation = {
                     "kind": "workflow",
                     "capability_id": "workflow." + workflow,
@@ -417,14 +427,22 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                     "args": [],
                     "kwargs": arguments,
                 }
-                prepared = service.prepare_action(operation, action_id=prepared_action_id)
+                try:
+                    service = context.bridge.external_service(pid)
+                    prepared = service.prepare_action(operation, action_id=prepared_action_id)
+                    if prepared_action_id is not None:
+                        service.authorize_action(prepared_action_id)
+                except (ValueError, StateConflict, FileNotFoundError) as error:
+                    return {
+                        "status": "precondition_failed", "reason_code": str(error),
+                        "changed": False, "effect_state": "none", "api_outcome": "not_called",
+                    }
                 if prepared_action_id is None:
                     return {
                         "status": "input_required",
                         "reason_code": "OPERATOR_GRANT_REQUIRED",
                         **prepared,
                     }
-                service.authorize_action(prepared_action_id)
                 return service.submit(prepared_action_id, timeout=timeout)
             return submit_callback(
                 engine=engine,
@@ -435,7 +453,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                 timeout=timeout,
                 confirmation_token=confirmation_token,
                 prepared_action_id=prepared_action_id,
-                executor=executor,
+                executor=callback_executor,
                 monitor=_monitor_callback,
                 external_risk=Risk.EXTERNAL,
             )
@@ -503,7 +521,7 @@ catalog."""
                 title=name,
                 domain=infer_domain(name, selector_id),
                 route=Route.UI_AUTOMATION,
-                risk=infer_risk(name, selector_id),
+                risk=infer_ui_risk(title, auto_id),
                 state=CapabilityState.PRESENT,
                 selector={
                     "title": title or None,
@@ -591,6 +609,15 @@ catalog."""
             return engine.jobs.get(job_id).model_dump(mode="json")
         except Exception as error:
             return {"status": "precondition_failed", "job_id": job_id, "error": str(error)}
+
+    @mcp.tool(annotations=GUARDED, structured_output=True)
+    def md_transaction_recover(
+        transaction_id: str, action: Literal["inspect", "commit", "rollback"] = "inspect",
+        preparation: dict[str, Any] | None = None, confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        """Inspect or explicitly recover a dead client's settled transaction without replay."""
+        return engine.transaction_recover(transaction_id, action, preparation=preparation,
+                                          confirmation_token=confirmation_token)
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_job_cancel(job_id: str) -> dict[str, Any]:
@@ -721,7 +748,9 @@ catalog."""
         submitted = candidate_inspection("scene", pid)
         if submitted is not None:
             return submitted
-        return {"status": "ok", "snapshot": context.bridge.session(pid).inspect().value}
+        from .domain_services import scene_inspection_result
+
+        return scene_inspection_result(context.bridge.session(pid).inspect().value)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_geometry_inspect(pattern_ref: str, pid: int | None = None) -> dict[str, Any]:
@@ -787,10 +816,18 @@ catalog."""
     def workflow_runner(pid):
         if context.bridge is None:
             raise ValueError("V3_BRIDGE_REQUIRED")
+        from .domain_services import plan_store_root
         from .workflows.runner import WorkflowRunner
 
         session = context.bridge.session(pid)
-        return WorkflowRunner(session, context.state_root / "sealed-plans", context.bridge.secret)
+        return WorkflowRunner(session, plan_store_root(context), context.bridge.secret)
+
+    def stored_plan_runner(plan_id):
+        from .domain_services import plan_store_root
+        from .workflows.runner import WorkflowRunner
+
+        root = plan_store_root(context, plan_id)
+        return WorkflowRunner(None, root, context.bridge.secret)
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_plan_seal(
@@ -809,6 +846,7 @@ catalog."""
         pid: int | None = None,
         execution_policy_id: str | None = None,
         owned_fixture_ref: str | None = None,
+        document_session_ref: str | None = None,
     ) -> dict[str, Any]:
         """Apply an immutable server plan through the broker's single workflow path (N08).
 
@@ -835,29 +873,19 @@ catalog."""
             request["execution_policy_id"] = execution_policy_id
         if owned_fixture_ref is not None:
             request["owned_fixture_ref"] = owned_fixture_ref
+        if document_session_ref is not None:
+            request["document_session_ref"] = document_session_ref
         return submit_domain_job(kind="domain.plan", request=request, **broker_submission_target())
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_plan_status(plan_id: str, pid: int | None = None) -> dict[str, Any]:
         """Observe a plan without replaying native calls."""
-        if context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4:
-            from .workflows.runner import WorkflowRunner
-
-            return WorkflowRunner(
-                None, Path(context.bridge.root) / "plans", context.bridge.secret
-            ).get(plan_id)
-        return workflow_runner(pid).get(plan_id)
+        return stored_plan_runner(plan_id).get(plan_id)
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_plan_cancel(plan_id: str, pid: int | None = None) -> dict[str, Any]:
         """Request cancellation between native operations; cannot force-stop MD."""
-        if context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4:
-            from .workflows.runner import WorkflowRunner
-
-            return WorkflowRunner(
-                None, Path(context.bridge.root) / "plans", context.bridge.secret
-            ).request_cancel(plan_id)
-        return workflow_runner(pid).request_cancel(plan_id)
+        return stored_plan_runner(plan_id).request_cancel(plan_id)
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
     def md_plan_restore(
@@ -865,24 +893,27 @@ catalog."""
         pid: int | None = None,
         execution_policy_id: str | None = None,
         owned_fixture_ref: str | None = None,
+        document_session_ref: str | None = None,
     ) -> dict[str, Any]:
         """Restore only with trusted approval and no intervening manual changes."""
-        if context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4:
-            from .domain_services import deployment_anchor, submit_domain_job
+        from .domain_services import deployment_anchor, submit_domain_job
 
-            return submit_domain_job(
-                kind="domain.plan",
-                **broker_submission_target(),
-                request={
-                    "deployment": deployment_anchor(context),
-                    "domain": "plan",
-                    "rollback_plan_id": plan_id,
-                    "pid": pid,
-                    "execution_policy_id": execution_policy_id,
-                    "owned_fixture_ref": owned_fixture_ref,
-                },
-            )
-        return workflow_runner(pid).request_rollback(plan_id)
+        deployment = deployment_anchor(context)
+        if deployment is None:
+            return {"status": "precondition_failed", "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED"}
+        request = {
+            "deployment": deployment,
+            "domain": "plan",
+            "rollback_plan_id": plan_id,
+            "pid": pid,
+        }
+        if execution_policy_id is not None:
+            request["execution_policy_id"] = execution_policy_id
+        if owned_fixture_ref is not None:
+            request["owned_fixture_ref"] = owned_fixture_ref
+        if document_session_ref is not None:
+            request["document_session_ref"] = document_session_ref
+        return submit_domain_job(kind="domain.plan", request=request, **broker_submission_target())
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_recovery_inspect(
@@ -936,13 +967,14 @@ changes."""
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
     def md_domain_run(
-        domain: Literal["recipe", "export", "simulation", "animation", "advanced"],
+        domain: Literal["recipe", "export", "simulation", "animation", "advanced", "avatar"],
         profile_id: str,
         payload: dict[str, Any],
         pid: int | None = None,
         as_job: bool = False,
         execution_policy_id: str | None = None,
         owned_fixture_ref: str | None = None,
+        document_session_ref: str | None = None,
     ) -> dict[str, Any]:
         """Run a typed domain workflow; every mutation domain is one durable broker job (N08).
 
@@ -960,6 +992,7 @@ changes."""
         if (
             as_job
             or domain in MUTATION_DOMAINS
+            or document_session_ref is not None
             or (
                 context.bridge is not None and getattr(context.bridge, "profile_version", None) == 4
             )
@@ -982,6 +1015,8 @@ changes."""
                 request["execution_policy_id"] = execution_policy_id
             if owned_fixture_ref is not None:
                 request["owned_fixture_ref"] = owned_fixture_ref
+            if document_session_ref is not None:
+                request["document_session_ref"] = document_session_ref
             return submit_domain_job(kind=f"domain.{domain}", request=request,
                                      **broker_submission_target())
         return run_domain(context, domain, profile_id, payload, pid)

@@ -199,7 +199,12 @@ class NativeSettlingRunner:
                  and type(binding.get("contract_sha256")) is str and bool(binding["contract_sha256"]),
                  "NATIVE_SETTLING_COMPLETION_BINDING_REQUIRED")
         steps, chunk_steps = payload["steps"], payload.get("chunk_steps")
-        _require(chunk_plan_valid(steps, chunk_steps, maximum), "SETTLING_STEPS_OUT_OF_BOUNDS")
+        if not chunk_plan_valid(steps, chunk_steps, maximum):
+            return {
+                'status': 'precondition_failed', 'reason_code': 'SETTLING_STEPS_OUT_OF_BOUNDS',
+                'effect_state': 'none', 'native_started': False,
+                'requested_operation_state': 'not_submitted', 'completed_steps': 0,
+            }
         chunks = tuple(_chunk_sizes(steps, chunk_steps))
         report = {"status": "blocked", "reason_code": None, "effect_state": "none",
                   "requested_steps": steps, "completed_steps": 0, "native_results": [],

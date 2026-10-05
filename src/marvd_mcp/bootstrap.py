@@ -86,4 +86,5 @@ def create_v3_runtime(
         instances=find_md_instances,
         dependencies=dependency_status,
         launch=launch_md,
+        closers=[bridge.transactions.close],
     )

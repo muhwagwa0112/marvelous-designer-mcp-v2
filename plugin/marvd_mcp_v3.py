@@ -60,6 +60,10 @@ _REFUSAL_CODES = frozenset(
         "WORKFLOW_ADAPTER_NOT_REVIEWED",
         "EXECUTION_PRECONDITION_REQUIRED",
         "DOCUMENT_TARGET_STALE",
+        "PROJECT_NEW_READBACK_UNAVAILABLE",
+        "QT_RETOPOLOGY_CLEAR_SELECTION_ACTION_REQUIRED",
+        "QT_RETOPOLOGY_CAPTURE_ACTION_DISABLED",
+        "QT_RETOPOLOGY_CAPTURE_SELECTION_REQUIRED",
         "TARGET_PRECONDITION_REQUIRED",
         "TARGET_STALE",
         "FABRIC_PRECONDITION_REQUIRED",
@@ -197,7 +201,7 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
     else:
         build_text = ""  # Insufficient identity intentionally keeps contracts unresolved.
     from .adapters.project import ZPRJ_FIELDS
-    from .shared.import_options import FBX_IMPORT_FIELD_TYPES
+    from .shared.import_options import FBX_IMPORT_FIELD_TYPES, OPTIONAL_IMPORT_FIELD_TYPES
     from .presets.export_profiles import EXPORT_FIELD_TYPES, CACHE_EXPORT_FIELD_TYPES
 
     option_types = []
@@ -211,7 +215,7 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
     for type_name, field_types in (
         ("ImportZPRJOption", ZPRJ_FIELDS),
         ("ImportExportOption", {**EXPORT_FIELD_TYPES, **CACHE_EXPORT_FIELD_TYPES,
-                                **FBX_IMPORT_FIELD_TYPES}),
+                                **FBX_IMPORT_FIELD_TYPES, **OPTIONAL_IMPORT_FIELD_TYPES}),
     ):
         fields, members, error = [], [], None
         try:
@@ -647,10 +651,50 @@ def _prepare_postcondition(
     """
     required = binding.get("required_postconditions", [])
     adapter = binding.get("postcondition_adapter")
+    project_api = (operation["kind"], operation.get("module"), operation.get("function")) == (
+        "api", "export_api", "ExportZPrjW",
+    )
+    if (adapter is None and project_api and "fresh_project_artifact" in required
+            and not set(required) - {"fresh_project_artifact", "active_document_observed"}):
+        adapter = "fresh_project_artifact"
     if adapter is None and len(required) == 1:
         adapter = required[0]
     if adapter is None:
         return None
+    if adapter == 'cpu_simulation_quality_matches':
+        if (operation['kind'], operation['module'], operation['function']) != (
+            'api', 'utility_api', 'SetSimulationQuality'
+        ):
+            raise ValueError('READBACK_CONTRACT_MISMATCH')
+        quality = _argument(operation, 0, 'arg0')
+        mode = _argument(operation, 1, 'arg1')
+        if type(quality) is not int or quality not in (0, 1, 2) or type(mode) is not int or mode != 0:
+            raise ValueError('SIMULATION_QUALITY_CPU_SCOPE_REQUIRED')
+        getter = getattr(importlib.import_module('utility_api'), 'GetSimulationQuality', None)
+        if not callable(getter):
+            raise ValueError('SIMULATION_QUALITY_READBACK_UNAVAILABLE')
+
+        def observed_quality():
+            pair = getter()
+            if type(pair) not in (tuple, list) or len(pair) != 2 or any(type(value) is not int for value in pair):
+                raise ValueError('SIMULATION_QUALITY_READBACK_UNAVAILABLE')
+            return list(pair)
+
+        before = observed_quality()
+
+        def quality_readback(value):
+            after = observed_quality()
+            return {
+                'matched': value is None and after == [quality, mode],
+                'changed': after != before,
+                'observation': {'adapter': adapter, 'requested': [quality, mode],
+                                'before': before, 'after': after,
+                                'scope': 'same-call CPU quality/mode tuple only',
+                                'settling_verified': False, 'gpu_verified': False},
+                'artifacts': [],
+            }
+
+        return quality_readback
     if adapter == 'qt_recording_mode_matches':
         if (operation['kind'], operation['module'], operation['function']) != (
             'api', 'utility_api', 'SetAnimationRecording'
@@ -686,7 +730,13 @@ def _prepare_postcondition(
             raise ValueError('READBACK_CONTRACT_MISMATCH')
         from .qt_native_operations import route_readback
 
-        return route_readback
+        def retopology_readback(value):
+            if (type(value) is not dict
+                    or value.get('inspect_only') is not operation['kwargs'].get('inspect_only', False)):
+                raise ValueError('READBACK_CONTRACT_MISMATCH')
+            return route_readback(value)
+
+        return retopology_readback
     if adapter == 'fabric_material_properties_changed':
         from .shared.fabric_readback import prepare_replace_readback
 
@@ -771,8 +821,9 @@ def _prepare_postcondition(
             }
 
         return readback
-    if adapter in {'avatar_import_observed', 'motion_avatar_import_observed'}:
-        function = ('ImportFBXW' if adapter == 'motion_avatar_import_observed'
+    if adapter in {'avatar_import_observed', 'motion_avatar_import_observed', 'static_obj_avatar_import_observed'}:
+        function = ('ImportOBJW' if adapter == 'static_obj_avatar_import_observed'
+                    else 'ImportFBXW' if adapter == 'motion_avatar_import_observed'
                     else 'ImportAvatar')
         if (operation['kind'], operation['module'], operation['function']) != (
             'api',
@@ -780,6 +831,19 @@ def _prepare_postcondition(
             function,
         ):
             raise ValueError('READBACK_CONTRACT_MISMATCH')
+        if adapter == 'static_obj_avatar_import_observed':
+            option = _argument(operation, 1, '_options')
+            fields = option.get('fields') if isinstance(option, dict) else None
+            if (not isinstance(fields, dict) or fields.get('ImportObjectType') != 0
+                    or fields.get('bAdd') is not True or fields.get('bAutoTranslate') is not False
+                    or fields.get('bMoveGarment') is not False
+                    or [fields.get('axis' + axis) for axis in 'XYZ'] != [0, 1, 2]
+                    or any(fields.get('bInvert' + axis) is not False for axis in 'XYZ')
+                    or any(fields[name] is not False for name in (
+                        'bAddArrangementPoints', 'bCreateAvatarJointAnimation',
+                        'bCreateAvatarCacheAnimation', 'bCreateAvatarBlendShapeAnimation',
+                        'bCreateClothCacheAnimation', 'bAutoCreateFittingSuit') if name in fields)):
+                raise ValueError('STATIC_OBJ_IMPORT_OPTIONS_INVALID')
         exports = importlib.import_module('export_api')
         patterns = importlib.import_module('pattern_api')
         if exports.GetAvatarCount() != 0:
@@ -822,21 +886,38 @@ def _prepare_postcondition(
             raise ValueError('READBACK_CONTRACT_MISMATCH')
         patterns = importlib.import_module('pattern_api')
         exports = importlib.import_module('export_api')
-        if patterns.GetPatternCount() != 0 or exports.GetAvatarCount() != 0:
+        utility = importlib.import_module('utility_api')
+        getter = getattr(utility, 'GetProjectFilePathW', None) or getattr(
+            utility, 'GetProjectFilePath', None)
+        if not callable(getter):
+            raise ValueError('GARMENT_PROJECT_PATH_READBACK_UNAVAILABLE')
+        before_path = getter()
+        before_patterns, before_avatars = patterns.GetPatternCount(), exports.GetAvatarCount()
+        if type(before_path) is not str:
+            raise ValueError('GARMENT_PROJECT_PATH_READBACK_UNAVAILABLE')
+        if (type(before_patterns) is not int or before_patterns != 0
+                or type(before_avatars) is not int or before_avatars != 0):
             raise ValueError('GARMENT_IMPORT_REQUIRES_EMPTY_SCENE')
 
         def readback(value):
             count = patterns.GetPatternCount()
             avatars = exports.GetAvatarCount()
+            active_path = getter()
             groups = patterns.GetSeamlinePairGroupCount()
             raw = patterns.GetAllStitchProperty()
             return {
-                'matched': value is True and type(count) is int and count > 0,
+                'matched': (value is True and type(count) is int and count > 0
+                            and type(avatars) is int and avatars == 0 and type(active_path) is str),
                 'changed': count != 0 or avatars != 0,
                 'observation': {
                     'adapter': adapter,
                     'pattern_count': count,
                     'avatar_count': avatars,
+                    'previous_path': before_path,
+                    'active_path': active_path,
+                    'previous_pattern_count': before_patterns,
+                    'previous_avatar_count': before_avatars,
+                    'path_observed_in_native_call': True,
                     'seam_group_count': groups,
                     'raw_stitch_properties': raw,
                     'sewing_relations_verified': False,
@@ -1210,6 +1291,40 @@ def _prepare_postcondition(
             }
 
         return readback
+    if adapter == "new_project_observed":
+        if ((operation["kind"], operation["module"], operation["function"]) !=
+                ("api", "utility_api", "NewProject")
+                or operation["args"] or operation["kwargs"]
+                or binding["return_rule"] != "VoidReadback"):
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        utility = importlib.import_module("utility_api")
+        patterns = importlib.import_module("pattern_api")
+        getter = getattr(utility, "GetProjectFilePathW", None) or getattr(
+            utility, "GetProjectFilePath", None)
+        count_getter = getattr(patterns, "GetPatternCount", None)
+        if not callable(getter) or not callable(count_getter):
+            raise ValueError("PROJECT_NEW_READBACK_UNAVAILABLE")
+        before_path, before_count = getter(), count_getter()
+        if type(before_path) is not str or type(before_count) is not int or before_count < 0:
+            raise ValueError("PROJECT_NEW_READBACK_UNAVAILABLE")
+
+        def new_project_readback(value):
+            after_path, after_count = getter(), count_getter()
+            if type(after_path) is not str or type(after_count) is not int or after_count < 0:
+                raise ValueError("PROJECT_NEW_READBACK_UNAVAILABLE")
+            return {
+                "matched": value is None and after_count == 0 and after_path in ("", "NULL"),
+                "changed": after_path != before_path or after_count != before_count,
+                "observation": {
+                    "adapter": adapter, "active_path": after_path, "pattern_count": after_count,
+                    "previous_path": before_path, "previous_pattern_count": before_count,
+                    "scope": "same-call native garment reset and unsaved project path",
+                    "avatar_reset_verified": False, "fabric_reset_verified": False,
+                },
+                "artifacts": [],
+            }
+
+        return new_project_readback
     if adapter == "project_path_matches":
         if (operation["kind"], operation["module"], operation["function"]) != (
             "api",
@@ -1435,18 +1550,21 @@ def _prepare_postcondition(
 
             return readback
         if (
-            operation["kind"] != "workflow"
-            or operation["workflow"] not in {"save_project", "checkpoint"}
-            or set(required) - {"artifact_presence", "fresh_project_artifact"}
+            not project_api and (
+                operation["kind"] != "workflow"
+                or operation["workflow"] not in {"save_project", "checkpoint"}
+            )
+            or set(required) - {"artifact_presence", "fresh_project_artifact", "active_document_observed"}
         ):
             raise ValueError("READBACK_CONTRACT_MISMATCH")
         from .shared.config_codec import absolute_path
 
-        path = absolute_path(operation["kwargs"].get("path"))
+        path = absolute_path(_argument(operation, 0, "arg0") if project_api
+                             else operation["kwargs"].get("path"))
         if path.suffix.lower() != ".zprj" or path.exists():
             raise ValueError("FRESH_PROJECT_PATH_REQUIRED")
         roots = [Path(root) for root in config["artifact_roots"]]
-        if operation["workflow"] == "checkpoint":
+        if not project_api and operation["workflow"] == "checkpoint":
             roots.append(Path(config["state_root"]) / "checkpoints")
         if not any(root in path.parents for root in roots):
             raise ValueError("PROJECT_OUTPUT_ROOT_REJECTED")
@@ -1586,6 +1704,12 @@ def _evaluate_call(
     operation = request["operation"]
     if operation["kind"] == "workflow" and operation["workflow"] in {"checkpoint", "save_project"}:
         evaluated = value.get("path") if isinstance(value, dict) else value
+    inspection_completed = (
+        operation['kind'] == 'workflow' and operation['workflow'] == 'qt_retopology'
+        and operation['kwargs'].get('inspect_only') is True
+        and error is None and observed is not None
+        and observed.get('matched') is True and observed.get('inspection_completed') is True
+    )
     result = evaluate_result(
         request_id=request["request_id"],
         rule=binding["return_rule"],
@@ -1597,7 +1721,10 @@ def _evaluate_call(
         evidence_origin="md_native",
         codec=codec,
         artifacts=tuple(observed["artifacts"]) if observed else (),
-        effect_observation="partial"
+        # Capture with verified unchanged selection/catalog has no net native
+        # change. Keep effects unknown on failed/unavailable readback;
+        # successful inspection is never a retopology-Apply receipt.
+        effect_observation="none" if inspection_completed else "partial"
         if observed and not observed["matched"] and observed["changed"]
         else None,
     ).to_dict()
@@ -1893,6 +2020,17 @@ def dispatch_one(
     _main_thread()
     paths = QueuePaths(Path(config["state_root"]) / "queue", instance)
     paths.ensure()
+
+    def record_refusal(request_id, error):
+        identity = (request_id, type(error).__name__, str(error)[:400])
+        if plugin_session is not None:
+            if plugin_session.get("last_request_preflight_refusal") == identity:
+                return
+            plugin_session["last_request_preflight_refusal"] = identity
+        record_kernel_fault(
+            str(config["state_root"]), pid=instance.pid, phase="request_preflight",
+            error=error, detail={"request_id": request_id},
+        )
     # Bounded enumeration; other instances' requests remain unclaimed.
     candidates = []
     with os.scandir(paths.inbox) as entries:
@@ -1912,12 +2050,14 @@ def dispatch_one(
             validate_request(request, secret, instance=instance, now=time.time())
             if request["request_id"] != request_id:
                 continue
-        except (ValueError, OSError):
+        except (ValueError, OSError) as error:
+            record_refusal(source.stem, error)
             continue
         # The immutable profile determines the expected contract hash; never use
         # the incoming hash to bootstrap a permissive dispatcher port.
         candidate_binding = bindings.get(request["operation"]["capability_id"])
         if not isinstance(candidate_binding, dict):
+            record_refusal(request_id, ValueError("CAPABILITY_BINDING_UNAVAILABLE"))
             continue
         port = DispatcherPortV3(
             paths,

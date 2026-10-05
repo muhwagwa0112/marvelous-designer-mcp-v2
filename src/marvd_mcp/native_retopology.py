@@ -989,6 +989,19 @@ class NativeRetopologyRunner:
                 # Preserve observed partial conversion details even when the
                 # signed postcondition refuses completion. Never replay it.
                 report['qt_operation'] = _receipt_value(receipt)
+                qt_value = report['qt_operation']
+                conversions = qt_value.get('conversions') if isinstance(qt_value, dict) else None
+                report['native_dialog_messages'] = list(dict.fromkeys(
+                    row['message'][:4096]
+                    for conversion in (conversions if isinstance(conversions, list) else [])
+                    if isinstance(conversion, dict)
+                    and isinstance(conversion.get('refused_dialog_controls'), list)
+                    for controls in conversion['refused_dialog_controls']
+                    if isinstance(controls, list)
+                    for row in controls
+                    if isinstance(row, dict) and isinstance(row.get('message'), str)
+                    and row['message'].strip()
+                ))[:16]
                 report["qt_operation"] = self._qt_applied(receipt, contract, targets, count)
                 report["qt_applied"] = True
                 report["selected_only"] = True

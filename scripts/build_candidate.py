@@ -65,7 +65,7 @@ def build(label: str, environment_root: Path, extras=()):
         raise ValueError('Use a short lowercase candidate label')
     root = Path(__file__).resolve().parents[1]
     extras = sorted(set(extras))
-    if set(extras) - {'usd'}:
+    if set(extras) - {'usd', 'qt'}:
         raise ValueError('Unsupported candidate extra')
     manifest = source_manifest(root)
     inventory = {row['path']: row['sha256'] for row in manifest['files']}
@@ -161,6 +161,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('label')
     parser.add_argument('--environment-root', type=Path, required=True)
-    parser.add_argument('--extra', choices=('usd',), action='append', default=[])
+    parser.add_argument('--extra', choices=('usd', 'qt'), action='append', default=[])
     args = parser.parse_args()
     build(args.label, args.environment_root, args.extra)

@@ -18,6 +18,7 @@ import math
 from .adapters.animation import RecordingState
 from .adapters.simulation import completed_step_count, settled_result
 from .presets.simulation_profiles import SimulationError
+from .recording_candidate import recording_layer_candidate
 from .ipc_files import QueuePaths, read_envelope
 from .ipc_v4 import CommandPaths
 from .scene.snapshots import ObservedSnapshot, snapshot_hash
@@ -258,7 +259,7 @@ class NativeRecordingContext:
         self.hash_match_provenance = None
         self.simulation = None
 
-    def bind_plan(self, recording_id, range_plan, motion, *, requested_solver_steps=None):
+    def bind_plan(self, recording_id, range_plan, motion, *, requested_solver_steps=None, capture_range=None):
         strict_uuid(recording_id)
         if self.loaded is None or any(
             self.loaded[key] != value
@@ -268,10 +269,23 @@ class NativeRecordingContext:
             )
         ):
             raise SimulationError("NATIVE_RECORDING_MOTION_CONTEXT_REQUIRED")
+        if capture_range is not None:
+            from .animation_bindings import MAX_FRAME
+
+            if (type(capture_range) is not dict
+                    or set(capture_range) != {'start_frame', 'end_frame', 'post_roll_frames'}
+                    or any(type(value) is not int for value in capture_range.values())
+                    or capture_range['start_frame'] != range_plan['start_frame']
+                    or capture_range['end_frame'] != range_plan['end_frame'] + 1
+                    or capture_range['post_roll_frames'] != 1
+                    or not 0 <= capture_range['start_frame'] <= capture_range['end_frame'] <= MAX_FRAME):
+                raise SimulationError('NATIVE_RECORDING_CAPTURE_RANGE_INVALID')
         self.plan = {
             "recording_id": recording_id, "range": deepcopy(range_plan),
             "requested_solver_steps": requested_solver_steps,
         }
+        if capture_range is not None:
+            self.plan['capture_range'] = deepcopy(capture_range)
         self.started = self.stopped = None
         self.range_recording = None
         self.simulation = None
@@ -500,12 +514,18 @@ class NativeRecordingContext:
 
     def _signed_range_receipt(self, result, operation, before_snapshot):
         """Authenticate the returned range only; never reconcile/replay an unknown call."""
-        session, bridge = self.session, self.session.bridge
         binding = self.require_range_binding(operation)
         expected = normalize_call(operation, binding)
-        values = [float(self.plan["range"][key]) for key in ("start_frame", "end_frame")]
+        capture = self.plan.get('capture_range') or self.plan['range']
+        values = [float(capture[key]) for key in ("start_frame", "end_frame")]
         if expected["args"] != values or expected["kwargs"]:
             raise SimulationError("NATIVE_RECORDING_RANGE_ARGUMENTS_MISMATCH")
+        return self._signed_operation_receipt(result, expected, before_snapshot, binding)
+
+    def _signed_operation_receipt(self, result, operation, before_snapshot, binding):
+        """Common range/frame receipt authentication; never replace an uncertain result."""
+        session, bridge = self.session, self.session.bridge
+        expected = normalize_call(operation, binding)
         self._snapshot_scope(before_snapshot)
         document = before_snapshot.value.get("document_observation") or {}
         if (
@@ -576,8 +596,87 @@ class NativeRecordingContext:
             raise SimulationError("NATIVE_RECORDING_RANGE_SIGNED_RESULT_MISMATCH")
         return signed_receipt, signed_request
 
+    def require_frame_binding(self, operation, *, expected_function=None):
+        binding = self.session.binding(operation)
+        function = operation.get('function')
+        if (operation.get('kind') != 'api' or operation.get('module') != 'utility_api'
+                or function not in {'SetStartAnimationFrame', 'SetEndAnimationFrame', 'MoveAnimationFrame'}
+                or (expected_function is not None and function != expected_function)
+                or operation.get('capability_id') != 'api.utility_api.' + function
+                or 'animation_frame_matches' not in binding.get('required_postconditions', ())
+                or 'scene_write' not in binding.get('effects', ())
+                or set(binding.get('effects', ())) - {'scene_read', 'scene_write'}):
+            raise SimulationError('NATIVE_RECORDING_FRAME_CONTRACT_REQUIRED')
+        return binding
+
+    def remember_export_frame(self, recording_id, receipt, *, operation, before_snapshot):
+        if (self.plan is None or recording_id != self.plan['recording_id']
+                or self.range_recording is None or not self.plan.get('capture_range')):
+            raise SimulationError('NATIVE_RECORDING_EXPORT_RANGE_CONTEXT_REQUIRED')
+        restoration = self.range_recording['export_range_restoration']
+        steps = restoration['steps']
+        required = [('SetEndAnimationFrame', self.plan['range']['end_frame']),
+                    ('MoveAnimationFrame', self.plan['range']['start_frame'])]
+        if len(steps) >= len(required) or restoration['verified']:
+            raise SimulationError('NATIVE_RECORDING_EXPORT_RANGE_ALREADY_CLAIMED')
+        function, frame = required[len(steps)]
+        binding = self.require_frame_binding(operation)
+        expected = normalize_call(operation, binding)
+        if (expected['function'] != function or expected['args'] != [float(frame)] or expected['kwargs']
+                or receipt.get('request_id') in {self.range_recording['request_id'],
+                                                self.loaded['import_request_id'],
+                                                *(step['receipt']['request_id'] for step in steps)}):
+            raise SimulationError('NATIVE_RECORDING_EXPORT_RANGE_ARGUMENTS_MISMATCH')
+        signed, request = self._signed_operation_receipt(receipt, expected, before_snapshot, binding)
+        value = NativeCodec().decode(receipt['result'])
+        observed = value.get('postcondition') if type(value) is dict else None
+        if (type(observed) is not dict or value.get('native_return', object()) is not None
+                or observed.get('adapter') != 'animation_frame_matches'
+                or type(observed.get('frame')) not in (int, float)
+                or observed['frame'] != observed.get('expected') or observed['frame'] != frame):
+            raise SimulationError('NATIVE_RECORDING_EXPORT_FRAME_UNOBSERVED')
+        steps.append({'operation': deepcopy(expected), 'receipt': deepcopy(receipt),
+                      'signed_request': request, 'signed_receipt': signed})
+
+    def require_timeline(self, frame_range, *, current_frame=None, stopped=False):
+        """Observe actual native Qt controls; timeline metadata never proves cache samples."""
+        observed = self.session.read('qt_animation_state')
+        if (type(observed) is not dict or observed.get('available') is not True
+                or observed.get('source') != 'in_process_qt_read_only'
+                or observed.get('pid') != self.session.instance.pid
+                or any(type(observed.get(key)) is not int or observed[key] != frame_range[key]
+                       for key in ('start_frame', 'end_frame'))
+                or any(type(observed.get(key)) is not int or observed[key] <= 0
+                       for key in ('fps_numerator', 'fps_denominator'))
+                or Fraction(observed['fps_numerator'], observed['fps_denominator'])
+                    != Fraction(self.plan['range']['fps_numerator'], self.plan['range']['fps_denominator'])
+                or (current_frame is not None and (
+                    type(observed.get('current_frame')) is not int or observed['current_frame'] != current_frame))
+                or (stopped and observed.get('recording_armed') is not False)):
+            raise SimulationError('NATIVE_RECORDING_TIMELINE_MISMATCH')
+        return observed
+
+    def confirm_export_range(self, recording_id):
+        if (self.range_recording is None or self.plan is None
+                or recording_id != self.range_recording['recording_id']
+                or recording_id != self.plan['recording_id']):
+            raise SimulationError('NATIVE_RECORDING_EXPORT_RANGE_CONTEXT_REQUIRED')
+        restoration = self.range_recording['export_range_restoration']
+        if len(restoration['steps']) != 2 or restoration['verified']:
+            raise SimulationError('NATIVE_RECORDING_EXPORT_RANGE_NOT_RESTORED')
+        snapshot = self.session.inspect()
+        self._snapshot_scope(snapshot)
+        if (self.loaded['document_generation'] != self.session.document_generation
+                or self.loaded['document_id'] != self.session.document_id
+                or self.loaded['instance'] != self.session.instance.to_dict()):
+            raise SimulationError('NATIVE_RECORDING_RANGE_DOCUMENT_CHANGED')
+        observed = self.require_timeline(self.plan['range'],
+                                        current_frame=self.plan['range']['start_frame'], stopped=True)
+        restoration.update(verified=True, qt_observation=deepcopy(observed))
+        return deepcopy(restoration)
+
     def remember_range(self, recording_id, receipt, state, *, operation, before_snapshot):
-        """Own one completed synchronous range without inventing a recording-mode start."""
+        """Own a synchronous recording candidate; exact sample coverage awaits its cache."""
         observed = self._receipt(recording_id, receipt, state, False)
         if (
             self.started is not None or self.stopped is not None or self.range_recording is not None
@@ -599,41 +698,41 @@ class NativeRecordingContext:
         signed_receipt, signed_request = self._signed_range_receipt(receipt, operation, before_snapshot)
         value = NativeCodec().decode(receipt["result"])
         observation = value.get("postcondition") if type(value) is dict else None
-        start, end = (self.plan["range"][key] for key in ("start_frame", "end_frame"))
+        capture = self.plan.get('capture_range') or self.plan['range']
+        start, end = (capture[key] for key in ("start_frame", "end_frame"))
         if (
             type(observation) is not dict
+            or value.get('native_return', object()) is not None
             or observation.get("adapter") != "animation_layer_recorded"
             or observation.get("requested_range") != [float(start), float(end)]
         ):
             raise SimulationError("NATIVE_RECORDING_RANGE_POSTCONDITION_MISMATCH")
-        before, after = observation.get("layer_ranges_before"), observation.get("layer_ranges_after")
-        if (type(before) is not list or type(after) is not list
-                or not 0 < len(after) <= 16 or len(before) > 16 or before == after):
-            raise SimulationError("NATIVE_RECORDING_RANGE_NEW_LAYER_UNOBSERVED")
-        unmatched, changed = list(before), []
-        for pair in after:
-            if pair in unmatched:
-                unmatched.remove(pair)
-            else:
-                changed.append(pair)
-        if not any(
-            type(pair) in (list, tuple) and len(pair) == 2
-            and all(type(frame) in (int, float) and math.isfinite(frame) for frame in pair)
-            and 0 <= pair[0] <= start <= end <= pair[1]
-            for pair in changed
-        ):
-            raise SimulationError("NATIVE_RECORDING_RANGE_NEW_LAYER_UNOBSERVED")
+        try:
+            candidate = recording_layer_candidate(
+                observation, [float(start), float(end)], request_id=receipt['request_id'],
+                contract_sha256=self.require_range_binding(operation)['contract_sha256'])
+        except ValueError as error:
+            raise SimulationError(str(error)) from error
         self.range_recording = {
             "scope": "synchronous_range", "recording_id": recording_id,
             "request_id": receipt["request_id"], "import_request_id": self.loaded["import_request_id"],
             "evidence_id": observed.evidence_id, "snapshot_sha256": state.snapshot_sha256,
             "receipt": deepcopy(receipt), "signed_receipt": signed_receipt,
             "signed_request": signed_request, "observation": deepcopy(observation),
+            "recording_candidate": candidate,
+            "sample_coverage_state": "pending_authored_usd_cache",
+            "exact_sample_coverage_verified": False,
             "recording_mode": False, "transient_recording_mode": "unobserved",
             "solver_continuity_verified": False,
             "generation_proof_scope": "same_session_snapshots" if self.session.bridge.profile_version == 3
                                       else "signed_receipt_and_snapshots",
         }
+        if self.plan.get('capture_range') is not None:
+            self.range_recording.update(
+                capture_range=deepcopy(self.plan['capture_range']),
+                requested_range=deepcopy(self.plan['range']),
+                capture_scope='acquisition_only_not_source_motion_coverage',
+                export_range_restoration={'verified': False, 'steps': []})
 
     def remember_stop(self, recording_id, receipt, state):
         observed = self._receipt(recording_id, receipt, state, False)
@@ -728,6 +827,10 @@ class NativeRecordingContext:
             )
         ):
             raise SimulationError("NATIVE_STOPPED_RECORDING_CACHE_CHANGED")
+        if self.range_recording is not None and self.plan.get('capture_range') is not None:
+            if self.range_recording['export_range_restoration']['verified'] is not True:
+                raise SimulationError('NATIVE_RECORDING_EXPORT_RANGE_NOT_RESTORED')
+            self.require_timeline(self.plan['range'], current_frame=self.plan['range']['start_frame'], stopped=True)
         provenance = {
             "loaded": self.loaded, "plan": self.plan,
             "started": self.started, "simulation": self.simulation, "stopped": self.stopped,

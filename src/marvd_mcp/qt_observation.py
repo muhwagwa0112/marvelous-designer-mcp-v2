@@ -45,14 +45,14 @@ def _text(value):
     return value
 
 
-def _number(raw, *, fps=False):
+def _number(raw, *, fps=False, fractional=False):
     if type(raw) is not str or not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?', raw.strip()):
         raise QtObservationError('QT_ANIMATION_NUMBER_INVALID')
     value = Fraction(raw.strip())
     if fps:
         valid = 0 < value <= 1000
     else:
-        valid = 0 <= value <= 10_000_000 and value.denominator == 1
+        valid = 0 <= value <= 10_000_000 and (fractional or value.denominator == 1)
     if not valid:
         raise QtObservationError('QT_ANIMATION_NUMBER_OUT_OF_RANGE')
     return value
@@ -187,9 +187,12 @@ class QtObservation:
         if missing:
             return {'available': False, 'missing_object_names': missing, 'controls': controls}
         fps = _number(controls['fps']['raw'], fps=True)
-        frames = {name: int(_number(controls[name]['raw'])) for name in (
-            'start_frame', 'end_frame', 'current_frame'
-        )}
+        frames = {}
+        for name in ('start_frame', 'end_frame', 'current_frame'):
+            # The native QDoubleSpinBox can retain a subframe after recording.
+            # Preserve it; neither truncate nor round it into a completed frame.
+            value = _number(controls[name]['raw'], fractional=name == 'current_frame')
+            frames[name] = int(value) if value.denominator == 1 else float(value)
         if not frames['start_frame'] <= frames['current_frame'] <= frames['end_frame']:
             raise QtObservationError('QT_ANIMATION_FRAME_RANGE_INVALID')
         return {

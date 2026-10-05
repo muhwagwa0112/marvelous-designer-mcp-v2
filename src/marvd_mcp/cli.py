@@ -36,13 +36,23 @@ def main(argv: list[str] | None = None) -> int:
     broker_serve.add_argument("--expected-session-id", type=int, help=argparse.SUPPRESS)
     sub.add_parser("broker-status", help="report the live broker for this state root, if any")
     sub.add_parser("broker-stop", help="ask the live broker to stop")
+    register = sub.add_parser("register-fixture", help="register an operator-selected project copy")
+    register.add_argument("--deployment", required=True)
+    register.add_argument("--project", required=True)
+    register.add_argument("--ref", required=True)
+    register.add_argument("--allow-installed-outputs", action="store_true")
     args = parser.parse_args(argv)
     root = args.root
     from pathlib import Path
 
     root_path = Path(root) if root else None
     try:
-        if args.command == "submit":
+        if args.command == "register-fixture":
+            from .fixture_installation import register_project_copy
+
+            result = register_project_copy(Path(args.deployment), Path(args.project), args.ref,
+                allow_installed_outputs=args.allow_installed_outputs, broker_root=root_path)
+        elif args.command == "submit":
             result = control.submit(
                 args.kind, json.loads(args.request), job_id=args.job_id, root=root_path
             )

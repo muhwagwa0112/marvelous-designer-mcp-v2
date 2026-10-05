@@ -46,6 +46,40 @@ def native(monkeypatch, name, **functions):
     return module
 
 
+def test_dispatcher_skips_expired_and_unreadable_requests(plugin):
+    request_dir = plugin["REQUESTS_DIR"]
+    request_dir.mkdir(parents=True)
+    stale, corrupt, live = (str(uuid.uuid4()) for _ in range(3))
+    deadline = datetime.now(UTC)
+    atomic_write_json(request_dir / f"{stale}.json", {
+        "request_id": stale, "deadline_at": (deadline - timedelta(minutes=1)).isoformat(),
+    })
+    (request_dir / f"{corrupt}.json").write_text("{", encoding="utf-8")
+    atomic_write_json(request_dir / f"{live}.json", {
+        "request_id": live, "deadline_at": (deadline + timedelta(minutes=1)).isoformat(),
+    })
+    for order, request_id in enumerate((stale, corrupt, live), 1):
+        stamp = order * 1_000_000_000
+        plugin["os"].utime(request_dir / f"{request_id}.json", ns=(stamp, stamp))
+    claimed, request = plugin["_claim_request"]()
+    assert request["request_id"] == live
+    assert claimed.parent == plugin["PROCESSING_DIR"]
+    assert {p.name for p in plugin["FAILED_DIR"].iterdir()} == {f"{stale}.json", f"{corrupt}.json"}
+
+
+def test_option_field_validation_does_not_invoke_native_getter(plugin, monkeypatch):
+    class NativeOption:
+        @property
+        def method(self):
+            raise TypeError("Native enum getter has no Python binding")
+        @method.setter
+        def method(self, value):
+            self.assigned = value
+    native(monkeypatch, "ApiTypes", NativeOption=NativeOption)
+    result = plugin["_decode"]({"$type": "NativeOption", "fields": {"method": 7}})
+    assert result.assigned == 7
+
+
 def test_pattern_getters_use_documented_modules(plugin, monkeypatch):
     native(
         monkeypatch, "pattern_api", GetPatternCount=lambda: 1, GetPatternPieceName=lambda i: "앞판"
@@ -482,7 +516,7 @@ def test_mcp_workflow_function_wires_prepared_action(tmp_path):
             "CallbackSubmissionStore": lambda p: "store",
             "submit_callback": lambda **kw: calls.append(kw) or {"status": "working"},
             "engine": object(),
-            "executor": object(),
+            "callback_executor": object(),
             "_monitor_callback": object(),
             "Risk": Risk,
             # The function now branches on the v3 context; a bridge-less stub selects the legacy

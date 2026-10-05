@@ -3,6 +3,7 @@ from __future__ import annotations
 from marvd_mcp.bootstrap import create_offline_runtime
 from marvd_mcp.engine import Engine
 from marvd_mcp.security import ConfirmationStore
+from marvd_mcp.transactions import TransactionStore
 
 
 class FakeDispatcher:
@@ -27,6 +28,42 @@ class FakeDispatcher:
             "scene_fingerprint": "after",
             "error": None,
         }
+
+
+def test_scene_replacement_confirms_before_checkpoint_and_dispatch(tmp_path, monkeypatch):
+    engine = Engine(create_offline_runtime(state_root=tmp_path))
+    dispatcher = FakeDispatcher()
+    checkpoints = []
+    monkeypatch.setattr(engine, "_dispatcher", lambda pid: dispatcher)
+    monkeypatch.setattr(
+        engine, "_automatic_checkpoint",
+        lambda pid, timeout: checkpoints.append(pid) or {"status": "ok"},
+    )
+    planned = engine.workflow("new_project")
+    assert planned["status"] == "input_required"
+    assert not checkpoints and dispatcher.calls == 0
+    result = engine.workflow("new_project", confirmation_token=planned["confirmation_token"])
+    assert result["status"] == "ok"
+    assert checkpoints == [None] and dispatcher.calls == 1
+
+
+def test_rollback_uses_its_confirmation_without_a_second_checkpoint(tmp_path, monkeypatch):
+    engine = Engine(create_offline_runtime(state_root=tmp_path))
+    engine.transactions = TransactionStore(tmp_path / "transactions.json")
+    checkpoint = tmp_path / "checkpoint.zprj"
+    checkpoint.write_bytes(b"fixture")
+    transaction = engine.transactions.begin(str(checkpoint), None)
+    dispatcher = FakeDispatcher()
+    monkeypatch.setattr(engine, "_dispatcher", lambda pid: dispatcher)
+    def unexpected_checkpoint(*args):
+        raise AssertionError("Rollback must not create a new checkpoint")
+    monkeypatch.setattr(engine, "_automatic_checkpoint", unexpected_checkpoint)
+    planned = engine.transaction_rollback(transaction.id)
+    assert planned["status"] == "input_required"
+    result = engine.transaction_rollback(transaction.id, confirmation_token=planned["confirmation_token"])
+    assert result["status"] == "ok"
+    assert dispatcher.calls == 1 and dispatcher.last_operation.workflow == "open_project"
+    assert engine.transactions.get(transaction.id).status == "rolled_back"
 
 
 def test_destructive_confirmation_is_consumed_once_before_dispatch(tmp_path, monkeypatch):

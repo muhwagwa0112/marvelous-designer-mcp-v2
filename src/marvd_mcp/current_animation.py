@@ -20,6 +20,7 @@ from .contracts import runtime_fingerprint
 from .ipc_files import QueuePaths, read_envelope
 from .ipc_v4 import CommandPaths
 from .presets.export_profiles import ReviewedExportBinding, profile_from_mapping
+from .recording_candidate import recording_layer_candidate
 from .scene.snapshots import ObservedSnapshot, snapshot_hash
 from .shared.codec import NativeCodec
 from .shared.command_v4 import COMMAND_VERSION, parse_command, validate_receipt_v4
@@ -160,7 +161,9 @@ class NativeCurrentAnimationRunner:
         _require(0 < rate <= 1000 and (expected_rate is None or rate == expected_rate),
                  "CURRENT_ANIMATION_QT_FPS_CHANGED")
         _require(all(type(value.get(field)) is int and value[field] >= 0
-                     for field in ("start_frame", "end_frame", "current_frame"))
+                     for field in ("start_frame", "end_frame"))
+                 and type(value.get('current_frame')) in (int, float)
+                 and math.isfinite(value['current_frame'])
                  and value["start_frame"] <= value["current_frame"] <= value["end_frame"],
                  "CURRENT_ANIMATION_QT_RANGE_INVALID")
         return value, rate
@@ -252,6 +255,14 @@ class NativeCurrentAnimationRunner:
         _require(all(bridge.bindings.get(key) == value for key, value in bindings.items())
                  and bridge.domain_profiles.get("export", {}).get(self.config["export_profile_id"]) == config,
                  "CURRENT_ANIMATION_INSTALLED_PROFILE_CHANGED")
+
+    def _owned_job(self):
+        context = self.session.bridge.job_context or {}
+        grant = context.get('policy_grant') or {}
+        _require(bool(context.get('job_id')) and grant.get('mutation') is True
+                 and bool(grant.get('fixture_ref')), 'CURRENT_ANIMATION_OWNED_FIXTURE_REQUIRED')
+        strict_uuid(context['job_id'])
+        return {'job_id': context['job_id'], 'policy_grant': deepcopy(grant)}
 
     def _signed_receipt(self, result, operation, identity, binding):
         """Authenticate the original command/receipt, retaining all native axes.
@@ -418,6 +429,43 @@ class NativeCurrentAnimationRunner:
         _require(qt["recording_armed"] is False, "CURRENT_ANIMATION_RECORDING_STILL_ARMED_AFTER_STOP")
         return True
 
+    def _restore_export_range(self, start, end, identity, rate, bindings, config,
+                              owned_job, timeout, report, cancel):
+        """Set native export controls; this does not crop or rewrite any cache."""
+        report['export_range_restoration_attempted'] = True
+        for function, frame in (('SetEndAnimationFrame', end), ('MoveAnimationFrame', start)):
+            if cancel():
+                report.update(status='cancelled', reason_code='CURRENT_ANIMATION_CANCELLED_EXPORT_RANGE_PENDING')
+                return False
+            _require(self._owned_job() == owned_job, 'CURRENT_ANIMATION_JOB_SCOPE_CHANGED')
+            before, _ = self._snapshot(identity)
+            self._unchanged_installation(bindings, config)
+            capability = 'api.utility_api.' + function
+            operation = {'kind': 'api', 'capability_id': capability, 'module': 'utility_api',
+                         'function': function, 'workflow': None, 'args': [float(frame)], 'kwargs': {}}
+            _pending(report)
+            result = self.session.call(operation, timeout=timeout, observed_preconditions=(
+                'owned_fixture_checkpoint', 'checkpoint_valid', 'scene_observed'))
+            row = {'phase': 'restore_export_range', 'function': function,
+                   'operation': operation, 'result': result}
+            report['lifecycle'].append(row)
+            report['native_result'] = result
+            report.update({key: result[key] for key in _AXES if key in result})
+            signed, request = self._signed_receipt(result, operation, identity, bindings[capability])
+            row.update(signed_receipt=signed, signed_request=request)
+            after, _ = self._snapshot(identity)
+            row['document_generation_proof'] = self._generation_proof(before, after, identity)
+            observed = _postcondition(result)
+            _require(observed.get('adapter') == 'animation_frame_matches'
+                     and type(observed.get('frame')) in (int, float)
+                     and observed['frame'] == observed.get('expected') == float(frame),
+                     'CURRENT_ANIMATION_EXPORT_RANGE_SETTER_MISMATCH')
+        qt = self._recording_flag(report, rate, 'qt_export_range_restored')
+        _require((qt['start_frame'], qt['end_frame'], qt['current_frame']) == (start, end, start)
+                 and qt['recording_armed'] is False, 'CURRENT_ANIMATION_EXPORT_RANGE_NOT_RESTORED')
+        report['export_range_restored'] = True
+        return True
+
     def _cache(self, exported, profile, start, end, rate, report):
         _require(type(exported) is dict and exported.get("status") == "completed"
                  and exported.get("complete") is True and exported.get("evidence_origin") == "md_native",
@@ -488,10 +536,13 @@ class NativeCurrentAnimationRunner:
             "status": "precondition_failed", "reason_code": None, "effect_state": "none",
             "native_started": False, "native_result": None, "lifecycle": [], "checkpoint": None,
             "recording": None, "export": None, "recording_complete": False,
+            "recording_candidate": None, "sample_coverage_state": "not_observed",
+            "exact_sample_coverage_verified": False,
             "native_recording_verified": False, "exported_cache_geometry_verified": False,
             "recording_armed": None, "recording_mode_off_observed": False,
             "recording_state_scope": "observed_Qt_recording_armed_flag_not_live_solver_activity",
             "recording_stop_attempted": False, "recording_stop": None,
+            "export_range_restoration_attempted": False, "export_range_restored": False,
             "document_generation_proof_scope": None,
             "loaded_motion_verified": False, "native_motion_identity": "unknown",
             "rest_pose_verified": False, "animation_complete": False,
@@ -506,9 +557,12 @@ class NativeCurrentAnimationRunner:
             start, end, timeout = payload["start_frame"], payload["end_frame"], payload.get("timeout", 120.0)
             _require(type(start) is int and type(end) is int and 0 <= start <= end <= _MAX_FRAME,
                      "CURRENT_ANIMATION_FRAME_RANGE_INVALID")
+            capture_end = end + 1
+            _require(capture_end <= _MAX_FRAME, 'CURRENT_ANIMATION_CAPTURE_ENVELOPE_OUT_OF_RANGE')
             _require(type(timeout) in (int, float) and math.isfinite(timeout) and 0 < timeout <= 120,
                      "CURRENT_ANIMATION_TIMEOUT_INVALID")
             timeout = float(timeout)
+            owned_job = self._owned_job()
             with self.session.writer():
                 if cancel():
                     report["status"] = "cancelled"
@@ -530,6 +584,14 @@ class NativeCurrentAnimationRunner:
                 report["range"] = {"start_frame": start, "end_frame": end,
                                    "fps_numerator": rate.numerator, "fps_denominator": rate.denominator,
                                    "expected_sample_count": end - start + 1, "timecode_origin": "frame_zero"}
+                report['requested_range'] = deepcopy(report['range'])
+                report['export_range'] = deepcopy(report['range'])
+                report['capture_range'] = {
+                    'start_frame': start, 'end_frame': capture_end, 'post_roll_frames': 1,
+                    'fps_numerator': rate.numerator, 'fps_denominator': rate.denominator,
+                    'scope': 'current_document_acquisition_envelope_not_export_acceptance',
+                }
+                report['owned_fixture_ref'] = owned_job['policy_grant']['fixture_ref']
                 bindings, config, profile, options, exporter = self._installed(snapshot)
                 report["document_generation_proof_scope"] = (
                     "managed_snapshots" if self.session.bridge.profile_version == 3 else "command_receipts"
@@ -538,6 +600,7 @@ class NativeCurrentAnimationRunner:
                     report["status"] = "cancelled"
                     return report
                 before_checkpoint, _ = self._snapshot(identity)
+                _require(self._owned_job() == owned_job, 'CURRENT_ANIMATION_JOB_SCOPE_CHANGED')
                 self._unchanged_installation(bindings, config)
                 # Saving is a real effect too. Preserve its result on every exit.
                 attempted = True
@@ -556,22 +619,24 @@ class NativeCurrentAnimationRunner:
                 )
                 self._unchanged_installation(bindings, config)
                 qt, _ = self._qt_state(rate)
-                setters = [("SetStartAnimationFrame", start), ("SetEndAnimationFrame", end)]
+                setters = [("SetStartAnimationFrame", start), ("SetEndAnimationFrame", capture_end)]
                 if start > qt["end_frame"]:
                     setters.reverse()
                 operations = [(function, [float(frame)]) for function, frame in setters]
-                operations.extend([("MoveAnimationFrame", [float(start)]), (_RECORD, [float(start), float(end)])])
+                operations.extend([("MoveAnimationFrame", [float(start)]),
+                                   (_RECORD, [float(start), float(capture_end)])])
                 for function, args in operations:
                     if cancel():
                         report["status"] = "cancelled"
                         return report
                     before, _ = self._snapshot(identity)
+                    _require(self._owned_job() == owned_job, 'CURRENT_ANIMATION_JOB_SCOPE_CHANGED')
                     self._unchanged_installation(bindings, config)
                     if function == _RECORD:
                         current, _ = self._qt_state(rate)
                         report["qt_before_recording"] = current
                         _require((current["start_frame"], current["end_frame"], current["current_frame"])
-                                 == (start, end, start), "CURRENT_ANIMATION_QT_FRAME_READBACK_MISMATCH")
+                                 == (start, capture_end, start), "CURRENT_ANIMATION_QT_FRAME_READBACK_MISMATCH")
                     capability = "api.utility_api." + function
                     operation = {"kind": "api", "capability_id": capability, "module": "utility_api",
                                  "function": function, "workflow": None, "args": args, "kwargs": {}}
@@ -600,27 +665,19 @@ class NativeCurrentAnimationRunner:
                         _require(observed.get("adapter") == "animation_layer_recorded"
                                  and observed.get("requested_range") == args,
                                  "CURRENT_ANIMATION_NATIVE_RECORDING_RANGE_MISMATCH")
-                        before, after = observed.get("layer_ranges_before"), observed.get("layer_ranges_after")
-                        _require(type(before) is list and type(after) is list and 0 < len(after) <= 16
-                                 and before != after, "CURRENT_ANIMATION_COMPLETED_LAYER_RANGE_UNOBSERVED")
-                        unmatched = list(before)
-                        changed_ranges = []
-                        for pair in after:
-                            if pair in unmatched:
-                                unmatched.remove(pair)
-                            else:
-                                changed_ranges.append(pair)
-                        _require(any(
-                                     type(pair) in (list, tuple) and len(pair) == 2
-                                     and all(type(value) in (int, float) and math.isfinite(value) for value in pair)
-                                     and 0 <= pair[0] <= start <= end <= pair[1]
-                                     for pair in changed_ranges
-                                 ), "CURRENT_ANIMATION_COMPLETED_LAYER_RANGE_UNOBSERVED")
+                        candidate = recording_layer_candidate(
+                            observed, args, request_id=result['request_id'],
+                            contract_sha256=bindings[capability]['contract_sha256'])
+                        report['recording_candidate'] = candidate
+                        report['sample_coverage_state'] = candidate['sample_coverage_state']
                         report["recording_observation"] = observed
                         report["signed_recording_receipt"] = signed
                         report["signed_recording_request"] = request
                         report["native_recording_verified"] = True
                 if not self._stop_recording(identity, rate, bindings, config, timeout, report, cancel):
+                    return report
+                if not self._restore_export_range(start, end, identity, rate, bindings, config,
+                                                   owned_job, timeout, report, cancel):
                     return report
                 self._snapshot(identity)
                 self._unchanged_installation(bindings, config)
@@ -628,8 +685,11 @@ class NativeCurrentAnimationRunner:
                     report["status"] = "cancelled"
                     return report
                 before_export, _ = self._snapshot(identity)
+                _require(self._owned_job() == owned_job, 'CURRENT_ANIMATION_JOB_SCOPE_CHANGED')
                 qt = self._recording_flag(report, rate, "qt_before_export")
                 _require(qt["recording_armed"] is False, "CURRENT_ANIMATION_RECORDING_REARMED_BEFORE_EXPORT")
+                _require((qt['start_frame'], qt['end_frame'], qt['current_frame']) == (start, end, start),
+                         'CURRENT_ANIMATION_EXPORT_RANGE_CHANGED')
                 previous_result = report["native_result"]
                 _pending(report)
                 exported = exporter({"timeout": timeout}, cancel=cancel)
@@ -659,13 +719,19 @@ class NativeCurrentAnimationRunner:
                 self._unchanged_installation(bindings, config)
                 qt = self._recording_flag(report, rate, "qt_after_export")
                 _require(qt["recording_armed"] is False, "CURRENT_ANIMATION_RECORDING_REARMED_AFTER_EXPORT")
+                _require((qt['start_frame'], qt['end_frame'], qt['current_frame']) == (start, end, start),
+                         'CURRENT_ANIMATION_EXPORT_RANGE_CHANGED')
                 if cancel():
                     report["status"] = "cancelled"
                     return report
                 report["cache_verification"] = self._cache(exported, profile, start, end, rate, report)
+                report.update(sample_coverage_state='verified_authored_usd_cache',
+                              exact_sample_coverage_verified=True)
                 self._snapshot(identity)
                 qt = self._recording_flag(report, rate, "qt_after_cache")
                 _require(qt["recording_armed"] is False, "CURRENT_ANIMATION_RECORDING_REARMED_DURING_CACHE_READ")
+                _require((qt['start_frame'], qt['end_frame'], qt['current_frame']) == (start, end, start),
+                         'CURRENT_ANIMATION_EXPORT_RANGE_CHANGED')
                 if cancel():
                     report["status"] = "cancelled"
                     return report

@@ -81,6 +81,16 @@ _RULES = (
         (),
     ),
     (
+        "utility_api",
+        "NewProject () -> None",
+        {"scene_read", "scene_write", "destructive"},
+        "VoidReadback",
+        (),
+        ("project_new_semantics_explicit", "checkpoint_valid"),
+        ("new_project_observed",),
+        (),
+    ),
+    (
         "export_api",
         "ExportOBJW (_filePath: str, _options: ImportExportOption) -> list[str]",
         {"scene_read", "file_write"},

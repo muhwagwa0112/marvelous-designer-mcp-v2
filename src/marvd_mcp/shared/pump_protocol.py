@@ -12,6 +12,7 @@ from .codec import loads, verify
 
 WINDOW_CLASS = "MarvDMCPPump"
 WAKE_MESSAGE = 0x8000 + 0x4D
+HEARTBEAT_MESSAGE = WAKE_MESSAGE + 1
 PUMP_SCHEMA = 1
 FRESH_SECONDS = 3.0
 
@@ -52,6 +53,10 @@ def read_pump(
     path: Path, *, secret: bytes, identity: dict, bundle_id: str
 ) -> dict[str, Any] | None:
     """A stale, replaced, unsigned or disabled pump is never a delivery target."""
+    return _read_pump(path, secret=secret, identity=identity, bundle_id=bundle_id, require_fresh=True)
+
+
+def _read_pump(path, *, secret, identity, bundle_id, require_fresh):
     try:
         if Path(path).with_suffix(".disabled").exists():
             return None
@@ -76,7 +81,7 @@ def read_pump(
         if type(heartbeat) not in (int, float) or not math.isfinite(heartbeat):
             return None
         age = time.time() - heartbeat
-        if age < -1.0 or (age > FRESH_SECONDS and not info.get("busy")):
+        if age < -1.0 or (require_fresh and age > FRESH_SECONDS and not info.get("busy")):
             return None
         if not _window_matches(info):
             return None
@@ -109,13 +114,37 @@ def _window_matches(info: dict[str, Any]) -> bool:
 
 
 def wake_pump(info: dict[str, Any]) -> bool:
-    """Post a wake without foreground, keyboard, mouse or a synchronous window call."""
-    if not _window_matches(info):
+    """Send an asynchronous wake without foreground, keyboard or mouse input."""
+    return _notify_pump(info, WAKE_MESSAGE)
+
+
+def _notify_pump(info: dict[str, Any], message: int) -> bool:
+    if info["instance"]["pid"] == os.getpid() or not _window_matches(info):
         return False
     import ctypes
     from ctypes import wintypes
 
     user32 = ctypes.WinDLL("user32", use_last_error=True)
-    user32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
-    user32.PostMessageW.restype = wintypes.BOOL
-    return bool(user32.PostMessageW(info["hwnd"], WAKE_MESSAGE, 0, 0))
+    # MD can defer posted messages while inactive. A cross-thread notification
+    # reaches the same owned window procedure without waiting for native work.
+    user32.SendNotifyMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendNotifyMessageW.restype = wintypes.BOOL
+    return bool(user32.SendNotifyMessageW(info["hwnd"], message, 0, 0))
+
+
+def refresh_pump(path: Path, *, secret: bytes, identity: dict, bundle_id: str,
+                 timeout: float = 2.0) -> dict[str, Any] | None:
+    """Ask only for liveness, then require a new authenticated heartbeat. Never drain a queue."""
+    if isinstance(timeout, bool) or not math.isfinite(timeout) or not 0 < timeout <= 3:
+        raise ValueError("Invalid pump liveness budget")
+    previous = _read_pump(path, secret=secret, identity=identity, bundle_id=bundle_id,
+                          require_fresh=False)
+    if previous is None or not _notify_pump(previous, HEARTBEAT_MESSAGE):
+        return None
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        current = read_pump(path, secret=secret, identity=identity, bundle_id=bundle_id)
+        if current is not None and current["heartbeat"] > previous["heartbeat"]:
+            return current
+        time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
+    return None

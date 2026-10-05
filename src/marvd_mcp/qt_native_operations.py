@@ -129,6 +129,38 @@ def retopology_indices(kwargs):
     return values
 
 
+def _select_pattern_set(pattern, target_indices, count):
+    """Replace a nonempty set using keepPreviousSelection, never a selected flag."""
+    if (type(target_indices) is not list or len(set(target_indices)) != len(target_indices)
+            or any(type(index) is not int or not 0 <= index < count for index in target_indices)):
+        raise ValueError('QT_RETOPOLOGY_TARGETS_INVALID')
+
+    def observe():
+        if pattern.GetPatternCount() != count:
+            raise ValueError('QT_RETOPOLOGY_TARGET_STALE')
+        selected = [pattern.GetSelectedPatternViaIndex(index) for index in range(count)]
+        if any(type(value) is not bool for value in selected):
+            raise ValueError('QT_RETOPOLOGY_SELECTION_UNOBSERVED')
+        if pattern.GetPatternCount() != count:
+            raise ValueError('QT_RETOPOLOGY_TARGET_STALE')
+        return selected
+
+    expected = [index in target_indices for index in range(count)]
+    current = observe()
+    if current == expected:
+        return current  # Preserve the already-correct topology-tool context after Apply.
+    if not target_indices:
+        # No observed, installation-owned clear-selection action exists yet.
+        # SelectPatternViaIndex(index, False) selects index and is NOT a clear action.
+        raise ValueError('QT_RETOPOLOGY_CLEAR_SELECTION_ACTION_REQUIRED')
+    for offset, index in enumerate(target_indices):
+        pattern.SelectPatternViaIndex(index, offset != 0)
+    current = observe()
+    if current != expected:
+        raise ValueError('QT_RETOPOLOGY_SELECTION_READBACK_FAILED')
+    return current
+
+
 def _pattern_catalog(pattern, fabric):
     """Fresh native identities and metadata, including strict selection bools."""
     count = pattern.GetPatternCount()
@@ -271,7 +303,11 @@ def prepare_retopology(module, kwargs, binding):
     selected = [pattern.GetSelectedPatternViaIndex(i) for i, _ in inventory]
     if any(type(value) is not bool for value in selected):
         raise ValueError('QT_RETOPOLOGY_SELECTION_UNOBSERVED')
+    if inspect_only and not any(selected):
+        raise ValueError('QT_RETOPOLOGY_CAPTURE_SELECTION_REQUIRED')
     action = observer._named(objects, RETOPOLOGY_ACTION, qt.qt_gui.QAction, required=True)
+    if inspect_only and not action.isEnabled():
+        raise ValueError('QT_RETOPOLOGY_CAPTURE_ACTION_DISABLED')
     owner = action.parent()
     if (owner is None or owner.objectName() != 'CLO'
             or action.thread() != app.thread() or owner.thread() != app.thread()
@@ -330,9 +366,11 @@ def prepare_retopology(module, kwargs, binding):
         # Apply may enable Convert by generating the topology. Ownership is
         # resolved now; enabled state is required again immediately before entry.
         finalize_action = resolve_finalize(require_enabled=False)
+    if finalize or inspect_only:
         fabric = importlib.import_module('fabric_api')
         catalog_before = _pattern_catalog(pattern, fabric)
-        if inventory != [(row['index'], row['name']) for row in catalog_before]:
+        if (inventory != [(row['index'], row['name']) for row in catalog_before]
+                or selected != [row['selected'] for row in catalog_before]):
             raise ValueError('QT_RETOPOLOGY_TARGET_STALE')
     contract = binding.get('qt_dialog_contract')
     if not inspect_only:
@@ -345,6 +383,12 @@ def prepare_retopology(module, kwargs, binding):
 
     def execute():
         outcome = {'applied': False, 'dialog_observed': False,
+                   'apply_started': False, 'capture_completed': False, 'dialog_closed': False,
+                   'selection_before': list(selected), 'selection_after': None,
+                   'selection_attempted': False, 'selection_unchanged': None,
+                   'selection_scope': 'existing_selection_unchanged' if inspect_only else 'requested_targets',
+                   'selected_only': False,
+                   'document_metadata_unchanged': None,
                    'pattern_index': index, 'pattern_name': inventory[index][1],
                    'pattern_indices': indices, 'pattern_names': [inventory[i][1] for i in indices],
                    'polygon_count': count, 'inspect_only': inspect_only,
@@ -433,18 +477,15 @@ def prepare_retopology(module, kwargs, binding):
             # Keep an already-correct selection after Apply. Pattern selection
             # bools cannot observe topology-tool selection/context, so resetting
             # the target is unnecessary and cannot be justified by this getter.
-            # Change only differing bools, retaining the same strict readback.
+            # If the set differs, the API must clear via its first selected
+            # target, then extend it. Its bool means keepPreviousSelection.
             before_selection = _pattern_catalog(pattern, fabric)
             if _catalog_metadata(before_selection) != _catalog_metadata(catalog):
                 outcome['selection_readback'] = before_selection
                 record_catalog_after(before_selection)
                 raise ValueError('QT_RETOPOLOGY_SELECTION_READBACK_FAILED')
-            for row in before_selection:
-                if row['selected'] is True and row['index'] not in target_indices:
-                    pattern.SelectPatternViaIndex(row['index'], False)
-            for target_index in target_indices:
-                if before_selection[target_index]['selected'] is False:
-                    pattern.SelectPatternViaIndex(target_index, True)
+            outcome['selection_attempted'] = True
+            _select_pattern_set(pattern, list(target_indices), len(before_selection))
             fresh = _pattern_catalog(pattern, fabric)
             outcome['selection_readback'] = fresh
             record_catalog_after(fresh)
@@ -678,6 +719,8 @@ def prepare_retopology(module, kwargs, binding):
                                                  or 'QT_RETOPOLOGY_CONVERSION_MAPPING_UNRESOLVED')
                 if conversion['reason_code'] is not None:
                     raise ValueError(conversion['reason_code'])
+                if not conversion['native_returned'] or conversion.get('progress_visible') is not False:
+                    raise ValueError('QT_RETOPOLOGY_CONVERSION_COMPLETION_UNOBSERVED')
                 conversion['conversion_completed'] = True
             # Later replacements can renumber earlier converted patterns. Return
             # final indices only after correlating their actual native UUIDs.
@@ -725,6 +768,9 @@ def prepare_retopology(module, kwargs, binding):
             try:
                 outcome['controls'] = _controls(observer, dialog)
                 if inspect_only:
+                    if _selector(dialog) != RETOPOLOGY_DIALOG:
+                        raise ValueError('QT_RETOPOLOGY_DIALOG_CHANGED')
+                    outcome['capture_completed'] = True
                     outcome['reason_code'] = 'QT_RETOPOLOGY_DIALOG_CAPTURED'
                     return
                 if _selector(dialog) != contract['dialog']:
@@ -763,11 +809,18 @@ def prepare_retopology(module, kwargs, binding):
             except Exception as error:
                 outcome['reason_code'] = str(error) if isinstance(error, ValueError) else type(error).__name__
             finally:
-                if qt.shiboken.isValid(dialog) and dialog.isVisible():
-                    if isinstance(dialog, widgets.QDialog):
-                        dialog.reject()
-                    else:
-                        dialog.close()
+                try:
+                    if qt.shiboken.isValid(dialog) and dialog.isVisible():
+                        if isinstance(dialog, widgets.QDialog):
+                            dialog.reject()
+                        else:
+                            dialog.close()
+                    outcome['dialog_closed'] = not qt.shiboken.isValid(dialog) or not dialog.isVisible()
+                except Exception as error:
+                    outcome['dialog_close_error'] = str(error) or type(error).__name__
+                if inspect_only and not outcome['dialog_closed']:
+                    if outcome['reason_code'] in (None, 'QT_RETOPOLOGY_DIALOG_CAPTURED'):
+                        outcome['reason_code'] = 'QT_RETOPOLOGY_DIALOG_CLOSE_UNVERIFIED'
 
         timer.timeout.connect(inspect_dialog)
         entry_catalog = None
@@ -783,11 +836,17 @@ def prepare_retopology(module, kwargs, binding):
                 entry_catalog = select_only(fresh, indices)
                 resolve_finalize(require_enabled=False)
             else:
-                for i, _ in inventory:
-                    pattern.SelectPatternViaIndex(i, i in indices)
-                if any(pattern.GetSelectedPatternViaIndex(i) is not (i in indices) for i, _ in inventory):
-                    raise ValueError('QT_RETOPOLOGY_SELECTION_READBACK_FAILED')
-            outcome['selected_only'] = True
+                if inspect_only:
+                    fresh = _pattern_catalog(pattern, fabric)
+                    if (_catalog_metadata(fresh) != _catalog_metadata(catalog_before)
+                            or [row['selected'] for row in fresh] != selected):
+                        raise ValueError('QT_RETOPOLOGY_TARGET_STALE')
+                    # Capture never applies to a target. Use the host's current
+                    # selection, including empty; do not select or restore it.
+                else:
+                    outcome['selection_attempted'] = True
+                    _select_pattern_set(pattern, list(indices), len(inventory))
+            outcome['selected_only'] = not inspect_only
             if (not qt.shiboken.isValid(action) or action.objectName() != RETOPOLOGY_ACTION
                     or action.parent() is None or observer._id(action.parent()) != observer._id(owner)
                     or action.thread() != app.thread() or not action.isEnabled()
@@ -819,9 +878,28 @@ def prepare_retopology(module, kwargs, binding):
             timer.stop()
             timer.deleteLater()
             if inspect_only:
-                for (i, name), was_selected in zip(inventory, selected):
-                    if i < pattern.GetPatternCount() and pattern.GetPatternPieceName(i) == name:
-                        pattern.SelectPatternViaIndex(i, was_selected)
+                try:
+                    observer._application()
+                    if app.activeModalWidget() is not None:
+                        raise QtObservationError('QT_EXISTING_MODAL_DIALOG')
+                    if any(widget.isVisible() and _selector(widget) == RETOPOLOGY_DIALOG
+                           for widget in app.topLevelWidgets()):
+                        outcome['dialog_closed'] = False
+                        raise ValueError('QT_RETOPOLOGY_DIALOG_CLOSE_UNVERIFIED')
+                    fresh = _pattern_catalog(pattern, fabric)
+                    outcome['catalog_after'] = fresh
+                    outcome['selection_after'] = [row['selected'] for row in fresh]
+                    outcome['selection_unchanged'] = outcome['selection_after'] == selected
+                    outcome['document_metadata_unchanged'] = (
+                        _catalog_metadata(fresh) == _catalog_metadata(catalog_before))
+                    if not outcome['document_metadata_unchanged']:
+                        raise ValueError('QT_RETOPOLOGY_INSPECTION_DOCUMENT_CHANGED')
+                    if not outcome['selection_unchanged']:
+                        raise ValueError('QT_RETOPOLOGY_SELECTION_CHANGED_DURING_CAPTURE')
+                except Exception as error:
+                    outcome['inspection_readback_error'] = str(error) or type(error).__name__
+                    if outcome['reason_code'] in (None, 'QT_RETOPOLOGY_DIALOG_CAPTURED'):
+                        outcome['reason_code'] = outcome['inspection_readback_error']
         return outcome
 
     return execute
@@ -884,7 +962,23 @@ def route_readback(value):
     if type(value) is dict and value.get('dialog_observed') is True:
         if value.get('inspect_only') is True:
             completed = (value.get('document_patterns_unchanged') is True
-                         and value.get('reason_code') in (None, 'QT_RETOPOLOGY_DIALOG_CAPTURED'))
+                         and value.get('source') == 'in_process_md_qt'
+                         and value.get('action') == RETOPOLOGY_ACTION
+                         and value.get('dialog') == RETOPOLOGY_DIALOG
+                         and value.get('capture_completed') is True and bool(value.get('controls'))
+                         and value.get('dialog_closed') is True
+                         and value.get('document_metadata_unchanged') is True
+                         and value.get('selection_attempted') is False
+                         and value.get('selection_unchanged') is True
+                         and value.get('selection_scope') == 'existing_selection_unchanged'
+                         and type(value.get('selection_before')) is list
+                         and bool(value['selection_before'])
+                         and all(type(flag) is bool for flag in value['selection_before'])
+                         and value.get('selection_after') == value['selection_before']
+                         and value.get('applied') is False and value.get('apply_started') is False
+                         and value.get('conversion_started') is False
+                         and value.get('conversion_completed') is False
+                         and value.get('reason_code') == 'QT_RETOPOLOGY_DIALOG_CAPTURED')
         elif value.get('applied') is True and value.get('reason_code') is None:
             if value.get('finalization_requested') is True:
                 conversions = value.get('conversions', [])
@@ -909,4 +1003,5 @@ def route_readback(value):
                 completed = value.get('document_patterns_unchanged') is True
     changed = type(value) is dict and (value.get('apply_started') or value.get('conversion_started'))
     return {'matched': completed, 'changed': bool(changed),
+            'inspection_completed': completed and value.get('inspect_only') is True,
             'observation': value, 'artifacts': []}

@@ -36,6 +36,10 @@ DOCUMENT_TABLES = (
         document_id TEXT NOT NULL, path TEXT NOT NULL, first_seen REAL NOT NULL,
         last_seen REAL NOT NULL, PRIMARY KEY(document_id, path))""",
     "CREATE INDEX IF NOT EXISTS document_sessions_document ON document_sessions(document_id)",
+    """CREATE TABLE IF NOT EXISTS active_unsaved_documents (
+        instance_process_key TEXT NOT NULL, plugin_nonce TEXT NOT NULL,
+        artifact_id TEXT NOT NULL, transition_request_id TEXT, updated_at REAL NOT NULL,
+        PRIMARY KEY(instance_process_key, plugin_nonce))""",
 )
 WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]")
 
@@ -55,8 +59,15 @@ def windows_syntax_path(path: str) -> str:
     return (drive.upper() + ":\\" + "\\".join(parts)).lower()
 
 
+def is_unsaved_path(path: str | os.PathLike | None) -> bool:
+    """Native no-file values are document state, never cwd-relative filenames."""
+    return path is None or str(path).strip().upper() in {"", "NULL"}
+
+
 def normalize_path(path: str | os.PathLike) -> str:
     """Case/separator-normalized path; a foreign Windows path is never resolved as a host file."""
+    if is_unsaved_path(path):
+        raise ValueError("UNSAVED_DOCUMENT_HAS_NO_PATH")
     text = str(path)
     if WINDOWS_PATH.match(text):
         if os.name != "nt":
@@ -67,7 +78,7 @@ def normalize_path(path: str | os.PathLike) -> str:
 
 def artifact_id(path: str | os.PathLike) -> str:
     """The historic path UUID, preserved: one artifact per file, stable in every process."""
-    if path is None or str(path).strip() == "":
+    if is_unsaved_path(path):
         raise ValueError("DOCUMENT_PATH_REQUIRED")
     return str(uuid5(DOCUMENT_NAMESPACE, ARTIFACT_PREFIX + normalize_path(path)))
 
@@ -78,7 +89,7 @@ def _aliased_session(db, *, instance_process_key: str, path: str | os.PathLike |
     Only sessions of the same physical instance are consulted: the same path open in another MD
     process is a different document (CD-052), so that session never answers for a path alias here.
     """
-    if path is None:
+    if is_unsaved_path(path):
         return None
     return db.execute(
         "SELECT s.* FROM document_aliases a JOIN document_sessions s "
@@ -193,6 +204,111 @@ class DocumentSessionRegistry:
     def __init__(self, store: JobStore) -> None:
         self.store = store
 
+    def identify_unsaved(self, *, instance_process_key: str, plugin_nonce: str) -> dict:
+        """Reuse only this physical/plugin session's active no-file document.
+
+        No historical path or cwd-derived NULL record is used to infer lineage.
+        """
+        if not instance_process_key or not plugin_nonce:
+            raise ValueError("DOCUMENT_SESSION_INSTANCE_REQUIRED")
+        now = self.store.clock()
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                ensure_document_tables(db)
+                row = db.execute(
+                    "SELECT s.* FROM active_unsaved_documents a JOIN document_sessions s "
+                    "ON s.instance_process_key=a.instance_process_key AND s.artifact_id=a.artifact_id "
+                    "AND s.plugin_nonce=a.plugin_nonce WHERE a.instance_process_key=? AND a.plugin_nonce=?",
+                    (instance_process_key, plugin_nonce),
+                ).fetchone()
+                if row is None:
+                    artifact, document_id = str(uuid4()), str(uuid4())
+                    db.execute(
+                        "INSERT INTO document_sessions VALUES(?,?,?,?,?,1,?,?,?)",
+                        (instance_process_key, plugin_nonce, artifact, document_id, 0,
+                         "observed_unsaved", now, now),
+                    )
+                    db.execute(
+                        "INSERT INTO active_unsaved_documents VALUES(?,?,?,NULL,?) "
+                        "ON CONFLICT(instance_process_key,plugin_nonce) DO UPDATE SET "
+                        "artifact_id=excluded.artifact_id, transition_request_id=NULL, updated_at=excluded.updated_at",
+                        (instance_process_key, plugin_nonce, artifact, now),
+                    )
+                else:
+                    document_id = row["document_id"]
+                    artifact = row["artifact_id"]
+                    if not row["confirmed"]:
+                        raise ValueError("UNSAVED_DOCUMENT_SESSION_UNCONFIRMED")
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+        return {**self.session(document_id), "artifact_id": artifact,
+                "plugin_nonce": plugin_nonce, "instance_process_key": instance_process_key}
+
+    def transition_unsaved(self, *, instance_process_key: str, plugin_nonce: str,
+                           document_id: str, generation: int, request_id: str,
+                           new_document: bool) -> dict:
+        """CAS a freshly confirmed native event; never create fixture authority.
+
+        Garment import keeps the authorized logical document and its path aliases.
+        Confirmed NewProject instead creates a fresh document with no inherited aliases.
+        """
+        UUID(request_id)
+        now = self.store.clock()
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                ensure_document_tables(db)
+                cursor = db.execute(
+                    "SELECT s.*, a.transition_request_id FROM active_unsaved_documents a "
+                    "JOIN document_sessions s ON s.instance_process_key=a.instance_process_key "
+                    "AND s.artifact_id=a.artifact_id AND s.plugin_nonce=a.plugin_nonce "
+                    "WHERE a.instance_process_key=? AND a.plugin_nonce=?",
+                    (instance_process_key, plugin_nonce),
+                ).fetchone()
+                if cursor is not None and cursor["transition_request_id"] == request_id:
+                    result_id = cursor["document_id"]
+                    artifact = cursor["artifact_id"]
+                    expected_kind = "new_project_confirmed" if new_document else "garment_import_confirmed"
+                    if (int(cursor["generation"]) != generation + 1 or cursor['state'] != expected_kind
+                            or (not new_document and result_id != document_id)):
+                        raise ValueError("UNSAVED_DOCUMENT_TRANSITION_CONFLICT")
+                else:
+                    row = db.execute(
+                        "SELECT * FROM document_sessions WHERE document_id=? AND instance_process_key=? "
+                        "AND plugin_nonce=? AND generation=? AND confirmed=1 LIMIT 1",
+                        (document_id, instance_process_key, plugin_nonce, generation),
+                    ).fetchone()
+                    if row is None:
+                        raise ValueError("DOCUMENT_SESSION_TRANSITION_STALE")
+                    kind = "new_project_confirmed" if new_document else "garment_import_confirmed"
+                    db.execute(
+                        "UPDATE document_sessions SET generation=?, state=?, plugin_nonce=?, updated_at=? "
+                        "WHERE document_id=? AND instance_process_key=?",
+                        (generation + 1, kind, plugin_nonce, now, document_id, instance_process_key),
+                    )
+                    result_id = str(uuid4()) if new_document else document_id
+                    artifact = str(uuid4())
+                    db.execute(
+                        "INSERT INTO document_sessions VALUES(?,?,?,?,?,1,?,?,?)",
+                        (instance_process_key, plugin_nonce, artifact, result_id, generation + 1, kind, now, now),
+                    )
+                    db.execute(
+                        "INSERT INTO active_unsaved_documents VALUES(?,?,?,?,?) "
+                        "ON CONFLICT(instance_process_key,plugin_nonce) DO UPDATE SET "
+                        "artifact_id=excluded.artifact_id, transition_request_id=excluded.transition_request_id, "
+                        "updated_at=excluded.updated_at",
+                        (instance_process_key, plugin_nonce, artifact, request_id, now),
+                    )
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+        return {**self.session(result_id), "artifact_id": artifact,
+                "plugin_nonce": plugin_nonce, "instance_process_key": instance_process_key}
+
     def identify(
         self,
         *,
@@ -218,6 +334,8 @@ class DocumentSessionRegistry:
             raise ValueError("DOCUMENT_SESSION_INSTANCE_REQUIRED")
         if not isinstance(artifact, str) or not artifact:
             raise ValueError("DOCUMENT_SESSION_ARTIFACT_REQUIRED")
+        if path is not None and is_unsaved_path(path):
+            raise ValueError("UNSAVED_DOCUMENT_CURSOR_REQUIRED")
         now = self.store.clock()
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -284,6 +402,12 @@ class DocumentSessionRegistry:
                         ),
                     )
                 if path is not None:
+                    # An actual file observation ends the active unsaved interval.
+                    # A later manual no-file observation must not inherit its lineage.
+                    db.execute(
+                        "DELETE FROM active_unsaved_documents WHERE instance_process_key=? AND plugin_nonce=?",
+                        (instance_process_key, plugin_nonce),
+                    )
                     normalized = normalize_path(path)
                     db.execute(
                         "INSERT INTO document_aliases(document_id, path, first_seen, last_seen) "
@@ -356,6 +480,10 @@ class DocumentSessionRegistry:
             ensure_document_tables(db)
             db.execute("BEGIN IMMEDIATE")
             try:
+                if db.execute(
+                    "SELECT 1 FROM document_sessions WHERE document_id=? LIMIT 1", (document_id,)
+                ).fetchone() is None:
+                    raise ValueError("DOCUMENT_SESSION_UNKNOWN")
                 db.execute(
                     "INSERT INTO document_aliases(document_id, path, first_seen, last_seen) "
                     "VALUES(?,?,?,?) ON CONFLICT(document_id, path) DO UPDATE SET "
@@ -389,6 +517,10 @@ class DocumentSessionRegistry:
             ensure_document_tables(db)
             db.execute("BEGIN IMMEDIATE")
             try:
+                if db.execute(
+                    "SELECT 1 FROM document_sessions WHERE document_id=? LIMIT 1", (document_id,)
+                ).fetchone() is None:
+                    raise ValueError("DOCUMENT_SESSION_UNKNOWN")
                 db.execute(
                     "UPDATE document_sessions SET generation=?, state=?, updated_at=? "
                     "WHERE document_id=?",
@@ -399,7 +531,8 @@ class DocumentSessionRegistry:
                 db.execute("ROLLBACK")
                 raise
         session = self.session(document_id)
-        assert session is not None
+        if session is None:
+            raise ValueError("DOCUMENT_SESSION_UNKNOWN")
         return session
 
 
@@ -423,7 +556,7 @@ def observe_document_transition(
     if not isinstance(document_id, str) or not document_id:
         raise ValueError("DOCUMENT_SESSION_ID_REQUIRED")
     generation = int(generation)
-    aliases = [normalize_path(path) for path in (previous_path, observed_path) if path is not None]
+    aliases = [normalize_path(path) for path in (previous_path, observed_path) if not is_unsaved_path(path)]
     if kind in {"import_confirmed", "reopen_confirmed"}:
         return {
             "kind": kind,

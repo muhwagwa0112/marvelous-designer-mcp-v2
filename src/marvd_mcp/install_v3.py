@@ -470,6 +470,10 @@ def main() -> None:
     parser.add_argument("--allow-local-edits", action="store_true")
     parser.add_argument("--rollback", type=Path)
     parser.add_argument(
+        "--activate-deployment", "--rollback-deployment", type=Path, dest="activate_deployment",
+        help="reactivate an already-installed deployment anchor in --destination; MD must be closed",
+    )
+    parser.add_argument(
         "--rollback-added-entries",
         type=Path,
         help="remove unchanged candidate entries while preserving unrelated edits",
@@ -481,7 +485,15 @@ def main() -> None:
     )
     parser.add_argument("--retirement-evidence", type=Path)
     args = parser.parse_args()
-    if args.rollback_added_entries:
+    if args.activate_deployment is not None:
+        if args.destination is None:
+            parser.error("--destination is required with --activate-deployment")
+        if args.rollback or args.rollback_added_entries or args.retire_registration or args.register:
+            parser.error("--activate-deployment cannot be combined with another registration operation")
+        from .deployment_activation import activate_deployment
+
+        result = activate_deployment(destination=args.destination, deployment_path=args.activate_deployment)
+    elif args.rollback_added_entries:
         from .installation_rollback import rollback_added_entries
 
         result = rollback_added_entries(args.rollback_added_entries)

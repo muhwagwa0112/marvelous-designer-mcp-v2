@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..atomic import atomic_write_json
+
 from ..policy.fixture_refs import (
     REJECTED,
     RESOLVED,
@@ -326,9 +328,7 @@ def record_owned_fixture(root: Path, ref: str, manifest: Mapping[str, Any]) -> d
     directory = fixture_directory(root, validated)
     directory.mkdir(parents=True, exist_ok=True)
     payload = dict(manifest)
-    (directory / FIXTURE_MANIFEST_FILE).write_text(
-        json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False), encoding="utf-8"
-    )
+    atomic_write_json(directory / FIXTURE_MANIFEST_FILE, payload)
     policy = load_installation_policy(root)
     fixtures = dict(policy.get("fixtures") or {})
     fixtures[validated] = {
@@ -336,9 +336,7 @@ def record_owned_fixture(root: Path, ref: str, manifest: Mapping[str, Any]) -> d
         for key in ("work_order_id", "owner", "canonical_path", "sha256", "staging_root")
     }
     policy["fixtures"] = fixtures
-    (Path(root) / INSTALLATION_POLICY_FILE).write_text(
-        json.dumps(policy, indent=2, sort_keys=True, ensure_ascii=False), encoding="utf-8"
-    )
+    atomic_write_json(Path(root) / INSTALLATION_POLICY_FILE, policy)
     return payload
 
 

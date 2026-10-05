@@ -7,6 +7,9 @@ export that cannot be read is a measured refusal - never a loaded_verified claim
 """
 
 import json
+from contextvars import ContextVar
+from copy import deepcopy
+from functools import wraps
 from pathlib import Path
 
 from .atomic import sha256_file
@@ -39,6 +42,65 @@ EXPORT_OPTIONS_PROFILE = ('animation', 'motion_load')
 #: and fabric-checkpoint journeys declare for the same owned-fixture scope).
 FRAME_SET_PRECONDITIONS = ('owned_fixture_checkpoint',)
 EXPORT_PRECONDITIONS = ('calibration_options_explicit', 'fresh_output_approved')
+_EXECUTING_DOMAIN = ContextVar('marvd_motion_executing_domain', default=None)
+
+
+def bind_motion_domain_factory(factory, domain):
+    """Attach execution context only at the trusted installed-factory boundary.
+
+    This is not authority and never enters tool JSON or the broker grant. It
+    identifies which declared lifecycle stage is actually calling the observer.
+    """
+    if domain not in {'animation', 'simulation'}:
+        raise ValueError('MOTION_OBSERVE_DOMAIN_CONTEXT_INVALID')
+
+    @wraps(factory)
+    def bound_factory(session, profile_id):
+        handler = factory(session, profile_id)
+
+        @wraps(handler)
+        def execute(payload, *, cancel=lambda: False):
+            job = getattr(session.bridge, 'job_context', None) or {}
+            declared = deepcopy(payload)
+            token = _EXECUTING_DOMAIN.set({
+                'session': session, 'job_id': job.get('job_id'),
+                'domain': domain, 'profile_id': profile_id, 'payload': declared,
+            })
+            try:
+                return handler(payload, cancel=cancel)
+            finally:
+                _EXECUTING_DOMAIN.reset(token)
+
+        return execute
+
+    return bound_factory
+
+
+def _declared_motion_domains(request):
+    """Read only the exact wrapper shapes executed by FinalScenarioRunner."""
+    if type(request) is not dict or type(request.get('payload')) is not dict:
+        raise ValueError('MOTION_OBSERVE_JOB_PAYLOAD_INVALID')
+    domain, profile, payload = request.get('domain'), request.get('profile_id'), request['payload']
+    if domain in {'animation', 'simulation'}:
+        return [(domain, profile, payload)]
+    if domain != 'recipe':
+        raise ValueError('MOTION_OBSERVE_JOB_DOMAIN_UNSUPPORTED')
+    if profile in {'final.animation', 'final.simulation'}:
+        stages = [(profile.split('.')[1], {
+            'profile_id': payload.get('profile_id'), 'payload': payload.get('payload'),
+        })]
+    elif profile == 'final.integrated':
+        stages = [(name, payload[name]) for name in ('simulation', 'animation') if name in payload]
+    else:
+        raise ValueError('MOTION_OBSERVE_JOB_DOMAIN_UNSUPPORTED')
+    result = []
+    for name, stage in stages:
+        if (type(stage) is not dict or set(stage) != {'profile_id', 'payload'}
+                or type(stage['profile_id']) is not str or not stage['profile_id']
+                or type(stage['payload']) is not dict):
+            raise ValueError('MOTION_OBSERVE_LIFECYCLE_STAGE_INVALID')
+        result.append((name, stage['profile_id'], stage['payload']))
+    return result
 
 
 def _operation(module, function, args=()):
@@ -54,30 +116,81 @@ def _operation(module, function, args=()):
 
 
 def _job_motion(session):
-    """The motion source this job declared, read from the broker's own job record."""
+    """Resolve the executing domain's source against the broker's own job record."""
     from .broker.store import JobStore
+    from .shared.codec import canonical_bytes
+    from .shared.protocol import sha256
 
     context = getattr(session.bridge, 'job_context', None) or {}
     job_id = context.get('job_id')
     if not job_id:
         raise ValueError('MOTION_OBSERVE_JOB_REQUIRED')
     row = JobStore(Path(session.bridge.verify_authority_root())).status(str(job_id))
-    payload = ((row or {}).get('request') or {}).get('payload') or {}
-    motion = payload.get('motion') or {}
     request = (row or {}).get('request') or {}
-    if not motion and request.get('domain') == 'simulation':
-        installed = session.bridge.domain_profiles.get('simulation', {}).get(request.get('profile_id'), {})
-        grant = (session.bridge.job_context or {}).get('policy_grant') or {}
+    if (row or {}).get('job_id') != str(job_id):
+        raise ValueError('MOTION_OBSERVE_JOB_CONTEXT_MISMATCH')
+    declared = _declared_motion_domains(request)
+    executing = _EXECUTING_DOMAIN.get()
+    if executing is not None:
+        if executing['session'] is not session or executing['job_id'] != job_id:
+            raise ValueError('MOTION_OBSERVE_EXECUTING_CONTEXT_MISMATCH')
+        matches = [(domain, profile, payload) for domain, profile, payload in declared
+                   if domain == executing['domain'] and profile == executing['profile_id']
+                   and canonical_bytes(payload) == canonical_bytes(executing['payload'])]
+        if len(matches) != 1:
+            raise ValueError('MOTION_OBSERVE_EXECUTING_STAGE_NOT_DECLARED')
+        domain, profile, payload = matches[0]
+    else:
+        # Direct legacy integrations and single-domain wrappers are unambiguous.
+        # An integrated journey always needs the trusted executing-stage context,
+        # even if two stages happen to name the same file or only one has motion.
+        if request.get('domain') == 'recipe' and request.get('profile_id') == 'final.integrated':
+            raise ValueError('MOTION_OBSERVE_EXECUTING_STAGE_REQUIRED')
+        if len(declared) != 1:
+            raise ValueError('MOTION_OBSERVE_SOURCE_AMBIGUOUS')
+        domain, profile, payload = declared[0]
+    if type(profile) is not str or not profile:
+        raise ValueError('MOTION_OBSERVE_DOMAIN_PROFILE_REQUIRED')
+    installed = session.bridge.domain_profiles.get(domain, {}).get(profile)
+    if type(installed) is not dict:
+        raise ValueError('MOTION_OBSERVE_DOMAIN_PROFILE_NOT_INSTALLED')
+    motion = payload.get('motion')
+    if 'motion' not in payload and domain == 'simulation':
+        grant = context.get('policy_grant') or {}
         if installed.get('motion_load_profile') and grant.get('mutation') is True and grant.get('fixture_ref'):
             avatar = payload.get('avatar') or {}
+            if type(avatar) is not dict:
+                raise ValueError('MOTION_OBSERVE_SOURCE_UNOBSERVED')
+            # Preserve the existing simulation rule: only the broker's real
+            # owned-fixture mutation grant authorizes this declared avatar source.
             motion = {'path': avatar.get('path'), 'source_sha256': avatar.get('source_sha256'),
                       'rest_pose_sha256': avatar.get('pose_sha256'), 'authorized_local_source': True}
-    if motion.get('authorized_local_source') is not True:
+    if type(motion) is not dict or motion.get('authorized_local_source') is not True:
         raise ValueError('MOTION_OBSERVE_AUTHORIZED_SOURCE_REQUIRED')
     for key in ('path', 'source_sha256', 'rest_pose_sha256'):
         if not isinstance(motion.get(key), str) or not motion[key]:
             raise ValueError('MOTION_OBSERVE_SOURCE_UNOBSERVED')
-    return motion
+    if not Path(motion['path']).is_absolute():
+        raise ValueError('MOTION_OBSERVE_SOURCE_UNOBSERVED')
+    sha256(motion['source_sha256'])
+    sha256(motion['rest_pose_sha256'])
+    return deepcopy(motion)
+
+
+def preflight_motion_source(session, motion):
+    """Resolve authority and match the actual import source without native calls."""
+    from .adapters.animation import MotionSource
+
+    declared = _job_motion(session)
+    if (not isinstance(motion, MotionSource) or motion.authorized_local_source is not True
+            or Path(declared['path']).resolve() != Path(motion.path).resolve()
+            or declared['source_sha256'] != motion.source_sha256
+            or declared['rest_pose_sha256'] != motion.rest_pose_sha256):
+        raise ValueError('MOTION_OBSERVE_IMPORT_SOURCE_MISMATCH')
+    # Re-read the actual file against that same broker-declared digest before
+    # checkpoint/import. The post-import observer retains its own hash checks.
+    motion.validate_file()
+    return declared
 
 
 def _frame(session, function, *, timeout):
@@ -616,6 +729,7 @@ def observe_loaded_motion(session, snapshot, result, *, source_measurement=None,
 
 observe_loaded_motion.required_bindings = REQUIRED_BINDINGS
 observe_loaded_motion.accepts_source_measurement = True
+observe_loaded_motion.preflight_source = preflight_motion_source
 
 
 STANDARD_RATES = (23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 120.0)

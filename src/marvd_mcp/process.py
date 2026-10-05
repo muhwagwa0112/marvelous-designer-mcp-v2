@@ -52,6 +52,34 @@ _CREATE_NEW_PROCESS_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00
 _CREATE_BREAKAWAY_FROM_JOB = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
 
 
+def process_has_exited(pid: int) -> bool:
+    """Observe a Windows process object's terminal state without assuming query failures mean exit."""
+    if os.name != "nt" or type(pid) is not int or not 0 < pid < 2**32:
+        raise ValueError("A Windows process PID is required")
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = kernel.OpenProcess(0x100000 | 0x1000, False, pid)
+    if not handle:
+        code = ctypes.get_last_error()
+        if code in {87, 1168}:
+            return True
+        raise ctypes.WinError(code)
+    try:
+        waited = kernel.WaitForSingleObject(handle, 0)
+        if waited == 0xFFFFFFFF:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return waited == 0
+    finally:
+        kernel.CloseHandle(handle)
+
+
 def spawn_detached(
     argv: list[str], *, cwd: str | Path | None = None
 ) -> tuple[subprocess.Popen, dict]:
@@ -105,6 +133,10 @@ def launch_md() -> dict[str, Any]:
         raise RuntimeError("Marvelous Designer is already running")
     if not MD_EXE.exists():
         raise FileNotFoundError(MD_EXE)
+    if os.name == "nt":
+        from .windows_md_launch import launch_fixed_md
+
+        return launch_fixed_md()
     process, spawn = spawn_detached([str(MD_EXE)], cwd=MD_EXE.parent)
     return {"pid": process.pid, "exe": str(MD_EXE), "spawn": spawn}
 

@@ -41,6 +41,7 @@ def build_profile_bindings(
             "api.fabric_api.AssignFabricToPattern",
             "api.import_api.ImportZprjW",
             "api.export_api.ExportZPrjW",
+            "api.utility_api.NewProject",
         }
     bindings = {}
     for name in sorted(names):
@@ -87,6 +88,16 @@ def build_profile_bindings(
                 for path in reviewed_binding.path_specs
             ],
         }
+        if name == "api.utility_api.NewProject":
+            # Documented and observed NewProject() -> None match directly;
+            # keep the registry's real runtime provenance and require kernel readback.
+            bindings[name].update(
+                invalidates_topology=True,
+                postcondition_adapter="new_project_observed",
+            )
+            bindings[name]["contract_sha256"] = digest(
+                {key: value for key, value in bindings[name].items() if key != "contract_sha256"}
+            )
         if name == "api.import_api.ImportZprjW":
             from .adapters.project import ZPRJ_FIELDS
 

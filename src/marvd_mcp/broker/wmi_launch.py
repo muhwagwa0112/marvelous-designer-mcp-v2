@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..atomic import atomic_write_json, read_json
 from ..lock import InterProcessLock
+from ..process import process_has_exited
 from ..shared.bootstrap import observe_process_identity
 from .named_pipe import BrokerUnavailable, PeerIdentity, _token_identity, authorize, current_identity
 
@@ -71,7 +72,12 @@ def launch_fixed_broker(root: Path, executable: str, env: dict[str, str], *, tim
                         # Only a definite absent process permits another creation;
                         # access denial or an unobserved identity never does.
                         if getattr(error, "winerror", None) not in {87, 1168}:
-                            raise BrokerUnavailable("broker_wmi_launch_identity_unavailable") from error
+                            try:
+                                exited = process_has_exited(record.get("pid"))
+                            except (OSError, ValueError):
+                                exited = False
+                            if not exited:
+                                raise BrokerUnavailable("broker_wmi_launch_identity_unavailable") from error
                     else:
                         if actual == record.get("process_identity"):
                             return dict(record, spawned=False)

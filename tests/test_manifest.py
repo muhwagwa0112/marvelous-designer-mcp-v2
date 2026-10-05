@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from marvd_mcp.atomic import read_json
+from marvd_mcp.atomic import atomic_write_json, read_json
 from marvd_mcp.config import OFFICIAL_MANIFEST_PATH, UI_CATALOG_PATH
-from marvd_mcp.manifest import CapabilityRegistry, infer_domain, infer_risk
+from marvd_mcp.manifest import CapabilityRegistry, infer_domain, infer_risk, infer_ui_risk
 from marvd_mcp.models import Risk
 
 
@@ -51,3 +51,18 @@ def test_risk_and_domain_inference_are_conservative():
     assert infer_risk("SetSubstancePreset", "fabric_api") == Risk.MUTATING
     assert infer_domain("CreateSewingLine", "pattern_api") == "sewing"
     assert infer_domain("ExportTurntableImages", "export_api") == "render"
+
+
+def test_localized_runtime_control_keeps_destructive_automation_identity(tmp_path):
+    assert infer_ui_risk("삭제", "MVSingleApplication.actionDelete_Pattern") == Risk.DESTRUCTIVE
+    runtime_ui = tmp_path / "runtime-ui.json"
+    atomic_write_json(runtime_ui, {"capabilities": [{
+        "id": "ui.runtime.delete", "title": "삭제", "domain": "pattern",
+        "route": "ui_automation", "risk": "mutating",
+        "selector": {"title": "삭제", "automation_id": "actionDelete_Pattern", "control_type": "Button"},
+    }]})
+    registry = CapabilityRegistry(
+        runtime_path=tmp_path / "runtime.json", runtime_ui_path=runtime_ui,
+        verification_root=tmp_path,
+    )
+    assert registry.get("ui.runtime.delete").risk == Risk.DESTRUCTIVE

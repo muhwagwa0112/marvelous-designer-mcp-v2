@@ -195,6 +195,10 @@ class NativeBridge:
     def external_service(self, pid: int | None):
         from .external_runtime import create_external_service
 
+        if self.profile_version == CANDIDATE_PROFILE_VERSION:
+            raise ValueError("EXTERNAL_V4_ADAPTER_UNAVAILABLE")
+        if not any("callback_contract" in binding for binding in self.bindings.values()):
+            raise ValueError("EXTERNAL_PROFILE_UNAVAILABLE")
         session = self.session(pid)
         key = (session.instance.key, session.document_id)
         if key not in self._external_services:
@@ -253,6 +257,29 @@ class NativeBridge:
                 raise ValueError('INCIDENT_SETUP_REQUIRED_NO_IMPLICIT_BOOTSTRAP') from error
             if isinstance(error, BootstrapMismatch) and error.reason_code != "BOOTSTRAP_STALE":
                 raise
+            if isinstance(error, BootstrapMismatch) and (self.root / "pumps" / f"{pid}.json").is_file():
+                from .shared.pump_protocol import pump_path, refresh_pump
+
+                observed = error.observed
+                alive = refresh_pump(
+                    pump_path(self.root, pid), secret=self.secret,
+                    identity=observed["instance"], bundle_id=self.deployment["bundle_id"],
+                )
+                if alive is None:
+                    raise BootstrapMismatch("RESIDENT_PUMP_UNRESPONSIVE", observed) from error
+                receipt = bootstrap_probe(
+                    self.deployment["sidecar_path"], pid=pid,
+                    wrapper_path=self.deployment["wrapper_path"],
+                    bundle_id=self.deployment["bundle_id"],
+                    expected_instance=observed["instance"],
+                    expected_wrapper_sha256=self.deployment["wrapper_sha256"],
+                )
+                identity = InstanceIdentity.from_mapping(receipt["instance"])
+                existing = self._sessions.get(pid)
+                if existing is None or existing.instance != identity:
+                    existing = NativeSession(self, identity, receipt)
+                    self._sessions[pid] = existing
+                return existing
             if self.deployment.get("native_bootstrap_binding"):
                 receipt = self._native_bootstrap_receipt(pid)
                 identity = InstanceIdentity.from_mapping(receipt["instance"])
@@ -269,7 +296,8 @@ class NativeBridge:
 
             bootstrap_ui = UIWorkerClient(
                 pid,
-                plugin_title=plugin_title_for_profile(self.profile.get("title")),
+                plugin_title=self.profile.get("title") or plugin_title_for_profile(None),
+                installation=self.ui_installation,
                 timeout=BOOTSTRAP_UI_TIMEOUT_SECONDS,
             )
             triggered: dict[str, Any] = {}
@@ -336,6 +364,17 @@ class NativeBridge:
             self._sessions[pid] = existing
         return existing
 
+    @property
+    def ui_installation(self) -> dict[str, Any]:
+        from .config import PUBLIC_PLUGIN_SETTINGS
+
+        return {
+            "wrapper_path": self.deployment["wrapper_path"],
+            "wrapper_sha256": self.deployment["wrapper_sha256"],
+            "bundle_id": self.deployment["bundle_id"],
+            "registration_path": self.deployment.get("registration_path", str(PUBLIC_PLUGIN_SETTINGS)),
+        }
+
     def _native_bootstrap_receipt(self, pid: int) -> dict[str, Any]:
         """Start only the registered, installer-bound bridge on MD's own GUI thread."""
         import re
@@ -383,6 +422,12 @@ class NativeBridge:
         from .broker.store import broker_root
 
         if self.profile_version != CANDIDATE_PROFILE_VERSION:
+            if self.deployment.get("broker_root"):
+                root = Path(self.deployment["broker_root"])
+                expected = self.deployment_path.parent.parent.parent / "broker"
+                if not root.is_absolute() or root.resolve() != expected.resolve():
+                    raise ValueError("INSTALLATION_BROKER_ROOT_MISMATCH")
+                return root.resolve()
             return Path(broker_root())
         recorded = self.profile["authority_root"]
         if not recorded:
@@ -521,12 +566,16 @@ class NativeSession:
         # declares, so a candidate session clicks the candidate title and nothing else (04.A).
         self.ui = UIWorkerClient(
             instance=instance.to_dict(),
-            plugin_title=plugin_title_for_profile(bridge.profile.get("title")),
+            plugin_title=bridge.profile.get("title") or plugin_title_for_profile(None),
+            installation=getattr(bridge, "ui_installation", None),
         )
 
-    def _document_registry(self):
-        """Broker-issued document sessions exist for the candidate profile only (N07)."""
-        if getattr(self.bridge, "profile_version", 3) != CANDIDATE_PROFILE_VERSION:
+    def _document_registry(self, *, require=False):
+        """Persist document identity for installations with an owned broker store."""
+        if self._document_registry_cache is not None:
+            return self._document_registry_cache
+        if (not require and getattr(self.bridge, "profile_version", 3) != CANDIDATE_PROFILE_VERSION
+                and not getattr(self.bridge, "deployment", {}).get("broker_root")):
             return None
         if self._document_registry_cache is None:
             from .broker.documents import DocumentSessionRegistry
@@ -540,15 +589,17 @@ class NativeSession:
     def bind_document_path(self, path: str) -> dict[str, Any]:
         """Resolve this session's live document identity for one observed path (CD-052/053).
 
-        The historic path UUID stays the artifact id; the document id is broker-issued per physical
-        MD process, so the same path in another process is a different document. Without the
-        candidate profile the historic path identity is kept exactly as before.
+        The historic path UUID stays the saved artifact id. Candidate profiles and installed v3
+        deployments with a broker root use broker-issued live document identities per physical
+        MD process. Unsaved documents use the persistent physical-process/plugin cursor, never a
+        path UUID. Legacy saved sessions without a registry retain their historic path identity.
         """
-        from .broker.documents import artifact_id
+        from .broker.documents import artifact_id, is_unsaved_path
         from .shared.fence import physical_instance_key
 
-        artifact = artifact_id(path)
-        registry = self._document_registry()
+        unsaved = is_unsaved_path(path)
+        artifact = None if unsaved else artifact_id(path)
+        registry = self._document_registry(require=unsaved)
         previous_generation = self.document_generation
         if registry is None:
             stable, generation, state = artifact, self.document_generation, "legacy_path_identity"
@@ -558,13 +609,20 @@ class NativeSession:
             if not self.document_bound or stable != self.document_id:
                 generation = self.document_generation + 1
         else:
-            session = registry.identify(
-                instance_process_key=physical_instance_key(self.instance),
-                artifact=artifact,
-                path=path,
-                plugin_nonce=self.instance.plugin_session_nonce,
-                session_confirmed=True,
-            )
+            if unsaved:
+                session = registry.identify_unsaved(
+                    instance_process_key=physical_instance_key(self.instance),
+                    plugin_nonce=self.instance.plugin_session_nonce,
+                )
+                artifact = session['artifact_id']
+            else:
+                session = registry.identify(
+                    instance_process_key=physical_instance_key(self.instance),
+                    artifact=artifact,
+                    path=path,
+                    plugin_nonce=self.instance.plugin_session_nonce,
+                    session_confirmed=True,
+                )
             self.document_session = session
             stable, generation, state = (
                 str(session["document_id"]),
@@ -577,13 +635,17 @@ class NativeSession:
                 self._legacy_save_aliases = {}
             self.document_id = stable
             self.document_bound = True
-            self.document_generation = max(generation, previous_generation + 1)
+            self.document_generation = (
+                max(generation, previous_generation + 1) if registry is None else generation
+            )
             if changed_path:
                 # Manual open is not the same managed document, even in the same PID.
                 self.topology_epoch += 1
             self.original_path = path
         elif generation > previous_generation:
             self.document_generation = generation
+            self.topology_epoch += 1
+            self._fabric_epochs = {}
         return {
             "document_id": self.document_id,
             "artifact_id": artifact,
@@ -852,6 +914,7 @@ class NativeSession:
         target_preconditions: dict[str, Any] | None = None,
         job_context: Mapping[str, Any] | None = None,
         step_id: str | None = None,
+        project_authorization=None,
     ) -> dict[str, Any]:
         from .policy import OperationContext, evaluate_effects
 
@@ -894,7 +957,14 @@ class NativeSession:
             and operation["capability_id"] == "api.import_api.ImportZprjW"
             and "external" not in effects
         )
-        decision = evaluate_effects(context, approved_scope=restore_authorized)
+        project_authorized = False
+        if project_authorization is not None:
+            from .project_operations import ProjectNewAuthorization, ProjectOpenAuthorization
+
+            if not isinstance(project_authorization, (ProjectOpenAuthorization, ProjectNewAuthorization)):
+                raise ValueError("PROJECT_OPEN_APPROVAL_INVALID")
+            project_authorized = project_authorization.consume(self, operation)
+        decision = evaluate_effects(context, approved_scope=restore_authorized or project_authorized)
         if not decision.permitted:
             raise ValueError(decision.reason_code)
         if effects - {"scene_read"} and not self.bridge.allow_local_edits:
@@ -960,7 +1030,7 @@ class NativeSession:
                 contract_sha256=binding["contract_sha256"],
                 ttl=timeout + 5,
             )
-            approval_id = self.new_id()
+            approval_id = project_authorization.approval_id if project_authorized else self.new_id()
             store.authorize_action(
                 action.id,
                 action_hash=action.action_hash,
@@ -1202,12 +1272,13 @@ class NativeSession:
 
     def _require_background_pump(self, timeout: float) -> dict[str, Any]:
         """Wait for initial pump startup before publishing any native operation."""
-        from .shared.pump_protocol import pump_path, read_pump
+        from .shared.pump_protocol import pump_path, read_pump, refresh_pump
         from .shared.protocol import positive_seconds
 
         if "shared/ui_pump.py" not in self.bridge.manifest.get("files", {}):
             raise RuntimeError("BACKGROUND_BUNDLE_REINSTALL_REQUIRED")
         deadline = time.monotonic() + min(positive_seconds(timeout), BOOTSTRAP_RECEIPT_WAIT_SECONDS)
+        probed = False
         while True:
             info = read_pump(
                 pump_path(self.bridge.root, self.instance.pid), secret=self.bridge.secret,
@@ -1215,20 +1286,37 @@ class NativeSession:
             )
             if info is not None:
                 return info
+            remaining = deadline - time.monotonic()
+            if not probed and remaining > 0:
+                probed = True
+                info = refresh_pump(
+                    pump_path(self.bridge.root, self.instance.pid), secret=self.bridge.secret,
+                    identity=self.instance.to_dict(), bundle_id=self.bridge.deployment["bundle_id"],
+                    timeout=min(2.0, remaining),
+                )
+                if info is not None:
+                    return info
             if time.monotonic() >= deadline:
                 raise RuntimeError("BACKGROUND_PUMP_UNAVAILABLE")
             time.sleep(min(0.05, deadline - time.monotonic()))
 
     def _pump_trigger(self, request_id: str, budget: float) -> None:
         """Wake the exact resident kernel without UI delivery or automatic retries."""
-        from .shared.pump_protocol import pump_path, read_pump, wake_pump
+        from .shared.pump_protocol import pump_path, read_pump, refresh_pump, wake_pump
 
+        deadline = time.monotonic() + max(0.0, budget)
         info = read_pump(
             pump_path(self.bridge.root, self.instance.pid),
             secret=self.bridge.secret,
             identity=self.instance.to_dict(),
             bundle_id=self.bridge.deployment["bundle_id"],
         )
+        if info is None and budget > 0:
+            info = refresh_pump(
+                pump_path(self.bridge.root, self.instance.pid), secret=self.bridge.secret,
+                identity=self.instance.to_dict(), bundle_id=self.bridge.deployment["bundle_id"],
+                timeout=min(2.0, budget),
+            )
         self.wake_evidence = {
             "request_id": request_id,
             "route": "background_pump",
@@ -1236,7 +1324,7 @@ class NativeSession:
             "trigger_attempted": False,
             "reason_code": None,
         }
-        if budget <= 0 or info is None:
+        if time.monotonic() >= deadline or info is None:
             self.wake_evidence["reason_code"] = "BACKGROUND_PUMP_UNAVAILABLE"
             raise RuntimeError("BACKGROUND_PUMP_UNAVAILABLE")
         posted = wake_pump(info)
@@ -1595,6 +1683,91 @@ class NativeSession:
             )
         ):
             self.topology_epoch += 1
+        if (binding.get('module') == 'import_api' and binding.get('function') == 'ImportZpac'
+                and result.get('transport_state') == 'responded'
+                and result.get('native_started') is True
+                and result.get('api_outcome') == 'success'
+                and result.get('postcondition_state') == 'passed'
+                and result.get('effect_state') == 'applied'):
+            self._accept_owned_garment_document(result, binding)
+
+    def _accept_owned_garment_document(self, result, binding):
+        """Preserve lineage only for this newly completed, owned empty-scene import."""
+        from .broker.documents import is_unsaved_path, normalize_path
+        from .shared.codec import NativeCodec
+
+        grant = (self.bridge.job_context or {}).get('policy_grant') or {}
+        if (grant.get('mutation') is not True or not grant.get('fixture_ref')
+                or not {'owned_fixture_checkpoint', 'empty_scene_observed'}
+                <= set(binding.get('preconditions') or ())):
+            return  # No inferred lineage for an unowned/manual import.
+        try:
+            decoded = NativeCodec().decode(result['result'])
+            post = decoded.get('postcondition', {}) if isinstance(decoded, dict) else {}
+            previous, active = post.get('previous_path'), post.get('active_path')
+            if (not isinstance(decoded, dict) or decoded.get('native_return') is not True
+                    or post.get('adapter') != 'garment_import_observed'
+                    or post.get('path_observed_in_native_call') is not True
+                    or type(previous) is not str or type(active) is not str
+                    or type(post.get('previous_pattern_count')) is not int
+                    or post['previous_pattern_count'] != 0
+                    or type(post.get('previous_avatar_count')) is not int
+                    or post['previous_avatar_count'] != 0
+                    or type(post.get('avatar_count')) is not int or post['avatar_count'] != 0
+                    or type(post.get('pattern_count')) is not int or post['pattern_count'] <= 0
+                    or not self.document_bound or not self._path_observed):
+                raise ValueError('GARMENT_DOCUMENT_TRANSITION_UNOBSERVED')
+            previous_matches = (
+                is_unsaved_path(previous) and is_unsaved_path(self._active_path)
+                if is_unsaved_path(previous) or is_unsaved_path(self._active_path)
+                else normalize_path(previous) == normalize_path(self._active_path)
+            )
+            if not previous_matches:
+                raise ValueError('GARMENT_DOCUMENT_TRANSITION_STALE')
+            if is_unsaved_path(active):
+                self.record_unsaved_transition(result['request_id'], active_path=active,
+                                               new_document=False)
+            elif not is_unsaved_path(previous) and normalize_path(active) == normalize_path(previous):
+                self.record_document_transition('import_confirmed', observed_path=active)
+            else:
+                raise ValueError('GARMENT_DOCUMENT_TRANSITION_UNQUALIFIED')
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, sqlite3.Error):
+            self.recovery_required = True
+            raise
+
+    def record_unsaved_transition(self, request_id: str, *, active_path: str, new_document: bool):
+        """Publish a confirmed native event before inspect can rebind a no-file path."""
+        from .broker.documents import artifact_id, is_unsaved_path
+        from .shared.fence import physical_instance_key
+
+        if type(active_path) is not str or not is_unsaved_path(active_path):
+            raise ValueError('UNSAVED_DOCUMENT_TRANSITION_REQUIRED')
+        registry = self._document_registry(require=True)
+        if self.document_session is None:
+            # A legacy saved session has no broker record yet. Only a confirmed
+            # NewProject may discard it; imports cannot invent owned path lineage.
+            if not new_document or not self.document_bound or is_unsaved_path(self._active_path):
+                raise ValueError('DOCUMENT_SESSION_TRANSITION_UNBOUND')
+            prior = registry.identify(instance_process_key=physical_instance_key(self.instance),
+                artifact=artifact_id(self._active_path), path=self._active_path,
+                plugin_nonce=self.instance.plugin_session_nonce, session_confirmed=True)
+        else:
+            prior = {'document_id': self.document_id, 'generation': self.document_generation}
+        recorded = registry.transition_unsaved(
+            instance_process_key=physical_instance_key(self.instance),
+            plugin_nonce=self.instance.plugin_session_nonce,
+            document_id=prior['document_id'], generation=int(prior['generation']),
+            request_id=request_id, new_document=new_document,
+        )
+        self.document_session = recorded
+        self.document_id, self.document_generation = recorded['document_id'], int(recorded['generation'])
+        self.document_bound = True
+        self._active_path, self._path_observed = active_path, True
+        self.expected_state = {}
+        self._fabric_epochs, self._fabric_catalog, self._legacy_save_aliases = {}, {}, {}
+        if new_document:
+            self.original_path = active_path
+        return recorded
 
     @staticmethod
     def operation(workflow: str, kwargs: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1666,7 +1839,8 @@ class NativeSession:
             "document_generation": self.document_generation,
             "artifact_id": (self.document_session or {}).get("artifact_id"),
             "identity_limitation": (
-                "managed session identity; same-path native reopen has no observed generation API"
+                "managed session identity; same-path native reopen and unobserved manual unsaved "
+                "resets have no observed generation API"
             ),
             "manual_reopen_detected": False,
             "guard_scope": "path+dirty-unobserved",
@@ -1875,10 +2049,13 @@ class NativeSession:
         decoded = NativeCodec().decode(result["result"])
         observed = decoded.get("postcondition", {}) if isinstance(decoded, dict) else {}
         path = observed.get("active_path")
-        if type(path) is not str or not path:
+        from .broker.documents import is_unsaved_path, normalize_path
+
+        if type(path) is not str or is_unsaved_path(path):
             raise ValueError("PROJECT_PATH_READBACK_UNAVAILABLE")
         current = self.read("scene_info").get("project_path")
-        if type(current) is not str or Path(current).resolve() != Path(path).resolve():
+        if (type(current) is not str or is_unsaved_path(current)
+                or normalize_path(current) != normalize_path(path)):
             raise ValueError("DOCUMENT_CHANGED_AFTER_PROJECT_OPERATION")
         self._active_path, self._path_observed = path, True
         return str(path)
@@ -1922,15 +2099,25 @@ class NativeSession:
 
     def save_copy(self, path: str) -> dict[str, Any]:
         self.bridge.validate_path(path)
+        # A new client session still has a provisional UUID until a native
+        # observation binds the pre-save document, including an unsaved cursor.
+        self.inspect()
         result = self.call(self.operation("save_project", {"path": path}))
         file = Path(path)
+        postprocessing_error = None
         if result["api_outcome"] == "success":
-            accepted = self._accept_native_project_path(result)
-            # Save As is not a new document: the live session keeps its identity and gains a path
-            # alias (M01 D-M01.4, CD-055).
-            self.record_document_transition("save_as", observed_path=accepted or path)
+            try:
+                accepted = self._accept_native_project_path(result)
+                # Save As keeps the pre-save document identity and adds an alias.
+                self.record_document_transition("save_as", observed_path=accepted or path)
+            except Exception as error:
+                self.recovery_required = True
+                postprocessing_error = {
+                    "phase": "save_document_registration", "reason_code": str(error),
+                    "error_type": type(error).__name__,
+                }
         return {
-            "valid": result["api_outcome"] == "success"
+            "valid": postprocessing_error is None and result["api_outcome"] == "success"
             and result["postcondition_state"] == "passed"
             and result["effect_state"] == "applied"
             and file.is_file()
@@ -1939,6 +2126,9 @@ class NativeSession:
             "result": result,
             "verification_level": "presence",
             "reopen_verified": False,
+            "request_id": result["request_id"],
+            "postprocessing_error": postprocessing_error,
+            "automatic_replay_allowed": False,
         }
 
     def record_document_transition(
@@ -1953,6 +2143,8 @@ class NativeSession:
         """
         from .broker.documents import observe_document_transition
 
+        if not self.document_bound:
+            raise ValueError('DOCUMENT_SESSION_UNBOUND')
         registry = self._document_registry()
         transition = observe_document_transition(
             document_id=self.document_id,
@@ -2105,10 +2297,66 @@ class V3Facade:
                 "api_outcome": "not_called",
                 "reason_code": "LOCAL_EDIT_POLICY_REQUIRED",
             }
+        seam_layout = self.session.SEWING_CAPABILITY_LAYOUT.get(value['capability_id'])
+        guarded_recipe_operation = (
+            value['capability_id'] == 'api.pattern_api.CreateInternalShapeWithPoints'
+            or seam_layout is not None
+        )
+        checkpoint_guarded_operation = (
+            value['kind'] == 'api' and value['module'] == 'utility_api'
+            and value['function'] in {
+                'SetStartAnimationFrame', 'SetEndAnimationFrame',
+                'SetCurrentAnimationFrame', 'MoveAnimationFrame',
+                'SetSimulationQuality',
+            }
+        )
+        if seam_layout is not None:
+            # Use only the installed capability's existing layout. Reject a known
+            # same-pattern request before saving a checkpoint or entering MD.
+            arity, positions, _, _ = seam_layout
+            args = value['args']
+            if len(args) != arity:
+                raise ValueError('RECIPE_SEWING_ARGUMENTS_INVALID')
+            if any(type(args[position]) is not int or args[position] < 0 for position in positions):
+                raise ValueError('RECIPE_SEWING_TARGET_INVALID')
+            if args[positions[0]] == args[positions[1]]:
+                return {
+                    'status': 'precondition_failed',
+                    'capability_id': value['capability_id'],
+                    'changed': False,
+                    'effect_state': 'none',
+                    'transport_state': 'not_submitted',
+                    'api_outcome': 'not_called',
+                    'reason_code': 'RECIPE_SELF_SEWING_TARGET',
+                }
         checkpoint = None
         target_guard = None
         observed_preconditions = ()
+        postprocessing_error = None
         with self.session.writer():
+            if (effects == {'scene_read'}
+                    and binding.get('preconditions') == ['scene_observed']):
+                self.session.inspect()
+                observed_preconditions = ('scene_observed',)
+            saving_project = value['capability_id'] in {
+                'api.export_api.ExportZPrjW', 'workflow.save_project',
+            }
+            if saving_project:
+                path = value['args'][0] if value['kind'] == 'api' else value['kwargs']['path']
+                try:
+                    output = self.session.bridge.validate_path(path)
+                except ValueError as error:
+                    return {'status': 'precondition_failed', 'capability_id': value['capability_id'],
+                            'changed': False, 'effect_state': 'none', 'transport_state': 'not_submitted',
+                            'api_outcome': 'not_called', 'reason_code': str(error),
+                            'requested_operation_state': 'not_submitted'}
+                if output.get('host_state') != 'observed' or output.get('exists'):
+                    raise ValueError('FRESH_OUTPUT_NOT_OBSERVED')
+                # Bind the actual pre-save document before native entry. A raw
+                # scene_info read in call() guards the path but does not replace
+                # NativeSession's provisional UUID with a registry identity.
+                self.session.inspect()
+                observed_preconditions = ('fresh_output_approved',)
             importing_avatar = value['capability_id'] == 'api.import_api.ImportAvatar'
             creates_owned_data = value['capability_id'] in {
                 'api.pattern_api.CreatePatternWithPoints', 'api.fabric_api.AddFabric',
@@ -2189,7 +2437,8 @@ class V3Facade:
                     observed_preconditions = ('target_resolved', 'arrangement_point_observed')
             if (
                 effects & {"scene_write", "destructive"}
-                and (importing_avatar or creates_owned_data
+                and (importing_avatar or creates_owned_data or guarded_recipe_operation
+                     or checkpoint_guarded_operation
                      or self.session.bridge.transactions.owner(self.session.instance) is None)
             ):
                 checkpoint = self.session.checkpoint({}, timeout=deadline - time.monotonic())
@@ -2203,20 +2452,42 @@ class V3Facade:
                         "requested_capability_id": value["capability_id"],
                         "checkpoint": checkpoint,
                     }
-                if creates_owned_data:
+                if creates_owned_data or checkpoint_guarded_operation:
                     observed_preconditions += ('checkpoint_valid', 'owned_fixture_checkpoint')
-            result = self.session.call(
-                value,
-                timeout=deadline - time.monotonic(),
-                target_preconditions=target_guard,
-                observed_preconditions=observed_preconditions,
-            )
+            if guarded_recipe_operation:
+                # The existing recipe route authenticates this checkpoint and
+                # derives fresh target/input geometry or both seam endpoint guards.
+                result = self.session.call_recipe_operation(
+                    value,
+                    checkpoint=checkpoint,
+                    timeout=deadline - time.monotonic(),
+                )
+            else:
+                result = self.session.call(
+                    value,
+                    timeout=deadline - time.monotonic(),
+                    target_preconditions=target_guard,
+                    observed_preconditions=observed_preconditions,
+                )
             if (
-                effects & {"scene_write", "destructive"}
+                (saving_project or effects & {"scene_write", "destructive"})
                 and result["api_outcome"] == "success"
                 and result["postcondition_state"] == "passed"
             ):
-                self.session.bridge.transactions.advance(self.session)
+                try:
+                    if saving_project:
+                        accepted = self.session._accept_native_project_path(result)
+                        self.session.record_document_transition('save_as', observed_path=accepted)
+                    self.session.bridge.transactions.advance(self.session)
+                except Exception as error:
+                    # The native result is already durable. Keep its request id
+                    # and axes so public recovery can find it; do not replay or
+                    # let Engine turn bookkeeping failure into a synthetic id.
+                    self.session.recovery_required = True
+                    postprocessing_error = {
+                        'phase': 'save_document_registration' if saving_project else 'transaction_advance',
+                        'reason_code': str(error), 'error_type': type(error).__name__,
+                    }
         mapped = OperationResult(**result).to_v2()
         if mapped["status"] == "unknown":
             mapped["status"] = "unknown_outcome"
@@ -2260,4 +2531,17 @@ class V3Facade:
                     effect_state="unknown" if unknown else "partial",
                     effect_scope="checkpoint_applied_requested_operation_did_not_complete",
                 )
+        if postprocessing_error is not None:
+            mapped.update(
+                status='error', ok=False, workflow_state='recovery_required',
+                reason_code='DOCUMENT_POSTPROCESSING_FAILED',
+                error=postprocessing_error['reason_code'],
+                postprocessing_error=postprocessing_error,
+                document_scope_state='unresolved', automatic_replay_allowed=False,
+                ownership_recovery_required=True,
+                **{key: result[key] for key in (
+                    'request_id', 'transport_state', 'api_outcome', 'postcondition_state',
+                    'effect_state', 'native_started',
+                )},
+            )
         return mapped

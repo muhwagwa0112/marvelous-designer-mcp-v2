@@ -413,8 +413,65 @@ def run_step_chunks(
     return finish_report()
 
 
+def _settling_straight_outline_area(paths):
+    """Measure one outer boundary, admitting only disjoint interior open guides.
+
+    An open guide contributes no enclosed area. Closed children, boundary cuts,
+    intersecting guides and paths that could jointly enclose material are refused.
+    The caller supplies the complete straight-path native observation in mm.
+    """
+    from ..geometry.model import Contour, GeometryTolerance, Segment
+    from ..geometry.outline import segment_gap, validate_outline, validate_path
+
+    outer = [path for path in paths if path.child_index is None]
+    inner = [path for path in paths if path.child_index is not None]
+    if (len(outer) != 1 or outer[0].closed is not True
+            or any(path.closed is not False or path.winding is not None for path in inner)
+            or len({path.child_index for path in inner}) != len(inner)):
+        raise SimulationError('SETTLING_SIMPLE_OUTLINE_AREA_REQUIRED')
+    tolerance = GeometryTolerance()
+
+    def contour(path):
+        if any(len(edge.points_mm) != 2 or edge.sample_error_mm != 0 for edge in path.edges):
+            raise SimulationError('SETTLING_STRAIGHT_OUTLINE_AREA_REQUIRED')
+        return Contour(tuple(
+            Segment(str(edge.segment_index), edge.points_mm[0], edge.points_mm[1])
+            for edge in path.edges
+        ), 'mm', path.closed)
+
+    boundary = contour(outer[0])
+    validated = validate_outline(boundary, tolerance=tolerance)
+
+    def inside(point):
+        # Boundary proximity/intersection is rejected separately below, so ray
+        # parity only decides strictly interior versus exterior points.
+        result = False
+        for edge in boundary.segments:
+            a, b = edge.start, edge.end
+            if (a.y > point.y) != (b.y > point.y):
+                x = a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y)
+                if point.x < x:
+                    result = not result
+        return result
+
+    prior_guides = []
+    for path in inner:
+        guide = contour(path)
+        validate_path(guide, tolerance=tolerance)
+        for edge in guide.segments:
+            if (not inside(edge.start) or not inside(edge.end)
+                    or any(segment_gap(edge.start, edge.end, border.start, border.end)
+                           <= tolerance.length_mm for border in boundary.segments)):
+                raise SimulationError('SETTLING_INTERNAL_PATH_BOUNDARY_AMBIGUOUS')
+            if any(segment_gap(edge.start, edge.end, other.start, other.end)
+                   <= tolerance.length_mm for other in prior_guides):
+                raise SimulationError('SETTLING_INTERNAL_PATH_INTERSECTION_UNSUPPORTED')
+        prior_guides.extend(guide.segments)
+    return abs(validated.area_mm2), [path.child_index for path in inner]
+
+
 def _settling_area_reference(session, sample):
-    """Use native snapshot areas only with the installed, measured pattern-unit binding."""
+    """Derive outline areas using the installed, measured linear pattern-unit binding."""
     from ..contracts import runtime_fingerprint
     from ..geometry_probe import observed_pattern_unit
 
@@ -454,7 +511,8 @@ def _settling_area_reference(session, sample):
         return reference
     # The installed unit experiment qualifies linear native coordinates, not
     # GetPatternPieceArea's undocumented unit. Derive mm² from fully observed
-    # closed straight outlines; holes/curves require their own qualified reader.
+    # closed straight outlines. Only non-enclosing interior open guides may be
+    # excluded from the area; holes/curves require their own qualified reader.
     try:
         from ..geometry.outline_observer import OutlinePatternObserver
 
@@ -463,20 +521,15 @@ def _settling_area_reference(session, sample):
             raise SimulationError('SETTLING_OUTLINE_AREA_OBSERVER_UNAVAILABLE')
         for pattern in patterns:
             observed = observer.observe_pattern(session, snapshot, pattern['index'])
-            if (observed.source is not session or not observed.complete or len(observed.paths) != 1
-                    or observed.paths[0].child_index is not None or not observed.paths[0].closed):
+            if observed.source is not session or observed.complete is not True:
                 raise SimulationError('SETTLING_SIMPLE_OUTLINE_AREA_REQUIRED')
-            boundary = observed.paths[0]
-            area_mm2 = abs(math.fsum(
-                edge.points_mm[0].x * edge.points_mm[-1].y
-                - edge.points_mm[-1].x * edge.points_mm[0].y
-                for edge in boundary.edges
-            )) / 2.0
+            area_mm2, open_guides = _settling_straight_outline_area(observed.paths)
             if not math.isfinite(area_mm2) or area_mm2 <= 0:
                 raise SimulationError('SETTLING_PATTERN_AREA_UNOBSERVED')
             reference['pattern_areas'].append({
                 'ref': pattern.get('ref'), 'index': pattern['index'], 'area': area_mm2,
                 'observation_id': observed.observation_id,
+                'non_area_open_internal_paths': open_guides,
                 'scope': 'closed straight native outline in measured millimetres'})
         area = math.fsum(row['area'] for row in reference['pattern_areas'])
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:

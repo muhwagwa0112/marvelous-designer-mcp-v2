@@ -26,6 +26,10 @@ def build_domain_factories(bridge):
         from .workflows.export import ExportRunner
 
         config = configuration("export", profile_id)
+        if config.get('kind') == 'native_current_garment_usd':
+            from .current_usd_export import NativeCurrentUsdRunner
+
+            return NativeCurrentUsdRunner(session, config, export_factory).run
         if config.get('kind') == 'project_zprj':
             from .workflows.project_export import ProjectBundleRunner
 
@@ -197,8 +201,17 @@ def build_domain_factories(bridge):
                 raise ValueError("RECIPE_PAYLOAD_FIELDS_INVALID")
             if cancel():
                 return {"status": "cancelled", "effect_state": "none"}
+            recipe = parse_recipe(payload["recipe"])
+            # The installed native seam guard accepts distinct pattern targets only.
+            # Refuse that known limitation before checkpointing or creating any panels.
+            if any(seam.first.pattern_id == seam.second.pattern_id for seam in recipe.seams):
+                return {
+                    "status": "precondition_failed", "effect_state": "none",
+                    "reason_code": "RECIPE_SELF_SEWING_TARGET",
+                    "requested_operation_state": "not_submitted",
+                }
             return runner.run(
-                parse_recipe(payload["recipe"]),
+                recipe,
                 timeout_per_call=payload.get("timeout_per_call", 120),
             )
 
@@ -445,6 +458,10 @@ def build_domain_factories(bridge):
 
             def export_operation(path, metadata):
                 return compiled_export_operation(export_profile, Path(path), native_options)
+
+            # The linked profile passed compile_export_options above, exactly
+            # like ExportRunner.run. Carry that fact into the animation wrapper.
+            export_operation.validated_preconditions = ('calibration_options_explicit',)
         else:
             export_config = config['export']
         if config['export_cache_reader'] in {'usd_authored_mesh_cache', USD_CACHE_READER}:
@@ -537,6 +554,13 @@ def build_domain_factories(bridge):
         def run_external(payload, progress, *, cancel=lambda: False):
             if type(payload) is not dict or set(payload) != {"avatar", "motion", "range"}:
                 raise ValueError("ANIMATION_PAYLOAD_FIELDS_INVALID")
+            if (config.get('cadence_profile')
+                    and config.get('cadence_measurement_only') is not True
+                    and 'measure_motion_cadence' in bridge.domain_profiles.get('animation', {})):
+                return {'status': 'precondition_failed', 'effect_state': 'none',
+                        'animation_complete': False, 'native_mutation_started': False,
+                        'reason_code': 'HOST_CADENCE_MEASUREMENT_REQUIRED',
+                        'calibration_profile': 'measure_motion_cadence'}
             motion = MotionSource(**payload['motion'])
             from .adapters.animation import compile_animation_range
             from .adapters.avatar import validate_source_files
@@ -612,6 +636,15 @@ def build_domain_factories(bridge):
                             'cadence_measurement': cadence, 'animation_complete': False,
                             'reason_code': cadence.get('reason_code') or 'CADENCE_RECORDING_INCOMPLETE',
                             'effect_state': cadence.get('effect_state', 'unknown')}
+                if config.get('cadence_measurement_only') is True:
+                    return {**progress, 'status': 'completed',
+                            'scope': 'measured_host_recording_cadence',
+                            'animation_complete': False,
+                            'effect_state': cadence['effect_state'],
+                            'native_started': cadence['native_started'],
+                            'postcondition_state': cadence['postcondition_state'],
+                            'native_result': cadence['native_result'],
+                            'full_animation_lifecycle_executed': False}
                 bound = recording_context.loaded
                 recording_context.loaded['recording_cache'] = {
                     **{k: bound[k] for k in ('instance', 'document_id', 'document_generation',
@@ -711,13 +744,27 @@ def build_domain_factories(bridge):
         from .avatar_import import load_avatar
 
         config = configuration('avatar', profile_id)
+        if config.get('kind') == 'static_obj_avatar_import':
+            from .static_avatar_import import build_static_avatar_handler
+
+            return build_static_avatar_handler(session, config, export_factory=export_factory)
         if config.get('kind') != 'avatar_import':
             raise ValueError('AVATAR_PROFILE_UNSUPPORTED')
 
         def execute_import(payload, *, cancel=lambda: False):
             if type(payload) is not dict or set(payload) != {'avatar'}:
                 raise ValueError('AVATAR_IMPORT_PAYLOAD_FIELDS_INVALID')
-            return load_avatar(session, config, AvatarSource(**payload['avatar']), cancel=cancel)
+            result = load_avatar(session, config, AvatarSource(**payload['avatar']), cancel=cancel)
+            if result.get('status') == 'imported' and result.get('imported_verified') is True:
+                from .adapters.simulation import settled_result
+
+                receipt = result.get('result') or {}
+                if (settled_result(receipt) and result.get('avatar_count_after') == 1
+                        and result.get('avatar_names_after')):
+                    return {**result, 'status': 'completed', 'import_status': 'imported',
+                            'native_started': receipt.get('native_started'),
+                            'postcondition_state': receipt.get('postcondition_state')}
+            return result
 
         return execute_import
 
@@ -733,11 +780,13 @@ def build_domain_factories(bridge):
 
         return FixtureRunner(session, configuration('qualification', profile_id)).handler()
 
+    from .motion_observation import bind_motion_domain_factory
+
     return {
         "export": export_factory,
         "recipe": recipe_factory,
-        "simulation": simulation_factory,
-        "animation": animation_factory,
+        "simulation": bind_motion_domain_factory(simulation_factory, 'simulation'),
+        "animation": bind_motion_domain_factory(animation_factory, 'animation'),
         "advanced": advanced_factory,
         "qualification": qualification_factory,
         "avatar": avatar_factory,

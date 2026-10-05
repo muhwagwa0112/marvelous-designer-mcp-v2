@@ -370,10 +370,30 @@ def declared_entry_title(manifest: dict[str, Any], requested: str | None) -> str
     """
     from .shared.bootstrap import bundled_profile
 
-    declared = plugin_title_for_profile(bundled_profile(manifest).get("title"))
+    declared = bundled_profile(manifest).get("title") or PLUGIN_TITLE
+    if (type(declared) is not str or not declared.strip() or len(declared) > 120
+            or any(ord(char) < 32 for char in declared)):
+        raise UIWorkerError("UI_PLUGIN_TITLE_UNSUPPORTED")
     if requested != declared:
         raise UIWorkerError("UI_PLUGIN_TITLE_PROFILE_MISMATCH")
     return declared
+
+
+def _verify_installation_title(installation: Any, title: str) -> None:
+    """A custom entry is bound to installed wrapper bytes, never a free-form UI selector."""
+    from .shared.bootstrap import verify_bundle, verify_registered_wrapper
+
+    if type(installation) is not dict or set(installation) != {
+        "wrapper_path", "wrapper_sha256", "bundle_id", "registration_path",
+    }:
+        raise ValueError("UI_PLUGIN_TITLE_UNSUPPORTED")
+    wrapper = Path(installation["wrapper_path"])
+    manifest = verify_bundle(wrapper.parent, installation["bundle_id"])
+    declared_entry_title(manifest, title)
+    verify_registered_wrapper(
+        installation["registration_path"], wrapper, installation["wrapper_sha256"],
+        plugin_title=title,
+    )
 
 
 MAX_NODES = 256
@@ -676,13 +696,14 @@ def _validate_worker_payload(payload: Any) -> None:
             "reviewed_confirm",
             "reviewed_form",
             "plugin_title",
+            "installation",
         }
     ):
         raise ValueError("Invalid worker envelope")
     # The entry title is optional in the envelope (an envelope without one is the legacy entry) and
     # is always checked against the titles this seam may target.
     if (payload.get("plugin_title") or PLUGIN_TITLE) not in supported_plugin_titles():
-        raise ValueError("UI_PLUGIN_TITLE_UNSUPPORTED")
+        _verify_installation_title(payload.get("installation"), payload["plugin_title"])
     action = payload["action"]
     if type(action) is not str or action not in {
         "bootstrap",
@@ -784,17 +805,19 @@ class UIWorkerClient:
         instance: dict[str, Any] | None = None,
         owner_hwnd: int | None = None,
         plugin_title: str = PLUGIN_TITLE,
+        installation: dict[str, Any] | None = None,
         timeout: float = 8.0,
     ):
         if isinstance(timeout, bool) or not math.isfinite(timeout) or not 0 < timeout <= 30:
             raise ValueError("UI worker timeout must be in (0, 30] seconds")
         if plugin_title not in supported_plugin_titles():
-            raise ValueError("UI_PLUGIN_TITLE_UNSUPPORTED")
+            _verify_installation_title(installation, plugin_title)
         if pid is not None and (type(pid) is not int or pid <= 0):
             raise ValueError("Invalid PID")
         self.pid, self.instance, self.owner_hwnd = pid, None, owner_hwnd
         # The target entry title belongs to the verified bundle/profile this client came from.
         self.plugin_title = plugin_title
+        self.installation = dict(installation) if installation is not None else None
         self.timeout = float(timeout)
         if instance is not None:
             self.bind(instance, owner_hwnd=owner_hwnd)
@@ -987,6 +1010,8 @@ class UIWorkerClient:
             "bootstrap": bootstrap,
             "plugin_title": self.plugin_title,
         }
+        if self.installation is not None:
+            payload["installation"] = self.installation
         if reviewed_menu is not None:
             payload["reviewed_menu"] = reviewed_menu
         if reviewed_control is not None:

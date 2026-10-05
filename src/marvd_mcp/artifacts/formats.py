@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..presets.export_profiles import ExportError
-from .paths import InspectionLimits, text_lines
+from .paths import InspectionLimits, file_record, text_lines
 
 
 @dataclass(frozen=True)
@@ -372,23 +372,70 @@ class OpenUSDInspector:
     def __call__(self, path: Path, limits: InspectionLimits) -> FormatInspection:
         try:
             sdf = importlib.import_module("pxr.Sdf")
+            usd_utils = importlib.import_module("pxr.UsdUtils")
         except ImportError:
             return FormatInspection(
                 "unavailable", reference_state="unavailable", reason_code="OPENUSD_NOT_INSTALLED"
             )
         try:
+            path = Path(path)
+            before = file_record(path, limits)
             layer = sdf.Layer.OpenAsAnonymous(str(path))
             if layer is None:
                 raise ExportError("USD_LAYER_INVALID")
-            text = layer.ExportToString()
-            if type(text) is not str or not text.startswith("#usda"):
-                raise ExportError("USD_LAYER_SERIALIZATION_INVALID")
-            refs = usd_asset_references(text, limits)
+            references = {}
+            records = asset_paths = asset_text_bytes = 0
+            callback_error = None
+
+            def refuse(reason):
+                nonlocal callback_error
+                callback_error = ExportError(reason)
+                raise callback_error
+
+            def visit_spec(_path):
+                nonlocal records
+                records += 1
+                if records > limits.max_records:
+                    refuse("USD_RECORD_LIMIT")
+
+            def collect_asset(authored_path):
+                nonlocal asset_paths, asset_text_bytes
+                if type(authored_path) is not str:
+                    refuse("USD_ASSET_PATH_INVALID")
+                if authored_path:
+                    asset_paths += 1
+                    asset_text_bytes += len(authored_path.encode("utf-8"))
+                    if asset_paths > limits.max_files:
+                        refuse("USD_REFERENCE_LIMIT")
+                    if asset_text_bytes > limits.max_text_bytes:
+                        refuse("USD_TEXT_LIMIT")
+                    references[authored_path] = None
+                return authored_path
+
+            try:
+                layer.Traverse(sdf.Path.absoluteRootPath, visit_spec)
+                # The official visitor returns authored paths, including asset
+                # arrays and composition dependencies, without composing a stage.
+                # Identity replacement touches only this anonymous in-memory layer;
+                # keep empty array entries and never save/export the layer.
+                usd_utils.ModifyAssetPaths(layer, collect_asset, True)
+            except Exception:
+                if callback_error is not None:
+                    raise callback_error
+                raise
+            if callback_error is not None:
+                raise callback_error
+            if file_record(path, limits) != before:
+                raise ExportError("ARTIFACT_CHANGED_DURING_INSPECTION")
             return FormatInspection(
                 "passed",
-                refs,
+                tuple(references),
                 details={
                     "parser": "OpenUSD.Sdf.Layer.OpenAsAnonymous",
+                    "asset_path_visitor": "OpenUSD.UsdUtils.ModifyAssetPaths",
+                    "spec_count": records,
+                    "authored_asset_path_count": asset_paths,
+                    "asset_path_text_bytes": asset_text_bytes,
                     "scope": "layer_syntax_and_authored_assets_not_composed_mesh_or_consumer",
                 },
             )

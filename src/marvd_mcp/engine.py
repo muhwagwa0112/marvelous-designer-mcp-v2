@@ -39,6 +39,8 @@ API_ALIASES = {
     ("pattern_api", "GetPatternSize"): ("pattern_api", "GetPatternCount"),
 }
 
+SCENE_REPLACING_WORKFLOWS = {"new_project", "open_project"}
+
 
 class Engine:
     def __init__(self, context: RuntimeContext | None = None) -> None:
@@ -185,6 +187,15 @@ class Engine:
                     result=self.context.launch(),
                 )
             except Exception as error:
+                if str(error).startswith("MD_WMI_LAUNCH_OUTCOME_UNKNOWN"):
+                    result = self._result(
+                        status=ResultStatus.UNKNOWN_OUTCOME,
+                        capability_id="local.app.launch",
+                        error=str(error),
+                    )
+                    result.update(changed=None, automatic_retry_allowed=False,
+                                  reason_code="MD_WMI_LAUNCH_OUTCOME_UNKNOWN")
+                    return result
                 return self._result(
                     status=ResultStatus.ERROR,
                     capability_id="local.app.launch",
@@ -296,9 +307,17 @@ class Engine:
         confirmation_token: str | None = None,
         timeout: float = 120.0,
         risk: Risk | None = None,
+        checkpoint: bool = True,
+        skip_guard: bool = False,
     ) -> dict[str, Any]:
         arguments = arguments or {}
         if self.context.bridge is not None:
+            if workflow == "new_project":
+                return self._new_project_v3(arguments, pid=pid,
+                    confirmation_token=confirmation_token, timeout=timeout)
+            if workflow == "open_project":
+                return self._open_project_v3(arguments, pid=pid,
+                    confirmation_token=confirmation_token, timeout=timeout)
             result = self._invoke_v3(
                 DispatchOperation(
                     kind="workflow",
@@ -331,6 +350,8 @@ class Engine:
             else Risk.MUTATING
         )
         capability = self._workflow_capability(workflow, risk or default_risk)
+        if workflow in SCENE_REPLACING_WORKFLOWS:
+            capability = capability.model_copy(update={"risk": Risk.DESTRUCTIVE})
         if workflow in {"checkpoint", "save_project"} and arguments.get("path"):
             path_decision = analyze_output_path("ExportZPrj", [arguments["path"]], {})
             if path_decision.error:
@@ -343,17 +364,35 @@ class Engine:
             if path_decision.requires_confirmation:
                 capability = capability.model_copy(update={"risk": Risk.DESTRUCTIVE})
                 arguments = {**arguments, "path_policy_reason": path_decision.reason}
+        operation = DispatchOperation(
+            kind="probe" if workflow == "runtime_manifest" else "workflow",
+            capability_id=capability.id,
+            workflow=workflow,
+            kwargs=arguments,
+        )
+        if not skip_guard:
+            guarded = self._guard(
+                capability,
+                operation.model_dump(mode="json", exclude={"capability_id"}),
+                confirmation_token,
+            )
+            if guarded:
+                return guarded
+        if workflow in SCENE_REPLACING_WORKFLOWS and checkpoint and self.transactions.active() is None:
+            checkpoint_result = self._automatic_checkpoint(pid, timeout)
+            if checkpoint_result.get("status") != "ok":
+                checkpoint_result.setdefault("warnings", []).append(
+                    f"Original operation {capability.id} was not dispatched "
+                    "because checkpointing failed"
+                )
+                return checkpoint_result
         result = self._dispatch_operation(
             capability,
-            DispatchOperation(
-                kind="probe" if workflow == "runtime_manifest" else "workflow",
-                capability_id=capability.id,
-                workflow=workflow,
-                kwargs=arguments,
-            ),
+            operation,
             pid=pid,
             confirmation_token=confirmation_token,
             timeout=timeout,
+            skip_guard=True,
         )
         if workflow == "runtime_manifest" and result.get("status") == "ok":
             runtime = result.get("result")
@@ -361,6 +400,62 @@ class Engine:
                 self.registry.save_runtime(runtime)
                 result["coverage"] = self.registry.coverage()
         return result
+
+    def _new_project_v3(self, arguments, *, pid, confirmation_token, timeout):
+        from .project_operations import execute_new, prepare_new
+        from .shared.protocol import positive_seconds
+
+        capability = Capability(id="workflow.new_project", title="New Marvelous Designer project",
+                                domain="project", route=Route.WORKFLOW, risk=Risk.DESTRUCTIVE)
+        try:
+            timeout = positive_seconds(timeout)
+            if self.context.bridge.profile_version != 3:
+                raise ValueError("PROJECT_NEW_REQUIRES_BROKER_ROUTE")
+            if not self.context.bridge.allow_local_edits:
+                raise ValueError("LOCAL_EDIT_POLICY_REQUIRED")
+            session = self.context.bridge.session(pid)
+            scope, operation = prepare_new(session, arguments)
+        except (ValueError, RuntimeError, OSError, LookupError) as error:
+            return self._result(status=ResultStatus.PRECONDITION_FAILED,
+                                capability_id=capability.id, error=str(error))
+        guarded = self._guard(capability, scope, confirmation_token)
+        if guarded:
+            return guarded
+        try:
+            return execute_new(session, operation, scope, approval_id=self.context.new_id(), timeout=timeout)
+        except (ValueError, RuntimeError, OSError, LookupError) as error:
+            result = self._result(status=ResultStatus.UNKNOWN_OUTCOME,
+                                  capability_id=capability.id, error=str(error))
+            result.update(changed=None, automatic_retry_allowed=False)
+            return result
+
+    def _open_project_v3(self, arguments, *, pid, confirmation_token, timeout):
+        from .project_operations import execute_open, prepare_open
+        from .shared.protocol import positive_seconds
+
+        capability = Capability(id="workflow.open_project", title="Open Marvelous Designer project",
+                                domain="project", route=Route.WORKFLOW, risk=Risk.DESTRUCTIVE)
+        try:
+            timeout = positive_seconds(timeout)
+            if self.context.bridge.profile_version != 3:
+                raise ValueError("PROJECT_OPEN_REQUIRES_BROKER_ROUTE")
+            if not self.context.bridge.allow_local_edits:
+                raise ValueError("LOCAL_EDIT_POLICY_REQUIRED")
+            session = self.context.bridge.session(pid)
+            scope, operation = prepare_open(session, arguments)
+        except (ValueError, RuntimeError, OSError, LookupError) as error:
+            return self._result(status=ResultStatus.PRECONDITION_FAILED,
+                                capability_id=capability.id, error=str(error))
+        guarded = self._guard(capability, scope, confirmation_token)
+        if guarded:
+            return guarded
+        try:
+            return execute_open(session, operation, scope, approval_id=self.context.new_id(), timeout=timeout)
+        except (ValueError, RuntimeError, OSError, LookupError) as error:
+            result = self._result(status=ResultStatus.UNKNOWN_OUTCOME,
+                                  capability_id=capability.id, error=str(error))
+            result.update(changed=None, automatic_retry_allowed=False)
+            return result
 
     def _automatic_checkpoint(self, pid: int | None, timeout: float) -> dict[str, Any]:
         directory = self.context.state_root / "checkpoints"
@@ -842,6 +937,47 @@ class Engine:
                 error=str(error),
             )
 
+    def transaction_recover(
+        self, transaction_id: str, action: str = "inspect", *,
+        preparation: dict[str, Any] | None = None, confirmation_token: str | None = None,
+    ) -> dict[str, Any]:
+        if self.context.bridge is None:
+            return self._result(status=ResultStatus.PRECONDITION_FAILED,
+                                capability_id="transaction.recover", error="V3_BRIDGE_REQUIRED")
+        transactions = self.context.bridge.transactions
+        try:
+            if action == "inspect":
+                return transactions.inspect_recovery(transaction_id)
+            if action not in {"commit", "rollback"}:
+                raise ValueError("TRANSACTION_RECOVERY_ACTION_INVALID")
+            if preparation is None:
+                if confirmation_token is not None:
+                    raise ValueError("TRANSACTION_RECOVERY_PREPARATION_REQUIRED")
+                preparation = transactions.prepare_recovery(transaction_id, action)
+            from .shared.codec import verify
+            if not isinstance(preparation, dict) or not verify(preparation, self.context.bridge.secret):
+                raise ValueError("TRANSACTION_RECOVERY_PREPARATION_INVALID")
+            if preparation.get("transaction_id") != transaction_id or preparation.get("action") != action:
+                raise ValueError("TRANSACTION_RECOVERY_PREPARATION_MISMATCH")
+        except (ValueError, RuntimeError, OSError, LookupError) as error:
+            return self._result(status=ResultStatus.PRECONDITION_FAILED,
+                                capability_id="transaction.recover", error=str(error))
+        capability = Capability(id="transaction.recover", title="Recover interrupted transaction",
+                                domain="project", route=Route.WORKFLOW, risk=Risk.DESTRUCTIVE)
+        guarded = self._guard(capability, {"preparation": preparation}, confirmation_token)
+        if guarded:
+            guarded["preparation"] = preparation
+            return guarded
+        try:
+            return transactions.apply_recovery(
+                transaction_id, preparation, recovery_acknowledgement=self.context.new_id(),
+            )
+        except (ValueError, RuntimeError, OSError, LookupError) as error:
+            result = self._result(status=ResultStatus.UNKNOWN_OUTCOME,
+                                  capability_id=capability.id, error=str(error))
+            result.update(changed=None, automatic_retry_allowed=False)
+            return result
+
     def transaction_rollback(
         self,
         transaction_id: str,
@@ -884,6 +1020,8 @@ class Engine:
             {"path": transaction.checkpoint_path},
             pid=pid,
             timeout=120.0,
+            checkpoint=False,
+            skip_guard=True,
         )
         if loaded.get("status") == "ok":
             self.transactions.set_status(transaction_id, "rolled_back")

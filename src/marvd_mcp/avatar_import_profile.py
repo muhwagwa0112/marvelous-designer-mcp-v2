@@ -14,7 +14,7 @@ import math
 
 from .contracts import runtime_fingerprint
 from .shared.codec import digest
-from .shared.import_options import FBX_IMPORT_FIELD_TYPES
+from .shared.import_options import FBX_IMPORT_FIELD_TYPES, OPTIONAL_IMPORT_FIELD_TYPES
 
 SIGNATURE = 'ImportAvatar(arg0: str, arg1: Marvelous::ImportExportOption) -> bool'
 OBSERVED_SOURCE = 'artifacts/host-fixtures/export-runtime-manifest.json'
@@ -69,8 +69,8 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
     """Return the binding and explicit native-codec options from observations.
 
     Preserve all supported observed values without coercion or export-specific
-    overrides. Missing/changed field types and unavailable fields other than the
-    exact recorded bExportAnimation mismatch require a new profile review.
+    overrides. Only bExportAnimation and specifically named optional descriptors
+    may be omitted on an observed AttributeError. Other schema changes refuse.
     The caller owns a valid checkpoint and live empty-avatar observation; the
     historical manifest's scene is not evidence for either precondition.
     """
@@ -107,7 +107,21 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
             if observed[name].get('value') is not False:
                 raise ValueError('AVATAR_IMPORT_OPTION_SCHEMA_CHANGED:' + name)
             field_types[name] = kind
-    if len(observed) != len(rows) or set(observed) != set(field_types) | {'bExportAnimation'}:
+    optional_unavailable = set()
+    for name, kind in OPTIONAL_IMPORT_FIELD_TYPES.items():
+        if name not in observed:
+            continue  # Older whitelists did not probe this field; do not invent a value.
+        row = observed[name]
+        if (row.get('default_observed') is False and row.get('documented_type') == kind
+                and row.get('error') == 'AttributeError'
+                and 'value' not in row and 'runtime_type' not in row):
+            optional_unavailable.add(name)
+        else:
+            # The ordinary strict type/value checks below admit only real bool
+            # observations and preserve their defaults, including True.
+            field_types[name] = kind
+    if (len(observed) != len(rows)
+            or set(observed) != set(field_types) | {'bExportAnimation'} | optional_unavailable):
         raise ValueError('AVATAR_IMPORT_OPTION_SCHEMA_CHANGED')
     unavailable = observed['bExportAnimation']
     if (
@@ -157,7 +171,7 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
         'options_source': 'https://developer.marvelousdesigner.com/optiontype.html',
         'observed_signature_source': OBSERVED_SOURCE,
         'option_fields_provenance': 'observed_runtime_types_and_explicit_observed_values',
-        'unavailable_documented_fields': ['bExportAnimation'],
+        'unavailable_documented_fields': ['bExportAnimation', *sorted(optional_unavailable)],
         'scope': 'native avatar import and count/presence only; source identity, geometry, '
         'units, scale, axes, pose, arrangement, collision and fit unqualified',
     }

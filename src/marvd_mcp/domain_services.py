@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 
@@ -78,7 +79,16 @@ def run_domain(
             "requires": "reviewed runtime bindings and native observation adapters",
         }
     session = context.bridge.session(pid)
-    handler = factory(session, profile_id)
+    try:
+        handler = factory(session, profile_id)
+    except ValueError as error:
+        if str(error) != 'EXPORT_UNSAVED_PROJECT_REQUIRES_CHECKPOINT':
+            raise
+        # Export adapters refuse this observed no-file state while constructing
+        # the handler, before any export, source import or domain mutation.
+        return {'status': 'precondition_failed', 'reason_code': str(error),
+                'effect_state': 'none', 'native_mutation_started': False,
+                'required_preparation': 'save_project_or_owned_checkpoint'}
     return handler(payload, cancel=cancel)
 
 
@@ -113,7 +123,42 @@ def submit_domain_job(*, kind: str, request: dict[str, Any], root=None) -> dict[
     return {"status": "submitted", "job": job, "job_id": job.get("job_id")}
 
 
-MUTATION_DOMAINS = frozenset({"export", "simulation", "animation", "advanced"})
+MUTATION_DOMAINS = frozenset({"recipe", "export", "simulation", "animation", "advanced", "avatar"})
+
+
+def plan_store_root(context, plan_id: str | None = None) -> Path:
+    """New plans use the broker store; existing legacy plans stay in place.
+
+    Prefer the canonical record even if invalid: never fall back to an older
+    record with the same id after a signature or state failure.
+    """
+    bridge = context.bridge
+    if bridge is None:
+        raise ValueError("V3_BRIDGE_REQUIRED")
+    canonical = Path(bridge.root) / "plans"
+    if plan_id is not None:
+        from .shared.protocol import strict_uuid
+
+        filename = strict_uuid(plan_id) + ".json"
+        if (canonical / filename).exists():
+            return canonical
+        legacy = Path(context.state_root) / "sealed-plans"
+        if (legacy / filename).is_file():
+            return legacy
+    return canonical
+
+
+def scene_inspection_result(snapshot: dict[str, Any]) -> dict[str, Any]:
+    """Expose the same observed document identity the fixture guard compares."""
+    from .workorder.policy import document_session_ref
+
+    result = {"status": "ok", "snapshot": snapshot}
+    observation = snapshot.get("document_observation") or {}
+    if snapshot.get("document_id") is not None and "document_generation" in observation:
+        result["document_session_ref"] = document_session_ref(
+            snapshot["document_id"], observation["document_generation"]
+        )
+    return result
 
 
 def deployment_anchor(context) -> str | None:

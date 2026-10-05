@@ -354,6 +354,7 @@ def _refresh_lifecycle_inventory(inventory, profiles):
                         if simulations[name]['profile'].get('mode') == 'observed_settling']
     animation_ready = [name for name, value in animations.items()
                        if animation_keys <= value.keys()
+                       and value.get('cadence_measurement_only') is not True
                        and value['simulation_profile'] in simulation_wired
                        and value['motion_load_profile'] in animations
                        and (value.get('export_profile_id') in profiles.get('export', {})

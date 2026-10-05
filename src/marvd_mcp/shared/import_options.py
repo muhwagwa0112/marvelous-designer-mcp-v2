@@ -11,3 +11,10 @@ FBX_IMPORT_FIELD_TYPES = {
     'bCreateAvatarCacheAnimation': 'bool',
     'bCreateAvatarBlendShapeAnimation': 'bool',
 }
+
+# Documented optional descriptors. Probe by reading the actual constructed DTO;
+# an absent descriptor must remain an AttributeError observation, not a default.
+OPTIONAL_IMPORT_FIELD_TYPES = {
+    'bAutoTranslate': 'bool',
+    'bAutoCreateFittingSuit': 'bool',
+}

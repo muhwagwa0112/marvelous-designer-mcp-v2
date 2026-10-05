@@ -305,6 +305,8 @@ class _GrantBoundClient(DispatcherClientV3):
 def create_external_service(session) -> PreparedExternalActions:
     """Connect an actual NativeSession; no service API can issue an approval grant."""
     bridge = session.bridge
+    if getattr(bridge, "profile_version", 3) != 3:
+        raise StateConflict("EXTERNAL_V4_ADAPTER_UNAVAILABLE")
     instance = session.instance
     if not isinstance(instance, InstanceIdentity):
         raise StateConflict("BOOTSTRAPPED_NATIVE_SESSION_REQUIRED")

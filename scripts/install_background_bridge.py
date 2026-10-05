@@ -26,7 +26,8 @@ from scripts.build_win32_bootstrap import build_native_bootstrap
 
 
 def install(*, destination, qt_dependencies, executable, registration, runtime=None,
-            retopology_dialog=None, consumers=None, qt_sdk_path=None, host_cadence=None):
+            retopology_dialog=None, consumers=None, qt_sdk_path=None, host_cadence=None,
+            plugin_title=None):
     from scripts.prepare_final_policy import _consumers, _normalize_consumers, build_policy
 
     resolved_consumers = None
@@ -37,6 +38,10 @@ def install(*, destination, qt_dependencies, executable, registration, runtime=N
         _normalize_consumers(consumers)
     root = Path(destination).resolve()
     executable, registration = Path(executable).resolve(strict=True), Path(registration).resolve(strict=True)
+    from marvd_mcp.process import find_md_instances
+    if any(Path(instance.get('exe') or '').resolve() == executable
+           for instance in find_md_instances()):
+        raise RuntimeError('MD_MUST_BE_CLOSED_FOR_INSTALL: the running app rewrites its plug-in registry on exit')
     anchor = root / 'deployments' / str(uuid.uuid4())
     state = anchor / 'state' / 'v3'
     state.mkdir(parents=True)
@@ -48,6 +53,7 @@ def install(*, destination, qt_dependencies, executable, registration, runtime=N
         raise ValueError('INSTALL_SECRET_ACL_REQUIRED')
     bindings, profiles = None, None
     outputs = root / 'outputs'
+    outputs.mkdir(parents=True, exist_ok=True)
     if qt_sdk_path is None:
         sdk = root / 'qt-sdk/6.10.3/msvc2022_64'
         qt_sdk_path = sdk if (sdk / 'lib/Qt6Core.lib').is_file() else None
@@ -102,6 +108,10 @@ def install(*, destination, qt_dependencies, executable, registration, runtime=N
             profiles['export']['usd_animation_cache'] = cache
             profiles['animation']['record_current'] = {
                 'kind': 'native_current_animation', 'export_profile_id': 'usd_animation_cache'}
+        if {'obj_export', 'usd_export'} <= profiles['export'].keys():
+            from marvd_mcp.current_usd_export import install_current_usd_profile
+
+            install_current_usd_profile(profiles)
         output_roots.extend(Path(path) for path in compiled['inventory']['artifact_roots'])
         if retopology_dialog is not None and 'obj_export' in profiles['export']:
             profiles['advanced']['native_retopology'] = {
@@ -140,6 +150,7 @@ def install(*, destination, qt_dependencies, executable, registration, runtime=N
         root / 'bundles', sidecar_path=anchor / 'bridge-v3.json', state_root=state,
         artifact_roots=output_roots, secret_ref='file:' + str(secret),
         profile_id='core' if runtime is None else 'final-candidate', source_root=REPO,
+        plugin_title=plugin_title,
         native_bindings=bindings, domain_profiles=profiles,
         qt_dependency_root=qt_dependencies, python_stable_abi_dll=executable.parent / 'python3.dll',
     )
@@ -164,10 +175,18 @@ def install(*, destination, qt_dependencies, executable, registration, runtime=N
                      'm_SourceType': 'script'})
     atomic_write_bytes(anchor / 'registration.before.json', existing)
     atomic_write_json(registration, settings)
-    record['native_bootstrap_binding'] = str(build_native_bootstrap(
-        wrapper_path=Path(record['wrapper_path']), sidecar_path=Path(record['sidecar_path']),
-        registration_path=registration, executable_path=executable,
-        output_root=root / 'native-bootstrap', qt_sdk_path=qt_sdk_path))
+    installed_registration = registration.read_bytes()
+    try:
+        record['native_bootstrap_binding'] = str(build_native_bootstrap(
+            wrapper_path=Path(record['wrapper_path']), sidecar_path=Path(record['sidecar_path']),
+            registration_path=registration, executable_path=executable,
+            output_root=root / 'native-bootstrap', qt_sdk_path=qt_sdk_path))
+    except Exception:
+        if registration.read_bytes() == installed_registration:
+            atomic_write_bytes(registration, existing)
+        raise
+    record['registration_path'] = str(registration)
+    record['broker_root'] = str(root / 'broker')
     record.update(key_provisioned=True, acl_configured=True, registration_performed=True)
     record['deployment_path'] = str(anchor / 'deployment.json')
     atomic_write_json(anchor / 'deployment.json', record)
@@ -185,7 +204,21 @@ def main():
     parser.add_argument('--retopology-dialog', type=Path)
     parser.add_argument('--consumers', type=Path)
     parser.add_argument('--qt-sdk', type=Path)
+    parser.add_argument('--plugin-title', help='Distinct signed title for an isolated v3 installation')
+    parser.add_argument('--host-cadence-job', help='Authenticate a completed recording component of the current installation for cadence calibration')
+    parser.add_argument('--host-cadence-deployment', type=Path,
+                        help='Explicit source deployment for the measured cadence job; the new runtime must still match')
     args = parser.parse_args()
+    host_cadence = None
+    if args.host_cadence_deployment is not None and not args.host_cadence_job:
+        parser.error('--host-cadence-deployment requires --host-cadence-job')
+    if args.host_cadence_job:
+        if args.runtime is None:
+            parser.error('--host-cadence-job requires --runtime')
+        from marvd_mcp.recording_calibration import load_recording_calibration
+
+        host_cadence = load_recording_calibration(
+            args.host_cadence_deployment or args.destination / 'deployment.json', args.host_cadence_job)
     consumers = None
     if args.consumers is not None:
         from scripts.prepare_final_policy import _normalize_consumers
@@ -199,7 +232,7 @@ def main():
                      runtime=loads(args.runtime.read_bytes()) if args.runtime else None,
                      retopology_dialog=loads(args.retopology_dialog.read_bytes()) if args.retopology_dialog else None,
                      consumers=consumers,
-                     qt_sdk_path=args.qt_sdk)
+                     qt_sdk_path=args.qt_sdk, plugin_title=args.plugin_title, host_cadence=host_cadence)
     print(record['deployment_path'])
 
 

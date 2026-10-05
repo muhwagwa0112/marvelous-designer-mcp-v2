@@ -303,6 +303,11 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False, 
     # The observer is resolved before the writer, the checkpoint and the import: a run that
     # cannot observe the loaded motion must not change the document at all.
     observer = resolve_motion_observer(session, config)
+    source_preflight = getattr(observer, 'preflight_source', None)
+    if source_preflight is not None:
+        if not callable(source_preflight):
+            raise ValueError('MOTION_OBSERVER_SOURCE_PREFLIGHT_INVALID')
+        source_preflight(session, motion)
     measured_source = None
     source_scale = None
     multiplier = 1.0
@@ -344,6 +349,8 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False, 
         grant = (session.bridge.job_context or {}).get('policy_grant') or {}
         if grant.get('mutation') is not True or not grant.get('fixture_ref'):
             raise ValueError('MOTION_IMPORT_OWNED_FIXTURE_REQUIRED')
+        if source_preflight is not None:
+            source_preflight(session, motion)
         checkpoint = session.checkpoint({'purpose': 'animation_motion_import'})
         if checkpoint.get('valid') is not True:
             return {
@@ -373,6 +380,8 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False, 
         }
         if source_scale is not None:
             operation['args'][1]['fields']['scale'] = source_scale
+        if source_preflight is not None:
+            source_preflight(session, motion)
         result = session.call(
             operation,
             timeout=config['timeout'],

@@ -555,6 +555,13 @@ def default_runner(job: dict) -> dict:
                 preflight_stage_payload(
                     runtime.bridge, request['payload'], request.get('pid'), request['profile_id']
                 )
+            from .fixture_document import FixtureDocumentRefused, require_project_document
+
+            try:
+                require_project_document(job, runtime.bridge, pid=request.get('pid'))
+            except FixtureDocumentRefused as error:
+                return {'status': 'precondition_failed', 'reason_code': str(error),
+                        'effect_state': 'none', 'requested_operation_state': 'not_submitted'}
             from ..workflows.final_scenarios import FINAL_SCENARIOS
 
             if request["domain"] == "recipe" and request["profile_id"] in FINAL_SCENARIOS:
@@ -687,7 +694,17 @@ def plan_runner(job: dict) -> dict:
         bridge = runtime.bridge
         with bridge.job(job_binding(job)):
             session = bridge.session(request.get("pid"))
-            runner = WorkflowRunner(session, Path(bridge.root) / "plans", bridge.secret)
+            from .fixture_document import FixtureDocumentRefused, require_project_document
+
+            try:
+                require_project_document(job, bridge, session=session)
+            except FixtureDocumentRefused as error:
+                return {'status': 'precondition_failed', 'reason_code': str(error),
+                        'effect_state': 'none', 'requested_operation_state': 'not_submitted'}
+            from ..domain_services import plan_store_root
+
+            runner = WorkflowRunner(session,
+                plan_store_root(runtime, rollback_plan_id or request.get("plan_id")), bridge.secret)
             if rollback_plan_id:
                 # The broker issues the own-checkpoint grant; the runtime cannot restore without
                 # it, and the plan record supplies the exact checkpoint it is bound to.

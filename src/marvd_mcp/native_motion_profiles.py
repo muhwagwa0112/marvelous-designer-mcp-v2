@@ -8,6 +8,13 @@ from .shared.codec import digest
 
 
 def install_external_motion_profiles(runtime, bindings, profiles):
+    from .static_avatar_import import install_static_avatar_profile
+
+    install_static_avatar_profile(runtime, bindings, profiles)
+    from .simulation_quality import GETTER, build_simulation_quality_bindings
+
+    if GETTER in bindings:
+        bindings.update(build_simulation_quality_bindings(runtime, bindings))
     fingerprint = runtime_fingerprint(runtime)
     for module, function, signature, adapter, effects, preconditions in (
         ('pattern_api', 'SetArrangementPosition',
@@ -90,4 +97,10 @@ def install_external_motion_profiles(runtime, bindings, profiles):
                                'fixture_id': 'matched-motion-owned-document',
                                'safe_stop_on_failure': True, 'continuous_chunks_verified': False,
                                'topology_policy': 'fixed'},
+    }
+    # Calibration records its own bounded scene mutation. A later full journey
+    # can start again from its original garment with the measured host cadence.
+    profiles['animation']['measure_motion_cadence'] = {
+        **deepcopy(profiles['animation']['external_motion']),
+        'cadence_measurement_only': True,
     }
