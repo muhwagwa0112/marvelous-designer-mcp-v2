@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 import test_native_broker_acquisition
 
-from marvd_mcp.broker import client as broker_client
+from marvd_mcp.broker import wmi_launch
 from scripts import native_driver_broker as acquisition
 from scripts.native_driver_support import write_attempt
 
@@ -16,18 +16,20 @@ scope = test_native_broker_acquisition.scope
 
 
 def dual_process(scope, monkeypatch, fault=None):
-    popen = broker_client.subprocess.Popen
+    launch = wmi_launch.launch_fixed_broker  # the scope fixture's offline WMI stand-in
     expected = acquisition._expected_interpreters()
 
-    def spawn(command, **kwargs):
-        child = popen(command, **kwargs)
-        old = child.pid
+    def spawn(root, executable, env, *, timeout):
+        child = launch(root, executable, env, timeout=timeout)
+        command = child["command"]
+        old = child["pid"]
         launcher, service = 35476, 16748
-        child.pid = launcher
+        child["pid"] = launcher
         state = scope.state
         state["identities"][launcher] = {**state["identities"].pop(old), "pid": launcher}
         state["parents"][launcher] = state["parents"].pop(old)
         state["commands"][launcher] = state["commands"].pop(old)
+        child["process_identity"] = dict(state["identities"][launcher])
         state["alive"].remove(old)
         state["alive"].update((launcher, service))
         start = datetime.fromisoformat(state["identities"][launcher]["process_created_at"])
@@ -49,7 +51,8 @@ def dual_process(scope, monkeypatch, fault=None):
         if fault == "argv":
             state["commands"][service].append("--foreign-option")
         if fault == "root":
-            state["commands"][service][-2] = str(scope.authority) + "-foreign"
+            root_index = state["commands"][service].index("--root") + 1
+            state["commands"][service][root_index] = str(scope.authority) + "-foreign"
         if fault == "order":
             state["identities"][service]["process_created_at"] = (
                 start - timedelta(seconds=1)
@@ -58,7 +61,7 @@ def dual_process(scope, monkeypatch, fault=None):
             state["alive"].remove(launcher)
         return child
 
-    monkeypatch.setattr(broker_client.subprocess, "Popen", spawn)
+    monkeypatch.setattr(wmi_launch, "launch_fixed_broker", spawn)
 
 
 def test_original_venv_launcher_direct_base_child_are_separately_recorded_and_reused(

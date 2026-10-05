@@ -63,7 +63,12 @@ def _validate_lineage(launched, launcher_identity, expected, lineage):
     launcher, service = lineage["launcher"], lineage["service"]
     if launcher["process"] != launcher_identity or launcher_identity["pid"] != launched["pid"]:
         raise ValueError("BROKER_LAUNCHER_IDENTITY_CHANGED")
-    if launcher["parent_pid"] != launched["launcher_pid"]:
+    if launched.get("launch_method") == "local_wmi":
+        # Win32_Process.Create parents the process to the WMI provider host, not the caller, so
+        # the parent PID proves nothing; the launcher must be the identity wmi_launch verified.
+        if launched.get("process_identity") != launcher_identity:
+            raise ValueError("BROKER_LAUNCHER_PARENT_MISMATCH")
+    elif launcher["parent_pid"] != launched["launcher_pid"]:
         raise ValueError("BROKER_LAUNCHER_PARENT_MISMATCH")
     separate = service["process"]["pid"] != launched["pid"]
     for detail, executable in (
@@ -94,11 +99,24 @@ def _validate_lineage(launched, launcher_identity, expected, lineage):
         raise ValueError("BROKER_SAME_PROCESS_LINEAGE_MISMATCH")
 
 
+def _expected_command(launched, root):
+    """The exact argv this driver's launcher produces for the recorded launch method."""
+    if launched.get("launch_method") == "local_wmi":
+        sid, session_id = launched.get("sid"), launched.get("session_id")
+        if type(sid) is not str or not sid or type(session_id) is not int:
+            raise ValueError("BROKER_LAUNCH_IDENTITY_MISMATCH")
+        return [
+            str(Path(sys.executable).resolve()), "-m", "marvd_mcp.cli", "--root", str(root),
+            "broker-serve", "--expected-user-sid", sid, "--expected-session-id", str(session_id),
+        ]
+    return [sys.executable, "-m", "marvd_mcp.cli", "--root", str(root), "broker-serve"]
+
+
 def _observe_lineage(launched, launcher_identity, expected, service_pid):
     """Bracket service observation with launcher observations while both are alive.
 
     A disappeared launcher, unobservable metadata or either reused PID is a refusal.
-    This is only called following our original Popen, or to revalidate its recorded chain.
+    This is only called following our original launch, or to revalidate its recorded chain.
     """
     try:
         launcher = _process_detail(launched["pid"])
@@ -197,8 +215,7 @@ class ServiceAcquisition:
             or record["service"]["pid"] != record["process"]["pid"]
             or launched["environment"].get("MARVD_BROKER_ROOT") != str(self.root)
             or launched["cwd"] != str(self.root)
-            or launched["command"]
-            != [sys.executable, "-m", "marvd_mcp.cli", "--root", str(self.root), "broker-serve"]
+            or launched["command"] != _expected_command(launched, self.root)
             or expected["launcher"]["path"] != str(Path(sys.executable).resolve())
             or expected["base"]["path"]
             != str(Path(getattr(sys, "_base_executable", sys.executable)).resolve())

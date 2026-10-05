@@ -28,6 +28,8 @@ def complete_contract_runtime():
         "fabric_api": {"GetFabricIndexForPattern", "AssignFabricToPattern"},
         "import_api": {"ImportZprjW"},
         "export_api": {"ExportZPrjW"},
+        # The final profile has required NewProject since b220ef6 (project_operations).
+        "utility_api": {"NewProject"},
     }
     for module, names in selected.items():
         rows = value["modules"].setdefault(module, {"functions": []})["functions"]

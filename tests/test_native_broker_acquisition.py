@@ -11,9 +11,14 @@ from types import SimpleNamespace
 import pytest
 
 from marvd_mcp.broker import client as broker_client
+from marvd_mcp.broker import wmi_launch
 from marvd_mcp.shared import bootstrap
 from scripts import native_driver_broker as acquisition
 from scripts.native_driver_support import latest_attempt, write_attempt
+
+
+SYNTHETIC_SID = "S-1-5-21-0-0-0-1001"
+WMI_PROVIDER_PID = 777
 
 
 @pytest.fixture
@@ -39,6 +44,7 @@ def scope(tmp_path, monkeypatch):
         "identities": {},
         "parents": {},
         "commands": {},
+        "validated": [],
     }
     expected = {
         "launcher": {"path": str(Path(sys.executable).resolve()), "sha256": "a" * 64},
@@ -68,8 +74,14 @@ def scope(tmp_path, monkeypatch):
     monkeypatch.setattr(broker_client, "broker_ready", lambda *a, **k: state["live"])
     monkeypatch.setattr(broker_client, "read_descriptor", lambda *a: state["descriptor"])
 
-    def spawn(command, **kwargs):
-        state["starts"].append((command, kwargs))
+    def spawn(root, executable, env, *, timeout):
+        # Offline stand-in for the single local WMI Win32_Process.Create (broker.wmi_launch);
+        # the env is what client.launch_broker built, so env assertions still cover that seam.
+        command = [
+            str(Path(executable).resolve()), "-m", "marvd_mcp.cli", "--root", str(root),
+            "broker-serve", "--expected-user-sid", SYNTHETIC_SID, "--expected-session-id", "1",
+        ]
+        state["starts"].append((command, {"env": dict(env), "timeout": timeout}))
         pid = 4000 + len(state["starts"])
         created = datetime(2026, 9, 26, 13, 26, 58, 97444, tzinfo=UTC) + timedelta(
             seconds=len(state["starts"]) - 1
@@ -80,7 +92,8 @@ def scope(tmp_path, monkeypatch):
             "executable_identity": "a" * 64,
             "executable_path": sys.executable,
         }
-        state["parents"][pid] = os.getpid()
+        # Win32_Process.Create parents the new process to the WMI provider host, not the caller.
+        state["parents"][pid] = WMI_PROVIDER_PID
         state["commands"][pid] = list(command)
         state["alive"].add(pid)
         state["live"] = state["descriptor"] = {
@@ -92,9 +105,25 @@ def scope(tmp_path, monkeypatch):
             "schema_version": 1,
             "pipe": "synthetic-pipe",
         }
-        return SimpleNamespace(pid=pid)
+        return {
+            "pid": pid,
+            "creation_flags": "wmi_breakaway",
+            "command": command,
+            "cwd": str(root),
+            "launcher_pid": os.getpid(),
+            "launch_method": "local_wmi",
+            "spawned": True,
+            "sid": SYNTHETIC_SID,
+            "session_id": 1,
+            "process_identity": dict(state["identities"][pid]),
+            "environment": {key: env.get(key) for key in ("MARVD_BROKER_ROOT", "PYTHONPATH")},
+        }
 
-    monkeypatch.setattr(broker_client.subprocess, "Popen", spawn)
+    def validate_ready(descriptor, launched):
+        state["validated"].append((descriptor["pid"], launched["pid"]))
+
+    monkeypatch.setattr(wmi_launch, "launch_fixed_broker", spawn)
+    monkeypatch.setattr(wmi_launch, "validate_ready_service", validate_ready)
     monkeypatch.setattr(
         broker_client.BrokerClient,
         "shutdown",
@@ -215,6 +244,35 @@ def test_original_spawn_ref_tamper_refuses(scope):
     first = scope.owner.ensure()
     (scope.run / first["launch_ref"]["path"]).write_text('{}')
     with pytest.raises(ValueError, match="REFERENCE_CHANGED"):
+        scope.owner.ensure()
+    assert len(scope.state["starts"]) == 1
+
+
+def test_wmi_launch_is_acquired_although_its_parent_is_the_provider_host(scope):
+    acquired = scope.owner.ensure()
+    original = scope.owner.recorded()
+    assert acquired["mode"] == "created" and acquired["process"]["pid"] == 4001
+    assert original["lineage"]["launcher"]["parent_pid"] == WMI_PROVIDER_PID != os.getpid()
+
+
+@pytest.mark.parametrize(
+    "tamper,code",
+    [
+        (lambda launched: launched.update(process_identity=None), "PARENT_MISMATCH"),
+        (lambda launched: launched.update(sid="S-1-5-21-0-0-0-9999"), "LAUNCH_IDENTITY_MISMATCH"),
+        (lambda launched: launched.update(session_id="1"), "LAUNCH_IDENTITY_MISMATCH"),
+    ],
+)
+def test_wmi_launch_requires_verified_identity_and_recorded_caller(scope, monkeypatch, tamper, code):
+    launch = wmi_launch.launch_fixed_broker
+
+    def spawn(*args, **kwargs):
+        launched = launch(*args, **kwargs)
+        tamper(launched)
+        return launched
+
+    monkeypatch.setattr(wmi_launch, "launch_fixed_broker", spawn)
+    with pytest.raises(ValueError, match=code):
         scope.owner.ensure()
     assert len(scope.state["starts"]) == 1
 

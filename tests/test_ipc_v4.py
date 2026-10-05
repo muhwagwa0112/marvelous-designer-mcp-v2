@@ -31,6 +31,7 @@ from marvd_mcp.shared.protocol import (  # noqa: E402
     iso_time,
     signed,  # noqa: E402
 )
+from marvd_mcp.native_runtime import V4_DATABASE_BUSY_TIMEOUT_SECONDS  # noqa: E402
 from marvd_mcp.state import StateDatabase  # noqa: E402
 from marvd_mcp.state.execution import ExecutionStore  # noqa: E402
 
@@ -60,7 +61,13 @@ class Harness:
         self, tmp_path, *, authority: str | None = None, port_authority: str | None = None
     ):
         self.clock = time.time
-        self.database = StateDatabase(tmp_path / "state-v3.sqlite3", clock=self.clock)
+        # Broker and fake-plugin threads write concurrently, as production's v4 candidate profile
+        # does; take the same bounded wait instead of failing fast on ordinary lock contention.
+        self.database = StateDatabase(
+            tmp_path / "state-v3.sqlite3",
+            clock=self.clock,
+            busy_timeout=V4_DATABASE_BUSY_TIMEOUT_SECONDS,
+        )
         self.execution = ExecutionStore(self.database, clock=self.clock)
         self.identity = InstanceIdentity(4242, "2030-01-01T00:00:00+00:00", "a" * 64, str(uuid4()))
         self.paths = CommandPaths(tmp_path / "queue", self.identity)

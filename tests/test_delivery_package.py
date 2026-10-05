@@ -182,13 +182,22 @@ def test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched(pack
     ).stdout.strip()
     # Delivery work happens on a work branch, never on main or a detached checkout.
     assert branch not in {"main", "master", "HEAD"}
-    main = subprocess.run(
-        ["git", "rev-parse", "main"], cwd=REPO, capture_output=True, text=True
-    ).stdout.strip()
-    origin_main = subprocess.run(
-        ["git", "rev-parse", "origin/main"], cwd=REPO, capture_output=True, text=True
-    ).stdout.strip()
-    assert main == origin_main  # the local main branch was not moved by delivery work
+    # The local main branch was not moved by delivery work: it carries no commit the remote
+    # main lacks. It may lag origin/main (the remote legitimately advances after a fetch while
+    # the local ref is left alone), so equality with the live remote ref is not the property.
+    for ref in ("main", "origin/main"):
+        subprocess.run(
+            ["git", "rev-parse", "--verify", f"{ref}^{{commit}}"],
+            cwd=REPO,
+            capture_output=True,
+            check=True,
+        )
+    untouched = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", "main", "origin/main"],
+        cwd=REPO,
+        capture_output=True,
+    )
+    assert untouched.returncode == 0, "local main has commits that are not on origin/main"
     # The audited candidate tracking ref is preserved; the new final branch is local only.
     remote_branch = "codex/md-mcp-closed-decisions-20260922"
     pushed = subprocess.run(

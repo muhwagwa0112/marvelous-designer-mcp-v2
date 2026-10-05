@@ -205,6 +205,10 @@ def test_the_state_database_opens_while_another_connection_is_reading(tmp_path):
 class _RefreshingBridge:
     """The attributes NativeBridge.session() uses for a refresh, and nothing else."""
 
+    # The production property, so the installation the UI worker receives is derived from the
+    # deployment exactly as NativeBridge derives it.
+    ui_installation = native_runtime.NativeBridge.ui_installation
+
     def __init__(self, deployment):
         self.deployment = dict(deployment)
         self.profile = {"title": None}
@@ -216,6 +220,9 @@ class _RefreshingBridge:
         # session() looks for an incident context under the authority root; none exists here.
         self._authority_root = Path(tempfile.mkdtemp(prefix="m07d-authority-"))
         self._incident_context = None  # NativeBridge.__init__ default: no incident control
+        # NativeBridge.root is the state root; a stale probe first looks for a resident pump
+        # record under root/pumps/<pid>.json. None exists here, so the UI bootstrap path runs.
+        self.root = Path(tempfile.mkdtemp(prefix="m07d-state-"))
 
     def verify_authority_root(self):
         return self._authority_root
