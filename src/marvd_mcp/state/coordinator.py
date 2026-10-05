@@ -313,9 +313,8 @@ class InstanceCoordinator:
             operation = request["operation"]
             returned_qt_read = (
                 operation.get("kind") == "workflow"
-                and operation.get("workflow") in {
-                    "qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta"
-                }
+                and operation.get("workflow")
+                in {"qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta"}
                 and result["effect_state"] == "none"
                 and result["transport_state"] == "responded"
                 and result["native_started"] is True

@@ -55,7 +55,8 @@ def inspect_tree(root, limits):
             raise ValueError('FBX_ELEMENT_LIMIT')
         name = element.id
         full_paths = [
-            _asset_path(_array(child)) for child in element.elems
+            _asset_path(_array(child))
+            for child in element.elems
             if child.id in {b'FileName', b'Filename'} and _array(child) is not None
         ]
         for child in element.elems:
@@ -64,16 +65,24 @@ def inspect_tree(root, limits):
             relative = _asset_path(_array(child))
             for full in full_paths:
                 normalized = full.replace('\\', '/')
-                if (len(normalized) > 3 and normalized[0].isalpha()
-                        and normalized[1:3] == ':/'
-                        and relative.replace('\\', '/') == normalized[3:]):
+                if (
+                    len(normalized) > 3
+                    and normalized[0].isalpha()
+                    and normalized[1:3] == ':/'
+                    and relative.replace('\\', '/') == normalized[3:]
+                ):
                     # MD also writes the absolute path with its drive removed
                     # into RelativeFilename. This same-object alias is not a
                     # second dependency; retain the full path for normal scope,
                     # traversal and existence validation in the parent.
                     redundant_relative.add(id(child))
-                    asset_path_aliases.append({'relative': relative, 'absolute': full,
-                                               'kind': 'drive_stripped_same_object_alias'})
+                    asset_path_aliases.append(
+                        {
+                            'relative': relative,
+                            'absolute': full,
+                            'kind': 'drive_stripped_same_object_alias',
+                        }
+                    )
                     break
         if name == b'Geometry' and element.props and element.props[-1] == b'Mesh':
             geometry_id = element.props[0] if element.props and len(element.props) >= 1 else None

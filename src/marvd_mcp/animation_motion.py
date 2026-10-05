@@ -1,9 +1,9 @@
 """Checkpoint-owned FBX import; native acceptance is separate from loaded motion identity."""
 
+import math
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from copy import deepcopy
-import math
 
 from .adapters.animation import MotionSource
 from .adapters.simulation import settled_result
@@ -46,8 +46,7 @@ def motion_load_profile(
     joint_field = 'bCreateAvatarJointAnimation'
     import_fields = schema['option_fields'].get('ImportExportOption', {})
     if import_fields.get(joint_field) == 'bool':
-        if any(import_fields.get(name) != 'bool'
-               for name in ('bAdd', 'bMoveGarment')):
+        if any(import_fields.get(name) != 'bool' for name in ('bAdd', 'bMoveGarment')):
             raise ValueError('MOTION_IMPORT_OPTION_SCHEMA_CHANGED')
         # Only this freshly observed native field enables skeletal motion.
         # Cloth-cache export flags and the unavailable bExportAnimation do not.
@@ -312,23 +311,29 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False, 
     source_scale = None
     multiplier = 1.0
     if suffix == '.fbx' and config.get('import_scale_policy') == 'fbx_source_unit_to_native_mm':
-        from .motion_observation import _sampler
         from .adapters.avatar import METERS_PER_UNIT, validate_source_files
+        from .motion_observation import _sampler
 
-        measured_source = _sampler(session, mode='clip',
-            evidence_root=Path(session.bridge.output_roots[0]) / 'motion-source-preflight')(
-                motion.path, {})
+        measured_source = _sampler(
+            session,
+            mode='clip',
+            evidence_root=Path(session.bridge.output_roots[0]) / 'motion-source-preflight',
+        )(motion.path, {})
         if measured_source.get('state') != 'passed':
-            raise ValueError('MOTION_SOURCE_PREFLIGHT_FAILED:' + str(measured_source.get('reason_code')))
+            raise ValueError(
+                'MOTION_SOURCE_PREFLIGHT_FAILED:' + str(measured_source.get('reason_code'))
+            )
         unit_cm = measured_source['measurements'].get('file_unit_cm')
         if type(unit_cm) not in (int, float) or not math.isfinite(unit_cm) or unit_cm <= 0:
             raise ValueError('MOTION_SOURCE_FILE_UNIT_UNOBSERVED')
         multiplier = 1.0
         if avatar is not None:
             validate_source_files(avatar)
-            if (Path(avatar.path).resolve() != Path(motion.path).resolve()
-                    or avatar.source_sha256 != motion.source_sha256
-                    or METERS_PER_UNIT[avatar.unit] != unit_cm / 100):
+            if (
+                Path(avatar.path).resolve() != Path(motion.path).resolve()
+                or avatar.source_sha256 != motion.source_sha256
+                or METERS_PER_UNIT[avatar.unit] != unit_cm / 100
+            ):
                 raise ValueError('MOTION_AVATAR_SOURCE_UNIT_MISMATCH')
             multiplier = avatar.scale
         source_scale = float(unit_cm * 10 * multiplier)
@@ -465,8 +470,13 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False, 
                 report['frame_observations'].append(entry)
             snapshot = session.inspect()
             if getattr(observer, 'accepts_source_measurement', False):
-                observed = observer(session, snapshot, result, source_measurement=measured_source,
-                                    source_scale_multiplier=multiplier)
+                observed = observer(
+                    session,
+                    snapshot,
+                    result,
+                    source_measurement=measured_source,
+                    source_scale_multiplier=multiplier,
+                )
             else:
                 observed = observer(session, snapshot, result)
             if (

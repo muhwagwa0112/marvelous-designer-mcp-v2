@@ -25,7 +25,6 @@ from pathlib import Path
 from typing import Any
 
 from ..atomic import atomic_write_json
-
 from ..policy.fixture_refs import (
     REJECTED,
     RESOLVED,

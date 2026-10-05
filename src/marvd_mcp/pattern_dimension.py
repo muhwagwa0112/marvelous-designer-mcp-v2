@@ -125,10 +125,13 @@ def created_pattern_reference(session, item):
         return item['ref']
     snapshot = session.inspect().value
     rows = [row for row in snapshot['patterns'] if row['index'] == item['native_index']]
-    if (snapshot['document_id'] != item.get('document_id') or len(rows) != 1
-            or rows[0].get('resolution') != 'resolved'
-            or rows[0].get('information') is None
-            or digest({'name': rows[0]['name'], 'information': rows[0]['information']}) != identity):
+    if (
+        snapshot['document_id'] != item.get('document_id')
+        or len(rows) != 1
+        or rows[0].get('resolution') != 'resolved'
+        or rows[0].get('information') is None
+        or digest({'name': rows[0]['name'], 'information': rows[0]['information']}) != identity
+    ):
         raise ValueError('DIMENSION_CREATED_TARGET_CHANGED')
     return rows[0]['ref']
 

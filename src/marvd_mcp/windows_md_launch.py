@@ -1,4 +1,5 @@
 """Fixed local WMI launch of MD, independent of the MCP client's process tree."""
+
 from __future__ import annotations
 
 import os
@@ -26,8 +27,10 @@ def _verify_process(pid, caller, executable: Path, executable_sha256: str) -> di
     refusal = authorize(_token_identity(pid), caller)
     if refusal:
         raise RuntimeError("MD_WMI_" + refusal.upper())
-    if (Path(identity["executable_path"]).resolve() != executable
-            or identity["executable_identity"] != executable_sha256):
+    if (
+        Path(identity["executable_path"]).resolve() != executable
+        or identity["executable_identity"] != executable_sha256
+    ):
         raise RuntimeError("MD_WMI_EXECUTABLE_MISMATCH")
     if observe_process_identity(pid) != identity:
         raise RuntimeError("MD_WMI_PROCESS_CHANGED")
@@ -38,16 +41,25 @@ def _guard_previous(previous) -> None:
     if previous is None:
         return
     if not isinstance(previous, dict) or previous.get("state") not in {
-        "starting", "unknown", "failed", "created"
+        "starting",
+        "unknown",
+        "failed",
+        "created",
     }:
         raise RuntimeError("MD_WMI_LAUNCH_RECORD_INVALID")
     if previous["state"] in {"starting", "unknown"}:
-        raise RuntimeError("MD_WMI_LAUNCH_OUTCOME_UNKNOWN: prior launch must be resolved before retry")
+        raise RuntimeError(
+            "MD_WMI_LAUNCH_OUTCOME_UNKNOWN: prior launch must be resolved before retry"
+        )
     if previous["state"] == "failed":
         return
     recorded = (previous.get("record") or {}).get("process_identity")
-    if (not isinstance(recorded, dict) or type(recorded.get("pid")) is not int
-            or not 0 < recorded["pid"] < 2**32 or not recorded.get("process_created_at")):
+    if (
+        not isinstance(recorded, dict)
+        or type(recorded.get("pid")) is not int
+        or not 0 < recorded["pid"] < 2**32
+        or not recorded.get("process_created_at")
+    ):
         raise RuntimeError("MD_WMI_LAUNCH_RECORD_INVALID")
     if process_has_exited(recorded["pid"]):
         return
@@ -95,15 +107,19 @@ def launch_fixed_md() -> dict:
     marker = root / "md-wmi-launch.json"
     deadline = time.monotonic() + _TIMEOUT_SECONDS
     try:
-        with InterProcessLock("md-wmi-launch", directory=root,
-                              timeout=max(0.0, deadline - time.monotonic())):
+        with InterProcessLock(
+            "md-wmi-launch", directory=root, timeout=max(0.0, deadline - time.monotonic())
+        ):
             _guard_previous(read_json(marker))
             if find_md_instances():
                 raise RuntimeError("Marvelous Designer is already running")
             attempt = {
-                "attempt_id": str(uuid.uuid4()), "state": "starting",
-                "exe": str(executable), "executable_sha256": executable_sha256,
-                "sid": caller.sid, "session_id": caller.session_id,
+                "attempt_id": str(uuid.uuid4()),
+                "state": "starting",
+                "exe": str(executable),
+                "executable_sha256": executable_sha256,
+                "sid": caller.sid,
+                "session_id": caller.session_id,
             }
             atomic_write_json(marker, attempt)
             done = threading.Event()
@@ -119,12 +135,17 @@ def launch_fixed_md() -> dict:
                     pythoncom.CoInitialize()
                     initialized = True
                     services = win32com.client.GetObject(
-                        r"winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2")
+                        r"winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2"
+                    )
                     startup = services.Get("Win32_ProcessStartup").SpawnInstance_()
                     startup.ShowWindow = 1  # The requested MD app opens normally.
                     startup.CreateFlags = _CREATE_FLAGS
                     startup.EnvironmentVariables = environment
-                    parameters = services.Get("Win32_Process").Methods_("Create").InParameters.SpawnInstance_()
+                    parameters = (
+                        services.Get("Win32_Process")
+                        .Methods_("Create")
+                        .InParameters.SpawnInstance_()
+                    )
                     parameters.CommandLine = command_line
                     parameters.CurrentDirectory = str(executable.parent)
                     parameters.ProcessStartupInformation = startup
@@ -146,7 +167,9 @@ def launch_fixed_md() -> dict:
                         done.set()
 
             try:
-                threading.Thread(target=create_once, name="marvd-md-wmi-create", daemon=True).start()
+                threading.Thread(
+                    target=create_once, name="marvd-md-wmi-create", daemon=True
+                ).start()
             except Exception as error:
                 atomic_write_json(marker, {**attempt, "state": "failed", "create_invoked": False})
                 raise RuntimeError("MD_WMI_LAUNCH_NOT_STARTED: " + str(error)) from error
@@ -156,29 +179,47 @@ def launch_fixed_md() -> dict:
             code = response.get("return_value")
             if "error" in response or type(code) is not int:
                 invoked = response["create_invoked"]
-                atomic_write_json(marker, {**attempt, "state": "unknown" if invoked else "failed",
-                    "create_invoked": invoked, "error": response.get("error", "invalid_return")})
+                atomic_write_json(
+                    marker,
+                    {
+                        **attempt,
+                        "state": "unknown" if invoked else "failed",
+                        "create_invoked": invoked,
+                        "error": response.get("error", "invalid_return"),
+                    },
+                )
                 reason = "MD_WMI_LAUNCH_OUTCOME_UNKNOWN" if invoked else "MD_WMI_LAUNCH_NOT_STARTED"
                 raise RuntimeError(reason + ": " + response.get("error", "invalid_return"))
             if code != 0:
                 atomic_write_json(marker, {**attempt, "state": "failed", "return_value": code})
-                raise RuntimeError(f"MD_WMI_CREATE_FAILED:{code}; local WMI creation refused; no child fallback")
+                raise RuntimeError(
+                    f"MD_WMI_CREATE_FAILED:{code}; local WMI creation refused; no child fallback"
+                )
             record = {
-                "pid": response.get("pid"), "exe": str(executable),
-                "spawn": {"creation_flags": "wmi_breakaway", "flags": _CREATE_FLAGS,
-                          "job_breakaway": True, "launch_method": "local_wmi",
-                          "wmi_return_value": code, "launcher_pid": os.getpid(),
-                          "sid": caller.sid, "session_id": caller.session_id},
+                "pid": response.get("pid"),
+                "exe": str(executable),
+                "spawn": {
+                    "creation_flags": "wmi_breakaway",
+                    "flags": _CREATE_FLAGS,
+                    "job_breakaway": True,
+                    "launch_method": "local_wmi",
+                    "wmi_return_value": code,
+                    "launcher_pid": os.getpid(),
+                    "sid": caller.sid,
+                    "session_id": caller.session_id,
+                },
             }
             # Preserve the acknowledgement even if identity observation fails.
             # No error after this point grants another Create or kills the app.
             atomic_write_json(marker, {**attempt, "state": "unknown", "record": record})
             try:
                 record["process_identity"] = _verify_process(
-                    record["pid"], caller, executable, executable_sha256)
+                    record["pid"], caller, executable, executable_sha256
+                )
             except Exception as error:
                 raise RuntimeError(
-                    f"MD_WMI_LAUNCH_OUTCOME_UNKNOWN: identity unavailable for pid={record['pid']}: {error}"
+                    f"MD_WMI_LAUNCH_OUTCOME_UNKNOWN: identity unavailable for pid={record['pid']}: "
+                    f"{error}"
                 ) from error
             atomic_write_json(marker, {**attempt, "state": "created", "record": record})
             return record

@@ -462,7 +462,9 @@ def main() -> None:
     parser.add_argument("--profile", default="core_readonly")
     parser.add_argument("--profile-version", type=int, choices=(3, 4), default=3)
     parser.add_argument("--authority-root", type=Path)
-    parser.add_argument("--qt-dependencies", type=Path, help="matching binding-only dependency source")
+    parser.add_argument(
+        "--qt-dependencies", type=Path, help="matching binding-only dependency source"
+    )
     parser.add_argument("--shadow-name", default="marvelous-designer-v3")
     parser.add_argument(
         "--register", action="store_true", help="explicitly register a new shadow; never cut over"
@@ -470,8 +472,12 @@ def main() -> None:
     parser.add_argument("--allow-local-edits", action="store_true")
     parser.add_argument("--rollback", type=Path)
     parser.add_argument(
-        "--activate-deployment", "--rollback-deployment", type=Path, dest="activate_deployment",
-        help="reactivate an already-installed deployment anchor in --destination; MD must be closed",
+        "--activate-deployment",
+        "--rollback-deployment",
+        type=Path,
+        dest="activate_deployment",
+        help="reactivate an already-installed deployment anchor in --destination; MD must be "
+        "closed",
     )
     parser.add_argument(
         "--rollback-added-entries",
@@ -488,11 +494,20 @@ def main() -> None:
     if args.activate_deployment is not None:
         if args.destination is None:
             parser.error("--destination is required with --activate-deployment")
-        if args.rollback or args.rollback_added_entries or args.retire_registration or args.register:
-            parser.error("--activate-deployment cannot be combined with another registration operation")
+        if (
+            args.rollback
+            or args.rollback_added_entries
+            or args.retire_registration
+            or args.register
+        ):
+            parser.error(
+                "--activate-deployment cannot be combined with another registration operation"
+            )
         from .deployment_activation import activate_deployment
 
-        result = activate_deployment(destination=args.destination, deployment_path=args.activate_deployment)
+        result = activate_deployment(
+            destination=args.destination, deployment_path=args.activate_deployment
+        )
     elif args.rollback_added_entries:
         from .installation_rollback import rollback_added_entries
 

@@ -109,7 +109,12 @@ def _integrated_recipe(payload):
             abs(width - 100) > TOLERANCE
             or abs(height - 150) > TOLERANCE
             or set(points)
-            != {(left, top), (left + width, top), (left + width, top + height), (left, top + height)}
+            != {
+                (left, top),
+                (left + width, top),
+                (left + width, top + height),
+                (left, top + height),
+            }
         ):
             legacy = False
             break
@@ -130,7 +135,11 @@ class FinalScenarioRunner:
     def boundary(self):
         if self.cancel():
             raise _FinalScenarioStopped(
-                {"status": "cancelled", "effect_state": "none", "reason_code": "FINAL_CANCEL_AT_BOUNDARY"}
+                {
+                    "status": "cancelled",
+                    "effect_state": "none",
+                    "reason_code": "FINAL_CANCEL_AT_BOUNDARY",
+                }
             )
 
     def remember_outcome(self, result):
@@ -155,9 +164,10 @@ class FinalScenarioRunner:
         self.remember_outcome(result)
         if result.get("effect_state") == "unknown":
             raise _FinalScenarioStopped({**result, "status": "unknown_outcome"})
-        if result.get("effect_state") == "partial" or result.get("partial") is True:
-            if result.get("status") in {"completed", "ok", "observed_and_restored"}:
-                raise _FinalScenarioStopped({**result, "status": "partial"})
+        if (
+            result.get("effect_state") == "partial" or result.get("partial") is True
+        ) and result.get("status") in {"completed", "ok", "observed_and_restored"}:
+            raise _FinalScenarioStopped({**result, "status": "partial"})
         if result.get("status") not in {"completed", "ok", "observed_and_restored"}:
             raise _FinalScenarioStopped(result)
 
@@ -177,13 +187,18 @@ class FinalScenarioRunner:
             from ..native_runtime import NativeSession
 
             snapshot = self.session.inspect().value
-            patterns = [row for row in snapshot['patterns']
-                        if row['index'] == args[1] and row.get('resolution') == 'resolved']
+            patterns = [
+                row
+                for row in snapshot['patterns']
+                if row['index'] == args[1] and row.get('resolution') == 'resolved'
+            ]
             fabrics = [row for row in snapshot['fabrics'] if row['index'] == args[0]]
             if len(patterns) != 1 or len(fabrics) != 1:
                 raise ValueError('FINAL_FABRIC_TARGET_INVALID')
             target_preconditions = NativeSession.target_guard(patterns[0], snapshot, fabrics[0])
-        guarded = {} if target_preconditions is None else {'target_preconditions': target_preconditions}
+        guarded = (
+            {} if target_preconditions is None else {'target_preconditions': target_preconditions}
+        )
         result = self.session.call(
             {
                 "kind": "api",
@@ -201,8 +216,10 @@ class FinalScenarioRunner:
         self.record_native_result(result)
         if result.get("effect_state") == "unknown" or result.get("transport_state") != "responded":
             raise ValueError("FINAL_NATIVE_OUTCOME_UNKNOWN")
-        if (result.get('api_outcome') != 'success'
-                or result.get('postcondition_state') not in ('passed', 'not_applicable')):
+        if result.get('api_outcome') != 'success' or result.get('postcondition_state') not in (
+            'passed',
+            'not_applicable',
+        ):
             # Preserve the actual rejected/failed operation and already settled
             # earlier changes instead of recasting a known no-entry refusal as
             # an unknown checkpoint failure.
@@ -260,9 +277,7 @@ class FinalScenarioRunner:
         self.boundary()
         self.require_domain_profile(domain, profile)
         factory = self.context.domain_factories[domain]
-        result = factory(self.session, profile)(
-            payload, cancel=cancel
-        )
+        result = factory(self.session, profile)(payload, cancel=cancel)
         self.report.setdefault("domain_results", []).append(
             {"domain": domain, "profile": profile, "result": result}
         )
@@ -300,7 +315,8 @@ class FinalScenarioRunner:
             from ..pattern_dimension import created_pattern_reference
 
             observed = inspect_pattern_geometry(
-                self.session, created_pattern_reference(self.session, item))
+                self.session, created_pattern_reference(self.session, item)
+            )
             record["before_geometry_receipts"].extend(observed["native_receipts"])
             self.report["native_results"].extend(observed["native_receipts"])
             if observed["unit_binding"]["unit"] != "mm":
@@ -338,7 +354,10 @@ class FinalScenarioRunner:
                 record["moves"].append(result)
                 self.record_native_result(result)
                 returned(result)
-                if result.get("postcondition_state") != "passed" or result.get("effect_state") != "applied":
+                if (
+                    result.get("postcondition_state") != "passed"
+                    or result.get("effect_state") != "applied"
+                ):
                     raise ValueError("DIMENSION_EDIT_UNCONFIRMED_NO_REPLAY")
         after = self.observe("after_edit", recipe_profile)
         old = {p["id"]: p for p in before["panels"]}
@@ -396,13 +415,19 @@ class FinalScenarioRunner:
             from ..native_runtime import NativeSession
             from ..shared.codec import digest
 
-            prior = self.call('pattern_api', 'GetArrangementOfPattern', [index],
-                              ('scene_observed', 'target_resolved'))
+            prior = self.call(
+                'pattern_api',
+                'GetArrangementOfPattern',
+                [index],
+                ('scene_observed', 'target_resolved'),
+            )
             guard = {
                 **NativeSession.target_guard(matches[0], snapshot),
                 'arrangement': {
-                    'index': int(point['ArrangementIndex']), 'name': point['ArrangementName'],
-                    'catalog_sha256': digest(catalog), 'pattern_before_sha256': digest(prior),
+                    'index': int(point['ArrangementIndex']),
+                    'name': point['ArrangementName'],
+                    'catalog_sha256': digest(catalog),
+                    'pattern_before_sha256': digest(prior),
                 },
             }
             self.call(
@@ -576,11 +601,21 @@ class FinalScenarioRunner:
             result = stopped.result
             self.remember_outcome(result)
             status = result.get("status", "failed")
-            if status not in {"cancelled", "partial", "failed", "blocked", "precondition_failed", "unknown_outcome"}:
-                status = "unknown_outcome" if self.report.get("effect_state") == "unknown" else "failed"
+            if status not in {
+                "cancelled",
+                "partial",
+                "failed",
+                "blocked",
+                "precondition_failed",
+                "unknown_outcome",
+            }:
+                status = (
+                    "unknown_outcome" if self.report.get("effect_state") == "unknown" else "failed"
+                )
             self.report.update(
                 status=status,
-                reason_code=result.get("reason_code") or "FINAL_DOMAIN_UNSETTLED:" + str(result.get("status")),
+                reason_code=result.get("reason_code")
+                or "FINAL_DOMAIN_UNSETTLED:" + str(result.get("status")),
                 postcondition_state=result.get("postcondition_state", "unavailable"),
             )
             stages = self.report.get("lifecycle_stages", [])
@@ -621,7 +656,10 @@ class FinalScenarioRunner:
         result_mode = payload.get(
             "result_mode", "retain_result" if profile == "final.image" else "restore_checkpoint"
         )
-        if type(result_mode) is not str or result_mode not in {"restore_checkpoint", "retain_result"}:
+        if type(result_mode) is not str or result_mode not in {
+            "restore_checkpoint",
+            "retain_result",
+        }:
             raise ValueError("FINAL_RESULT_MODE_INVALID")
         self.report["scenario_profile"] = profile
         self.report["result_mode"] = result_mode
@@ -634,14 +672,27 @@ class FinalScenarioRunner:
             self.require(CAPABILITY)
         stages = []
         if profile in {"final.simulation", "final.animation"}:
-            stages = [(profile.split(".")[1], {"profile_id": payload["profile_id"], "payload": payload["payload"]})]
+            stages = [
+                (
+                    profile.split(".")[1],
+                    {"profile_id": payload["profile_id"], "payload": payload["payload"]},
+                )
+            ]
         elif profile == "final.integrated":
-            stages = [(domain, payload[domain]) for domain in ("simulation", "animation") if domain in payload]
+            stages = [
+                (domain, payload[domain])
+                for domain in ("simulation", "animation")
+                if domain in payload
+            ]
             if 'retopology' in payload:
                 stages.append(('advanced', payload['retopology']))
         for domain, stage in stages:
             _fields(stage, {"profile_id", "payload"})
-            if type(stage["profile_id"]) is not str or not stage["profile_id"] or type(stage["payload"]) is not dict:
+            if (
+                type(stage["profile_id"]) is not str
+                or not stage["profile_id"]
+                or type(stage["payload"]) is not dict
+            ):
                 raise ValueError("FINAL_LIFECYCLE_STAGE_INVALID")
             if domain == "simulation" and stage["profile_id"] == "bounded_native":
                 from ..settling_observation import chunk_plan_valid
@@ -675,7 +726,11 @@ class FinalScenarioRunner:
             if type(export) is not dict:
                 raise ValueError("FINAL_LIFECYCLE_EXPORTS_INVALID")
             _fields(export, {"profile_id"}, {"payload"})
-            if type(export["profile_id"]) is not str or not export["profile_id"] or type(export.get("payload", {})) is not dict:
+            if (
+                type(export["profile_id"]) is not str
+                or not export["profile_id"]
+                or type(export.get("payload", {})) is not dict
+            ):
                 raise ValueError("FINAL_LIFECYCLE_EXPORTS_INVALID")
             self.require_domain_profile("export", export["profile_id"])
             export_stages.append((export["profile_id"], export.get("payload", {})))
@@ -713,7 +768,13 @@ class FinalScenarioRunner:
                 raise ValueError("FINAL_CHECKPOINT_INVALID")
             self.remember_outcome(checkpoint)
             if checkpoint.get("effect_state") == "unknown":
-                raise _FinalScenarioStopped({**checkpoint, "status": "unknown_outcome", "reason_code": "FINAL_CHECKPOINT_OUTCOME_UNKNOWN"})
+                raise _FinalScenarioStopped(
+                    {
+                        **checkpoint,
+                        "status": "unknown_outcome",
+                        "reason_code": "FINAL_CHECKPOINT_OUTCOME_UNKNOWN",
+                    }
+                )
             # Any raised/unknown mutation is retained for recovery; no unconditional finally
             # restore.
             if profile == "final.garment":
@@ -766,9 +827,8 @@ class FinalScenarioRunner:
                 self.import_avatar(payload["avatar_source"])
             if profile in {"final.arrangement", "final.integrated"}:
                 self.arrange(payload["placements"])
-            if profile in {"final.simulation", "final.animation"}:
-                if payload.get("placements"):
-                    self.arrange(payload["placements"])
+            if profile in {"final.simulation", "final.animation"} and payload.get("placements"):
+                self.arrange(payload["placements"])
             for domain, stage in stages:
                 # The domain runner or bounded solver owns the next native
                 # cancellation boundary; inspection does not advance it.
@@ -822,8 +882,12 @@ class FinalScenarioRunner:
                     )
                     if observation["status"] != "completed":
                         self.report.setdefault("settling_observations", []).append(observation)
-                        self.report.setdefault("simulation_native_chunks", []).extend(observation["chunks"])
-                        self.report["completed_steps"] = self.report.get("completed_steps", 0) + observation["completed_steps"]
+                        self.report.setdefault("simulation_native_chunks", []).extend(
+                            observation["chunks"]
+                        )
+                        self.report["completed_steps"] = (
+                            self.report.get("completed_steps", 0) + observation["completed_steps"]
+                        )
                         raise _FinalScenarioStopped(observation)
                     calibration = calibrate_settling(
                         observation,
@@ -849,16 +913,26 @@ class FinalScenarioRunner:
                     }
                     self.report["settling_calibration"] = calibration
                 else:
-                    native = self.domain(domain, stage["profile_id"], stage["payload"], cancel, require_settled=False)
+                    native = self.domain(
+                        domain, stage["profile_id"], stage["payload"], cancel, require_settled=False
+                    )
                 stage_record["result"] = native
                 self.report["lifecycle"] = native
                 sim = native.get("recording", native).get("simulation", native)
                 completed = sim.get("completed_steps")
                 if type(completed) is int:
-                    self.report["completed_steps"] = self.report.get("completed_steps", 0) + completed
-                self.report.setdefault("simulation_native_chunks", []).extend(sim.get("attempted_chunks", []))
-                self.report.setdefault("settling_observations", []).extend(sim.get("observations", []))
-                if (domain == "simulation" or "completed_steps" in sim) and sim.get("settled") is not True:
+                    self.report["completed_steps"] = (
+                        self.report.get("completed_steps", 0) + completed
+                    )
+                self.report.setdefault("simulation_native_chunks", []).extend(
+                    sim.get("attempted_chunks", [])
+                )
+                self.report.setdefault("settling_observations", []).extend(
+                    sim.get("observations", [])
+                )
+                if (domain == "simulation" or "completed_steps" in sim) and sim.get(
+                    "settled"
+                ) is not True:
                     self.report["unavailable_contracts"].append("SIMULATION_SETTLING_NOT_OBSERVED")
                 self.report["recording_native_lifecycle"] = native.get("recording", {}).get(
                     "lifecycle", []
@@ -876,14 +950,17 @@ class FinalScenarioRunner:
                     # transition; ordinary simulation/animation still preserve it.
                     mapping = native['pattern_mapping']
                     selected_indices = {str(row['before']['index']) for row in mapping}
-                    if (native.get('native_retopology_applied_verified') is not True
-                            or native.get('checkpoint', {}).get('valid') is not True
-                            or type(before.get('seams')) is not list
-                            or type(after.get('seams')) is not list):
+                    if (
+                        native.get('native_retopology_applied_verified') is not True
+                        or native.get('checkpoint', {}).get('valid') is not True
+                        or type(before.get('seams')) is not list
+                        or type(after.get('seams')) is not list
+                    ):
                         raise ValueError('FINAL_RETOPOLOGY_RELATION_TRANSITION_UNOBSERVED')
                     unchanged = native['qt_operation']['nonselected_mapping']
-                    indices = {str(row['before']['index']): str(row['after']['index'])
-                               for row in unchanged}
+                    indices = {
+                        str(row['before']['index']): str(row['after']['index']) for row in unchanged
+                    }
                     expected, removed = [], []
                     for seam in before['seams']:
                         if {seam['first'], seam['second']} & selected_indices:
@@ -899,8 +976,10 @@ class FinalScenarioRunner:
                     if expected != after['seams']:
                         raise ValueError('FINAL_RETOPOLOGY_NONSELECTED_RELATION_MISMATCH')
                     stage_record['relation_transition'] = {
-                        'kind': 'native_convert_replace', 'removed': removed,
-                        'remaining': after['seams'], 'source_checkpoint': native['checkpoint'],
+                        'kind': 'native_convert_replace',
+                        'removed': removed,
+                        'remaining': after['seams'],
+                        'source_checkpoint': native['checkpoint'],
                         'source_sewing_preserved': False,
                     }
                 elif before.get("seams") != after.get("seams"):
@@ -909,15 +988,19 @@ class FinalScenarioRunner:
             # domain results retain partial bundles and their original failure axes.
             for export_profile, export_payload in export_stages:
                 self.boundary()
-                result = self.domain("export", export_profile, export_payload, cancel, require_settled=False)
+                result = self.domain(
+                    "export", export_profile, export_payload, cancel, require_settled=False
+                )
                 self.report.setdefault("lifecycle_exports", []).append(
                     {
                         "profile": export_profile,
                         "result": result,
-                        "state": "after_lifecycle_before_restore" if stages else "applied_garment_before_restore",
-                        "lifecycle_observation": (
-                            self.report.get("settling_observations") or [{}]
-                        )[-1].get("evidence_id"),
+                        "state": "after_lifecycle_before_restore"
+                        if stages
+                        else "applied_garment_before_restore",
+                        "lifecycle_observation": (self.report.get("settling_observations") or [{}])[
+                            -1
+                        ].get("evidence_id"),
                     }
                 )
                 self.require_completed(result)
@@ -986,7 +1069,13 @@ class FinalScenarioRunner:
         if saved.get("valid") is not True:
             raise ValueError("FINAL_PERSISTENCE_SAVE_INVALID")
         if saved.get("effect_state") == "unknown":
-            raise _FinalScenarioStopped({**saved, "status": "unknown_outcome", "reason_code": "FINAL_PERSISTENCE_SAVE_OUTCOME_UNKNOWN"})
+            raise _FinalScenarioStopped(
+                {
+                    **saved,
+                    "status": "unknown_outcome",
+                    "reason_code": "FINAL_PERSISTENCE_SAVE_OUTCOME_UNKNOWN",
+                }
+            )
         self.boundary()
         reopened = self.restore_checkpoint(self.session, saved, before["snapshot"])
         self.report["persistence_reopen"] = reopened

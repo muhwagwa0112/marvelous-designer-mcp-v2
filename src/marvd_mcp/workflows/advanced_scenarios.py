@@ -28,12 +28,18 @@ def run_advanced_primitives(runner, payload):
             raise ValueError("GRAPHIC_STYLE_REASSIGNMENT_RESETS_PLACEMENT_UNSUPPORTED")
         if "api.utility_api.AddGraphicStyleToPatternV2" in session.bridge.bindings:
             placement_function = "AddGraphicStyleToPatternV2"
-    runner.require(*(
-        "api." + name for name in FAMILIES[domain]
-        if name not in {
-            "utility_api.AddGraphicStyleToPattern", "utility_api.AddGraphicStyleToPatternV2"
-        } or name == "utility_api." + placement_function
-    ))
+    runner.require(
+        *(
+            "api." + name
+            for name in FAMILIES[domain]
+            if name
+            not in {
+                "utility_api.AddGraphicStyleToPattern",
+                "utility_api.AddGraphicStyleToPatternV2",
+            }
+            or name == "utility_api." + placement_function
+        )
+    )
     if domain in {"graphic", "stitch"}:
         snapshot = session.inspect().value
         matches = [
@@ -47,10 +53,18 @@ def run_advanced_primitives(runner, payload):
     if domain == "graphic":
         # Existing fixture callers retain the deliberate tiny placement. Product
         # callers may supply all placement fields, never a partial restoration.
-        placement = payload.get("placement", {
-            "x": 0.0, "y": 0.0, "width": 10.0, "height": 10.0,
-            "face": 0, "z_offset": 0.0, "angle": 0.0,
-        })
+        placement = payload.get(
+            "placement",
+            {
+                "x": 0.0,
+                "y": 0.0,
+                "width": 10.0,
+                "height": 10.0,
+                "face": 0,
+                "z_offset": 0.0,
+                "angle": 0.0,
+            },
+        )
         fields = ("x", "y", "width", "height", "face", "z_offset", "angle")
         if type(placement) is not dict or set(placement) != set(fields):
             raise ValueError("GRAPHIC_EXPLICIT_PLACEMENT_REQUIRED")

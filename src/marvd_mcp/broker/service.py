@@ -26,7 +26,16 @@ from .worker import JobWorker
 
 SCHEMA_VERSION = 1
 DESCRIPTOR_NAME = "broker.json"
-CONTROL_OPS = {"ping", "broker_status", "submit", "status", "result", "events", "cancel", "shutdown"}
+CONTROL_OPS = {
+    "ping",
+    "broker_status",
+    "submit",
+    "status",
+    "result",
+    "events",
+    "cancel",
+    "shutdown",
+}
 
 
 def descriptor_path(root: Path) -> Path:

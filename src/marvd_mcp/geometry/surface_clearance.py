@@ -3,13 +3,14 @@
 No thickness, distance cutoff, fit, solver history or arbitrary self-collision
 claim. The caller must bind these arrays to its actual native export receipts.
 """
+
 from __future__ import annotations
 
+import math
+import sys
 from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
-import math
-import sys
 
 __all__ = ["measure_surface_clearance", "surface_clearance"]
 _EPS = 64 * sys.float_info.epsilon
@@ -17,10 +18,12 @@ _MAX_VERTICES = 250_000
 _MAX_TRIANGLES = 250_000
 _MAX_WORK = 5_000_000
 _MAX_EXACT = 50_000
-_RAYS = ((1.0, math.sqrt(2), math.sqrt(3)),
-         (math.sqrt(5), -1.0, math.sqrt(7)),
-         (-math.sqrt(11), math.sqrt(13), 1.0),
-         (math.sqrt(17), 1.0, -math.sqrt(19)))
+_RAYS = (
+    (1.0, math.sqrt(2), math.sqrt(3)),
+    (math.sqrt(5), -1.0, math.sqrt(7)),
+    (-math.sqrt(11), math.sqrt(13), 1.0),
+    (math.sqrt(17), 1.0, -math.sqrt(19)),
+)
 
 
 class _Unavailable(ValueError):
@@ -53,20 +56,21 @@ class _Budget:
 
 
 def _sub(a, b):
-    return tuple(x - y for x, y in zip(a, b))
+    return tuple(x - y for x, y in zip(a, b, strict=False))
 
 
 def _cross(a, b):
-    return (a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0])
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 
 
 def _dot(a, b):
-    return math.fsum(x*y for x, y in zip(a, b))
+    return math.fsum(x * y for x, y in zip(a, b, strict=False))
 
 
 def _bounds(points):
     return tuple(min(p[k] for p in points) for k in range(3)), tuple(
-        max(p[k] for p in points) for k in range(3))
+        max(p[k] for p in points) for k in range(3)
+    )
 
 
 def _separate(a, b):
@@ -76,15 +80,22 @@ def _separate(a, b):
 
 def _orient3(a, b, c, p, budget):
     u, v, w = _sub(b, a), _sub(c, a), _sub(p, a)
-    terms = (u[0]*v[1]*w[2], u[1]*v[2]*w[0], u[2]*v[0]*w[1],
-             -u[0]*v[2]*w[1], -u[1]*v[0]*w[2], -u[2]*v[1]*w[0])
-    errors = [tuple(_EPS*(abs(x[k]) + abs(a[k])) for k in range(3)) for x in (b, c, p)]
+    terms = (
+        u[0] * v[1] * w[2],
+        u[1] * v[2] * w[0],
+        u[2] * v[0] * w[1],
+        -u[0] * v[2] * w[1],
+        -u[1] * v[0] * w[2],
+        -u[2] * v[1] * w[0],
+    )
+    errors = [tuple(_EPS * (abs(x[k]) + abs(a[k])) for k in range(3)) for x in (b, c, p)]
     permanent = math.fsum(abs(t) for t in terms)
     propagated = 0.0
-    for i, j, k in ((0,1,2), (1,2,0), (2,0,1), (0,2,1), (1,0,2), (2,1,0)):
-        propagated += ((abs(u[i])+errors[0][i]) * (abs(v[j])+errors[1][j])
-                       * (abs(w[k])+errors[2][k]) - abs(u[i]*v[j]*w[k]))
-    value, error = math.fsum(terms), _EPS*permanent + max(0.0, propagated)
+    for i, j, k in ((0, 1, 2), (1, 2, 0), (2, 0, 1), (0, 2, 1), (1, 0, 2), (2, 1, 0)):
+        propagated += (abs(u[i]) + errors[0][i]) * (abs(v[j]) + errors[1][j]) * (
+            abs(w[k]) + errors[2][k]
+        ) - abs(u[i] * v[j] * w[k])
+    value, error = math.fsum(terms), _EPS * permanent + max(0.0, propagated)
     if not math.isfinite(value) or not math.isfinite(error):
         raise _Unavailable("GEOMETRY_NUMERIC_RANGE_UNSUPPORTED")
     if abs(value) > error:
@@ -95,24 +106,35 @@ def _orient3(a, b, c, p, budget):
         normal = _cross(vectors[1], vectors[2])
         # Keep rational arithmetic here: math.fsum would convert Fractions to
         # binary64 and could incorrectly turn a tiny nonzero determinant into zero.
-        return sum(x*y for x, y in zip(vectors[0], normal))
+        return sum(x * y for x, y in zip(vectors[0], normal, strict=False))
 
     return budget.exact_sign(exact), 0.0, error
 
 
 def _orient2(a, b, p, budget):
-    x, y = b[0]-a[0], b[1]-a[1]
-    q, r = p[0]-a[0], p[1]-a[1]
-    value = x*r - y*q
-    e = [_EPS*(abs(z[k])+abs(a[k])) for z in (b, p) for k in range(2)]
-    error = (_EPS*(abs(x*r)+abs(y*q)) + abs(x)*e[3] + abs(r)*e[0] + e[0]*e[3]
-             + abs(y)*e[2] + abs(q)*e[1] + e[1]*e[2])
+    x, y = b[0] - a[0], b[1] - a[1]
+    q, r = p[0] - a[0], p[1] - a[1]
+    value = x * r - y * q
+    e = [_EPS * (abs(z[k]) + abs(a[k])) for z in (b, p) for k in range(2)]
+    error = (
+        _EPS * (abs(x * r) + abs(y * q))
+        + abs(x) * e[3]
+        + abs(r) * e[0]
+        + e[0] * e[3]
+        + abs(y) * e[2]
+        + abs(q) * e[1]
+        + e[1] * e[2]
+    )
     if not math.isfinite(value) or not math.isfinite(error):
         raise _Unavailable("GEOMETRY_NUMERIC_RANGE_UNSUPPORTED")
     if abs(value) > error:
         return 1 if value > 0 else -1
-    return budget.exact_sign(lambda: (Fraction(b[0])-Fraction(a[0]))*(Fraction(p[1])-Fraction(a[1]))
-                             - (Fraction(b[1])-Fraction(a[1]))*(Fraction(p[0])-Fraction(a[0])))
+    return budget.exact_sign(
+        lambda: (
+            (Fraction(b[0]) - Fraction(a[0])) * (Fraction(p[1]) - Fraction(a[1]))
+            - (Fraction(b[1]) - Fraction(a[1])) * (Fraction(p[0]) - Fraction(a[0]))
+        )
+    )
 
 
 @dataclass(slots=True)
@@ -138,9 +160,9 @@ def _bvh(triangles, indices):
     if len(indices) <= 8:
         node.items = tuple(indices)
         return node
-    axis = max(range(3), key=lambda k: high[k]-low[k])
-    ordered = sorted(indices, key=lambda i: math.fsum(p[axis]/3 for p in triangles[i].points))
-    middle = len(ordered)//2
+    axis = max(range(3), key=lambda k: high[k] - low[k])
+    ordered = sorted(indices, key=lambda i: math.fsum(p[axis] / 3 for p in triangles[i].points))
+    middle = len(ordered) // 2
     node.left = _bvh(triangles, ordered[:middle])
     node.right = _bvh(triangles, ordered[middle:])
     return node
@@ -148,14 +170,22 @@ def _bvh(triangles, indices):
 
 class _Mesh:
     def __init__(self, value, *, avatar=False):
-        if type(value) is not dict or type(value.get("vertices")) not in (list, tuple) or type(value.get("faces")) not in (list, tuple):
+        if (
+            type(value) is not dict
+            or type(value.get("vertices")) not in (list, tuple)
+            or type(value.get("faces")) not in (list, tuple)
+        ):
             raise _Unavailable("TRIANGLE_MESH_SHAPE_INVALID")
         vertices, faces = value["vertices"], value["faces"]
         if not 1 <= len(vertices) <= _MAX_VERTICES or not 1 <= len(faces) <= _MAX_TRIANGLES:
             raise _Unavailable("TRIANGLE_MESH_SIZE_LIMIT")
         self.vertices = []
         for row in vertices:
-            if type(row) not in (list, tuple) or len(row) != 3 or any(type(x) not in (int, float) for x in row):
+            if (
+                type(row) not in (list, tuple)
+                or len(row) != 3
+                or any(type(x) not in (int, float) for x in row)
+            ):
                 raise _Unavailable("VERTEX_COORDINATES_INVALID")
             point = tuple(float(x) for x in row)
             if not all(math.isfinite(x) for x in point):
@@ -173,8 +203,11 @@ class _Mesh:
             mapping.append(index)
         self.triangles, self.edges, seen = [], defaultdict(list), set()
         for face in faces:
-            if (type(face) not in (list, tuple) or len(face) != 3
-                    or any(type(i) is not int or not 0 <= i < len(vertices) for i in face)):
+            if (
+                type(face) not in (list, tuple)
+                or len(face) != 3
+                or any(type(i) is not int or not 0 <= i < len(vertices) for i in face)
+            ):
                 raise _Unavailable("FINITE_TRIANGLES_REQUIRED")
             ids = tuple(mapping[i] for i in face)
             points = tuple(self.welded[i] for i in ids)
@@ -182,10 +215,9 @@ class _Mesh:
             scale = max(abs(x) for row in (u, v) for x in row)
             if len(set(ids)) != 3 or scale == 0 or not math.isfinite(scale):
                 raise _Unavailable("DEGENERATE_TRIANGLE")
-            normalized = [tuple(x/scale for x in row) for row in (u, v)]
+            normalized = [tuple(x / scale for x in row) for row in (u, v)]
             normal = _cross(*normalized)
-            if (not all(math.isfinite(x) for x in normal)
-                    or max(abs(x) for x in normal) <= _EPS):
+            if not all(math.isfinite(x) for x in normal) or max(abs(x) for x in normal) <= _EPS:
                 raise _Unavailable("DEGENERATE_OR_NUMERICALLY_AMBIGUOUS_TRIANGLE")
             key = tuple(sorted(ids))
             if avatar and key in seen:
@@ -193,10 +225,10 @@ class _Mesh:
             seen.add(key)
             index = len(self.triangles)
             self.triangles.append(_Triangle(ids, points, _bounds(points), normal))
-            for a, b in zip(ids, (*ids[1:], ids[0])):
+            for a, b in zip(ids, (*ids[1:], ids[0]), strict=False):
                 self.edges[tuple(sorted((a, b)))].append((index, a, b))
         self.box = _bounds(self.vertices)
-        self.components = [0]*len(self.triangles)
+        self.components = [0] * len(self.triangles)
         if avatar:
             self._closed_avatar()
         self.tree = _bvh(self.triangles, list(range(len(self.triangles))))
@@ -204,7 +236,7 @@ class _Mesh:
     def _closed_avatar(self):
         neighbors = [[] for _ in self.triangles]
         incidents = defaultdict(list)
-        for edge, uses in self.edges.items():
+        for _edge, uses in self.edges.items():
             if len(uses) != 2:
                 raise _Unavailable("AVATAR_NOT_WATERTIGHT_OR_NONMANIFOLD")
             x, y = uses
@@ -245,15 +277,18 @@ class _Mesh:
 
 def _coplanar(a, b, budget):
     axis = max(range(3), key=lambda k: abs(a.normal[k]))
-    project = lambda p: tuple(p[k] for k in range(3) if k != axis)
+
+    def project(p):
+        return tuple(p[k] for k in range(3) if k != axis)
+
     points = [tuple(project(p) for p in t.points) for t in (a, b)]
     boundary = False
     for own, other in (points, points[::-1]):
         winding = _orient2(*own, budget)
         if winding == 0:
             raise _Unavailable("COPLANAR_PROJECTION_DEGENERATE")
-        for x, y in zip(own, (*own[1:], own[0])):
-            signs = [_orient2(x, y, p, budget)*winding for p in other]
+        for x, y in zip(own, (*own[1:], own[0]), strict=False):
+            signs = [_orient2(x, y, p, budget) * winding for p in other]
             if max(signs) < 0:
                 return 0
             boundary = boundary or max(signs) == 0
@@ -261,21 +296,21 @@ def _coplanar(a, b, budget):
 
 
 def _clip(triangle, distances, axis):
-    values = [(p[axis], 0.0) for p, d in zip(triangle.points, distances) if d[0] == 0]
-    for i, j in ((0,1), (1,2), (2,0)):
+    values = [(p[axis], 0.0) for p, d in zip(triangle.points, distances, strict=False) if d[0] == 0]
+    for i, j in ((0, 1), (1, 2), (2, 0)):
         si, di, ei = distances[i]
         sj, dj, ej = distances[j]
-        if si*sj >= 0:
+        if si * sj >= 0:
             continue
-        denominator = di-dj
-        t = di/denominator
-        slack = abs(denominator)-ei-ej
+        denominator = di - dj
+        t = di / denominator
+        slack = abs(denominator) - ei - ej
         if slack <= 0:
             raise _Unavailable("TRIANGLE_CLIP_AMBIGUOUS")
-        t_error = (ei + abs(t)*(ei+ej) + _EPS*abs(denominator))/slack
+        t_error = (ei + abs(t) * (ei + ej) + _EPS * abs(denominator)) / slack
         x, y = triangle.points[i][axis], triangle.points[j][axis]
-        value = x + t*(y-x)
-        error = abs(y-x)*t_error + _EPS*(abs(x)+abs(y)+abs(value))
+        value = x + t * (y - x)
+        error = abs(y - x) * t_error + _EPS * (abs(x) + abs(y) + abs(value))
         if not math.isfinite(value) or not math.isfinite(error):
             raise _Unavailable("TRIANGLE_CLIP_NUMERIC_RANGE")
         values.append((value, error))
@@ -306,10 +341,12 @@ def _triangle_intersection(a, b, budget):
         return 0
     low, high = max(x[0][0], y[0][0]), min(x[1][0], y[1][0])
     error = sum(v[1] for interval in (x, y) for v in interval)
-    if high < low-error:
+    if high < low - error:
         return 0
-    if high-low > error:
-        crossing = all(min(d[0] for d in values) < 0 < max(d[0] for d in values) for values in (ab, ba))
+    if high - low > error:
+        crossing = all(
+            min(d[0] for d in values) < 0 < max(d[0] for d in values) for values in (ab, ba)
+        )
         return 1 if crossing else 2
     if high == low and error == 0:
         return 2
@@ -343,8 +380,14 @@ def _pairs(a, b, budget, *, shared_boundaries=False):
             for j in node.items:
                 kind = _triangle_intersection(triangle, b.triangles[j], budget)
                 if kind == 1:
-                    return {"triangle_a": i, "triangle_b": j, "kind": "proper_or_coplanar_area_intersection"}
-                if kind == 2 and not (shared_boundaries and _shared_boundary(triangle, a, b.triangles[j], b)):
+                    return {
+                        "triangle_a": i,
+                        "triangle_b": j,
+                        "kind": "proper_or_coplanar_area_intersection",
+                    }
+                if kind == 2 and not (
+                    shared_boundaries and _shared_boundary(triangle, a, b.triangles[j], b)
+                ):
                     raise _Unavailable("SURFACE_BOUNDARY_CONTACT_UNRESOLVED")
     return None
 
@@ -352,9 +395,9 @@ def _pairs(a, b, budget, *, shared_boundaries=False):
 def _ray_box(origin, direction, box):
     near, far = 0.0, math.inf
     for k in range(3):
-        low, high = (box[0][k]-origin[k])/direction[k], (box[1][k]-origin[k])/direction[k]
-        error = _EPS*(abs(box[0][k])+abs(box[1][k])+2*abs(origin[k]))/abs(direction[k])
-        near, far = max(near, min(low, high)-error), min(far, max(low, high)+error)
+        low, high = (box[0][k] - origin[k]) / direction[k], (box[1][k] - origin[k]) / direction[k]
+        error = _EPS * (abs(box[0][k]) + abs(box[1][k]) + 2 * abs(origin[k])) / abs(direction[k])
+        near, far = max(near, min(low, high) - error), min(far, max(low, high) + error)
         if near > far:
             return False
     return True
@@ -370,16 +413,16 @@ def _ray_triangle(origin, direction, triangle):
     coordinate = max(abs(x) for p in (origin, a, b, c) for x in p)
     edge = max(abs(x) for p in (e1, e2, offset) for x in p)
     d = max(abs(x) for x in direction)
-    error = _EPS*(edge + _EPS*coordinate)**2 * (d + edge + coordinate)
+    error = _EPS * (edge + _EPS * coordinate) ** 2 * (d + edge + coordinate)
     if not all(math.isfinite(x) for x in (det, u, v, t, error)):
         raise _RayDegenerate()
     if abs(det) <= error:
         raise _RayDegenerate()
     if det < 0:
         det, u, v, t = -det, -u, -v, -t
-    if u < -error or v < -error or u+v > det+error or t < -error:
+    if u < -error or v < -error or u + v > det + error or t < -error:
         return False
-    if min(u, v, det-u-v, t) <= error:
+    if min(u, v, det - u - v, t) <= error:
         raise _RayDegenerate()
     return True
 
@@ -401,7 +444,9 @@ def _outside(point, avatar, budget):
                     continue
                 for i in node.items:
                     budget.spend()
-                    if _ray_box(point, direction, avatar.triangles[i].box) and _ray_triangle(point, direction, avatar.triangles[i]):
+                    if _ray_box(point, direction, avatar.triangles[i].box) and _ray_triangle(
+                        point, direction, avatar.triangles[i]
+                    ):
                         hits[avatar.components[i]] += 1
         except _RayDegenerate:
             continue
@@ -414,65 +459,105 @@ def _outside(point, avatar, budget):
 
 def measure_surface_clearance(garment_partitions, avatar_mesh, *, max_work=_MAX_WORK):
     """Return clear=True/False/None, complete counts, scope and a failure witness."""
-    result = {"clear": None, "reason_code": None, "scope": "thin_triangle_surfaces",
-              "avatar_watertight": None, "garment_vertices_outside_avatar": None,
-              "proper_surface_intersections_clear": None,
-              "garment_self_collision_verified": None, "avatar_self_intersection_verified": None,
-              "collision_history_verified": None, "solver_thickness_verified": None,
-              "fit_verified": None, "physical_clearance_threshold": None,
-              "numerical_guard": "binary64 roundoff only; exact-zero boundary predicates",
-              "counts": {}, "witness": None}
+    result = {
+        "clear": None,
+        "reason_code": None,
+        "scope": "thin_triangle_surfaces",
+        "avatar_watertight": None,
+        "garment_vertices_outside_avatar": None,
+        "proper_surface_intersections_clear": None,
+        "garment_self_collision_verified": None,
+        "avatar_self_intersection_verified": None,
+        "collision_history_verified": None,
+        "solver_thickness_verified": None,
+        "fit_verified": None,
+        "physical_clearance_threshold": None,
+        "numerical_guard": "binary64 roundoff only; exact-zero boundary predicates",
+        "counts": {},
+        "witness": None,
+    }
     budget = _Budget(max_work)
     try:
         if type(max_work) is not int or not 1 <= max_work <= _MAX_WORK:
             raise _Unavailable("GEOMETRY_WORK_LIMIT_INVALID")
-        if (type(garment_partitions) is not dict or not 1 <= len(garment_partitions) <= 128
-                or any(type(name) is not str or not name.strip() for name in garment_partitions)):
+        if (
+            type(garment_partitions) is not dict
+            or not 1 <= len(garment_partitions) <= 128
+            or any(type(name) is not str or not name.strip() for name in garment_partitions)
+        ):
             raise _Unavailable("GARMENT_PARTITIONS_INVALID")
         supplied = [avatar_mesh, *garment_partitions.values()]
-        if any(type(mesh) is not dict or type(mesh.get("vertices")) not in (list, tuple)
-               or type(mesh.get("faces")) not in (list, tuple) for mesh in supplied):
+        if any(
+            type(mesh) is not dict
+            or type(mesh.get("vertices")) not in (list, tuple)
+            or type(mesh.get("faces")) not in (list, tuple)
+            for mesh in supplied
+        ):
             raise _Unavailable("TRIANGLE_MESH_SHAPE_INVALID")
         # Reject oversized complete inputs before allocating any mesh/BVH. Limits
         # never cause downsampling or a partially inspected passing result.
-        if (sum(len(mesh["vertices"]) for mesh in supplied) > _MAX_VERTICES
-                or sum(len(mesh["faces"]) for mesh in supplied) > _MAX_TRIANGLES):
+        if (
+            sum(len(mesh["vertices"]) for mesh in supplied) > _MAX_VERTICES
+            or sum(len(mesh["faces"]) for mesh in supplied) > _MAX_TRIANGLES
+        ):
             raise _Unavailable("GEOMETRY_TOTAL_SIZE_LIMIT")
         avatar = _Mesh(avatar_mesh, avatar=True)
         garments = {name: _Mesh(value) for name, value in garment_partitions.items()}
-        total_vertices = len(avatar.vertices) + sum(len(mesh.vertices) for mesh in garments.values())
-        total_triangles = len(avatar.triangles) + sum(len(mesh.triangles) for mesh in garments.values())
+        total_vertices = len(avatar.vertices) + sum(
+            len(mesh.vertices) for mesh in garments.values()
+        )
+        total_triangles = len(avatar.triangles) + sum(
+            len(mesh.triangles) for mesh in garments.values()
+        )
         if total_vertices > _MAX_VERTICES or total_triangles > _MAX_TRIANGLES:
             raise _Unavailable("GEOMETRY_TOTAL_SIZE_LIMIT")
-        result.update(avatar_watertight=True, counts={
-            "avatar_vertices": len(avatar.vertices), "avatar_welded_vertices": len(avatar.welded),
-            "avatar_triangles": len(avatar.triangles), "avatar_components": avatar.component_count,
-            "garments": {name: {"vertices": len(mesh.vertices), "triangles": len(mesh.triangles)}
-                         for name, mesh in garments.items()}, "vertices_checked_for_containment": 0})
+        result.update(
+            avatar_watertight=True,
+            counts={
+                "avatar_vertices": len(avatar.vertices),
+                "avatar_welded_vertices": len(avatar.welded),
+                "avatar_triangles": len(avatar.triangles),
+                "avatar_components": avatar.component_count,
+                "garments": {
+                    name: {"vertices": len(mesh.vertices), "triangles": len(mesh.triangles)}
+                    for name, mesh in garments.items()
+                },
+                "vertices_checked_for_containment": 0,
+            },
+        )
         entries = list(garments.items())
         for name, mesh in entries:
             hit = _pairs(mesh, avatar, budget)
             if hit:
-                result.update(clear=False, reason_code="GARMENT_AVATAR_INTERSECTION",
-                              proper_surface_intersections_clear=False,
-                              witness={"garment": name, "other": "avatar", **hit})
+                result.update(
+                    clear=False,
+                    reason_code="GARMENT_AVATAR_INTERSECTION",
+                    proper_surface_intersections_clear=False,
+                    witness={"garment": name, "other": "avatar", **hit},
+                )
                 return result
         for i, (name, mesh) in enumerate(entries):
-            for other_name, other in entries[i+1:]:
+            for other_name, other in entries[i + 1 :]:
                 hit = _pairs(mesh, other, budget, shared_boundaries=True)
                 if hit:
-                    result.update(clear=False, reason_code="INTER_GARMENT_INTERSECTION",
-                                  proper_surface_intersections_clear=False,
-                                  witness={"garment": name, "other": other_name, **hit})
+                    result.update(
+                        clear=False,
+                        reason_code="INTER_GARMENT_INTERSECTION",
+                        proper_surface_intersections_clear=False,
+                        witness={"garment": name, "other": other_name, **hit},
+                    )
                     return result
         result["proper_surface_intersections_clear"] = True
         for name, mesh in entries:
             for i, point in enumerate(mesh.vertices):
                 result["counts"]["vertices_checked_for_containment"] += 1
                 if not _outside(point, avatar, budget):
-                    result.update(clear=False, reason_code="GARMENT_VERTEX_INSIDE_AVATAR",
-                                  garment_vertices_outside_avatar=False,
-                                  witness={"garment": name, "vertex": i, "point": list(point)})
+                    result.update(
+                        clear=False,
+                        reason_code="GARMENT_VERTEX_INSIDE_AVATAR",
+                        garment_vertices_outside_avatar=False,
+                        witness={"garment": name, "vertex": i, "point": list(point)},
+                    )
                     return result
         result.update(clear=True, garment_vertices_outside_avatar=True)
     except (_Unavailable, ArithmeticError, ValueError, TypeError) as error:

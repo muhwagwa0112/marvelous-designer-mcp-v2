@@ -165,9 +165,9 @@ class NativeBridge:
         self.observation_adapters.setdefault(CACHE_EXPORT_OBSERVER, cache_export_observed)
         self.observation_adapters.setdefault(CACHE_EXPORT_PRECONDITIONS, cache_export_preconditions)
         from .native_animation_cache import native_animation_observers
-        from .retopology_observation import register_retopology_adapters
         from .native_animation_recording import ACTUAL_STATE_OBSERVER
         from .qt_recording_observer import NativeQtRecordingReader
+        from .retopology_observation import register_retopology_adapters
 
         self.observation_adapters.update(native_animation_observers())
         self.observation_adapters.setdefault(ACTUAL_STATE_OBSERVER, NativeQtRecordingReader())
@@ -257,18 +257,24 @@ class NativeBridge:
                 raise ValueError('INCIDENT_SETUP_REQUIRED_NO_IMPLICIT_BOOTSTRAP') from error
             if isinstance(error, BootstrapMismatch) and error.reason_code != "BOOTSTRAP_STALE":
                 raise
-            if isinstance(error, BootstrapMismatch) and (self.root / "pumps" / f"{pid}.json").is_file():
+            if (
+                isinstance(error, BootstrapMismatch)
+                and (self.root / "pumps" / f"{pid}.json").is_file()
+            ):
                 from .shared.pump_protocol import pump_path, refresh_pump
 
                 observed = error.observed
                 alive = refresh_pump(
-                    pump_path(self.root, pid), secret=self.secret,
-                    identity=observed["instance"], bundle_id=self.deployment["bundle_id"],
+                    pump_path(self.root, pid),
+                    secret=self.secret,
+                    identity=observed["instance"],
+                    bundle_id=self.deployment["bundle_id"],
                 )
                 if alive is None:
                     raise BootstrapMismatch("RESIDENT_PUMP_UNRESPONSIVE", observed) from error
                 receipt = bootstrap_probe(
-                    self.deployment["sidecar_path"], pid=pid,
+                    self.deployment["sidecar_path"],
+                    pid=pid,
                     wrapper_path=self.deployment["wrapper_path"],
                     bundle_id=self.deployment["bundle_id"],
                     expected_instance=observed["instance"],
@@ -372,14 +378,18 @@ class NativeBridge:
             "wrapper_path": self.deployment["wrapper_path"],
             "wrapper_sha256": self.deployment["wrapper_sha256"],
             "bundle_id": self.deployment["bundle_id"],
-            "registration_path": self.deployment.get("registration_path", str(PUBLIC_PLUGIN_SETTINGS)),
+            "registration_path": self.deployment.get(
+                "registration_path", str(PUBLIC_PLUGIN_SETTINGS)
+            ),
         }
 
     def _native_bootstrap_receipt(self, pid: int) -> dict[str, Any]:
         """Start only the registered, installer-bound bridge on MD's own GUI thread."""
         import re
+
         import win32gui
         import win32process
+
         from .native_bootstrap import NativeBootstrap
         from .shared.bootstrap import observe_process_identity
 
@@ -404,7 +414,8 @@ class NativeBridge:
         loader = NativeBootstrap(self.deployment["native_bootstrap_binding"])
         self._native_startup_helper = loader
         result = loader.start(
-            owned_process=observe_process_identity(pid), gui_hwnd=windows[0],
+            owned_process=observe_process_identity(pid),
+            gui_hwnd=windows[0],
             timeout_seconds=BOOTSTRAP_UI_TIMEOUT_SECONDS,
         )
         if result.get("receipt") is not None:
@@ -451,8 +462,10 @@ class NativeBridge:
                     expected_wrapper_sha256=self.deployment["wrapper_sha256"],
                 )
                 info = read_pump(
-                    pump_path(self.root, pid), secret=self.secret,
-                    identity=receipt["instance"], bundle_id=self.deployment["bundle_id"],
+                    pump_path(self.root, pid),
+                    secret=self.secret,
+                    identity=receipt["instance"],
+                    bundle_id=self.deployment["bundle_id"],
                 )
                 records.append({"pid": pid, "active": info is not None, "pump": info})
             except (FileNotFoundError, ValueError, OSError) as error:
@@ -574,8 +587,11 @@ class NativeSession:
         """Persist document identity for installations with an owned broker store."""
         if self._document_registry_cache is not None:
             return self._document_registry_cache
-        if (not require and getattr(self.bridge, "profile_version", 3) != CANDIDATE_PROFILE_VERSION
-                and not getattr(self.bridge, "deployment", {}).get("broker_root")):
+        if (
+            not require
+            and getattr(self.bridge, "profile_version", 3) != CANDIDATE_PROFILE_VERSION
+            and not getattr(self.bridge, "deployment", {}).get("broker_root")
+        ):
             return None
         if self._document_registry_cache is None:
             from .broker.documents import DocumentSessionRegistry
@@ -697,7 +713,7 @@ class NativeSession:
                     self.recovery_required = True
                     break
                 except sqlite3.OperationalError as error:
-                    retryable = (getattr(error, "sqlite_errorcode", 0) or 0) & 0xff in {
+                    retryable = (getattr(error, "sqlite_errorcode", 0) or 0) & 0xFF in {
                         sqlite3.SQLITE_BUSY,
                         sqlite3.SQLITE_LOCKED,
                     }
@@ -961,10 +977,14 @@ class NativeSession:
         if project_authorization is not None:
             from .project_operations import ProjectNewAuthorization, ProjectOpenAuthorization
 
-            if not isinstance(project_authorization, (ProjectOpenAuthorization, ProjectNewAuthorization)):
+            if not isinstance(
+                project_authorization, (ProjectOpenAuthorization, ProjectNewAuthorization)
+            ):
                 raise ValueError("PROJECT_OPEN_APPROVAL_INVALID")
             project_authorized = project_authorization.consume(self, operation)
-        decision = evaluate_effects(context, approved_scope=restore_authorized or project_authorized)
+        decision = evaluate_effects(
+            context, approved_scope=restore_authorized or project_authorized
+        )
         if not decision.permitted:
             raise ValueError(decision.reason_code)
         if effects - {"scene_read"} and not self.bridge.allow_local_edits:
@@ -1013,7 +1033,8 @@ class NativeSession:
             # separately; the transport still receives its fail-fast database
             # and retains its existing submission/unknown-outcome rules.
             metadata_database = StateDatabase(
-                self.bridge.database.path, clock=self.bridge.database.clock,
+                self.bridge.database.path,
+                clock=self.bridge.database.clock,
                 busy_timeout=min(V4_DATABASE_BUSY_TIMEOUT_SECONDS, float(timeout)),
             )
             store = PreparedActionStore(metadata_database)
@@ -1078,7 +1099,8 @@ class NativeSession:
                 result["host_error_type"] = type(submission_error).__name__
                 if isinstance(submission_error, sqlite3.Error):
                     result["host_sqlite_errorcode"] = getattr(
-                        submission_error, "sqlite_errorcode", None)
+                        submission_error, "sqlite_errorcode", None
+                    )
             try:
                 store.finish_action(
                     action.id,
@@ -1272,8 +1294,8 @@ class NativeSession:
 
     def _require_background_pump(self, timeout: float) -> dict[str, Any]:
         """Wait for initial pump startup before publishing any native operation."""
-        from .shared.pump_protocol import pump_path, read_pump, refresh_pump
         from .shared.protocol import positive_seconds
+        from .shared.pump_protocol import pump_path, read_pump, refresh_pump
 
         if "shared/ui_pump.py" not in self.bridge.manifest.get("files", {}):
             raise RuntimeError("BACKGROUND_BUNDLE_REINSTALL_REQUIRED")
@@ -1281,8 +1303,10 @@ class NativeSession:
         probed = False
         while True:
             info = read_pump(
-                pump_path(self.bridge.root, self.instance.pid), secret=self.bridge.secret,
-                identity=self.instance.to_dict(), bundle_id=self.bridge.deployment["bundle_id"],
+                pump_path(self.bridge.root, self.instance.pid),
+                secret=self.bridge.secret,
+                identity=self.instance.to_dict(),
+                bundle_id=self.bridge.deployment["bundle_id"],
             )
             if info is not None:
                 return info
@@ -1290,8 +1314,10 @@ class NativeSession:
             if not probed and remaining > 0:
                 probed = True
                 info = refresh_pump(
-                    pump_path(self.bridge.root, self.instance.pid), secret=self.bridge.secret,
-                    identity=self.instance.to_dict(), bundle_id=self.bridge.deployment["bundle_id"],
+                    pump_path(self.bridge.root, self.instance.pid),
+                    secret=self.bridge.secret,
+                    identity=self.instance.to_dict(),
+                    bundle_id=self.bridge.deployment["bundle_id"],
                     timeout=min(2.0, remaining),
                 )
                 if info is not None:
@@ -1313,8 +1339,10 @@ class NativeSession:
         )
         if info is None and budget > 0:
             info = refresh_pump(
-                pump_path(self.bridge.root, self.instance.pid), secret=self.bridge.secret,
-                identity=self.instance.to_dict(), bundle_id=self.bridge.deployment["bundle_id"],
+                pump_path(self.bridge.root, self.instance.pid),
+                secret=self.bridge.secret,
+                identity=self.instance.to_dict(),
+                bundle_id=self.bridge.deployment["bundle_id"],
                 timeout=min(2.0, budget),
             )
         self.wake_evidence = {
@@ -1632,9 +1660,12 @@ class NativeSession:
                 and (
                     result.get("api_outcome") in {"success", "failed"}
                     or (
-                        step_id in {
-                            "workflow.qt_snapshot", "workflow.qt_animation_state",
-                            "workflow.qt_action_state", "workflow.qt_object_meta",
+                        step_id
+                        in {
+                            "workflow.qt_snapshot",
+                            "workflow.qt_animation_state",
+                            "workflow.qt_action_state",
+                            "workflow.qt_object_meta",
                         }
                         and result.get("reason_code") == "RESULT_ENCODING_FAILED"
                     )
@@ -1683,12 +1714,15 @@ class NativeSession:
             )
         ):
             self.topology_epoch += 1
-        if (binding.get('module') == 'import_api' and binding.get('function') == 'ImportZpac'
-                and result.get('transport_state') == 'responded'
-                and result.get('native_started') is True
-                and result.get('api_outcome') == 'success'
-                and result.get('postcondition_state') == 'passed'
-                and result.get('effect_state') == 'applied'):
+        if (
+            binding.get('module') == 'import_api'
+            and binding.get('function') == 'ImportZpac'
+            and result.get('transport_state') == 'responded'
+            and result.get('native_started') is True
+            and result.get('api_outcome') == 'success'
+            and result.get('postcondition_state') == 'passed'
+            and result.get('effect_state') == 'applied'
+        ):
             self._accept_owned_garment_document(result, binding)
 
     def _accept_owned_garment_document(self, result, binding):
@@ -1697,25 +1731,35 @@ class NativeSession:
         from .shared.codec import NativeCodec
 
         grant = (self.bridge.job_context or {}).get('policy_grant') or {}
-        if (grant.get('mutation') is not True or not grant.get('fixture_ref')
-                or not {'owned_fixture_checkpoint', 'empty_scene_observed'}
-                <= set(binding.get('preconditions') or ())):
+        if (
+            grant.get('mutation') is not True
+            or not grant.get('fixture_ref')
+            or not {'owned_fixture_checkpoint', 'empty_scene_observed'}
+            <= set(binding.get('preconditions') or ())
+        ):
             return  # No inferred lineage for an unowned/manual import.
         try:
             decoded = NativeCodec().decode(result['result'])
             post = decoded.get('postcondition', {}) if isinstance(decoded, dict) else {}
             previous, active = post.get('previous_path'), post.get('active_path')
-            if (not isinstance(decoded, dict) or decoded.get('native_return') is not True
-                    or post.get('adapter') != 'garment_import_observed'
-                    or post.get('path_observed_in_native_call') is not True
-                    or type(previous) is not str or type(active) is not str
-                    or type(post.get('previous_pattern_count')) is not int
-                    or post['previous_pattern_count'] != 0
-                    or type(post.get('previous_avatar_count')) is not int
-                    or post['previous_avatar_count'] != 0
-                    or type(post.get('avatar_count')) is not int or post['avatar_count'] != 0
-                    or type(post.get('pattern_count')) is not int or post['pattern_count'] <= 0
-                    or not self.document_bound or not self._path_observed):
+            if (
+                not isinstance(decoded, dict)
+                or decoded.get('native_return') is not True
+                or post.get('adapter') != 'garment_import_observed'
+                or post.get('path_observed_in_native_call') is not True
+                or type(previous) is not str
+                or type(active) is not str
+                or type(post.get('previous_pattern_count')) is not int
+                or post['previous_pattern_count'] != 0
+                or type(post.get('previous_avatar_count')) is not int
+                or post['previous_avatar_count'] != 0
+                or type(post.get('avatar_count')) is not int
+                or post['avatar_count'] != 0
+                or type(post.get('pattern_count')) is not int
+                or post['pattern_count'] <= 0
+                or not self.document_bound
+                or not self._path_observed
+            ):
                 raise ValueError('GARMENT_DOCUMENT_TRANSITION_UNOBSERVED')
             previous_matches = (
                 is_unsaved_path(previous) and is_unsaved_path(self._active_path)
@@ -1725,9 +1769,12 @@ class NativeSession:
             if not previous_matches:
                 raise ValueError('GARMENT_DOCUMENT_TRANSITION_STALE')
             if is_unsaved_path(active):
-                self.record_unsaved_transition(result['request_id'], active_path=active,
-                                               new_document=False)
-            elif not is_unsaved_path(previous) and normalize_path(active) == normalize_path(previous):
+                self.record_unsaved_transition(
+                    result['request_id'], active_path=active, new_document=False
+                )
+            elif not is_unsaved_path(previous) and normalize_path(active) == normalize_path(
+                previous
+            ):
                 self.record_document_transition('import_confirmed', observed_path=active)
             else:
                 raise ValueError('GARMENT_DOCUMENT_TRANSITION_UNQUALIFIED')
@@ -1748,19 +1795,28 @@ class NativeSession:
             # NewProject may discard it; imports cannot invent owned path lineage.
             if not new_document or not self.document_bound or is_unsaved_path(self._active_path):
                 raise ValueError('DOCUMENT_SESSION_TRANSITION_UNBOUND')
-            prior = registry.identify(instance_process_key=physical_instance_key(self.instance),
-                artifact=artifact_id(self._active_path), path=self._active_path,
-                plugin_nonce=self.instance.plugin_session_nonce, session_confirmed=True)
+            prior = registry.identify(
+                instance_process_key=physical_instance_key(self.instance),
+                artifact=artifact_id(self._active_path),
+                path=self._active_path,
+                plugin_nonce=self.instance.plugin_session_nonce,
+                session_confirmed=True,
+            )
         else:
             prior = {'document_id': self.document_id, 'generation': self.document_generation}
         recorded = registry.transition_unsaved(
             instance_process_key=physical_instance_key(self.instance),
             plugin_nonce=self.instance.plugin_session_nonce,
-            document_id=prior['document_id'], generation=int(prior['generation']),
-            request_id=request_id, new_document=new_document,
+            document_id=prior['document_id'],
+            generation=int(prior['generation']),
+            request_id=request_id,
+            new_document=new_document,
         )
         self.document_session = recorded
-        self.document_id, self.document_generation = recorded['document_id'], int(recorded['generation'])
+        self.document_id, self.document_generation = (
+            recorded['document_id'],
+            int(recorded['generation']),
+        )
         self.document_bound = True
         self._active_path, self._path_observed = active_path, True
         self.expected_state = {}
@@ -2054,8 +2110,11 @@ class NativeSession:
         if type(path) is not str or is_unsaved_path(path):
             raise ValueError("PROJECT_PATH_READBACK_UNAVAILABLE")
         current = self.read("scene_info").get("project_path")
-        if (type(current) is not str or is_unsaved_path(current)
-                or normalize_path(current) != normalize_path(path)):
+        if (
+            type(current) is not str
+            or is_unsaved_path(current)
+            or normalize_path(current) != normalize_path(path)
+        ):
             raise ValueError("DOCUMENT_CHANGED_AFTER_PROJECT_OPERATION")
         self._active_path, self._path_observed = path, True
         return str(path)
@@ -2113,11 +2172,13 @@ class NativeSession:
             except Exception as error:
                 self.recovery_required = True
                 postprocessing_error = {
-                    "phase": "save_document_registration", "reason_code": str(error),
+                    "phase": "save_document_registration",
+                    "reason_code": str(error),
                     "error_type": type(error).__name__,
                 }
         return {
-            "valid": postprocessing_error is None and result["api_outcome"] == "success"
+            "valid": postprocessing_error is None
+            and result["api_outcome"] == "success"
             and result["postcondition_state"] == "passed"
             and result["effect_state"] == "applied"
             and file.is_file()
@@ -2158,7 +2219,9 @@ class NativeSession:
             from .broker.documents import artifact_id
 
             self.__dict__.setdefault('_legacy_save_aliases', {})[artifact_id(observed_path)] = (
-                self.document_id, self.document_generation)
+                self.document_id,
+                self.document_generation,
+            )
         elif registry is None and transition['invalidates_refs']:
             self._legacy_save_aliases = {}
         if transition["invalidates_refs"]:
@@ -2279,19 +2342,33 @@ class V3Facade:
         except ValueError as error:
             if str(error) != "CONTRACT_UNRESOLVED":
                 raise
-            return {"status": "precondition_failed", "capability_id": value["capability_id"],
-                    "changed": False, "effect_state": "none", "transport_state": "not_submitted",
-                    "api_outcome": "not_called", "native_started": False,
-                    "reason_code": "CONTRACT_UNRESOLVED", "error": str(error)}
+            return {
+                "status": "precondition_failed",
+                "capability_id": value["capability_id"],
+                "changed": False,
+                "effect_state": "none",
+                "transport_state": "not_submitted",
+                "api_outcome": "not_called",
+                "native_started": False,
+                "reason_code": "CONTRACT_UNRESOLVED",
+                "error": str(error),
+            }
         from .shared.call_binding import normalize_call
 
         try:
             value = normalize_call(value, binding)
         except (ValueError, TypeError) as error:
-            return {"status": "precondition_failed", "capability_id": value["capability_id"],
-                    "changed": False, "effect_state": "none", "transport_state": "not_submitted",
-                    "api_outcome": "not_called", "native_started": False,
-                    "reason_code": "CALL_BINDING_INVALID", "error": str(error)}
+            return {
+                "status": "precondition_failed",
+                "capability_id": value["capability_id"],
+                "changed": False,
+                "effect_state": "none",
+                "transport_state": "not_submitted",
+                "api_outcome": "not_called",
+                "native_started": False,
+                "reason_code": "CALL_BINDING_INVALID",
+                "error": str(error),
+            }
         effects = set(binding["effects"])
         if effects & {"destructive", "external"}:
             return {
@@ -2317,10 +2394,14 @@ class V3Facade:
             or seam_layout is not None
         )
         checkpoint_guarded_operation = (
-            value['kind'] == 'api' and value['module'] == 'utility_api'
-            and value['function'] in {
-                'SetStartAnimationFrame', 'SetEndAnimationFrame',
-                'SetCurrentAnimationFrame', 'MoveAnimationFrame',
+            value['kind'] == 'api'
+            and value['module'] == 'utility_api'
+            and value['function']
+            in {
+                'SetStartAnimationFrame',
+                'SetEndAnimationFrame',
+                'SetCurrentAnimationFrame',
+                'MoveAnimationFrame',
                 'SetSimulationQuality',
             }
         )
@@ -2348,22 +2429,28 @@ class V3Facade:
         observed_preconditions = ()
         postprocessing_error = None
         with self.session.writer():
-            if (effects == {'scene_read'}
-                    and binding.get('preconditions') == ['scene_observed']):
+            if effects == {'scene_read'} and binding.get('preconditions') == ['scene_observed']:
                 self.session.inspect()
                 observed_preconditions = ('scene_observed',)
             saving_project = value['capability_id'] in {
-                'api.export_api.ExportZPrjW', 'workflow.save_project',
+                'api.export_api.ExportZPrjW',
+                'workflow.save_project',
             }
             if saving_project:
                 path = value['args'][0] if value['kind'] == 'api' else value['kwargs']['path']
                 try:
                     output = self.session.bridge.validate_path(path)
                 except ValueError as error:
-                    return {'status': 'precondition_failed', 'capability_id': value['capability_id'],
-                            'changed': False, 'effect_state': 'none', 'transport_state': 'not_submitted',
-                            'api_outcome': 'not_called', 'reason_code': str(error),
-                            'requested_operation_state': 'not_submitted'}
+                    return {
+                        'status': 'precondition_failed',
+                        'capability_id': value['capability_id'],
+                        'changed': False,
+                        'effect_state': 'none',
+                        'transport_state': 'not_submitted',
+                        'api_outcome': 'not_called',
+                        'reason_code': str(error),
+                        'requested_operation_state': 'not_submitted',
+                    }
                 if output.get('host_state') != 'observed' or output.get('exists'):
                     raise ValueError('FRESH_OUTPUT_NOT_OBSERVED')
                 # Bind the actual pre-save document before native entry. A raw
@@ -2373,16 +2460,26 @@ class V3Facade:
                 observed_preconditions = ('fresh_output_approved',)
             importing_avatar = value['capability_id'] == 'api.import_api.ImportAvatar'
             creates_owned_data = value['capability_id'] in {
-                'api.pattern_api.CreatePatternWithPoints', 'api.fabric_api.AddFabric',
+                'api.pattern_api.CreatePatternWithPoints',
+                'api.fabric_api.AddFabric',
             }
             if importing_avatar:
                 from .fabric_checkpoint import returned
 
-                count = returned(self.session.call({
-                    'kind': 'api', 'capability_id': 'api.export_api.GetAvatarCount',
-                    'module': 'export_api', 'function': 'GetAvatarCount', 'workflow': None,
-                    'args': [], 'kwargs': {},
-                }, timeout=deadline - time.monotonic()))
+                count = returned(
+                    self.session.call(
+                        {
+                            'kind': 'api',
+                            'capability_id': 'api.export_api.GetAvatarCount',
+                            'module': 'export_api',
+                            'function': 'GetAvatarCount',
+                            'workflow': None,
+                            'args': [],
+                            'kwargs': {},
+                        },
+                        timeout=deadline - time.monotonic(),
+                    )
+                )
                 if type(count) is not int or count != 0:
                     raise ValueError('AVATAR_IMPORT_REQUIRES_EMPTY_AVATAR_SCENE')
                 observed_preconditions = ('checkpoint_valid', 'empty_avatar_scene_observed')
@@ -2391,14 +2488,22 @@ class V3Facade:
 
                 snapshot = self.session.inspect().value
                 indices = retopology_indices(value['kwargs'])
-                resolved = {row['index']: row for row in snapshot['patterns']
-                            if row['resolution'] == 'resolved'}
+                resolved = {
+                    row['index']: row
+                    for row in snapshot['patterns']
+                    if row['resolution'] == 'resolved'
+                }
                 if any(index not in resolved for index in indices):
                     raise ValueError('TARGET_UNRESOLVED')
-                capsules = [self.session.target_guard(resolved[index], snapshot)['pattern']
-                            for index in indices]
-                target_guard = ({'patterns': capsules} if 'pattern_indices' in value['kwargs']
-                                else {'pattern': capsules[0]})
+                capsules = [
+                    self.session.target_guard(resolved[index], snapshot)['pattern']
+                    for index in indices
+                ]
+                target_guard = (
+                    {'patterns': capsules}
+                    if 'pattern_indices' in value['kwargs']
+                    else {'pattern': capsules[0]}
+                )
                 observed_preconditions = ('target_resolved',)
             if value["capability_id"] in {
                 "api.pattern_api.SetPatternPieceName",
@@ -2449,11 +2554,12 @@ class V3Facade:
                         self.session, patterns[0], snapshot, value['args'][1]
                     )
                     observed_preconditions = ('target_resolved', 'arrangement_point_observed')
-            if (
-                effects & {"scene_write", "destructive"}
-                and (importing_avatar or creates_owned_data or guarded_recipe_operation
-                     or checkpoint_guarded_operation
-                     or self.session.bridge.transactions.owner(self.session.instance) is None)
+            if effects & {"scene_write", "destructive"} and (
+                importing_avatar
+                or creates_owned_data
+                or guarded_recipe_operation
+                or checkpoint_guarded_operation
+                or self.session.bridge.transactions.owner(self.session.instance) is None
             ):
                 checkpoint = self.session.checkpoint({}, timeout=deadline - time.monotonic())
                 if not checkpoint["valid"]:
@@ -2499,8 +2605,11 @@ class V3Facade:
                     # let Engine turn bookkeeping failure into a synthetic id.
                     self.session.recovery_required = True
                     postprocessing_error = {
-                        'phase': 'save_document_registration' if saving_project else 'transaction_advance',
-                        'reason_code': str(error), 'error_type': type(error).__name__,
+                        'phase': 'save_document_registration'
+                        if saving_project
+                        else 'transaction_advance',
+                        'reason_code': str(error),
+                        'error_type': type(error).__name__,
                     }
         mapped = OperationResult(**result).to_v2()
         if mapped["status"] == "unknown":
@@ -2547,15 +2656,25 @@ class V3Facade:
                 )
         if postprocessing_error is not None:
             mapped.update(
-                status='error', ok=False, workflow_state='recovery_required',
+                status='error',
+                ok=False,
+                workflow_state='recovery_required',
                 reason_code='DOCUMENT_POSTPROCESSING_FAILED',
                 error=postprocessing_error['reason_code'],
                 postprocessing_error=postprocessing_error,
-                document_scope_state='unresolved', automatic_replay_allowed=False,
+                document_scope_state='unresolved',
+                automatic_replay_allowed=False,
                 ownership_recovery_required=True,
-                **{key: result[key] for key in (
-                    'request_id', 'transport_state', 'api_outcome', 'postcondition_state',
-                    'effect_state', 'native_started',
-                )},
+                **{
+                    key: result[key]
+                    for key in (
+                        'request_id',
+                        'transport_state',
+                        'api_outcome',
+                        'postcondition_state',
+                        'effect_state',
+                        'native_started',
+                    )
+                },
             )
         return mapped

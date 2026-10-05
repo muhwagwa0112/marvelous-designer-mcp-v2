@@ -421,7 +421,8 @@ class OpenUSDInspector:
                 usd_utils.ModifyAssetPaths(layer, collect_asset, True)
             except Exception:
                 if callback_error is not None:
-                    raise callback_error
+                    # May be the caught exception itself; keep its original chaining.
+                    raise callback_error  # noqa: B904
                 raise
             if callback_error is not None:
                 raise callback_error

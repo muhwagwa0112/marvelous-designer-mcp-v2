@@ -12,8 +12,11 @@ from mcp.client.stdio import stdio_client
 
 
 async def invoke_many(
-    calls: list[dict[str, Any]], *, deployment: Path | None = None,
-    allow_local_edits: bool = False, allow_local_restore: bool = False,
+    calls: list[dict[str, Any]],
+    *,
+    deployment: Path | None = None,
+    allow_local_edits: bool = False,
+    allow_local_restore: bool = False,
 ) -> list[dict[str, Any]]:
     arguments = ["-m", "marvd_mcp"]
     if deployment is not None:
@@ -56,8 +59,11 @@ def main() -> None:
     parser.add_argument("--allow-local-edits", action="store_true")
     parser.add_argument("--allow-local-restore", action="store_true")
     args = parser.parse_args()
-    options = {"deployment": args.deployment, "allow_local_edits": args.allow_local_edits,
-               "allow_local_restore": args.allow_local_restore}
+    options = {
+        "deployment": args.deployment,
+        "allow_local_edits": args.allow_local_edits,
+        "allow_local_restore": args.allow_local_restore,
+    }
     if args.batch:
         calls = json.loads(args.batch)
         if not isinstance(calls, list) or not all(isinstance(item, dict) for item in calls):
@@ -69,7 +75,9 @@ def main() -> None:
         arguments = json.loads(args.arguments)
         if not isinstance(arguments, dict):
             raise ValueError("--arguments must decode to a JSON object")
-        value = asyncio.run(invoke_many([{"tool": args.tool, "arguments": arguments}], **options))[0]
+        value = asyncio.run(invoke_many([{"tool": args.tool, "arguments": arguments}], **options))[
+            0
+        ]
     print(json.dumps(value, ensure_ascii=False, indent=2))
 
 

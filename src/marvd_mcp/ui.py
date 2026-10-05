@@ -160,14 +160,15 @@ class UIAutomation:
         roots.extend(window.children(control_type="Menu"))
         # Qt publishes popup menus as separate visible windows in the same process.
         roots.extend(
-            item for item in Desktop(backend="uia").windows(
-                process=self.pid, visible_only=True
-            ) if self._safe_type(item) == "Menu"
+            item
+            for item in Desktop(backend="uia").windows(process=self.pid, visible_only=True)
+            if self._safe_type(item) == "Menu"
         )
         items = []
         for root in roots:
             items.extend(
-                item for item in _bounded_controls(root, deadline=deadline)
+                item
+                for item in _bounded_controls(root, deadline=deadline)
                 if self._safe_type(item) == "MenuItem" and item.is_visible()
             )
         return items
@@ -188,11 +189,7 @@ class UIAutomation:
         # Open the nested registered plug-in submenu, if the title is not already visible.
         visible_items = self._menu_items(window)
         dispatcher = next(
-            (
-                item
-                for item in visible_items
-                if self._safe_text(item) == PLUGIN_TITLE
-            ),
+            (item for item in visible_items if self._safe_text(item) == PLUGIN_TITLE),
             None,
         )
         if dispatcher is None:
@@ -232,9 +229,12 @@ class UIAutomation:
         top.click_input()
         time.sleep(0.15)
         manager = next(
-            (item for item in self._menu_items(window)
-             if self._safe_auto_id(item).split(".")[-1] == "actionPlug_in_Manager"
-             or self._safe_text(item) in {"플러그인 매니저", "Plug-in Manager"}),
+            (
+                item
+                for item in self._menu_items(window)
+                if self._safe_auto_id(item).split(".")[-1] == "actionPlug_in_Manager"
+                or self._safe_text(item) in {"플러그인 매니저", "Plug-in Manager"}
+            ),
             None,
         )
         if manager is None:
@@ -253,8 +253,13 @@ class UIAutomation:
                 continue
             controls = _bounded_controls(dialog, deadline=deadline)
             refresh = next(
-                (item for item in controls if self._safe_type(item) == "Button"
-                 and self._safe_auto_id(item).split(".")[-1] == "RefreshPlugin"), None
+                (
+                    item
+                    for item in controls
+                    if self._safe_type(item) == "Button"
+                    and self._safe_auto_id(item).split(".")[-1] == "RefreshPlugin"
+                ),
+                None,
             )
             if refresh is not None:
                 manager_controls = controls
@@ -266,8 +271,13 @@ class UIAutomation:
         time.sleep(0.3)
         manager_controls = _bounded_controls(manager_window, deadline=time.monotonic() + 5.0)
         confirm = next(
-            (item for item in manager_controls if self._safe_type(item) == "Button"
-             and self._safe_auto_id(item).split(".")[-1] == "pushButton"), None
+            (
+                item
+                for item in manager_controls
+                if self._safe_type(item) == "Button"
+                and self._safe_auto_id(item).split(".")[-1] == "pushButton"
+            ),
+            None,
         )
         if confirm is None:
             raise LookupError("Marvelous Designer Plug-in Manager close button was not found")

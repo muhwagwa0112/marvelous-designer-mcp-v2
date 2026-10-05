@@ -62,10 +62,15 @@ def bind_motion_domain_factory(factory, domain):
         def execute(payload, *, cancel=lambda: False):
             job = getattr(session.bridge, 'job_context', None) or {}
             declared = deepcopy(payload)
-            token = _EXECUTING_DOMAIN.set({
-                'session': session, 'job_id': job.get('job_id'),
-                'domain': domain, 'profile_id': profile_id, 'payload': declared,
-            })
+            token = _EXECUTING_DOMAIN.set(
+                {
+                    'session': session,
+                    'job_id': job.get('job_id'),
+                    'domain': domain,
+                    'profile_id': profile_id,
+                    'payload': declared,
+                }
+            )
             try:
                 return handler(payload, cancel=cancel)
             finally:
@@ -86,18 +91,28 @@ def _declared_motion_domains(request):
     if domain != 'recipe':
         raise ValueError('MOTION_OBSERVE_JOB_DOMAIN_UNSUPPORTED')
     if profile in {'final.animation', 'final.simulation'}:
-        stages = [(profile.split('.')[1], {
-            'profile_id': payload.get('profile_id'), 'payload': payload.get('payload'),
-        })]
+        stages = [
+            (
+                profile.split('.')[1],
+                {
+                    'profile_id': payload.get('profile_id'),
+                    'payload': payload.get('payload'),
+                },
+            )
+        ]
     elif profile == 'final.integrated':
         stages = [(name, payload[name]) for name in ('simulation', 'animation') if name in payload]
     else:
         raise ValueError('MOTION_OBSERVE_JOB_DOMAIN_UNSUPPORTED')
     result = []
     for name, stage in stages:
-        if (type(stage) is not dict or set(stage) != {'profile_id', 'payload'}
-                or type(stage['profile_id']) is not str or not stage['profile_id']
-                or type(stage['payload']) is not dict):
+        if (
+            type(stage) is not dict
+            or set(stage) != {'profile_id', 'payload'}
+            or type(stage['profile_id']) is not str
+            or not stage['profile_id']
+            or type(stage['payload']) is not dict
+        ):
             raise ValueError('MOTION_OBSERVE_LIFECYCLE_STAGE_INVALID')
         result.append((name, stage['profile_id'], stage['payload']))
     return result
@@ -134,9 +149,13 @@ def _job_motion(session):
     if executing is not None:
         if executing['session'] is not session or executing['job_id'] != job_id:
             raise ValueError('MOTION_OBSERVE_EXECUTING_CONTEXT_MISMATCH')
-        matches = [(domain, profile, payload) for domain, profile, payload in declared
-                   if domain == executing['domain'] and profile == executing['profile_id']
-                   and canonical_bytes(payload) == canonical_bytes(executing['payload'])]
+        matches = [
+            (domain, profile, payload)
+            for domain, profile, payload in declared
+            if domain == executing['domain']
+            and profile == executing['profile_id']
+            and canonical_bytes(payload) == canonical_bytes(executing['payload'])
+        ]
         if len(matches) != 1:
             raise ValueError('MOTION_OBSERVE_EXECUTING_STAGE_NOT_DECLARED')
         domain, profile, payload = matches[0]
@@ -157,14 +176,22 @@ def _job_motion(session):
     motion = payload.get('motion')
     if 'motion' not in payload and domain == 'simulation':
         grant = context.get('policy_grant') or {}
-        if installed.get('motion_load_profile') and grant.get('mutation') is True and grant.get('fixture_ref'):
+        if (
+            installed.get('motion_load_profile')
+            and grant.get('mutation') is True
+            and grant.get('fixture_ref')
+        ):
             avatar = payload.get('avatar') or {}
             if type(avatar) is not dict:
                 raise ValueError('MOTION_OBSERVE_SOURCE_UNOBSERVED')
             # Preserve the existing simulation rule: only the broker's real
             # owned-fixture mutation grant authorizes this declared avatar source.
-            motion = {'path': avatar.get('path'), 'source_sha256': avatar.get('source_sha256'),
-                      'rest_pose_sha256': avatar.get('pose_sha256'), 'authorized_local_source': True}
+            motion = {
+                'path': avatar.get('path'),
+                'source_sha256': avatar.get('source_sha256'),
+                'rest_pose_sha256': avatar.get('pose_sha256'),
+                'authorized_local_source': True,
+            }
     if type(motion) is not dict or motion.get('authorized_local_source') is not True:
         raise ValueError('MOTION_OBSERVE_AUTHORIZED_SOURCE_REQUIRED')
     for key in ('path', 'source_sha256', 'rest_pose_sha256'):
@@ -182,10 +209,13 @@ def preflight_motion_source(session, motion):
     from .adapters.animation import MotionSource
 
     declared = _job_motion(session)
-    if (not isinstance(motion, MotionSource) or motion.authorized_local_source is not True
-            or Path(declared['path']).resolve() != Path(motion.path).resolve()
-            or declared['source_sha256'] != motion.source_sha256
-            or declared['rest_pose_sha256'] != motion.rest_pose_sha256):
+    if (
+        not isinstance(motion, MotionSource)
+        or motion.authorized_local_source is not True
+        or Path(declared['path']).resolve() != Path(motion.path).resolve()
+        or declared['source_sha256'] != motion.source_sha256
+        or declared['rest_pose_sha256'] != motion.rest_pose_sha256
+    ):
         raise ValueError('MOTION_OBSERVE_IMPORT_SOURCE_MISMATCH')
     # Re-read the actual file against that same broker-declared digest before
     # checkpoint/import. The post-import observer retains its own hash checks.
@@ -275,12 +305,20 @@ def host_timebase(session):
 
         observed = session.read('qt_animation_state')
         numerator, denominator = observed.get('fps_numerator'), observed.get('fps_denominator')
-        if (observed.get('available') is True and type(numerator) is int and numerator > 0
-                and type(denominator) is int and denominator > 0
-                and type(observed.get('start_frame')) is int):
-            return {'fps': numerator / denominator, 'frame_start': observed['start_frame'],
-                    'evidence_id': 'native-qt-timebase:' + digest(observed),
-                    'source': 'in_process_md_qt_controls'}
+        if (
+            observed.get('available') is True
+            and type(numerator) is int
+            and numerator > 0
+            and type(denominator) is int
+            and denominator > 0
+            and type(observed.get('start_frame')) is int
+        ):
+            return {
+                'fps': numerator / denominator,
+                'frame_start': observed['start_frame'],
+                'evidence_id': 'native-qt-timebase:' + digest(observed),
+                'source': 'in_process_md_qt_controls',
+            }
     profiles = getattr(session.bridge, 'domain_profiles', None) or {}
     entry = (profiles.get(EXPORT_OPTIONS_PROFILE[0]) or {}).get(EXPORT_OPTIONS_PROFILE[1]) or {}
     value = entry.get('host_timebase')
@@ -468,7 +506,9 @@ def export_alembic_evidence(session, directory, *, document_start, document_end,
     return evidence
 
 
-def observe_loaded_motion(session, snapshot, result, *, source_measurement=None, source_scale_multiplier=1.0):
+def observe_loaded_motion(
+    session, snapshot, result, *, source_measurement=None, source_scale_multiplier=1.0
+):
     """Semantic observation of the motion this job imported (see module docstring)."""
     from .animation_motion import LoadedMotionObservation
     from .atomic import sha256_file
@@ -502,7 +542,9 @@ def observe_loaded_motion(session, snapshot, result, *, source_measurement=None,
         / request_id
         / 'source-read',
     )
-    measured_source = source_measurement if source_measurement is not None else source_sampler(str(source), {})
+    measured_source = (
+        source_measurement if source_measurement is not None else source_sampler(str(source), {})
+    )
     if measured_source.get('state') != 'passed':
         raise ValueError(
             'MOTION_OBSERVE_SOURCE_READ_FAILED:' + str(measured_source.get('reason_code'))
@@ -517,9 +559,12 @@ def observe_loaded_motion(session, snapshot, result, *, source_measurement=None,
     if layer is not None:
         sampling_start, sampling_end = layer['frame_start'], layer['frame_end']
         if host is not None:
-            host = {**host, 'frame_start': sampling_start,
-                    'evidence_id': 'native-layer-timebase:' + digest({'fps': host, 'layer': layer}),
-                    'origin_request_id': layer['request_id']}
+            host = {
+                **host,
+                'frame_start': sampling_start,
+                'evidence_id': 'native-layer-timebase:' + digest({'fps': host, 'layer': layer}),
+                'origin_request_id': layer['request_id'],
+            }
     samples = _sample_frames(
         measured_source['measurements'].get('timebase'),
         host,
@@ -553,7 +598,10 @@ def observe_loaded_motion(session, snapshot, result, *, source_measurement=None,
         receipts.append(moved)
         if moved.get('transport_state') != 'responded':
             raise ValueError('MOTION_OBSERVE_FRAME_MOVE_UNSETTLED:' + str(frame))
-        if abs(_frame(session, 'GetCurrentAnimationFrame', timeout=timeout) - frame) > FRAME_TOLERANCE:
+        if (
+            abs(_frame(session, 'GetCurrentAnimationFrame', timeout=timeout) - frame)
+            > FRAME_TOLERANCE
+        ):
             raise ValueError('MOTION_OBSERVE_FRAME_MOVE_READBACK_MISMATCH:' + str(frame))
         target = directory / ('pose-{}.fbx'.format((f'{frame:g}').replace('.', '_')))
         if target.exists():
@@ -628,14 +676,20 @@ def observe_loaded_motion(session, snapshot, result, *, source_measurement=None,
     source_world = measured_source['measurements'].get('world_geometry') or {}
     host_world = first.get('world_geometry') or {}
     source_area = source_world.get('surface_area_m2')
-    expected_area = (source_area * source_scale_multiplier**2 * 1_000_000
-                     if type(source_area) in (float, int) else None)
+    expected_area = (
+        source_area * source_scale_multiplier**2 * 1_000_000
+        if type(source_area) in (float, int)
+        else None
+    )
     unit_observation = identify_unit(host_world.get('surface_area_m2'), expected_area)
     comparison['world_unit_observation'] = unit_observation
     comparison['world_unit_class_verified'] = unit_observation['unit'] == 'm'
-    comparison['world_geometry'] = {'source': source_world, 'native_export': host_world,
-                                    'requested_scale_multiplier': source_scale_multiplier,
-                                    'scope': 'meter unit class, not world vertex correspondence'}
+    comparison['world_geometry'] = {
+        'source': source_world,
+        'native_export': host_world,
+        'requested_scale_multiplier': source_scale_multiplier,
+        'scope': 'meter unit class, not world vertex correspondence',
+    }
     if source_measurement is not None and not comparison['world_unit_class_verified']:
         comparison.update(matches=False, reason_code='MOTION_IMPORTED_WORLD_UNIT_MISMATCH')
     # The comparison is written beside the sampler responses: a refusal has to be readable as

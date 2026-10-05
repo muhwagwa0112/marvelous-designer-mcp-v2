@@ -12,12 +12,16 @@ import math
 from types import GetSetDescriptorType, MemberDescriptorType
 from typing import Any
 
-
 DTO_FIELDS = {
     "AttachFileInfo": ("fileName", "filePath"),
     "MimeData": ("mimeNmae", "mimeType", "mimeValue"),
     "CloApiAvatarMeasurement": (
-        "basicLength", "measurementName", "measurementType", "surfaceLength", "unit", "value",
+        "basicLength",
+        "measurementName",
+        "measurementType",
+        "surfaceLength",
+        "unit",
+        "value",
     ),
     "CloApiRgb": ("R", "G", "B"),
     "CloApiRgba": ("R", "G", "B", "A"),
@@ -47,15 +51,19 @@ def public_data_fields(cls: type) -> tuple[str, ...]:
     members: dict[str, Any] = {}
     for base in reversed(type.__getattribute__(cls, "__mro__")):
         members.update(type.__getattribute__(base, "__dict__"))
-    return tuple(sorted(
-        name for name, descriptor in members.items()
-        if name.isidentifier() and not name.startswith("_")
-        and (
-            isinstance(descriptor, _DATA_DESCRIPTORS)
-            or type(descriptor) in (bool, int, float, str)
-            or type(descriptor) is cls
+    return tuple(
+        sorted(
+            name
+            for name, descriptor in members.items()
+            if name.isidentifier()
+            and not name.startswith("_")
+            and (
+                isinstance(descriptor, _DATA_DESCRIPTORS)
+                or type(descriptor) in (bool, int, float, str)
+                or type(descriptor) is cls
+            )
         )
-    ))
+    )
 
 
 def _opaque(value: Any, reason: str | None = None) -> dict[str, str]:

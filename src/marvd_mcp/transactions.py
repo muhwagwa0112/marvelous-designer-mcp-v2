@@ -20,8 +20,12 @@ class TransactionStore:
         atomic_write_json(self.path, value)
 
     def begin(
-        self, checkpoint_path: str | None, scene_fingerprint: str | None,
-        *, target_pid: int | None = None, process_start_time: int | None = None,
+        self,
+        checkpoint_path: str | None,
+        scene_fingerprint: str | None,
+        *,
+        target_pid: int | None = None,
+        process_start_time: int | None = None,
     ) -> TransactionRecord:
         with InterProcessLock("transactions", directory=self.path.parent / "locks"):
             transactions = self._load()

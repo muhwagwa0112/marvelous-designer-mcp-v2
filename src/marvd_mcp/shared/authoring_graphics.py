@@ -40,10 +40,23 @@ def _name(value):
 
 def _placement(kwargs):
     required = {
-        "pattern_index", "expected_pattern_name", "x", "y", "width", "height",
-        "rotation", "z_offset",
+        "pattern_index",
+        "expected_pattern_name",
+        "x",
+        "y",
+        "width",
+        "height",
+        "rotation",
+        "z_offset",
     }
-    optional = {"image_path", "style_index", "expected_style_name", "face_raw", "face", "face_mapping"}
+    optional = {
+        "image_path",
+        "style_index",
+        "expected_style_name",
+        "face_raw",
+        "face",
+        "face_mapping",
+    }
     if not required <= kwargs.keys() or kwargs.keys() - required - optional:
         raise ValueError("GRAPHIC_EXPLICIT_PLACEMENT_ARGUMENTS_REQUIRED")
     _index(kwargs["pattern_index"])
@@ -111,7 +124,8 @@ def execute(name, kwargs, load_module):
         }
         if status == "ok":
             result["success_scope"] = (
-                "graphic_style_catalog" if name == "list_graphic_styles"
+                "graphic_style_catalog"
+                if name == "list_graphic_styles"
                 else "graphic_item_count_and_style_identity"
             )
         if reason is not None:
@@ -141,12 +155,17 @@ def execute(name, kwargs, load_module):
                 raise ValueError("GRAPHIC_CATALOG_TAKES_NO_ARGUMENTS")
             utility = load_module("utility_api")
             catalog = parse_style_catalog(call(required(utility, "GetGraphicStyleListWithIndex")))
-            details.update({
-                "styles": [{"index": index, "name": label} for index, label in sorted(catalog.items())],
-                "catalog_source": "GetGraphicStyleListWithIndex",
-                "scope": "Object Browser styles including unused entries; placed instances not inferred",
-                "known_face_mappings": GRAPHIC_FACE_MAPPINGS,
-            })
+            details.update(
+                {
+                    "styles": [
+                        {"index": index, "name": label} for index, label in sorted(catalog.items())
+                    ],
+                    "catalog_source": "GetGraphicStyleListWithIndex",
+                    "scope": "Object Browser styles including unused entries; placed instances not "
+                    "inferred",
+                    "known_face_mappings": GRAPHIC_FACE_MAPPINGS,
+                }
+            )
             phase = "catalog_read"
             return reply("ok", "none")
 
@@ -163,14 +182,16 @@ def execute(name, kwargs, load_module):
             add = required(utility, "AddGraphicStyleToPattern")
         import_style = (
             required(load_module("import_api"), "ImportGraphicStyleFromImage")
-            if path is not None else None
+            if path is not None
+            else None
         )
         if "face" in kwargs:
             # Refuse semantic labels on an unobserved build. The explicit raw
             # option remains available without claiming any cross-version meaning.
-            version = tuple(call(required(utility, function)) for function in (
-                "GetMajorVersion", "GetMinorVersion", "GetPatchVersion"
-            ))
+            version = tuple(
+                call(required(utility, function))
+                for function in ("GetMajorVersion", "GetMinorVersion", "GetPatchVersion")
+            )
             if any(type(part) is not int for part in version) or version != (2026, 1, 149):
                 raise ValueError("GRAPHIC_FACE_MAPPING_BUILD_MISMATCH_USE_FACE_RAW")
         target = kwargs["pattern_index"]
@@ -193,18 +214,24 @@ def execute(name, kwargs, load_module):
             index = kwargs["style_index"]
             if before["catalog"].get(index) != kwargs["expected_style_name"]:
                 raise ValueError("GRAPHIC_STYLE_IDENTITY_CHANGED")
-        details.update({
-            "pattern_index": target,
-            "pattern_name": before["pattern_name"],
-            "native_function": "AddGraphicStyleToPatternV2" if v2 else "AddGraphicStyleToPattern",
-            "requested_placement": {key: kwargs[key] for key in (
-                "x", "y", "width", "height", "rotation", "z_offset"
-            )},
-            "face_raw": face,
-            "face_mapping": kwargs.get("face_mapping"),
-            "placement_verified": False,
-            "scope": "native item quantity and selected style; exact placement geometry not independently read back",
-        })
+        details.update(
+            {
+                "pattern_index": target,
+                "pattern_name": before["pattern_name"],
+                "native_function": "AddGraphicStyleToPatternV2"
+                if v2
+                else "AddGraphicStyleToPattern",
+                "requested_placement": {
+                    key: kwargs[key]
+                    for key in ("x", "y", "width", "height", "rotation", "z_offset")
+                },
+                "face_raw": face,
+                "face_mapping": kwargs.get("face_mapping"),
+                "placement_verified": False,
+                "scope": "native item quantity and selected style; exact placement geometry not "
+                "independently read back",
+            }
+        )
         if path is not None:
             # All target, numeric, enum, file and native-function preflight has
             # completed before even an unused Object Browser style is imported.
@@ -216,14 +243,17 @@ def execute(name, kwargs, load_module):
             known_change = after_import != before
             details["import_observation"] = change
             if (
-                imported is not True or not change["matched"]
+                imported is not True
+                or not change["matched"]
                 or after_import["pattern_count"] != before["pattern_count"]
                 or after_import["pattern_name"] != before["pattern_name"]
                 or after_import["quantity"] != before["quantity"]
             ):
-                return reply("unknown_outcome",
-                             "partial" if known_change else "unknown",
-                             "GRAPHIC_IMPORT_NOT_UNAMBIGUOUS_NO_REPLAY")
+                return reply(
+                    "unknown_outcome",
+                    "partial" if known_change else "unknown",
+                    "GRAPHIC_IMPORT_NOT_UNAMBIGUOUS_NO_REPLAY",
+                )
             index = change["style_index"]
             before = after_import
         details.update({"style_index": index, "style_name": before["catalog"][index]})
@@ -234,34 +264,44 @@ def execute(name, kwargs, load_module):
             raise ValueError("GRAPHIC_TARGET_CHANGED_BEFORE_PLACEMENT")
         phase = "placement"
         mutation_started = True
-        returned = call(add, target, index, float(kwargs["x"]), float(kwargs["y"]),
-                        float(kwargs["width"]), float(kwargs["height"]), face,
-                        float(kwargs["z_offset"]), float(kwargs["rotation"]))
+        returned = call(
+            add,
+            target,
+            index,
+            float(kwargs["x"]),
+            float(kwargs["y"]),
+            float(kwargs["width"]),
+            float(kwargs["height"]),
+            face,
+            float(kwargs["z_offset"]),
+            float(kwargs["rotation"]),
+        )
         after = state()
         known_change = known_change or after != before
         status = graphic_json_status(returned) if v2 else None
-        succeeded = (
-            status is not None and status.lower() == "success"
-            if v2 else returned is True
+        succeeded = status is not None and status.lower() == "success" if v2 else returned is True
+        details.update(
+            {
+                "native_status": status,
+                "before_quantity": before["quantity"],
+                "after_quantity": after["quantity"],
+            }
         )
-        details.update({
-            "native_status": status,
-            "before_quantity": before["quantity"],
-            "after_quantity": after["quantity"],
-        })
         if (
-            not succeeded or after["quantity"] != before["quantity"] + 1
+            not succeeded
+            or after["quantity"] != before["quantity"] + 1
             or after["catalog"] != before["catalog"]
             or after["pattern_count"] != before["pattern_count"]
             or after["pattern_name"] != before["pattern_name"]
         ):
-            return reply("unknown_outcome",
-                         "partial" if known_change else "unknown",
-                         "GRAPHIC_PLACEMENT_READBACK_FAILED_NO_REPLAY")
+            return reply(
+                "unknown_outcome",
+                "partial" if known_change else "unknown",
+                "GRAPHIC_PLACEMENT_READBACK_FAILED_NO_REPLAY",
+            )
         phase = "placement_readback"
         return reply("ok", "applied")
     except Exception as error:
         if not mutation_started:
             return reply("precondition_failed", "none", str(error))
-        return reply("unknown_outcome",
-                     "partial" if known_change else "unknown", str(error))
+        return reply("unknown_outcome", "partial" if known_change else "unknown", str(error))

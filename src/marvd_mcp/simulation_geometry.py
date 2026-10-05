@@ -4,17 +4,17 @@ Uses installed export profiles and the installed version's signed queue. Never a
 caller-authored files/receipts, guesses units, or treats OBJ indices as identities.
 """
 
+import hashlib
+import json
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-import hashlib
-import json
 
 from .adapters.export import compile_export_options
 from .artifacts.mesh_observation import read_obj_geometry
 from .artifacts.paths import InspectionLimits, checked_path, file_record
-from .ipc_v4 import CommandPaths
 from .ipc_v3 import QueuePaths
+from .ipc_v4 import CommandPaths
 from .presets.export_profiles import ExportError, ReviewedExportBinding, profile_from_mapping
 from .scene.snapshots import snapshot_hash
 from .shared.codec import digest
@@ -45,8 +45,9 @@ def _geometry_evidence_digest(value, limits):
     """
     checksum = hashlib.sha256()
     size = 0
-    encoder = json.JSONEncoder(ensure_ascii=False, sort_keys=True,
-                               separators=(',', ':'), allow_nan=False)
+    encoder = json.JSONEncoder(
+        ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False
+    )
     for piece in encoder.iterencode(value):
         raw = piece.encode('utf-8')
         size += len(raw)
@@ -189,15 +190,22 @@ class NativeObjGeometryObserver:
         command_path = checked_path(paths.file('processing', request_id), (s.bridge.root,))
         receipt_path = checked_path(paths.file('responses', request_id), (s.bridge.root,))
         request = read_command(command_path)
-        command = parse_command(request, s.bridge.secret, instance=s.instance,
-                                authorize_entry=False, accepted_versions=(3,))
+        command = parse_command(
+            request,
+            s.bridge.secret,
+            instance=s.instance,
+            authorize_entry=False,
+            accepted_versions=(3,),
+        )
         receipt = validate_receipt(read_command(receipt_path), request, s.bridge.secret)
         binding = s.bridge.bindings[capability]
         operation = request['operation']
         require(
             operation['capability_id'] == capability
-            and all(operation.get(key) == binding.get(key)
-                    for key in ('kind', 'module', 'function', 'workflow'))
+            and all(
+                operation.get(key) == binding.get(key)
+                for key in ('kind', 'module', 'function', 'workflow')
+            )
             and request['session_id'] == scope['session_id']
             and request['document_id'] == receipt['document_id'] == scope['document_id']
             and request['instance'] == scope['instance']
@@ -208,19 +216,27 @@ class NativeObjGeometryObserver:
             'SIMULATION_GEOMETRY_RECEIPT_SCOPE_MISMATCH',
         )
         result = receipt['operation_result']
-        require(result.get('api_outcome') == 'success'
-                and result.get('postcondition_state') == 'passed'
-                and result.get('native_started') is True
-                and result.get('effect_state') == (
-                    'none' if capability == 'api.utility_api.GetClothPositions' else 'applied'),
-                'SIMULATION_GEOMETRY_NATIVE_OUTCOME_UNCONFIRMED')
-        return command, receipt, {
-            'request_id': request_id, 'protocol_version': 3,
-            'command': file_record(command_path, self.limits),
-            'receipt': file_record(receipt_path, self.limits),
-            'receipt_hash': digest(receipt), 'command_sha256': command.command_sha256,
-            'document_generation_scope': 'managed_snapshots_not_signed_v4_generation',
-        }
+        require(
+            result.get('api_outcome') == 'success'
+            and result.get('postcondition_state') == 'passed'
+            and result.get('native_started') is True
+            and result.get('effect_state')
+            == ('none' if capability == 'api.utility_api.GetClothPositions' else 'applied'),
+            'SIMULATION_GEOMETRY_NATIVE_OUTCOME_UNCONFIRMED',
+        )
+        return (
+            command,
+            receipt,
+            {
+                'request_id': request_id,
+                'protocol_version': 3,
+                'command': file_record(command_path, self.limits),
+                'receipt': file_record(receipt_path, self.limits),
+                'receipt_hash': digest(receipt),
+                'command_sha256': command.command_sha256,
+                'document_generation_scope': 'managed_snapshots_not_signed_v4_generation',
+            },
+        )
 
     def calibrate(self, reference):
         """Acquire two exports under one writer; no caller-supplied calibration data.
@@ -290,7 +306,9 @@ class NativeObjGeometryObserver:
                     "acquire_cloth_obj_pair separately authenticates full reads"
                 ),
             }
-            self.calibration["evidence_id"] = _geometry_evidence_digest(self.calibration, self.limits)
+            self.calibration["evidence_id"] = _geometry_evidence_digest(
+                self.calibration, self.limits
+            )
             return after
 
     def __call__(self, request_id):
@@ -325,13 +343,26 @@ class NativeObjGeometryObserver:
                 result["request_id"], "api.export_api.ExportOBJW", scope
             )
             if getattr(s.bridge, 'profile_version', 4) == 3:
-                require(all(result.get(key) == receipt['operation_result'].get(key)
-                            for key in ('api_outcome', 'postcondition_state', 'effect_state',
-                                        'native_started', 'result', 'artifacts', 'reason_code')),
-                        'SIMULATION_GEOMETRY_RECEIPT_HASH_MISMATCH')
+                require(
+                    all(
+                        result.get(key) == receipt['operation_result'].get(key)
+                        for key in (
+                            'api_outcome',
+                            'postcondition_state',
+                            'effect_state',
+                            'native_started',
+                            'result',
+                            'artifacts',
+                            'reason_code',
+                        )
+                    ),
+                    'SIMULATION_GEOMETRY_RECEIPT_HASH_MISMATCH',
+                )
             else:
-                require((result.get("receipt_ref") or {}).get("receipt_hash") == digest(receipt),
-                        "SIMULATION_GEOMETRY_RECEIPT_HASH_MISMATCH")
+                require(
+                    (result.get("receipt_ref") or {}).get("receipt_hash") == digest(receipt),
+                    "SIMULATION_GEOMETRY_RECEIPT_HASH_MISMATCH",
+                )
             root = checked_path(
                 Path(exported["staging_path"]),
                 tuple(Path(r).resolve() for r in s.bridge.output_roots),
@@ -346,8 +377,11 @@ class NativeObjGeometryObserver:
                 list(command.request_view["operation"]["args"])[1:] == self.options,
                 "SIMULATION_GEOMETRY_EXPORT_OPTIONS_MISMATCH",
             )
-            artifacts = (receipt['operation_result']['artifacts']
-                         if command.wire_version == 3 else receipt['artifacts'])
+            artifacts = (
+                receipt['operation_result']['artifacts']
+                if command.wire_version == 3
+                else receipt['artifacts']
+            )
             signed = [a for a in artifacts if Path(a["path"]) == path]
             verified = [a for a in exported["verification"]["files"] if Path(a["path"]) == path]
             require(

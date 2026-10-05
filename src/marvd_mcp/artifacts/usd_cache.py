@@ -113,6 +113,7 @@ def _local_metadata(layer) -> dict:
 
 def _local_material_connection(layer, prim, prop, maximum):
     """Admit inert, local shading links; never resolve or evaluate their values."""
+
     def material(node):
         for _ in range(256):
             if node is None:
@@ -122,9 +123,11 @@ def _local_material_connection(layer, prim, prop, maximum):
             node = node.nameParent
         return None
 
-    if (prim.typeName not in ('Material', 'Shader')
-            or type(prop).__name__ != 'AttributeSpec'
-            or not str(prop.name).startswith(('inputs:', 'outputs:'))):
+    if (
+        prim.typeName not in ('Material', 'Shader')
+        or type(prop).__name__ != 'AttributeSpec'
+        or not str(prop.name).startswith(('inputs:', 'outputs:'))
+    ):
         return False
     scope = material(prim)
     links = prop.GetInfo('connectionPaths')
@@ -134,20 +137,30 @@ def _local_material_connection(layer, prim, prop, maximum):
     if not paths or len(paths) > maximum:
         return False
     for path in paths:
-        if (not path.IsAbsolutePath() or not path.IsPropertyPath()
-                or path.ContainsPrimVariantSelection() or not path.HasPrefix(scope)):
+        if (
+            not path.IsAbsolutePath()
+            or not path.IsPropertyPath()
+            or path.ContainsPrimVariantSelection()
+            or not path.HasPrefix(scope)
+        ):
             return False
         target = layer.GetPropertyAtPath(path)
-        if (target is None or type(target).__name__ != 'AttributeSpec'
-                or target.owner.typeName not in ('Material', 'Shader')
-                or material(target.owner) != scope
-                or not str(target.name).startswith(('inputs:', 'outputs:'))):
+        if (
+            target is None
+            or type(target).__name__ != 'AttributeSpec'
+            or target.owner.typeName not in ('Material', 'Shader')
+            or material(target.owner) != scope
+            or not str(target.name).startswith(('inputs:', 'outputs:'))
+        ):
             return False
     return True
 
 
 def _inspect_specs(
-    layer, requested: tuple[str, ...], limits: InspectionLimits, max_samples: int,
+    layer,
+    requested: tuple[str, ...],
+    limits: InspectionLimits,
+    max_samples: int,
     allow_local_material_connections=False,
 ) -> dict:
     """Bounded iterative traversal, including unrequested branches for hazards."""
@@ -180,8 +193,10 @@ def _inspect_specs(
             if records > limits.max_records:
                 raise ExportError("USD_CACHE_SPEC_LIMIT")
             if "connectionPaths" in prop.ListInfoKeys():
-                if not (allow_local_material_connections
-                        and _local_material_connection(layer, prim, prop, limits.max_records - records)):
+                if not (
+                    allow_local_material_connections
+                    and _local_material_connection(layer, prim, prop, limits.max_records - records)
+                ):
                     raise ExportError("USD_CACHE_CONNECTIONS_UNSUPPORTED", str(prop.path))
                 records += len(prop.GetInfo('connectionPaths').explicitItems)
         for attr in prim.attributes.values():
@@ -254,7 +269,9 @@ def _mesh_samples(
         if not 0 < point_count <= max_points:
             raise ExportError("USD_CACHE_POINT_LIMIT_OR_EMPTY", str(prim.path))
         reuse_topology = static_topology and topology_point_count == point_count
-        budget[0] -= 3 * point_count + (0 if reuse_topology else len(face_counts) + len(face_indices))
+        budget[0] -= 3 * point_count + (
+            0 if reuse_topology else len(face_counts) + len(face_indices)
+        )
         if budget[0] < 0:
             raise ExportError("USD_CACHE_TOTAL_VALUES_LIMIT")
         for point in vertices:
@@ -265,7 +282,9 @@ def _mesh_samples(
                 raise ExportError("USD_CACHE_FACE_COUNTS_INVALID", str(prim.path))
             if sum(face_counts) != len(face_indices):
                 raise ExportError("USD_CACHE_FACE_INDEX_COUNT_MISMATCH", str(prim.path))
-            if any(type(index) is not int or not 0 <= index < point_count for index in face_indices):
+            if any(
+                type(index) is not int or not 0 <= index < point_count for index in face_indices
+            ):
                 raise ExportError("USD_CACHE_FACE_INDEX_OUT_OF_RANGE", str(prim.path))
             topology_hash = _digest(
                 {
@@ -368,8 +387,9 @@ def read_usd_cache(
         if layer is None:
             raise ExportError("USD_CACHE_LAYER_OPEN_FAILED", str(source))
         metadata = _local_metadata(layer)
-        prims = _inspect_specs(layer, mesh_paths, limits, max_samples,
-                               allow_local_material_connections)
+        prims = _inspect_specs(
+            layer, mesh_paths, limits, max_samples, allow_local_material_connections
+        )
         if allow_local_material_connections:
             metadata['material_connection_scope'] = 'local_shading_links_only_not_evaluated'
         budget = [max_total_values]

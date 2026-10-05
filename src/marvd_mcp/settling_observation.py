@@ -87,9 +87,12 @@ def chunk_plan_valid(steps, chunk_steps, maximum):
 
 
 def _sample_record(sample):
-    if any(type(row) not in (list, tuple) or len(row) != 3
-           or any(type(value) not in (int, float) or not math.isfinite(value) for value in row)
-           for row in sample['positions']):
+    if any(
+        type(row) not in (list, tuple)
+        or len(row) != 3
+        or any(type(value) not in (int, float) or not math.isfinite(value) for value in row)
+        for row in sample['positions']
+    ):
         raise ValueError('SETTLING_SAMPLE_COORDINATES_INVALID')
     positions = [tuple(float(c) for c in row) for row in sample['positions']]
     if not positions:
@@ -473,8 +476,10 @@ def calibrate_settling(observation, *, expected_area_mm2):
     quantum = observation.get('sample_quantum')
     if any('quantum' in sample for sample in samples):
         recorded = [sample.get('quantum') for sample in samples]
-        if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0
-               for value in recorded):
+        if any(
+            type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+            for value in recorded
+        ):
             quantum = None
         elif any(value != quantum for value in recorded):
             limits.append('SETTLING_SAMPLE_RESOLUTION_CHANGED')

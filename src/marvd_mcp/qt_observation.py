@@ -6,9 +6,9 @@ property name, pointer, signal, event or mutation dispatch supplied by a request
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
-import hashlib
 from datetime import UTC, datetime
 from fractions import Fraction
 from types import ModuleType
@@ -75,7 +75,9 @@ class QtObservation:
             raise QtObservationError('QT_OBSERVATION_MAIN_THREAD_REQUIRED')
         binding = self._binding
         app = binding.qt_widgets.QApplication.instance()
-        if not isinstance(app, binding.qt_widgets.QApplication) or not binding.shiboken.isValid(app):
+        if not isinstance(app, binding.qt_widgets.QApplication) or not binding.shiboken.isValid(
+            app
+        ):
             raise QtObservationError('QT_HOST_QAPPLICATION_REQUIRED')
         if binding.qt_core.QThread.currentThread() != app.thread():
             raise QtObservationError('QT_OBSERVATION_GUI_THREAD_REQUIRED')
@@ -177,7 +179,9 @@ class QtObservation:
                 row['reader'] = 'QAbstractSpinBox.text'
             row['raw'] = raw
             controls[field] = row
-        record = self._named(objects, RECORD_ACTION, self._binding.qt_gui.QAction, required=required)
+        record = self._named(
+            objects, RECORD_ACTION, self._binding.qt_gui.QAction, required=required
+        )
         if record is None:
             missing.append(RECORD_ACTION)
         else:
@@ -212,12 +216,13 @@ class QtObservation:
         for key, obj in ordered:
             inventory.update((key + '\0' + obj.objectName() + '\0').encode('utf-8'))
         matching = [
-            pair for pair in ordered
-            if not query or query.casefold() in (
-                pair[1].objectName() + ' ' + pair[1].metaObject().className()
-            ).casefold()
+            pair
+            for pair in ordered
+            if not query
+            or query.casefold()
+            in (pair[1].objectName() + ' ' + pair[1].metaObject().className()).casefold()
         ]
-        rows = [self._object_state(obj) for _, obj in matching[offset:offset + limit]]
+        rows = [self._object_state(obj) for _, obj in matching[offset : offset + limit]]
         return {
             'schema_version': 1,
             'pid': self._pid,
@@ -238,7 +243,12 @@ class QtObservation:
 
     def GetQtSnapshot(self, offset=0, limit=512, query=''):
         """GetQtSnapshot(offset: int = 0, limit: int = 512, query: str = "") -> dict"""
-        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 1024:
+        if (
+            type(offset) is not int
+            or offset < 0
+            or type(limit) is not int
+            or not 1 <= limit <= 1024
+        ):
             raise QtObservationError('QT_SNAPSHOT_PAGE_INVALID')
         if type(query) is not str or len(query) > 128:
             raise QtObservationError('QT_SNAPSHOT_QUERY_INVALID')
@@ -258,7 +268,9 @@ class QtObservation:
         if first != second:
             raise QtObservationError('QT_ANIMATION_CHANGED_DURING_READ')
         return {
-            **second, 'pid': self._pid, 'source': 'in_process_qt_read_only',
+            **second,
+            'pid': self._pid,
+            'source': 'in_process_qt_read_only',
             'observed_at': datetime.now(UTC).isoformat(),
         }
 
@@ -277,7 +289,9 @@ class QtObservation:
         if first != second:
             raise QtObservationError('QT_ACTION_CHANGED_DURING_READ')
         return {
-            **second, 'pid': self._pid, 'source': 'in_process_qt_read_only',
+            **second,
+            'pid': self._pid,
+            'source': 'in_process_qt_read_only',
             'observed_at': datetime.now(UTC).isoformat(),
         }
 
@@ -294,7 +308,8 @@ class QtObservation:
         if meta.methodCount() > 2048 or meta.propertyCount() > 1024:
             raise QtObservationError('QT_META_INVENTORY_LIMIT')
         return {
-            **self._object_state(obj), 'pid': self._pid,
+            **self._object_state(obj),
+            'pid': self._pid,
             'source': 'in_process_qt_metadata_read_only',
             'methods': [
                 {
@@ -306,7 +321,8 @@ class QtObservation:
             ],
             'properties': [
                 {
-                    'name': meta.property(i).name(), 'type': meta.property(i).typeName(),
+                    'name': meta.property(i).name(),
+                    'type': meta.property(i).typeName(),
                     'readable': meta.property(i).isReadable(),
                     'writable': meta.property(i).isWritable(),
                 }

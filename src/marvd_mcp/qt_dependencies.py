@@ -17,13 +17,22 @@ HOST_QT_DLLS = ('Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll')
 MSVC_DLLS = ('msvcp140.dll', 'msvcp140_2.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
 PACKAGE_FILES = {
     'PySide6': (
-        '__init__.py', '_config.py', '_git_pyside_version.py',
-        'QtCore.pyd', 'QtGui.pyd', 'QtWidgets.pyd', 'pyside6.abi3.dll',
-        'support/__init__.py', 'support/deprecated.py',
+        '__init__.py',
+        '_config.py',
+        '_git_pyside_version.py',
+        'QtCore.pyd',
+        'QtGui.pyd',
+        'QtWidgets.pyd',
+        'pyside6.abi3.dll',
+        'support/__init__.py',
+        'support/deprecated.py',
     ),
     'shiboken6': (
-        '__init__.py', '_config.py', '_git_shiboken_module_version.py',
-        'Shiboken.pyd', 'shiboken6.abi3.dll',
+        '__init__.py',
+        '_config.py',
+        '_git_shiboken_module_version.py',
+        'Shiboken.pyd',
+        'shiboken6.abi3.dll',
     ),
 }
 # Exact aliases published by the 6.10.3 embedded signature loader. Their
@@ -65,10 +74,28 @@ def qt_dependency_requirements():
         'dependency_root': 'extracted binding-only files; not the entire wheel directory',
         'load_scope': 'MD plugin process and existing QApplication only',
         'stdlib_imports': [
-            'zipfile', 'base64', 'marshal', 'io', 'contextlib', 'textwrap',
-            'traceback', 'types', 'struct', 're', 'tempfile', 'keyword',
-            'functools', 'typing', 'ctypes', 'zlib',
-            'ast', 'inspect', 'enum', 'pathlib', 'datetime', 'fractions',
+            'zipfile',
+            'base64',
+            'marshal',
+            'io',
+            'contextlib',
+            'textwrap',
+            'traceback',
+            'types',
+            'struct',
+            're',
+            'tempfile',
+            'keyword',
+            'functools',
+            'typing',
+            'ctypes',
+            'zlib',
+            'ast',
+            'inspect',
+            'enum',
+            'pathlib',
+            'datetime',
+            'fractions',
         ],
     }
 
@@ -79,8 +106,7 @@ def _package_version(path):
 
     for node in ast.parse(path.read_text(encoding='utf-8')).body:
         if isinstance(node, ast.Assign) and any(
-            isinstance(target, ast.Name) and target.id == '__version__'
-            for target in node.targets
+            isinstance(target, ast.Name) and target.id == '__version__' for target in node.targets
         ):
             return ast.literal_eval(node.value)
     raise QtDependencyError('QT_DEPENDENCY_VERSION_MISSING:' + str(path))
@@ -196,7 +222,8 @@ def _verified_qt_files(root):
 
     bundle = root.parent.parent
     if root != bundle / 'dependencies' / 'qt' or (
-        len(bundle.name) != 67 or not bundle.name.startswith('v3-')
+        len(bundle.name) != 67
+        or not bundle.name.startswith('v3-')
         or any(char not in '0123456789abcdef' for char in bundle.name[3:])
     ):
         raise QtDependencyError('QT_BINDING_REUSE_IMMUTABLE_BUNDLE_REQUIRED')
@@ -209,11 +236,13 @@ def _verified_qt_files(root):
     manifest = verify_bundle(bundle, digest(loads(raw)))
     prefix = 'dependencies/qt/'
     files = {
-        name[len(prefix):]: expected for name, expected in manifest['files'].items()
+        name[len(prefix) :]: expected
+        for name, expected in manifest['files'].items()
         if name.startswith(prefix)
     }
     required = {
-        package + '/' + name for package, names in PACKAGE_FILES.items()
+        package + '/' + name
+        for package, names in PACKAGE_FILES.items()
         for name in names + MSVC_DLLS
     }
     if not required.issubset(files) or any(
@@ -228,6 +257,7 @@ def _require_embedded_support_module(name, module, root, selected, dll_paths, tr
     import io
     import types
     import zipfile
+
     from .shared.bootstrap import file_digest
 
     def reject():
@@ -269,14 +299,16 @@ def _require_embedded_support_module(name, module, root, selected, dll_paths, tr
         # Compile, but never execute, the bootstrap source embedded in the
         # manifest-verified native library to authenticate the actual loader code.
         sources = [
-            part for part in raw.split(b'\0')
+            part
+            for part in raw.split(b'\0')
             if part.startswith(b'# Copyright') and b'class EmbeddableZipImporter:' in part
         ]
         if len(sources) != 1:
             reject()
         code = compile(sources[0], 'signature_bootstrap.py', 'exec', dont_inherit=True)
         classes = [
-            part for part in code.co_consts
+            part
+            for part in code.co_consts
             if isinstance(part, types.CodeType) and part.co_name == 'EmbeddableZipImporter'
         ]
         if len(classes) != 1:
@@ -307,7 +339,8 @@ def _require_embedded_support_module(name, module, root, selected, dll_paths, tr
             position = offset + len(chunk) - 1
         archive = getattr(loader, 'zfile', None)
         if (
-            type(archive) is not zipfile.ZipFile or type(archive.fp) is not io.BytesIO
+            type(archive) is not zipfile.ZipFile
+            or type(archive.fp) is not io.BytesIO
             or archive.fp.getvalue() != base64.b64decode(''.join(sequence))
         ):
             reject()
@@ -406,9 +439,10 @@ def load_qt_binding(dependency_root, *, host_executable=None):
         raise QtDependencyError('QT_BINDING_ONLY_DEPENDENCY_ROOT_REQUIRED')
     requested_root = root
     root = _existing_binding_root(root, kernel, module_path)
-    if root != requested_root and (any((root / 'PySide6').glob('Qt6*.dll')) or any(
-        (root / 'PySide6' / name).exists() for name in ('plugins', 'qml', 'openssl')
-    )):
+    if root != requested_root and (
+        any((root / 'PySide6').glob('Qt6*.dll'))
+        or any((root / 'PySide6' / name).exists() for name in ('plugins', 'qml', 'openssl'))
+    ):
         raise QtDependencyError('QT_BINDING_ONLY_DEPENDENCY_ROOT_REQUIRED')
     from .shared.bootstrap import executable_version_resource
 
@@ -418,10 +452,14 @@ def load_qt_binding(dependency_root, *, host_executable=None):
             raise QtDependencyError('QT_LOADED_PYTHON_STABLE_ABI_DLL_MISMATCH')
     else:
         shims = [root / 'python3.dll', executable.parent / 'python3.dll']
-        stable_abi_path = next((
-            path for path in shims
-            if path.is_file() and (executable_version_resource(path) or '').startswith('3.11.')
-        ), None)
+        stable_abi_path = next(
+            (
+                path
+                for path in shims
+                if path.is_file() and (executable_version_resource(path) or '').startswith('3.11.')
+            ),
+            None,
+        )
         if stable_abi_path is None:
             raise QtDependencyError('QT_PYTHON_STABLE_ABI_DLL_REQUIRED:python3.dll')
     directories = dict.fromkeys(
@@ -443,9 +481,7 @@ def load_qt_binding(dependency_root, *, host_executable=None):
 
             # Resolve the chosen ABI shim by full path before any .pyd can search
             # for another python3.dll in the host or binding directories.
-            binding.python_stable_abi_handle = ctypes.WinDLL(
-                str(stable_abi_path), winmode=0x1100
-            )
+            binding.python_stable_abi_handle = ctypes.WinDLL(str(stable_abi_path), winmode=0x1100)
         shiboken_package = importlib.import_module('shiboken6')
         pyside_package = importlib.import_module('PySide6')
         if shiboken_package.__version__ != QT_VERSION or pyside_package.__version__ != QT_VERSION:

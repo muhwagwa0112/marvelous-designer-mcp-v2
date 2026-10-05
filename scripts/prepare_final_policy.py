@@ -325,14 +325,16 @@ def _merge_reviewed_frame_getter(capability, existing, incoming):
 def _normalize_consumers(value):
     """Copy explicit discovery input without probing or inventing found tools."""
     from copy import deepcopy
+
     from marvd_mcp.qualification.consumers import CONSUMER_MISSING, missing_receipt
 
     if value is None:
         value = {'consumers': {}}
     if type(value) is not dict or type(value.get('consumers')) is not dict:
         raise ValueError('CONSUMER_INPUT_INVALID: expected an object with a consumers object')
-    if any(type(name) is not str or type(row) is not dict
-           for name, row in value['consumers'].items()):
+    if any(
+        type(name) is not str or type(row) is not dict for name, row in value['consumers'].items()
+    ):
         raise ValueError('CONSUMER_INPUT_INVALID: consumer records must be objects')
     result = deepcopy(value)
     for name in ('blender', 'openusd'):
@@ -343,62 +345,108 @@ def _normalize_consumers(value):
 def _refresh_lifecycle_inventory(inventory, profiles):
     """Describe the final assembled profile wiring, never native execution."""
     simulation_keys = {'roles', 'runtime', 'profile', 'arrangement_observer', 'geometry_observer'}
-    animation_keys = {'motion_load_profile', 'simulation_profile', 'roles',
-                      'recording_observer', 'recording_contract', 'cache_observer',
-                      'export_cache_reader'}
+    animation_keys = {
+        'motion_load_profile',
+        'simulation_profile',
+        'roles',
+        'recording_observer',
+        'recording_contract',
+        'cache_observer',
+        'export_cache_reader',
+    }
     simulations = profiles.get('simulation', {})
     animations = profiles.get('animation', {})
-    simulation_wired = [name for name, value in simulations.items()
-                        if simulation_keys <= value.keys()]
-    simulation_ready = [name for name in simulation_wired
-                        if simulations[name]['profile'].get('mode') == 'observed_settling']
-    animation_ready = [name for name, value in animations.items()
-                       if animation_keys <= value.keys()
-                       and value.get('cadence_measurement_only') is not True
-                       and value['simulation_profile'] in simulation_wired
-                       and value['motion_load_profile'] in animations
-                       and (value.get('export_profile_id') in profiles.get('export', {})
-                            or {'export', 'export_capability', 'export_options', 'output_root'}
-                            <= value.keys())]
+    simulation_wired = [
+        name for name, value in simulations.items() if simulation_keys <= value.keys()
+    ]
+    simulation_ready = [
+        name
+        for name in simulation_wired
+        if simulations[name]['profile'].get('mode') == 'observed_settling'
+    ]
+    animation_ready = [
+        name
+        for name, value in animations.items()
+        if animation_keys <= value.keys()
+        and value.get('cadence_measurement_only') is not True
+        and value['simulation_profile'] in simulation_wired
+        and value['motion_load_profile'] in animations
+        and (
+            value.get('export_profile_id') in profiles.get('export', {})
+            or {'export', 'export_capability', 'export_options', 'output_root'} <= value.keys()
+        )
+    ]
     for domain, ready, reason in (
         ('simulation', simulation_ready, 'OBSERVED_SETTLING_PROFILE_OR_OBSERVER_WIRING_MISSING'),
         ('animation', animation_ready, 'EXTERNAL_MOTION_LIFECYCLE_PROFILE_WIRING_MISSING'),
     ):
-        row = next(item for item in inventory['rows']
-                   if item['id'] == domain + '_full_lifecycle_profile')
-        row.update(status='resolved' if ready else 'unresolved',
-                   reason_code=None if ready else reason, native_verified=False,
-                   profile_ids=ready, scope='installed profile wiring only; native evidence separate')
+        row = next(
+            item for item in inventory['rows'] if item['id'] == domain + '_full_lifecycle_profile'
+        )
+        row.update(
+            status='resolved' if ready else 'unresolved',
+            reason_code=None if ready else reason,
+            native_verified=False,
+            profile_ids=ready,
+            scope='installed profile wiring only; native evidence separate',
+        )
     for identifier, domain, name in (
         ('current_garment_recording_profile', 'animation', 'record_current'),
         ('native_retopology_profile', 'advanced', 'native_retopology'),
     ):
         existing = next((row for row in inventory['rows'] if row['id'] == identifier), None)
-        row = {'id': identifier, 'domain': domain, 'required': True,
-               'profile_id': name, 'status': 'resolved' if name in profiles.get(domain, {}) else 'unresolved',
-               'reason_code': None if name in profiles.get(domain, {}) else 'PROFILE_NOT_INSTALLED',
-               'native_verified': False, 'scope': 'installed profile only'}
+        row = {
+            'id': identifier,
+            'domain': domain,
+            'required': True,
+            'profile_id': name,
+            'status': 'resolved' if name in profiles.get(domain, {}) else 'unresolved',
+            'reason_code': None if name in profiles.get(domain, {}) else 'PROFILE_NOT_INSTALLED',
+            'native_verified': False,
+            'scope': 'installed profile only',
+        }
         if existing is None:
             inventory['rows'].append(row)
         else:
             existing.update(row)
     # The current-document runner is a distinct bounded registration. It does
     # not satisfy the required full-lifecycle settling/continuity/collision row.
-    settling_ids = sorted(name for name, value in simulations.items()
-                          if value.get('kind') == 'native_settling'
-                          and value.get('export_profile_id') in profiles.get('export', {})
-                          and profiles['export'][value['export_profile_id']].get('profile', {}).get('format') == 'obj'
-                          and profiles['export'][value['export_profile_id']].get('profile', {}).get('required_level')
-                          in {'structure', 'dependency_closure', 'consumer'}
-                          and profiles['export'][value['export_profile_id']].get('profile', {}).get('options', {}).get('bExportGarment') is True
-                          and profiles['export'][value['export_profile_id']].get('profile', {}).get('options', {}).get('bExportAvatar') is False)
-    existing = next((row for row in inventory['rows'] if row['id'] == 'native_settling_profile'), None)
-    settling_row = {'id': 'native_settling_profile', 'domain': 'simulation', 'required': True,
-                    'profile_ids': settling_ids,
-                    'status': 'resolved' if settling_ids else 'unresolved',
-                    'reason_code': None if settling_ids else 'PROFILE_NOT_INSTALLED',
-                    'native_verified': False, 'full_lifecycle_complete': False,
-                    'scope': 'installed current-document bounded geometric-rest wiring only; native evidence separate'}
+    settling_ids = sorted(
+        name
+        for name, value in simulations.items()
+        if value.get('kind') == 'native_settling'
+        and value.get('export_profile_id') in profiles.get('export', {})
+        and profiles['export'][value['export_profile_id']].get('profile', {}).get('format') == 'obj'
+        and profiles['export'][value['export_profile_id']].get('profile', {}).get('required_level')
+        in {'structure', 'dependency_closure', 'consumer'}
+        and profiles['export'][value['export_profile_id']]
+        .get('profile', {})
+        .get('options', {})
+        .get('bExportGarment')
+        is True
+        and profiles['export'][value['export_profile_id']]
+        .get('profile', {})
+        .get('options', {})
+        .get('bExportAvatar')
+        is False
+    )
+    existing = next(
+        (row for row in inventory['rows'] if row['id'] == 'native_settling_profile'), None
+    )
+    settling_row = {
+        'id': 'native_settling_profile',
+        'domain': 'simulation',
+        'required': True,
+        'profile_ids': settling_ids,
+        'status': 'resolved' if settling_ids else 'unresolved',
+        'reason_code': None if settling_ids else 'PROFILE_NOT_INSTALLED',
+        'native_verified': False,
+        'full_lifecycle_complete': False,
+        'scope': (
+            'installed current-document bounded geometric-rest wiring only; '
+            'native evidence separate'
+        ),
+    }
     if existing is None:
         inventory['rows'].append(settling_row)
     else:

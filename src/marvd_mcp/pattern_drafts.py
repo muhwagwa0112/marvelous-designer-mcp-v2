@@ -142,8 +142,10 @@ def scale_draft(draft: PatternDraftV1, measurements: dict[str, float]) -> dict[s
     missing = sorted(required - measurements.keys())
     if missing:
         raise ValueError(f"avatar measurements are missing: {', '.join(missing)}")
-    if any(not math.isfinite(float(measurements[key])) or float(measurements[key]) <= 0
-           for key in REQUIRED_MEASUREMENTS & measurements.keys()):
+    if any(
+        not math.isfinite(float(measurements[key])) or float(measurements[key]) <= 0
+        for key in REQUIRED_MEASUREMENTS & measurements.keys()
+    ):
         raise ValueError("avatar measurements must be positive millimetre values")
     panels: list[dict[str, Any]] = []
     cursor_x = 0.0
@@ -382,15 +384,11 @@ class PatternDraftStore:
         )
         draw = ImageDraw.Draw(image)
         for panel in scaled["panels"]:
-            points = [
-                (x * scale, y * scale) for x, y in map(project, panel["points"])
-            ]
+            points = [(x * scale, y * scale) for x, y in map(project, panel["points"])]
             color = "#d97706" if float(panel["confidence"]) < 0.6 else "black"
             draw.polygon(points, outline=color)
             for line in panel["internal_lines"]:
-                internal = [
-                    (x * scale, y * scale) for x, y in map(project, line["points"])
-                ]
+                internal = [(x * scale, y * scale) for x, y in map(project, line["points"])]
                 if line["closed"] and internal:
                     internal.append(internal[0])
                 draw.line(internal, fill="#2563eb", width=2)

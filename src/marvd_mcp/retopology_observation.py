@@ -75,10 +75,17 @@ def retopology_availability(session) -> dict:
     bridge = getattr(session, 'bridge', None)
     native = getattr(bridge, 'bindings', {}).get('workflow.qt_retopology') or {}
     profiles = getattr(bridge, 'domain_profiles', {}).get('advanced') or {}
-    configured = [name for name, row in profiles.items()
-                  if isinstance(row, dict) and row.get('kind') == 'native_retopology']
-    native_route = bool(configured and native.get('qt_dialog_contract')
-                        and fingerprint and native.get('runtime_fingerprint') == fingerprint)
+    configured = [
+        name
+        for name, row in profiles.items()
+        if isinstance(row, dict) and row.get('kind') == 'native_retopology'
+    ]
+    native_route = bool(
+        configured
+        and native.get('qt_dialog_contract')
+        and fingerprint
+        and native.get('runtime_fingerprint') == fingerprint
+    )
     return {
         "status": "conditional" if native_route else "precondition_unavailable",
         "reason_code": None if native_route else RETOPOLOGY_UNAVAILABLE,
@@ -89,18 +96,24 @@ def retopology_availability(session) -> dict:
         "native_retopology_applied_verified": False,
         'native_qt_route': {
             'installed': native_route,
-            'domain': 'advanced', 'profiles': configured,
+            'domain': 'advanced',
+            'profiles': configured,
             'capability_id': 'workflow.qt_retopology',
-            'scope': 'explicit whole-document selection with native OBJ name and surface-region correspondence',
+            'scope': 'explicit whole-document selection with native OBJ name and surface-region '
+            'correspondence',
             'selected_subset_available': False,
             'selected_subset_reason_code': 'RETOPOLOGY_CONTEXT_TARGET_UNOBSERVED',
             'selected_subset_requires': (
                 'native topology-point context target bound to the requested pattern; '
-                'pattern selection and QAction enabled state do not establish this target'),
+                'pattern selection and QAction enabled state do not establish this target'
+            ),
             'whole_document_route_installed': (
-                native_route and native.get('whole_document_finalize_action')
-                == 'actionTopologyReplacePatternAll'),
-            'applied_mesh_verification': 'native before/after OBJ connectivity, UV, material and boundary readback',
+                native_route
+                and native.get('whole_document_finalize_action')
+                == 'actionTopologyReplacePatternAll'
+            ),
+            'applied_mesh_verification': 'native before/after OBJ connectivity, UV, material and '
+            'boundary readback',
         },
     }
 
@@ -133,7 +146,8 @@ def inspect_retopology_target(session, pattern_ref: str) -> dict:
                 "pattern_index": target["index"],
                 "pattern_name": target["name"],
                 "topology_epoch": target["topology_epoch"],
-                "identity_scope": "broker snapshot; native selected mesh correspondence unavailable",
+                "identity_scope": "broker snapshot; native selected mesh correspondence "
+                "unavailable",
             },
         }
 

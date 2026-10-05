@@ -1,4 +1,5 @@
 """Compose existing export, simulation and animation contracts without probing MD."""
+
 from copy import deepcopy
 
 from .contracts import runtime_fingerprint
@@ -17,86 +18,168 @@ def install_external_motion_profiles(runtime, bindings, profiles):
         bindings.update(build_simulation_quality_bindings(runtime, bindings))
     fingerprint = runtime_fingerprint(runtime)
     for module, function, signature, adapter, effects, preconditions in (
-        ('pattern_api', 'SetArrangementPosition',
-         'SetArrangementPosition(arg0: int, arg1: int, arg2: int, arg3: int) -> None',
-         'arrangement_position_matches', ['scene_read', 'scene_write'], ['target_resolved']),
-        ('export_api', 'ExportZPacW', 'ExportZPacW(arg0: str) -> str',
-         'artifact_presence', ['scene_read', 'scene_write', 'file_write'], ['fresh_output_approved']),
+        (
+            'pattern_api',
+            'SetArrangementPosition',
+            'SetArrangementPosition(arg0: int, arg1: int, arg2: int, arg3: int) -> None',
+            'arrangement_position_matches',
+            ['scene_read', 'scene_write'],
+            ['target_resolved'],
+        ),
+        (
+            'export_api',
+            'ExportZPacW',
+            'ExportZPacW(arg0: str) -> str',
+            'artifact_presence',
+            ['scene_read', 'scene_write', 'file_write'],
+            ['fresh_output_approved'],
+        ),
     ):
-        rows = [row for row in runtime.get('modules', {}).get(module, {}).get('functions', [])
-                if row.get('name') == function]
+        rows = [
+            row
+            for row in runtime.get('modules', {}).get(module, {}).get('functions', [])
+            if row.get('name') == function
+        ]
         if len(rows) == 1 and rows[0].get('signatures') == [signature]:
-            value = {'profile_id': 'final-candidate', 'kind': 'api', 'module': module,
-                     'function': function, 'workflow': None, 'signature': signature,
-                     'effects': effects, 'preconditions': preconditions,
-                     'required_postconditions': [adapter], 'postcondition_adapter': adapter,
-                     'return_rule': 'NonEmptyPath' if module == 'export_api' else 'VoidReadback',
-                     'runtime_fingerprint': fingerprint, 'invalidates_topology': False}
+            value = {
+                'profile_id': 'final-candidate',
+                'kind': 'api',
+                'module': module,
+                'function': function,
+                'workflow': None,
+                'signature': signature,
+                'effects': effects,
+                'preconditions': preconditions,
+                'required_postconditions': [adapter],
+                'postcondition_adapter': adapter,
+                'return_rule': 'NonEmptyPath' if module == 'export_api' else 'VoidReadback',
+                'runtime_fingerprint': fingerprint,
+                'invalidates_topology': False,
+            }
             if module == 'export_api':
                 value['paths'] = [{'position': 0, 'name': 'arg0', 'direction': 'output'}]
             value['contract_sha256'] = digest(value)
             bindings['api.' + module + '.' + function] = value
     if 'obj_export' in profiles.get('export', {}) and 'api.utility_api.Simulate' in bindings:
         profiles['simulation']['settle_current'] = {
-            'kind': 'native_settling', 'export_profile_id': 'obj_export', 'timeout': 120}
-    required = ('Simulate', 'SetStartAnimationFrame', 'SetEndAnimationFrame',
-                'MoveAnimationFrame', 'SetAnimationRecording', 'RunAnimationRecording')
-    if (any('api.utility_api.' + name not in bindings for name in required)
-            or not {'obj_export', 'usd_animation_cache'} <= profiles.get('export', {}).keys()
-            or 'motion_load' not in profiles.get('animation', {})):
+            'kind': 'native_settling',
+            'export_profile_id': 'obj_export',
+            'timeout': 120,
+        }
+    required = (
+        'Simulate',
+        'SetStartAnimationFrame',
+        'SetEndAnimationFrame',
+        'MoveAnimationFrame',
+        'SetAnimationRecording',
+        'RunAnimationRecording',
+    )
+    if (
+        any('api.utility_api.' + name not in bindings for name in required)
+        or not {'obj_export', 'usd_animation_cache'} <= profiles.get('export', {}).keys()
+        or 'motion_load' not in profiles.get('animation', {})
+    ):
         return
     source = profiles['animation']['motion_load']
-    if (source.get('options', {}).get('fields', {}).get('bCreateAvatarJointAnimation') is not True
-            or source.get('import_scale_policy') != 'fbx_source_unit_to_native_mm'):
+    if (
+        source.get('options', {}).get('fields', {}).get('bCreateAvatarJointAnimation') is not True
+        or source.get('import_scale_policy') != 'fbx_source_unit_to_native_mm'
+    ):
         return
     # Keep both geometry exports in identical native coordinates. No consumer
     # expectation for the earlier rectangular calibration garment applies here.
-    for identifier, avatar in (('arrangement_garment_obj', False), ('arrangement_avatar_obj', True)):
+    for identifier, avatar in (
+        ('arrangement_garment_obj', False),
+        ('arrangement_avatar_obj', True),
+    ):
         value = deepcopy(profiles['export']['obj_export'])
         value.pop('consumer', None)
-        value['profile'].update(id=identifier, required_level='dependency_closure',
-                                require_uv=False, require_materials=False)
+        value['profile'].update(
+            id=identifier,
+            required_level='dependency_closure',
+            require_uv=False,
+            require_materials=False,
+        )
         value['profile'].pop('consumer_id', None)
         value['profile'].pop('consumer_expectation', None)
-        value['profile']['options'].update(bExportGarment=not avatar, bExportAvatar=avatar,
-                                          bExportFabric=False)
+        value['profile']['options'].update(
+            bExportGarment=not avatar, bExportAvatar=avatar, bExportFabric=False
+        )
         profiles['export'][identifier] = value
     profiles['simulation']['settle_current']['export_profile_id'] = 'arrangement_garment_obj'
-    roles = {'simulate': {'capability_id': 'api.utility_api.Simulate',
-                           'parameters': {'steps': 'arg0'}, 'constants': {}}}
-    for role, function in (('set_start_frame', 'SetStartAnimationFrame'),
-                           ('set_end_frame', 'SetEndAnimationFrame'),
-                           ('set_current_frame', 'MoveAnimationFrame')):
-        roles[role] = {'capability_id': 'api.utility_api.' + function,
-                       'parameters': {'frame': 'arg0'}, 'constants': {}}
+    roles = {
+        'simulate': {
+            'capability_id': 'api.utility_api.Simulate',
+            'parameters': {'steps': 'arg0'},
+            'constants': {},
+        }
+    }
+    for role, function in (
+        ('set_start_frame', 'SetStartAnimationFrame'),
+        ('set_end_frame', 'SetEndAnimationFrame'),
+        ('set_current_frame', 'MoveAnimationFrame'),
+    ):
+        roles[role] = {
+            'capability_id': 'api.utility_api.' + function,
+            'parameters': {'frame': 'arg0'},
+            'constants': {},
+        }
     for role, enabled in (('record_start', True), ('record_stop', False)):
-        roles[role] = {'capability_id': 'api.utility_api.SetAnimationRecording',
-                       'parameters': {}, 'constants': {'arg0': enabled}}
-    roles['record_range'] = {'capability_id': 'api.utility_api.RunAnimationRecording',
-                             'parameters': {'start': 'arg0', 'end': 'arg1'}, 'constants': {}}
+        roles[role] = {
+            'capability_id': 'api.utility_api.SetAnimationRecording',
+            'parameters': {},
+            'constants': {'arg0': enabled},
+        }
+    roles['record_range'] = {
+        'capability_id': 'api.utility_api.RunAnimationRecording',
+        'parameters': {'start': 'arg0', 'end': 'arg1'},
+        'constants': {},
+    }
     steps = bindings['api.utility_api.Simulate']['max_call_steps']
     profiles['simulation']['external_motion_preview'] = {
-        'motion_load_profile': 'motion_load', 'roles': deepcopy(roles),
-        'runtime': {'runtime_fingerprint': fingerprint, 'backend': 'current',
-                    'evidence_id': 'installed-current-solver:' + fingerprint, 'settings': []},
-        'profile': {'id': 'external_motion_preview', 'purpose': 'preview', 'mode': 'fixed_steps',
-                    'total_steps': steps, 'chunk_steps': steps, 'max_call_steps': steps,
-                    'timeout': 600},
-        'arrangement_observer': {'kind': 'matched_motion_obj',
-                                 'garment_export_profile': 'arrangement_garment_obj',
-                                 'avatar_export_profile': 'arrangement_avatar_obj'},
-        'geometry_observer': {'kind': 'native_obj_export',
-                              'export_profile_id': 'arrangement_garment_obj'},
+        'motion_load_profile': 'motion_load',
+        'roles': deepcopy(roles),
+        'runtime': {
+            'runtime_fingerprint': fingerprint,
+            'backend': 'current',
+            'evidence_id': 'installed-current-solver:' + fingerprint,
+            'settings': [],
+        },
+        'profile': {
+            'id': 'external_motion_preview',
+            'purpose': 'preview',
+            'mode': 'fixed_steps',
+            'total_steps': steps,
+            'chunk_steps': steps,
+            'max_call_steps': steps,
+            'timeout': 600,
+        },
+        'arrangement_observer': {
+            'kind': 'matched_motion_obj',
+            'garment_export_profile': 'arrangement_garment_obj',
+            'avatar_export_profile': 'arrangement_avatar_obj',
+        },
+        'geometry_observer': {
+            'kind': 'native_obj_export',
+            'export_profile_id': 'arrangement_garment_obj',
+        },
     }
     profiles['animation']['external_motion'] = {
-        'motion_load_profile': 'motion_load', 'simulation_profile': 'external_motion_preview',
-        'roles': roles, 'recording_observer': RECORDING_OBSERVER, 'cache_observer': CACHE_OBSERVER,
-        'export_cache_reader': USD_CACHE_READER, 'export_profile_id': 'usd_animation_cache',
+        'motion_load_profile': 'motion_load',
+        'simulation_profile': 'external_motion_preview',
+        'roles': roles,
+        'recording_observer': RECORDING_OBSERVER,
+        'cache_observer': CACHE_OBSERVER,
+        'export_cache_reader': USD_CACHE_READER,
+        'export_profile_id': 'usd_animation_cache',
         'cadence_profile': 'record_current',
-        'recording_contract': {'runtime_fingerprint': fingerprint,
-                               'fixture_id': 'matched-motion-owned-document',
-                               'safe_stop_on_failure': True, 'continuous_chunks_verified': False,
-                               'topology_policy': 'fixed'},
+        'recording_contract': {
+            'runtime_fingerprint': fingerprint,
+            'fixture_id': 'matched-motion-owned-document',
+            'safe_stop_on_failure': True,
+            'continuous_chunks_verified': False,
+            'topology_policy': 'fixed',
+        },
     }
     # Calibration records its own bounded scene mutation. A later full journey
     # can start again from its original garment with the measured host cadence.

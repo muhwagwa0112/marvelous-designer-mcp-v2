@@ -6,8 +6,8 @@ import math
 from pathlib import Path
 
 from ..presets.export_profiles import (
-    EXPORT_FIELD_TYPES,
     CACHE_EXPORT_FIELD_TYPES,
+    EXPORT_FIELD_TYPES,
     FORMATS,
     ExportError,
     ExportProfile,
@@ -44,9 +44,11 @@ def compile_export_options(
     if profile.animation_scope == 'cloth_cache':
         required.update(CACHE_EXPORT_FIELD_TYPES)
         schema.update(CACHE_EXPORT_FIELD_TYPES)
-        if (profile.options.get('bCreateClothCacheAnimation') is not True
-                or profile.options.get('bExportGarment') is not True
-                or profile.options.get('bExportAvatar') is not False):
+        if (
+            profile.options.get('bCreateClothCacheAnimation') is not True
+            or profile.options.get('bExportGarment') is not True
+            or profile.options.get('bExportAvatar') is not False
+        ):
             raise ExportError('CLOTH_CACHE_EXPORT_SCOPE_REQUIRED')
     if set(profile.options) != required:
         raise ExportError(

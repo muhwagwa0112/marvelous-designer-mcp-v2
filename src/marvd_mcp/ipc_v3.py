@@ -205,6 +205,7 @@ class DispatcherClientV3:
         request_id = request["request_id"]
         registered = False
         dispatching = False
+
         def metadata_write(callback):
             # These transactions precede queue publication. SQLite rolls back
             # a failed transaction, so waiting for its writer does not repeat
@@ -214,29 +215,34 @@ class DispatcherClientV3:
                     return callback()
                 except sqlite3.OperationalError as error:
                     remaining = deadline - self.monotonic()
-                    if ((getattr(error, "sqlite_errorcode", 0) or 0) & 0xff not in
-                            {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
-                            or remaining <= 0):
+                    if (getattr(error, "sqlite_errorcode", 0) or 0) & 0xFF not in {
+                        sqlite3.SQLITE_BUSY,
+                        sqlite3.SQLITE_LOCKED,
+                    } or remaining <= 0:
                         raise
                     self.sleep(min(0.01, remaining))
+
         try:
             self.paths.ensure()
             if self.monotonic() >= deadline:
                 return self._outcome(request_id, submitted=False, reason="DEADLINE_EXPIRED")
             registered = metadata_write(
-                lambda: self.coordinator.register_ready(request, owner_token))
+                lambda: self.coordinator.register_ready(request, owner_token)
+            )
             if not registered:
                 return self.reconcile_request(request_id)  # Observation only, never trigger again.
             if self.monotonic() >= deadline:
                 self.coordinator.cancel_ready(request_id, owner_token)
                 return self._outcome(request_id, submitted=False, reason="DEADLINE_EXPIRED")
-            if not metadata_write(lambda: self.coordinator.transition(
-                request_id,
-                instance=self.paths.instance,
-                expected="ready",
-                state="dispatching",
-                owner_token=owner_token,
-            )):
+            if not metadata_write(
+                lambda: self.coordinator.transition(
+                    request_id,
+                    instance=self.paths.instance,
+                    expected="ready",
+                    state="dispatching",
+                    owner_token=owner_token,
+                )
+            ):
                 raise StateConflict("Dispatch CAS lost")
             dispatching = True  # Includes the queue publication crash window.
             if self.monotonic() >= deadline:
@@ -270,7 +276,7 @@ class DispatcherClientV3:
                     except sqlite3.OperationalError as error:
                         # SQLite exposes extended codes too (observed 261,
                         # SQLITE_BUSY_RECOVERY, during concurrent WAL opens).
-                        if (getattr(error, "sqlite_errorcode", 0) or 0) & 0xff not in {
+                        if (getattr(error, "sqlite_errorcode", 0) or 0) & 0xFF not in {
                             sqlite3.SQLITE_BUSY,
                             sqlite3.SQLITE_LOCKED,
                         }:

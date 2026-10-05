@@ -1,4 +1,5 @@
 """Fixed local WMI broker creation, with no child-process fallback or policy grants."""
+
 from __future__ import annotations
 
 import math
@@ -13,7 +14,13 @@ from ..atomic import atomic_write_json, read_json
 from ..lock import InterProcessLock
 from ..process import process_has_exited
 from ..shared.bootstrap import observe_process_identity
-from .named_pipe import BrokerUnavailable, PeerIdentity, _token_identity, authorize, current_identity
+from .named_pipe import (
+    BrokerUnavailable,
+    PeerIdentity,
+    _token_identity,
+    authorize,
+    current_identity,
+)
 
 _CREATE_FLAGS = 0x01000000 | 0x00000008 | 0x00000200 | 0x00000400
 _MARKER = "broker-wmi-launch.json"
@@ -31,7 +38,9 @@ def _verify_process(pid: int, caller: PeerIdentity, executable: Path) -> dict:
     return identity
 
 
-def launch_fixed_broker(root: Path, executable: str, env: dict[str, str], *, timeout: float) -> dict:
+def launch_fixed_broker(
+    root: Path, executable: str, env: dict[str, str], *, timeout: float
+) -> dict:
     """Call local Win32_Process.Create once and return its actual broker PID."""
     if os.name != "nt":
         raise BrokerUnavailable("broker_wmi_windows_required")
@@ -44,8 +53,18 @@ def launch_fixed_broker(root: Path, executable: str, env: dict[str, str], *, tim
     caller = current_identity()
     # Only this executable/module/root and identity restrictions can be invoked.
     # There is no shell, arbitrary command parameter, or remote WMI endpoint.
-    argv = [str(executable_path), "-m", "marvd_mcp.cli", "--root", str(root), "broker-serve",
-            "--expected-user-sid", caller.sid, "--expected-session-id", str(caller.session_id)]
+    argv = [
+        str(executable_path),
+        "-m",
+        "marvd_mcp.cli",
+        "--root",
+        str(root),
+        "broker-serve",
+        "--expected-user-sid",
+        caller.sid,
+        "--expected-session-id",
+        str(caller.session_id),
+    ]
     command_line = subprocess.list2cmdline(argv)
     if "\0" in command_line or len(command_line) >= 32767:
         raise BrokerUnavailable("broker_wmi_command_invalid")
@@ -56,8 +75,9 @@ def launch_fixed_broker(root: Path, executable: str, env: dict[str, str], *, tim
         environment.append(key + "=" + value)
     marker_path = root / _MARKER
     try:
-        with InterProcessLock("broker-wmi-launch", timeout=max(0.0, deadline - time.monotonic()),
-                              directory=root):
+        with InterProcessLock(
+            "broker-wmi-launch", timeout=max(0.0, deadline - time.monotonic()), directory=root
+        ):
             previous = read_json(marker_path)
             if previous is not None:
                 if type(previous) is not dict:
@@ -77,12 +97,16 @@ def launch_fixed_broker(root: Path, executable: str, env: dict[str, str], *, tim
                             except (OSError, ValueError):
                                 exited = False
                             if not exited:
-                                raise BrokerUnavailable("broker_wmi_launch_identity_unavailable") from error
+                                raise BrokerUnavailable(
+                                    "broker_wmi_launch_identity_unavailable"
+                                ) from error
                     else:
                         if actual == record.get("process_identity"):
                             return dict(record, spawned=False)
                         # A different creation time proves the recorded PID was reused.
-                        if actual.get("process_created_at") == (record.get("process_identity") or {}).get("process_created_at"):
+                        if actual.get("process_created_at") == (
+                            record.get("process_identity") or {}
+                        ).get("process_created_at"):
                             raise BrokerUnavailable("broker_wmi_launch_identity_changed")
             attempt = {"attempt_id": str(uuid.uuid4()), "state": "starting", "root": str(root)}
             atomic_write_json(marker_path, attempt)
@@ -99,12 +123,17 @@ def launch_fixed_broker(root: Path, executable: str, env: dict[str, str], *, tim
                     pythoncom.CoInitialize()
                     initialized = True
                     services = win32com.client.GetObject(
-                        r"winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2")
+                        r"winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2"
+                    )
                     startup = services.Get("Win32_ProcessStartup").SpawnInstance_()
                     startup.ShowWindow = 0  # SW_HIDE; no foreground/interactive UI.
                     startup.CreateFlags = _CREATE_FLAGS
                     startup.EnvironmentVariables = environment
-                    parameters = services.Get("Win32_Process").Methods_("Create").InParameters.SpawnInstance_()
+                    parameters = (
+                        services.Get("Win32_Process")
+                        .Methods_("Create")
+                        .InParameters.SpawnInstance_()
+                    )
                     parameters.CommandLine = command_line
                     parameters.CurrentDirectory = str(root)
                     parameters.ProcessStartupInformation = startup
@@ -137,46 +166,80 @@ def launch_fixed_broker(root: Path, executable: str, env: dict[str, str], *, tim
                         done.set()
 
             try:
-                threading.Thread(target=create_once, name="marvd-broker-wmi-create", daemon=True).start()
+                threading.Thread(
+                    target=create_once, name="marvd-broker-wmi-create", daemon=True
+                ).start()
             except Exception as error:
-                atomic_write_json(marker_path, {
-                    **attempt, "state": "failed", "launch_state": "not_started",
-                    "create_invoked": False, "reason_code": "wmi_setup_failed",
-                    "exception_type": type(error).__name__, "error": str(error),
-                })
+                atomic_write_json(
+                    marker_path,
+                    {
+                        **attempt,
+                        "state": "failed",
+                        "launch_state": "not_started",
+                        "create_invoked": False,
+                        "reason_code": "wmi_setup_failed",
+                        "exception_type": type(error).__name__,
+                        "error": str(error),
+                    },
+                )
                 raise BrokerUnavailable("broker_wmi_launch_not_started:" + str(error)) from error
             if not done.wait(max(0.0, deadline - time.monotonic())):
-                atomic_write_json(marker_path, {**attempt, "state": "unknown", "reason_code": "wmi_timeout"})
+                atomic_write_json(
+                    marker_path, {**attempt, "state": "unknown", "reason_code": "wmi_timeout"}
+                )
                 raise BrokerUnavailable("broker_wmi_launch_outcome_unknown:timeout")
             code = response.get("return_value")
             if "error" in response or type(code) is not int:
                 if response["create_invoked"] is False:
-                    atomic_write_json(marker_path, {
-                        **attempt, "state": "failed", "launch_state": "not_started",
-                        "create_invoked": False, "reason_code": "wmi_setup_failed",
+                    atomic_write_json(
+                        marker_path,
+                        {
+                            **attempt,
+                            "state": "failed",
+                            "launch_state": "not_started",
+                            "create_invoked": False,
+                            "reason_code": "wmi_setup_failed",
+                            "exception_type": response.get("exception_type"),
+                            "error": response.get("error", "invalid_return"),
+                        },
+                    )
+                    raise BrokerUnavailable(
+                        "broker_wmi_launch_not_started:" + response.get("error", "invalid_return")
+                    )
+                atomic_write_json(
+                    marker_path,
+                    {
+                        **attempt,
+                        "state": "unknown",
+                        "create_invoked": True,
+                        "reason_code": "wmi_call_unconfirmed",
                         "exception_type": response.get("exception_type"),
                         "error": response.get("error", "invalid_return"),
-                    })
-                    raise BrokerUnavailable("broker_wmi_launch_not_started:" +
-                                            response.get("error", "invalid_return"))
-                atomic_write_json(marker_path, {
-                    **attempt, "state": "unknown", "create_invoked": True,
-                    "reason_code": "wmi_call_unconfirmed",
-                    "exception_type": response.get("exception_type"),
-                    "error": response.get("error", "invalid_return"),
-                })
-                raise BrokerUnavailable("broker_wmi_launch_outcome_unknown:" + response.get("error", "invalid_return"))
+                    },
+                )
+                raise BrokerUnavailable(
+                    "broker_wmi_launch_outcome_unknown:" + response.get("error", "invalid_return")
+                )
             if code != 0:
                 atomic_write_json(marker_path, {**attempt, "state": "failed", "return_value": code})
                 raise BrokerUnavailable(f"broker_wmi_create_failed:{code}")
             pid = response.get("pid")
             # Record the positive acknowledgement before any potentially failing
             # identity getter/callback, so another invocation cannot duplicate it.
-            record = {"pid": pid, "creation_flags": "wmi_breakaway", "flags": _CREATE_FLAGS,
-                      "command": argv, "cwd": str(root), "launcher_pid": os.getpid(),
-                      "launch_method": "local_wmi", "wmi_return_value": code, "spawned": True,
-                      "sid": caller.sid, "session_id": caller.session_id,
-                      "environment": {key: env.get(key) for key in ("MARVD_BROKER_ROOT", "PYTHONPATH")}}
+            record = {
+                "pid": pid,
+                "creation_flags": "wmi_breakaway",
+                "flags": _CREATE_FLAGS,
+                "command": argv,
+                "cwd": str(root),
+                "launcher_pid": os.getpid(),
+                "launch_method": "local_wmi",
+                "wmi_return_value": code,
+                "spawned": True,
+                "sid": caller.sid,
+                "session_id": caller.session_id,
+                "environment": {key: env.get(key) for key in ("MARVD_BROKER_ROOT", "PYTHONPATH")},
+            }
             atomic_write_json(marker_path, {**attempt, "state": "unknown", "record": record})
             try:
                 record["process_identity"] = _verify_process(pid, caller, executable_path)
@@ -185,7 +248,8 @@ def launch_fixed_broker(root: Path, executable: str, env: dict[str, str], *, tim
             except Exception as error:
                 raise BrokerUnavailable(
                     f"broker_wmi_process_identity_unavailable:pid={pid}:"
-                    f"winerror={getattr(error, 'winerror', None)}") from error
+                    f"winerror={getattr(error, 'winerror', None)}"
+                ) from error
             atomic_write_json(marker_path, {**attempt, "state": "created", "record": record})
             return record
     except TimeoutError as error:
@@ -202,7 +266,7 @@ def prepare_broker_process(root: Path, sid: str, session_id: int) -> None:
 
     root = Path(root).resolve()
     root.mkdir(parents=True, exist_ok=True)
-    sys.stdin = open(os.devnull, "r", encoding="utf-8")
+    sys.stdin = open(os.devnull, encoding="utf-8")  # noqa: SIM115 - process stdin stays open
     log = (root / "broker.out.log").open("a", encoding="utf-8", buffering=1)
     sys.stdout = log
     sys.stderr = log

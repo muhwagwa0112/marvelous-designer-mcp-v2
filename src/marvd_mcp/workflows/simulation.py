@@ -113,12 +113,12 @@ def run_step_chunks(
         "observations": [],
         "reason_code": None,
     }
-    from ..simulation_geometry import ExportGeometrySample, NativeObjGeometryObserver
     from ..settling_observation import (
         ExportSettlingObservation,
         calibrate_settling,
         export_sample_data,
     )
+    from ..simulation_geometry import ExportGeometrySample, NativeObjGeometryObserver
 
     report["geometry_samples"] = []
     export_observation = None
@@ -129,9 +129,8 @@ def run_step_chunks(
         profile.mode == "observed_settling"
         or isinstance(geometry_observer, NativeObjGeometryObserver)
     )
-    can_calibrate_rest = (
-        profile.mode == "observed_settling"
-        and len(chunks) >= max(3, profile.consecutive_samples + 1)
+    can_calibrate_rest = profile.mode == "observed_settling" and len(chunks) >= max(
+        3, profile.consecutive_samples + 1
     )
     if cancel():
         report.update(status="cancelled", observation_cancel_requested=True)
@@ -149,7 +148,10 @@ def run_step_chunks(
                 identity = {
                     key: scope.get(key)
                     for key in (
-                        "session_id", "document_id", "document_generation", "instance",
+                        "session_id",
+                        "document_id",
+                        "document_generation",
+                        "instance",
                         "runtime_fingerprint",
                     )
                 }
@@ -185,7 +187,9 @@ def run_step_chunks(
         )
         reason = getattr(error, "reason_code", None)
         if reason is None:
-            reason = str(error) if str(error).startswith("SETTLING_") else "GEOMETRY_OBSERVATION_FAILED"
+            reason = (
+                str(error) if str(error).startswith("SETTLING_") else "GEOMETRY_OBSERVATION_FAILED"
+            )
         report.update(
             status="recovery_required" if unknown else "failed",
             reason_code=reason,
@@ -206,7 +210,8 @@ def run_step_chunks(
         report["settling_calibration"] = calibration
         limits = calibration["limits"]
         qualified = not area_reference["limits"] and not any(
-            limit not in {
+            limit
+            not in {
                 "SETTLING_NO_MOTION_BEYOND_RESOLUTION",
                 "SETTLING_REST_NOT_OBSERVED_IN_LAST_TWO_EQUAL_CHUNKS",
             }
@@ -240,8 +245,11 @@ def run_step_chunks(
         tolerance_mm = calibration["rest_tolerance"]["value_mm"]
         return {
             "settled": settled,
-            "state": "calibrated_rest_collision_unobserved" if physical_rest
-            else "calibrated_not_settled" if qualified else "calibration_unverified",
+            "state": "calibrated_rest_collision_unobserved"
+            if physical_rest
+            else "calibrated_not_settled"
+            if qualified
+            else "calibration_unverified",
             "metric": "linf_coordinate_displacement_m",
             "value_m": None if value_mm is None else value_mm / 1000.0,
             "threshold_m": None if tolerance_mm is None else tolerance_mm / 1000.0,
@@ -368,7 +376,9 @@ def run_step_chunks(
         if profile.mode == "observed_settling":
             if export_observation is not None:
                 observation = calibrated_observation()
-            elif isinstance(before, ExportGeometrySample) or isinstance(after, ExportGeometrySample):
+            elif isinstance(before, ExportGeometrySample) or isinstance(
+                after, ExportGeometrySample
+            ):
                 from ..simulation_geometry import REMAINING
 
                 observation = {
@@ -425,19 +435,26 @@ def _settling_straight_outline_area(paths):
 
     outer = [path for path in paths if path.child_index is None]
     inner = [path for path in paths if path.child_index is not None]
-    if (len(outer) != 1 or outer[0].closed is not True
-            or any(path.closed is not False or path.winding is not None for path in inner)
-            or len({path.child_index for path in inner}) != len(inner)):
+    if (
+        len(outer) != 1
+        or outer[0].closed is not True
+        or any(path.closed is not False or path.winding is not None for path in inner)
+        or len({path.child_index for path in inner}) != len(inner)
+    ):
         raise SimulationError('SETTLING_SIMPLE_OUTLINE_AREA_REQUIRED')
     tolerance = GeometryTolerance()
 
     def contour(path):
         if any(len(edge.points_mm) != 2 or edge.sample_error_mm != 0 for edge in path.edges):
             raise SimulationError('SETTLING_STRAIGHT_OUTLINE_AREA_REQUIRED')
-        return Contour(tuple(
-            Segment(str(edge.segment_index), edge.points_mm[0], edge.points_mm[1])
-            for edge in path.edges
-        ), 'mm', path.closed)
+        return Contour(
+            tuple(
+                Segment(str(edge.segment_index), edge.points_mm[0], edge.points_mm[1])
+                for edge in path.edges
+            ),
+            'mm',
+            path.closed,
+        )
 
     boundary = contour(outer[0])
     validated = validate_outline(boundary, tolerance=tolerance)
@@ -459,12 +476,20 @@ def _settling_straight_outline_area(paths):
         guide = contour(path)
         validate_path(guide, tolerance=tolerance)
         for edge in guide.segments:
-            if (not inside(edge.start) or not inside(edge.end)
-                    or any(segment_gap(edge.start, edge.end, border.start, border.end)
-                           <= tolerance.length_mm for border in boundary.segments)):
+            if (
+                not inside(edge.start)
+                or not inside(edge.end)
+                or any(
+                    segment_gap(edge.start, edge.end, border.start, border.end)
+                    <= tolerance.length_mm
+                    for border in boundary.segments
+                )
+            ):
                 raise SimulationError('SETTLING_INTERNAL_PATH_BOUNDARY_AMBIGUOUS')
-            if any(segment_gap(edge.start, edge.end, other.start, other.end)
-                   <= tolerance.length_mm for other in prior_guides):
+            if any(
+                segment_gap(edge.start, edge.end, other.start, other.end) <= tolerance.length_mm
+                for other in prior_guides
+            ):
                 raise SimulationError('SETTLING_INTERNAL_PATH_INTERSECTION_UNSUPPORTED')
         prior_guides.extend(guide.segments)
     return abs(validated.area_mm2), [path.child_index for path in inner]
@@ -501,7 +526,10 @@ def _settling_area_reference(session, sample):
         return reference
     runtime = getattr(session, "_runtime_snapshot", None)
     try:
-        if not isinstance(runtime, dict) or runtime_fingerprint(runtime) != value["runtime_fingerprint"]:
+        if (
+            not isinstance(runtime, dict)
+            or runtime_fingerprint(runtime) != value["runtime_fingerprint"]
+        ):
             raise SimulationError("SETTLING_PATTERN_UNIT_UNOBSERVED")
         unit = observed_pattern_unit(runtime, session.instance)
         if unit.get("unit") != "mm" or unit.get("meters_per_native_unit") != 0.001:
@@ -526,11 +554,16 @@ def _settling_area_reference(session, sample):
             area_mm2, open_guides = _settling_straight_outline_area(observed.paths)
             if not math.isfinite(area_mm2) or area_mm2 <= 0:
                 raise SimulationError('SETTLING_PATTERN_AREA_UNOBSERVED')
-            reference['pattern_areas'].append({
-                'ref': pattern.get('ref'), 'index': pattern['index'], 'area': area_mm2,
-                'observation_id': observed.observation_id,
-                'non_area_open_internal_paths': open_guides,
-                'scope': 'closed straight native outline in measured millimetres'})
+            reference['pattern_areas'].append(
+                {
+                    'ref': pattern.get('ref'),
+                    'index': pattern['index'],
+                    'area': area_mm2,
+                    'observation_id': observed.observation_id,
+                    'non_area_open_internal_paths': open_guides,
+                    'scope': 'closed straight native outline in measured millimetres',
+                }
+            )
         area = math.fsum(row['area'] for row in reference['pattern_areas'])
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
         reference['limits'].append(getattr(error, 'reason_code', str(error)))

@@ -53,7 +53,10 @@ _CREATE_BREAKAWAY_FROM_JOB = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x
 
 
 def process_has_exited(pid: int) -> bool:
-    """Observe a Windows process object's terminal state without assuming query failures mean exit."""
+    """Observe a Windows process object's terminal state.
+
+    Query failures are not assumed to mean the process has exited.
+    """
     if os.name != "nt" or type(pid) is not int or not 0 < pid < 2**32:
         raise ValueError("A Windows process PID is required")
     import ctypes
@@ -165,10 +168,10 @@ def window_responsive(pid: int, timeout_ms: int = 2000) -> bool:
     if os.name != "nt":
         return True
     try:
+        import pywintypes
         import win32con
         import win32gui
         import win32process
-        import pywintypes
 
         handles: list[int] = []
 

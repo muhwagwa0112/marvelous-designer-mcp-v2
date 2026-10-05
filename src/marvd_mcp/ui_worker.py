@@ -371,8 +371,12 @@ def declared_entry_title(manifest: dict[str, Any], requested: str | None) -> str
     from .shared.bootstrap import bundled_profile
 
     declared = bundled_profile(manifest).get("title") or PLUGIN_TITLE
-    if (type(declared) is not str or not declared.strip() or len(declared) > 120
-            or any(ord(char) < 32 for char in declared)):
+    if (
+        type(declared) is not str
+        or not declared.strip()
+        or len(declared) > 120
+        or any(ord(char) < 32 for char in declared)
+    ):
         raise UIWorkerError("UI_PLUGIN_TITLE_UNSUPPORTED")
     if requested != declared:
         raise UIWorkerError("UI_PLUGIN_TITLE_PROFILE_MISMATCH")
@@ -384,14 +388,19 @@ def _verify_installation_title(installation: Any, title: str) -> None:
     from .shared.bootstrap import verify_bundle, verify_registered_wrapper
 
     if type(installation) is not dict or set(installation) != {
-        "wrapper_path", "wrapper_sha256", "bundle_id", "registration_path",
+        "wrapper_path",
+        "wrapper_sha256",
+        "bundle_id",
+        "registration_path",
     }:
         raise ValueError("UI_PLUGIN_TITLE_UNSUPPORTED")
     wrapper = Path(installation["wrapper_path"])
     manifest = verify_bundle(wrapper.parent, installation["bundle_id"])
     declared_entry_title(manifest, title)
     verify_registered_wrapper(
-        installation["registration_path"], wrapper, installation["wrapper_sha256"],
+        installation["registration_path"],
+        wrapper,
+        installation["wrapper_sha256"],
         plugin_title=title,
     )
 
@@ -876,7 +885,8 @@ class UIWorkerClient:
         except (OSError, ValueError):
             attempted = None
         if (
-            isinstance(attempted, dict) and verify(attempted, secret)
+            isinstance(attempted, dict)
+            and verify(attempted, secret)
             and attempted.get("instance") == physical
         ):
             raise UIWorkerError("BACKGROUND_PUMP_STARTUP_UNCERTAIN", delivery_uncertain=True)
@@ -1363,9 +1373,7 @@ def resolve_scoped_selector(
     return matches[0]
 
 
-def _menu_bars(
-    window: Any, *, deadline: float, wait_for_publication: bool = False
-) -> list[Any]:
+def _menu_bars(window: Any, *, deadline: float, wait_for_publication: bool = False) -> list[Any]:
     if wait_for_publication:
         while True:
             try:
@@ -1613,8 +1621,10 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
             if len(native_hosts) == 1:
                 owner = native_hosts[0]
                 owner_evidence = {
-                    "owner_candidates": candidates, "menu_bar_hosts": [],
-                    "selection": "unique_md_qt_main_frame", "host_wait_seconds": 0,
+                    "owner_candidates": candidates,
+                    "menu_bar_hosts": [],
+                    "selection": "unique_md_qt_main_frame",
+                    "host_wait_seconds": 0,
                 }
         # The owner is decided by evidence - the window that carries the menu the reviewed click
         # walks - never by the count of visible windows. A start-up window or a main frame whose

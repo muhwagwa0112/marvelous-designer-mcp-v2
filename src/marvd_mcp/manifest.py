@@ -267,7 +267,8 @@ class CapabilityRegistry:
                 state=CapabilityState.ADAPTED,
                 description=(
                     "Place a graphic using native face values without a universal face remapping. "
-                    "Style assignment can reset layout; preserve the intended placement and dimensions."
+                    "Style assignment can reset layout; preserve the intended placement and "
+                    "dimensions."
                 ),
             ),
             Capability(
@@ -277,7 +278,8 @@ class CapabilityRegistry:
                 route=Route.WORKFLOW,
                 risk=Risk.MUTATING,
                 state=CapabilityState.ADAPTED,
-                description="Import OBJ trim through the native OBJ route; ImportTrim does not support OBJ.",
+                description="Import OBJ trim through the native OBJ route; ImportTrim does not "
+                "support OBJ.",
             ),
             Capability(
                 id="workflow.arrangement_context",
@@ -395,7 +397,8 @@ class CapabilityRegistry:
             ):
                 note = (
                     "Exports may contain generic mesh labels such as Mesh; these labels are not "
-                    "stable native object identities and must not be used alone to match source objects."
+                    "stable native object identities and must not be used alone to match source "
+                    "objects."
                 )
             if note:
                 cap.description = f"{cap.description}\n\n{note}".strip()

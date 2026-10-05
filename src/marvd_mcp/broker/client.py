@@ -53,7 +53,11 @@ def _package_env() -> dict[str, str]:
 
 
 def launch_broker(
-    root: Path, *, python: str | None = None, on_spawn=None, timeout: float = 20.0,
+    root: Path,
+    *,
+    python: str | None = None,
+    on_spawn=None,
+    timeout: float = 20.0,
 ) -> dict:
     """Create the fixed broker through local WMI outside the MCP caller's job."""
     from .wmi_launch import launch_fixed_broker
@@ -111,8 +115,9 @@ class BrokerClient:
         allowed = autostart_enabled() if autostart is None else autostart
         if not allowed:
             raise BrokerUnavailable("autostart_disabled")
-        launched = launch_broker(self.root, on_spawn=on_launch,
-                                 timeout=max(0.0, deadline - time.monotonic()))
+        launched = launch_broker(
+            self.root, on_spawn=on_launch, timeout=max(0.0, deadline - time.monotonic())
+        )
         while True:
             descriptor = self.live()
             if descriptor is not None:
@@ -180,11 +185,17 @@ class BrokerClient:
         return control_plane.status(job_id, root=self.root, max_bytes=self.max_frame_bytes)
 
     def result(
-        self, job_id: str, *, offset: int = 0, limit: int = RESULT_CHUNK_BYTES,
-        field: str = "result", sha256: str | None = None,
+        self,
+        job_id: str,
+        *,
+        offset: int = 0,
+        limit: int = RESULT_CHUNK_BYTES,
+        field: str = "result",
+        sha256: str | None = None,
     ) -> dict:
-        return self.control("result", job_id=job_id, offset=offset, limit=limit,
-                            field=field, sha256=sha256)
+        return self.control(
+            "result", job_id=job_id, offset=offset, limit=limit, field=field, sha256=sha256
+        )
 
     def events(self, job_id: str, *, after: int = 0) -> dict:
         return self.request("events", {"job_id": job_id, "after": after})
@@ -216,20 +227,28 @@ class BrokerClient:
                 # or lack result retrieval. Read the same authenticated root;
                 # never resubmit work or repeat a cancellation to recover a reply.
                 if op in {"status", "cancel"} and answer.get("reason_code") == "response_too_large":
-                    return control_plane.status(args["job_id"], root=self.root,
-                                                max_bytes=self.max_frame_bytes)
+                    return control_plane.status(
+                        args["job_id"], root=self.root, max_bytes=self.max_frame_bytes
+                    )
                 if not (op == "result" and answer.get("reason_code") == "op_unknown"):
                     return answer
             except BrokerUnavailable:
                 pass
             except FrameRejected as error:
-                if error.reason_code != "frame_too_large" or op not in {"status", "cancel", "result"}:
+                if error.reason_code != "frame_too_large" or op not in {
+                    "status",
+                    "cancel",
+                    "result",
+                }:
                     raise
                 if op == "cancel":
-                    return control_plane.status(args["job_id"], root=self.root,
-                                                max_bytes=self.max_frame_bytes)
+                    return control_plane.status(
+                        args["job_id"], root=self.root, max_bytes=self.max_frame_bytes
+                    )
         if op == "status":
-            return control_plane.status(args["job_id"], root=self.root, max_bytes=self.max_frame_bytes)
+            return control_plane.status(
+                args["job_id"], root=self.root, max_bytes=self.max_frame_bytes
+            )
         if op == "result":
             if set(args) - {"job_id", "offset", "limit", "field", "sha256"}:
                 raise ValueError("JOB_RESULT_ARGUMENT_INVALID")
@@ -242,7 +261,9 @@ class BrokerClient:
                 ),
             }
         if op == "cancel":
-            return control_plane.cancel(args["job_id"], root=self.root, max_bytes=self.max_frame_bytes)
+            return control_plane.cancel(
+                args["job_id"], root=self.root, max_bytes=self.max_frame_bytes
+            )
         raise ValueError(f"control op not supported: {op}")
 
 

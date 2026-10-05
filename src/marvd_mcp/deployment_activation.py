@@ -10,7 +10,12 @@ from .atomic import atomic_write_bytes, sha256_file
 from .lock import InterProcessLock
 from .shared.bootstrap import bundle_title, bundled_profile, verify_bundle
 from .shared.codec import digest, loads
-from .shared.config_codec import absolute_path, compute_config_digest, load_bridge_config, read_secret
+from .shared.config_codec import (
+    absolute_path,
+    compute_config_digest,
+    load_bridge_config,
+    read_secret,
+)
 from .shared.protocol import strict_uuid
 
 
@@ -40,21 +45,28 @@ def _installed_deployment(root: Path, anchor_path: Path):
     config = load_bridge_config(sidecar)
     if config != record["config"] or compute_config_digest(config) != record["config_sha256"]:
         raise ValueError("DEPLOYMENT_CONFIG_HASH_MISMATCH")
-    deployment_id = digest({"bundle_id": record["bundle_id"], "sidecar": str(sidecar),
-                            "config_sha256": record["config_sha256"]})
+    deployment_id = digest(
+        {
+            "bundle_id": record["bundle_id"],
+            "sidecar": str(sidecar),
+            "config_sha256": record["config_sha256"],
+        }
+    )
     bundle = _path(record["bundle_root"])
     wrapper = _path(record["wrapper_path"])
     if bundle != root / "bundles" / ("v3-" + deployment_id) or wrapper != bundle / "dispatch_v3.py":
         raise ValueError("DEPLOYMENT_BUNDLE_OUTSIDE_INSTALLATION")
     manifest = verify_bundle(bundle, record["bundle_id"])
     profile = bundled_profile(manifest)
-    if (sha256_file(wrapper) != record["wrapper_sha256"]
-            or config["plugin_bundle_sha256"] != record["bundle_id"]
-            or config["shared_codec_sha256"] != manifest["files"]["shared/codec.py"]
-            or config["server_bundle_sha256"] != manifest["server_bundle_sha256"]
-            or record["plugin_title"] != bundle_title(bundle)
-            or record["profile_version"] != profile["version"]
-            or tuple(record["accepted_command_versions"]) != profile["accepted_versions"]):
+    if (
+        sha256_file(wrapper) != record["wrapper_sha256"]
+        or config["plugin_bundle_sha256"] != record["bundle_id"]
+        or config["shared_codec_sha256"] != manifest["files"]["shared/codec.py"]
+        or config["server_bundle_sha256"] != manifest["server_bundle_sha256"]
+        or record["plugin_title"] != bundle_title(bundle)
+        or record["profile_version"] != profile["version"]
+        or tuple(record["accepted_command_versions"]) != profile["accepted_versions"]
+    ):
         raise ValueError("DEPLOYMENT_BUNDLE_IDENTITY_MISMATCH")
     state = _path(config["state_root"])
     if state not in {anchor / "state" / "v3", root / "states" / anchor.name / "v3"}:
@@ -62,13 +74,16 @@ def _installed_deployment(root: Path, anchor_path: Path):
     read_secret(config)  # Read-only: never provision or replace a previous deployment's key.
     if absolute_path(record["broker_root"]) != root / "broker":
         raise ValueError("DEPLOYMENT_BROKER_ROOT_MISMATCH")
-    if (profile["authority_root"] is not None
-            and absolute_path(profile["authority_root"]) != root / "broker"):
+    if (
+        profile["authority_root"] is not None
+        and absolute_path(profile["authority_root"]) != root / "broker"
+    ):
         raise ValueError("DEPLOYMENT_AUTHORITY_ROOT_MISMATCH")
     registration = _path(record["registration_path"])
-    if (registration == root / "deployment.json"
-            or any(registration.is_relative_to(root / name)
-                   for name in ("deployments", "bundles", "states", "native-bootstrap", "broker"))):
+    if registration == root / "deployment.json" or any(
+        registration.is_relative_to(root / name)
+        for name in ("deployments", "bundles", "states", "native-bootstrap", "broker")
+    ):
         # The registry is a host-owned target, never a bundle/state/anchor file.
         raise ValueError("DEPLOYMENT_REGISTRATION_TARGET_INVALID")
     _validate_bootstrap(root, record, registration, sidecar, wrapper, bundle)
@@ -83,15 +98,22 @@ def _validate_bootstrap(root, record, registration, sidecar, wrapper, bundle):
     binding = product["binding"]
     if product["schema_version"] != 1 or digest(binding) != product["binding_id"]:
         raise ValueError("DEPLOYMENT_BOOTSTRAP_BINDING_MISMATCH")
-    for key, expected in (("wrapper", wrapper), ("sidecar", sidecar),
-                          ("manifest", bundle / "manifest.json")):
-        if (_path(binding[key + "_path"]) != expected
-                or sha256_file(expected) != binding[key + "_sha256"]):
+    for key, expected in (
+        ("wrapper", wrapper),
+        ("sidecar", sidecar),
+        ("manifest", bundle / "manifest.json"),
+    ):
+        if (
+            _path(binding[key + "_path"]) != expected
+            or sha256_file(expected) != binding[key + "_sha256"]
+        ):
             raise ValueError("DEPLOYMENT_BOOTSTRAP_FILE_MISMATCH:" + key)
-    if (_path(binding["registration_path"]) != registration
-            or binding["bundle_id"] != record["bundle_id"]
-            or binding["config_sha256"] != record["config_sha256"]
-            or binding["plugin_title"] != record["plugin_title"]):
+    if (
+        _path(binding["registration_path"]) != registration
+        or binding["bundle_id"] != record["bundle_id"]
+        or binding["config_sha256"] != record["config_sha256"]
+        or binding["plugin_title"] != record["plugin_title"]
+    ):
         raise ValueError("DEPLOYMENT_BOOTSTRAP_IDENTITY_MISMATCH")
     dll = _path(product["dll_path"])
     if dll.parent != path.parent or sha256_file(dll) != product["dll_sha256"]:
@@ -128,9 +150,14 @@ def _require_md_closed():
             pythoncom.CoInitialize()
             try:
                 services = win32com.client.Dispatch("WbemScripting.SWbemLocator").ConnectServer(
-                    ".", "root\\cimv2")
-                rows = list(services.ExecQuery(
-                    f"SELECT ProcessId, Name FROM Win32_Process WHERE ProcessId={int(process.pid)}"))
+                    ".", "root\\cimv2"
+                )
+                rows = list(
+                    services.ExecQuery(
+                        "SELECT ProcessId, Name FROM Win32_Process WHERE "
+                        f"ProcessId={int(process.pid)}"
+                    )
+                )
                 name = str(rows[0].Name) if len(rows) == 1 and rows[0].Name is not None else None
             finally:
                 rows = services = None
@@ -190,28 +217,38 @@ def activate_deployment(*, destination: Path, deployment_path: Path) -> dict:
         _require_md_closed()
         before = stable.read_bytes()
         selected = loads(before)
-        current, _, current_anchor, registration = _installed_deployment(root, selected["deployment_path"])
+        current, _, current_anchor, registration = _installed_deployment(
+            root, selected["deployment_path"]
+        )
         if current != selected:
             raise ValueError("STABLE_DEPLOYMENT_ANCHOR_MISMATCH")
-        target, target_raw, target_anchor, target_registration = _installed_deployment(root, deployment_path)
-        if (target_registration != registration or target["plugin_title"] != current["plugin_title"]):
+        target, target_raw, target_anchor, target_registration = _installed_deployment(
+            root, deployment_path
+        )
+        if target_registration != registration or target["plugin_title"] != current["plugin_title"]:
             raise ValueError("DEPLOYMENT_REGISTRATION_OWNERSHIP_MISMATCH")
         registry_before = registration.read_bytes()
         settings = loads(registry_before.decode("utf-8-sig"))
         rows, index = _entry(settings, current["plugin_title"])
         old_entry = dict(rows[index])
-        if (old_entry.get("m_SourceType") != "script"
-                or any(_path(old_entry.get(key)) != _path(current["wrapper_path"])
-                       for key in ("m_SourcePath", "m_PlugInFileName"))):
+        if old_entry.get("m_SourceType") != "script" or any(
+            _path(old_entry.get(key)) != _path(current["wrapper_path"])
+            for key in ("m_SourcePath", "m_PlugInFileName")
+        ):
             raise ValueError("EXISTING_PLUGIN_REGISTRATION_PROTECTED")
-        new_entry = {**old_entry, "m_SourcePath": Path(target["wrapper_path"]).as_posix(),
-                     "m_PlugInFileName": Path(target["wrapper_path"]).as_posix()}
+        new_entry = {
+            **old_entry,
+            "m_SourcePath": Path(target["wrapper_path"]).as_posix(),
+            "m_PlugInFileName": Path(target["wrapper_path"]).as_posix(),
+        }
         rows[index] = new_entry
         registry_after = _json_bytes(settings)
         attempted = []
         try:
-            for path, old, new in ((registration, registry_before, registry_after),
-                                   (stable, before, target_raw)):
+            for path, old, new in (
+                (registration, registry_before, registry_after),
+                (stable, before, target_raw),
+            ):
                 _require_md_closed()
                 if path.read_bytes() != old:
                     raise ValueError("ACTIVATION_TARGET_CHANGED")
@@ -229,7 +266,9 @@ def activate_deployment(*, destination: Path, deployment_path: Path) -> dict:
             for path in reversed(attempted):
                 try:
                     if path == registration:
-                        _undo_registration(path, registry_before, registry_after, old_entry, new_entry)
+                        _undo_registration(
+                            path, registry_before, registry_after, old_entry, new_entry
+                        )
                     else:
                         current_raw = stable.read_bytes()
                         if current_raw == target_raw:
@@ -239,9 +278,15 @@ def activate_deployment(*, destination: Path, deployment_path: Path) -> dict:
                 except BaseException as undo_error:
                     failures.append(f"{path}: {undo_error}")
             if failures:
-                raise RuntimeError("ACTIVATION_ROLLBACK_INCOMPLETE: " + "; ".join(failures)) from error
+                raise RuntimeError(
+                    "ACTIVATION_ROLLBACK_INCOMPLETE: " + "; ".join(failures)
+                ) from error
             raise
-        return {"status": "already_active" if current_anchor == target_anchor else "activated",
-                "deployment_path": str(target_anchor), "previous_deployment_path": str(current_anchor),
-                "stable_deployment_path": str(stable), "registration_path": str(registration),
-                "bundle_id": target["bundle_id"]}
+        return {
+            "status": "already_active" if current_anchor == target_anchor else "activated",
+            "deployment_path": str(target_anchor),
+            "previous_deployment_path": str(current_anchor),
+            "stable_deployment_path": str(stable),
+            "registration_path": str(registration),
+            "bundle_id": target["bundle_id"],
+        }

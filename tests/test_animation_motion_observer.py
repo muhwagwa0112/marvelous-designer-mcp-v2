@@ -145,8 +145,16 @@ def test_the_option_abi_is_the_schema_not_the_live_default_values():
 def test_the_native_boolean_is_read_without_the_effect_axes():
     from marvd_mcp.shared.codec import NativeCodec
 
-    assert _native_boolean({'result': NativeCodec().encode({
-        'native_return': True, 'postcondition': {'avatar_count': 1}})}) is True
+    assert (
+        _native_boolean(
+            {
+                'result': NativeCodec().encode(
+                    {'native_return': True, 'postcondition': {'avatar_count': 1}}
+                )
+            }
+        )
+        is True
+    )
     # A mutating receipt carries effect_state unknown by design; the boolean is still the
     # host's own return and is the only thing this profile treats as acceptance.
     unsettled = {

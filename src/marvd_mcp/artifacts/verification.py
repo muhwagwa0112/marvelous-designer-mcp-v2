@@ -220,11 +220,15 @@ def verify_bundle(
                     # The ZPRJ reader has checked these members and nested ZIP
                     # CRCs inside this exact archive. They are not sibling files
                     # and must never be resolved as host filesystem paths.
-                    report["references"].append({
-                        "from": str(path), "reference": reference,
-                        "to": str(path), "scope": "embedded_archive",
-                        "container_sha256": records[path]["sha256"],
-                    })
+                    report["references"].append(
+                        {
+                            "from": str(path),
+                            "reference": reference,
+                            "to": str(path),
+                            "scope": "embedded_archive",
+                            "container_sha256": records[path]["sha256"],
+                        }
+                    )
                     if len(report["references"]) > limits.max_records:
                         raise ExportError("ARTIFACT_REFERENCE_COUNT_LIMIT")
                     continue

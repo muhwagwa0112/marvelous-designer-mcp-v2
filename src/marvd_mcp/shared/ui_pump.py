@@ -102,25 +102,43 @@ def ensure_pump(
 
     class WindowClass(ctypes.Structure):
         _fields_ = [
-            ("cbSize", wintypes.UINT), ("style", wintypes.UINT), ("lpfnWndProc", proc_type),
-            ("cbClsExtra", ctypes.c_int), ("cbWndExtra", ctypes.c_int),
-            ("hInstance", wintypes.HINSTANCE), ("hIcon", wintypes.HICON),
-            ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HBRUSH),
-            ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR),
+            ("cbSize", wintypes.UINT),
+            ("style", wintypes.UINT),
+            ("lpfnWndProc", proc_type),
+            ("cbClsExtra", ctypes.c_int),
+            ("cbWndExtra", ctypes.c_int),
+            ("hInstance", wintypes.HINSTANCE),
+            ("hIcon", wintypes.HICON),
+            ("hCursor", wintypes.HANDLE),
+            ("hbrBackground", wintypes.HBRUSH),
+            ("lpszMenuName", wintypes.LPCWSTR),
+            ("lpszClassName", wintypes.LPCWSTR),
             ("hIconSm", wintypes.HICON),
         ]
 
     user32.DefWindowProcW.argtypes = [
-        wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
     ]
     user32.DefWindowProcW.restype = result_type
     user32.RegisterClassExW.argtypes = [ctypes.POINTER(WindowClass)]
     user32.RegisterClassExW.restype = wintypes.ATOM
     user32.UnregisterClassW.argtypes = [wintypes.LPCWSTR, wintypes.HINSTANCE]
     user32.CreateWindowExW.argtypes = [
-        wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
-        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.HWND,
-        wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.LPCWSTR,
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.HWND,
+        wintypes.HMENU,
+        wintypes.HINSTANCE,
+        wintypes.LPVOID,
     ]
     user32.CreateWindowExW.restype = wintypes.HWND
     user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
@@ -136,16 +154,26 @@ def ensure_pump(
     executable = ctypes.create_unicode_buffer(32768)
     kernel32.GetModuleFileNameW(None, executable, len(executable))
     if Path(executable.value).name.lower() not in {
-        "marvelousdesigner_personal.exe", "marvelousdesigner.exe"
+        "marvelousdesigner_personal.exe",
+        "marvelousdesigner.exe",
     }:
         raise RuntimeError("PUMP_REQUIRES_MD_PROCESS")
 
     thread_id = int(kernel32.GetCurrentThreadId())
     state = {
-        "identity": dict(identity), "bundle_id": bundle_id, "path": Path(state_path),
-        "secret": secret, "drain": drain, "pending": pending, "thread_id": thread_id,
-        "hwnd": 0, "window_class": WINDOW_CLASS + "_" + uuid.uuid4().hex,
-        "busy": False, "processed": 0, "last_error": None, "last_heartbeat": 0.0,
+        "identity": dict(identity),
+        "bundle_id": bundle_id,
+        "path": Path(state_path),
+        "secret": secret,
+        "drain": drain,
+        "pending": pending,
+        "thread_id": thread_id,
+        "hwnd": 0,
+        "window_class": WINDOW_CLASS + "_" + uuid.uuid4().hex,
+        "busy": False,
+        "processed": 0,
+        "last_error": None,
+        "last_heartbeat": 0.0,
     }
 
     def modal_open() -> bool:
@@ -200,10 +228,8 @@ def ensure_pump(
         finally:
             if state["busy"]:
                 registry["busy"] = state["busy"] = False
-                try:
+                with contextlib.suppress(OSError):
                     _heartbeat(state)
-                except OSError:
-                    pass
         return 0
 
     instance = kernel32.GetModuleHandleW(None)
@@ -215,8 +241,18 @@ def ensure_pump(
     if not user32.RegisterClassExW(ctypes.byref(description)):
         raise ctypes.WinError(ctypes.get_last_error())
     hwnd = user32.CreateWindowExW(
-        0, state["window_class"], WINDOW_CLASS, 0, 0, 0, 0, 0,
-        wintypes.HWND(-3), None, instance, None,
+        0,
+        state["window_class"],
+        WINDOW_CLASS,
+        0,
+        0,
+        0,
+        0,
+        0,
+        wintypes.HWND(-3),
+        None,
+        instance,
+        None,
     )
     if not hwnd:
         error = ctypes.get_last_error()

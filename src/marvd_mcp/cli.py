@@ -59,8 +59,13 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "register-fixture":
             from .fixture_installation import register_project_copy
 
-            result = register_project_copy(Path(args.deployment), Path(args.project), args.ref,
-                allow_installed_outputs=args.allow_installed_outputs, broker_root=root_path)
+            result = register_project_copy(
+                Path(args.deployment),
+                Path(args.project),
+                args.ref,
+                allow_installed_outputs=args.allow_installed_outputs,
+                broker_root=root_path,
+            )
         elif args.command == "submit":
             result = control.submit(
                 args.kind, json.loads(args.request), job_id=args.job_id, root=root_path
@@ -82,14 +87,18 @@ def main(argv: list[str] | None = None) -> int:
                 result = {"status": "stopped"}
         elif args.command == "broker-serve":
             if args.expected_user_sid is not None or args.expected_session_id is not None:
-                if (not args.expected_user_sid or args.expected_session_id is None
-                        or args.expected_session_id < 0):
+                if (
+                    not args.expected_user_sid
+                    or args.expected_session_id is None
+                    or args.expected_session_id < 0
+                ):
                     raise ValueError("BROKER_WMI_IDENTITY_REQUIRED")
                 from .broker.store import broker_root
                 from .broker.wmi_launch import prepare_broker_process
 
-                prepare_broker_process(root_path or broker_root(), args.expected_user_sid,
-                                       args.expected_session_id)
+                prepare_broker_process(
+                    root_path or broker_root(), args.expected_user_sid, args.expected_session_id
+                )
             from .broker.service import BrokerService
 
             service = BrokerService(root_path, poll_seconds=args.poll_seconds)

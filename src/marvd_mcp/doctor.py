@@ -45,8 +45,11 @@ def _matches_deployment(configured: Any, deployment: Path) -> bool:
     if not isinstance(transport, dict) or transport.get("type") not in {None, "stdio"}:
         return False
     command = transport.get("command")
-    if (not isinstance(command, str) or not Path(command).is_absolute()
-            or Path(command).resolve() != Path(sys.executable).resolve()):
+    if (
+        not isinstance(command, str)
+        or not Path(command).is_absolute()
+        or Path(command).resolve() != Path(sys.executable).resolve()
+    ):
         return False
     arguments = transport.get("args")
     if not isinstance(arguments, list) or not all(isinstance(arg, str) for arg in arguments):
@@ -95,8 +98,13 @@ def _configured_source(configured: dict[str, Any], bundle: Path) -> dict[str, An
     isolation = ["-I"] if transport["args"][:1] == ["-I"] else []
     result = subprocess.run(
         [transport["command"], *isolation, "-B", "-c", code, str(bundle)],
-        cwd=transport.get("cwd") or None, env=environment,
-        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+        cwd=transport.get("cwd") or None,
+        env=environment,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
     )
     if result.returncode:
         raise ValueError("CONFIGURED_SERVER_SOURCE_UNAVAILABLE: " + result.stderr.strip()[:2000])
@@ -106,18 +114,37 @@ def _configured_source(configured: dict[str, Any], bundle: Path) -> dict[str, An
 def _deployment_report(deployment_path: Path) -> dict[str, Any]:
     from .config import PUBLIC_PLUGIN_SETTINGS
     from .install import _codex_command
-    from .shared.bootstrap import bootstrap_probe, bundled_profile, verify_bundle, verify_registered_wrapper
+    from .shared.bootstrap import (
+        bootstrap_probe,
+        bundled_profile,
+        verify_bundle,
+        verify_registered_wrapper,
+    )
     from .shared.codec import loads
-    from .shared.config_codec import absolute_path, compute_config_digest, load_bridge_config, read_secret
+    from .shared.config_codec import (
+        absolute_path,
+        compute_config_digest,
+        load_bridge_config,
+        read_secret,
+    )
 
     value: dict[str, Any] = {
-        "mode": "windows_v3", "deployment_path": str(deployment_path.resolve()),
-        "operational_ready": False, "installation_ready": False,
-        "strict_coverage_ready": False, "active_mcp": None,
-        "mcp": {}, "bootstrap": [], "errors": [],
+        "mode": "windows_v3",
+        "deployment_path": str(deployment_path.resolve()),
+        "operational_ready": False,
+        "installation_ready": False,
+        "strict_coverage_ready": False,
+        "active_mcp": None,
+        "mcp": {},
+        "bootstrap": [],
+        "errors": [],
         "dispatcher": {"registered": False},
-        "readiness_scope": "Registered installation, source compatibility and authenticated bootstrap only",
-        "coverage": {"gate_passed": False, "reason": "Native capability coverage is not exercised by doctor"},
+        "readiness_scope": "Registered installation, source compatibility and authenticated "
+        "bootstrap only",
+        "coverage": {
+            "gate_passed": False,
+            "reason": "Native capability coverage is not exercised by doctor",
+        },
         "verification": {"native_runtime_verified": False, "mcp_handshake_verified": False},
     }
     try:
@@ -137,33 +164,53 @@ def _deployment_report(deployment_path: Path) -> dict[str, Any]:
             raise ValueError("DEPLOYMENT_CONFIG_MISMATCH")
         wrapper = absolute_path(deployment["wrapper_path"])
         manifest = verify_bundle(wrapper.parent, deployment["bundle_id"])
-        if (config["plugin_bundle_sha256"] != deployment["bundle_id"]
-                or config["server_bundle_sha256"] != manifest["server_bundle_sha256"]
-                or config["shared_codec_sha256"] != manifest["files"]["shared/codec.py"]):
+        if (
+            config["plugin_bundle_sha256"] != deployment["bundle_id"]
+            or config["server_bundle_sha256"] != manifest["server_bundle_sha256"]
+            or config["shared_codec_sha256"] != manifest["files"]["shared/codec.py"]
+        ):
             raise ValueError("DEPLOYMENT_BUNDLE_MISMATCH")
-        value["bundle"] = {"path": str(wrapper.parent), "sha256": deployment["bundle_id"],
-                           "profile": bundled_profile(manifest)}
+        value["bundle"] = {
+            "path": str(wrapper.parent),
+            "sha256": deployment["bundle_id"],
+            "profile": bundled_profile(manifest),
+        }
         # The installer records custom settings paths in its rollback receipt.
-        registration = absolute_path(deployment["registration_path"]) if deployment.get(
-            "registration_path") else PUBLIC_PLUGIN_SETTINGS
+        registration = (
+            absolute_path(deployment["registration_path"])
+            if deployment.get("registration_path")
+            else PUBLIC_PLUGIN_SETTINGS
+        )
         if deployment.get("backup_path"):
             backup = loads(absolute_path(deployment["backup_path"]).read_bytes())
             registration = absolute_path(backup["targets"][0]["path"])
         verify_registered_wrapper(registration, wrapper, deployment["wrapper_sha256"])
-        value["dispatcher"] = {"path": str(wrapper), "registered": True,
-                               "sha256": deployment["wrapper_sha256"],
-                               "registration_path": str(registration)}
+        value["dispatcher"] = {
+            "path": str(wrapper),
+            "registered": True,
+            "sha256": deployment["wrapper_sha256"],
+            "registration_path": str(registration),
+        }
         read_secret(config)  # Read existing authority only; never create a key or state directory.
-        names = dict.fromkeys(("marvelous-designer", deployment.get("shadow_name") or
-                               "marvelous-designer-v3", "marvelous-designer-v3"))
+        names = dict.fromkeys(
+            (
+                "marvelous-designer",
+                deployment.get("shadow_name") or "marvelous-designer-v3",
+                "marvelous-designer-v3",
+            )
+        )
         for name in names:
             try:
                 process = _codex_command("mcp", "get", name, "--json", check=False)
                 configured = loads(process.stdout) if process.returncode == 0 else None
                 matches = _matches_deployment(configured, path) or _matches_deployment(
-                    configured, deployment_path.resolve())
-                value["mcp"][name] = {"exit_code": process.returncode, "matches_deployment": matches,
-                                      "stderr": process.stderr.strip()}
+                    configured, deployment_path.resolve()
+                )
+                value["mcp"][name] = {
+                    "exit_code": process.returncode,
+                    "matches_deployment": matches,
+                    "stderr": process.stderr.strip(),
+                }
                 if matches and value["active_mcp"] is None:
                     # Apply the same override refusal to the configured process environment.
                     environment = dict(os.environ)
@@ -171,17 +218,23 @@ def _deployment_report(deployment_path: Path) -> dict[str, Any]:
                     load_bridge_config(sidecar, environ=environment)
                     source = _configured_source(configured, wrapper.parent)
                     source["server_bundle_drift"] = (
-                        source["server_bundle_sha256"] != config["server_bundle_sha256"])
+                        source["server_bundle_sha256"] != config["server_bundle_sha256"]
+                    )
                     value["source"] = source
-                    if (source["shared_codec_sha256"] != config["shared_codec_sha256"]
-                            or not source["kernel"]["compatible"]):
+                    if (
+                        source["shared_codec_sha256"] != config["shared_codec_sha256"]
+                        or not source["kernel"]["compatible"]
+                    ):
                         raise ValueError("KERNEL_WIRE_ABI_DRIFT")
                     value["active_mcp"] = name
             except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
                 value["mcp"][name] = {"matches_deployment": False, "error": str(error)}
         value["installation_ready"] = value["active_mcp"] is not None
         if value["active_mcp"] is None:
-            value["errors"].append("MATCHING_MCP_RUNTIME_UNAVAILABLE: run doctor with the configured Python interpreter")
+            value["errors"].append(
+                "MATCHING_MCP_RUNTIME_UNAVAILABLE: run doctor with the configured Python "
+                "interpreter"
+            )
         # Signed receipts identify their live process; stale/PID-reused receipts fail closed.
         # Do not use bridge.session(), which may recover/bootstrap the native host.
         for receipt_path in sorted(sidecar.with_name(sidecar.name + ".bootstrap").glob("*.json")):
@@ -189,16 +242,27 @@ def _deployment_report(deployment_path: Path) -> dict[str, Any]:
                 continue
             pid = int(receipt_path.stem)
             try:
-                receipt = bootstrap_probe(sidecar, pid=pid, wrapper_path=wrapper,
+                receipt = bootstrap_probe(
+                    sidecar,
+                    pid=pid,
+                    wrapper_path=wrapper,
                     bundle_id=deployment["bundle_id"],
-                    expected_wrapper_sha256=deployment["wrapper_sha256"])
-                value["bootstrap"].append({"pid": pid, "authenticated": True,
-                    "instance": receipt["instance"], "md_build": receipt["md_build"],
-                    "observed_at": receipt["observed_at"]})
+                    expected_wrapper_sha256=deployment["wrapper_sha256"],
+                )
+                value["bootstrap"].append(
+                    {
+                        "pid": pid,
+                        "authenticated": True,
+                        "instance": receipt["instance"],
+                        "md_build": receipt["md_build"],
+                        "observed_at": receipt["observed_at"],
+                    }
+                )
             except (OSError, ValueError, KeyError, TypeError) as error:
                 value["bootstrap"].append({"pid": pid, "authenticated": False, "error": str(error)})
         value["operational_ready"] = value["installation_ready"] and any(
-            row["authenticated"] for row in value["bootstrap"])
+            row["authenticated"] for row in value["bootstrap"]
+        )
         if not any(row["authenticated"] for row in value["bootstrap"]):
             value["errors"].append("AUTHENTICATED_BOOTSTRAP_UNAVAILABLE")
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
@@ -295,7 +359,9 @@ def report(deployment_path: Path | None = None) -> dict[str, Any]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Inspect MarvD MCP installation and evidence")
-    parser.add_argument("--deployment", type=Path, help="installed v3 deployment receipt; omit for legacy v2")
+    parser.add_argument(
+        "--deployment", type=Path, help="installed v3 deployment receipt; omit for legacy v2"
+    )
     parser.add_argument(
         "--strict",
         action="store_true",

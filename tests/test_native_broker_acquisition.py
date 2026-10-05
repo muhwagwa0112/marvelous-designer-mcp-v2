@@ -16,7 +16,6 @@ from marvd_mcp.shared import bootstrap
 from scripts import native_driver_broker as acquisition
 from scripts.native_driver_support import latest_attempt, write_attempt
 
-
 SYNTHETIC_SID = "S-1-5-21-0-0-0-1001"
 WMI_PROVIDER_PID = 777
 
@@ -78,8 +77,16 @@ def scope(tmp_path, monkeypatch):
         # Offline stand-in for the single local WMI Win32_Process.Create (broker.wmi_launch);
         # the env is what client.launch_broker built, so env assertions still cover that seam.
         command = [
-            str(Path(executable).resolve()), "-m", "marvd_mcp.cli", "--root", str(root),
-            "broker-serve", "--expected-user-sid", SYNTHETIC_SID, "--expected-session-id", "1",
+            str(Path(executable).resolve()),
+            "-m",
+            "marvd_mcp.cli",
+            "--root",
+            str(root),
+            "broker-serve",
+            "--expected-user-sid",
+            SYNTHETIC_SID,
+            "--expected-session-id",
+            "1",
         ]
         state["starts"].append((command, {"env": dict(env), "timeout": timeout}))
         pid = 4000 + len(state["starts"])
@@ -263,7 +270,9 @@ def test_wmi_launch_is_acquired_although_its_parent_is_the_provider_host(scope):
         (lambda launched: launched.update(session_id="1"), "LAUNCH_IDENTITY_MISMATCH"),
     ],
 )
-def test_wmi_launch_requires_verified_identity_and_recorded_caller(scope, monkeypatch, tamper, code):
+def test_wmi_launch_requires_verified_identity_and_recorded_caller(
+    scope, monkeypatch, tamper, code
+):
     launch = wmi_launch.launch_fixed_broker
 
     def spawn(*args, **kwargs):

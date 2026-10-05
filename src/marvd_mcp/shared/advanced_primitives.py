@@ -38,29 +38,28 @@ def prepare_advanced_readback(operation, adapter, load_module):
         "trim_style_imported": ("import_api", "ImportTrim"),
     }
     route = (operation["module"], operation["function"])
-    if (
-        operation["kind"] != "api"
-        or (route != expected[adapter] and not (
+    if operation["kind"] != "api" or (
+        route != expected[adapter]
+        and not (
             adapter == "graphic_item_added"
             and route == ("utility_api", "AddGraphicStyleToPatternV2")
-        ))
+        )
     ):
         raise ValueError("READBACK_CONTRACT_MISMATCH")
     utility = load_module("utility_api")
     args = operation["args"]
     if adapter in {"graphic_style_created", "trim_style_imported"}:
         trim = adapter == "trim_style_imported"
-        read_catalog = utility.GetTrimStyleListWithIndex if trim else utility.GetGraphicStyleListWithIndex
+        read_catalog = (
+            utility.GetTrimStyleListWithIndex if trim else utility.GetGraphicStyleListWithIndex
+        )
         before = parse_style_catalog(read_catalog())
 
         def observe(value):
             after = parse_style_catalog(read_catalog())
             change = catalog_addition(before, after)
             index = change["style_index"]
-            matched = (
-                (value is None if trim else value is True)
-                and change["matched"]
-            )
+            matched = (value is None if trim else value is True) and change["matched"]
             return {
                 "matched": matched,
                 "changed": after != before,
@@ -71,7 +70,9 @@ def prepare_advanced_readback(operation, adapter, load_module):
                     "after_count": len(after),
                     **{key: item for key, item in change.items() if key != "matched"},
                     "style_index_readback": index,
-                    "catalog_source": "GetTrimStyleListWithIndex" if trim else "GetGraphicStyleListWithIndex",
+                    "catalog_source": "GetTrimStyleListWithIndex"
+                    if trim
+                    else "GetGraphicStyleListWithIndex",
                     "scope": "Object Browser style entry only; placed instance not proven",
                     "placed_instance_verified": False,
                 },
@@ -93,9 +94,12 @@ def prepare_advanced_readback(operation, adapter, load_module):
             raise ValueError("GRAPHIC_TARGET_INDEX_INVALID")
         face = graphic_face(args[6])
         if (
-            any(type(args[i]) not in (int, float) or not math.isfinite(args[i])
-                for i in (2, 3, 4, 5, 7, 8))
-            or args[4] <= 0 or args[5] <= 0
+            any(
+                type(args[i]) not in (int, float) or not math.isfinite(args[i])
+                for i in (2, 3, 4, 5, 7, 8)
+            )
+            or args[4] <= 0
+            or args[5] <= 0
         ):
             raise ValueError("GRAPHIC_PLACEMENT_DIMENSIONS_INVALID")
         label = catalog[index]
@@ -112,10 +116,7 @@ def prepare_advanced_readback(operation, adapter, load_module):
             current = current_catalog.get(index)
             v2 = operation["function"] == "AddGraphicStyleToPatternV2"
             status = graphic_json_status(value) if v2 else None
-            succeeded = (
-                status is not None and status.lower() == "success"
-                if v2 else value is True
-            )
+            succeeded = status is not None and status.lower() == "success" if v2 else value is True
             return {
                 "matched": succeeded
                 and after == before + 1
@@ -133,7 +134,13 @@ def prepare_advanced_readback(operation, adapter, load_module):
                     "style_name": current,
                     "style_index_readback": index if current == label else None,
                     "native_status": status,
-                    "requested_placement": dict(zip(("x", "y", "width", "height", "face_raw", "z_offset", "angle"), args[2:])),
+                    "requested_placement": dict(
+                        zip(
+                            ("x", "y", "width", "height", "face_raw", "z_offset", "angle"),
+                            args[2:],
+                            strict=False,
+                        )
+                    ),
                     "face_raw": face,
                     "known_face_mappings": GRAPHIC_FACE_MAPPINGS,
                     "placement_verified": False,

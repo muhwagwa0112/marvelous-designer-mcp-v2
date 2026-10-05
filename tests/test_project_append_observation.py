@@ -1,11 +1,15 @@
 """Scripted SDK readback cases; no MD calls or native geometry claims."""
+
 import sys
 from types import SimpleNamespace
 
 import pytest
-from test_candidate_profile_v4 import plugin
+import test_candidate_profile_v4
 
 from marvd_mcp.adapters.project import compile_open_project
+
+# Shared pytest fixture, registered in this module under its own name.
+plugin = test_candidate_profile_v4.plugin
 
 
 @pytest.fixture
@@ -21,14 +25,20 @@ def append_case(tmp_path, monkeypatch):
         monkeypatch.setitem(sys.modules, name, module)
     operation = compile_open_project(str(source))
     operation['args'][1]['fields'].update(
-        bAppend=True, bLoadAvatar=False, bLoadSceneAndProps=False,
-        bLoadRenderProperties=False, bLoadCustomView=False, translationValueZ=-145.0)
+        bAppend=True,
+        bLoadAvatar=False,
+        bLoadSceneAndProps=False,
+        bLoadRenderProperties=False,
+        bLoadCustomView=False,
+        translationValueZ=-145.0,
+    )
     return operation, state
 
 
 def observer(plugin, operation):
     return plugin._prepare_postcondition(
-        operation, {'postcondition_adapter': 'project_path_matches'}, {})
+        operation, {'postcondition_adapter': 'project_path_matches'}, {}
+    )
 
 
 def test_append_preserves_active_path_without_claiming_translation(plugin, append_case):
@@ -42,10 +52,15 @@ def test_append_preserves_active_path_without_claiming_translation(plugin, appen
     assert result['observation']['geometry_verified'] is False
 
 
-@pytest.mark.parametrize('change,returned', [
-    ({'patterns': 0}, True), ({'patterns': 2, 'avatars': 1}, True),
-    ({'patterns': 2, 'path': 'wrong.zprj'}, True), ({'patterns': 2}, False),
-])
+@pytest.mark.parametrize(
+    'change,returned',
+    [
+        ({'patterns': 0}, True),
+        ({'patterns': 2, 'avatars': 1}, True),
+        ({'patterns': 2, 'path': 'wrong.zprj'}, True),
+        ({'patterns': 2}, False),
+    ],
+)
 def test_append_rejects_missing_or_wrong_effect(plugin, append_case, change, returned):
     operation, state = append_case
     readback = observer(plugin, operation)

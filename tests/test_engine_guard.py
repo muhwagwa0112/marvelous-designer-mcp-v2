@@ -36,7 +36,8 @@ def test_scene_replacement_confirms_before_checkpoint_and_dispatch(tmp_path, mon
     checkpoints = []
     monkeypatch.setattr(engine, "_dispatcher", lambda pid: dispatcher)
     monkeypatch.setattr(
-        engine, "_automatic_checkpoint",
+        engine,
+        "_automatic_checkpoint",
         lambda pid, timeout: checkpoints.append(pid) or {"status": "ok"},
     )
     planned = engine.workflow("new_project")
@@ -55,12 +56,16 @@ def test_rollback_uses_its_confirmation_without_a_second_checkpoint(tmp_path, mo
     transaction = engine.transactions.begin(str(checkpoint), None)
     dispatcher = FakeDispatcher()
     monkeypatch.setattr(engine, "_dispatcher", lambda pid: dispatcher)
+
     def unexpected_checkpoint(*args):
         raise AssertionError("Rollback must not create a new checkpoint")
+
     monkeypatch.setattr(engine, "_automatic_checkpoint", unexpected_checkpoint)
     planned = engine.transaction_rollback(transaction.id)
     assert planned["status"] == "input_required"
-    result = engine.transaction_rollback(transaction.id, confirmation_token=planned["confirmation_token"])
+    result = engine.transaction_rollback(
+        transaction.id, confirmation_token=planned["confirmation_token"]
+    )
     assert result["status"] == "ok"
     assert dispatcher.calls == 1 and dispatcher.last_operation.workflow == "open_project"
     assert engine.transactions.get(transaction.id).status == "rolled_back"

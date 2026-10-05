@@ -76,10 +76,13 @@ def test_authored_gap_is_not_filled_with_interpolation(tmp_path):
         )
 
 
-@pytest.mark.parametrize('change,reason', [
-    ('shrink', 'USD_CACHE_FACE_INDEX_OUT_OF_RANGE'),
-    ('nonfinite', 'USD_CACHE_POINTS_INVALID'),
-])
+@pytest.mark.parametrize(
+    'change,reason',
+    [
+        ('shrink', 'USD_CACHE_FACE_INDEX_OUT_OF_RANGE'),
+        ('nonfinite', 'USD_CACHE_POINTS_INVALID'),
+    ],
+)
 def test_static_topology_reuse_still_checks_later_point_samples(tmp_path, change, reason):
     path = tmp_path / 'later-invalid.usda'
     layer = fixture(path)

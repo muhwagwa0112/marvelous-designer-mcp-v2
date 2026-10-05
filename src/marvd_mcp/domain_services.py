@@ -86,9 +86,13 @@ def run_domain(
             raise
         # Export adapters refuse this observed no-file state while constructing
         # the handler, before any export, source import or domain mutation.
-        return {'status': 'precondition_failed', 'reason_code': str(error),
-                'effect_state': 'none', 'native_mutation_started': False,
-                'required_preparation': 'save_project_or_owned_checkpoint'}
+        return {
+            'status': 'precondition_failed',
+            'reason_code': str(error),
+            'effect_state': 'none',
+            'native_mutation_started': False,
+            'required_preparation': 'save_project_or_owned_checkpoint',
+        }
     return handler(payload, cancel=cancel)
 
 

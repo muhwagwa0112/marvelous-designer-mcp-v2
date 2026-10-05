@@ -119,11 +119,15 @@ def main():
     from io_scene_fbx import parse_fbx
 
     tree, _ = parse_fbx.parse(str(source))
-    unit_values = [row.props[4] for settings in tree.elems
-                   if settings.id == b'GlobalSettings'
-                   for properties in settings.elems if properties.id == b'Properties70'
-                   for row in properties.elems if row.id == b'P' and len(row.props) >= 5
-                   and row.props[0] == b'UnitScaleFactor']
+    unit_values = [
+        row.props[4]
+        for settings in tree.elems
+        if settings.id == b'GlobalSettings'
+        for properties in settings.elems
+        if properties.id == b'Properties70'
+        for row in properties.elems
+        if row.id == b'P' and len(row.props) >= 5 and row.props[0] == b'UnitScaleFactor'
+    ]
     file_unit_cm = unit_values[0] if len(unit_values) == 1 else None
     # A source that cannot carry a motion is a measured refusal, so the parent can name it.
     try:
@@ -199,14 +203,25 @@ def main():
         for triangle in evaluated.data.loop_triangles:
             a, b, c = (points[i] for i in triangle.vertices)
             u, v = [b[i] - a[i] for i in range(3)], [c[i] - a[i] for i in range(3)]
-            cross = (u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0])
-            surface_area += math.sqrt(sum(value*value for value in cross)) / 2
-    world_geometry = (None if not vertex_count else {
-        'frame': frames[0], 'vertex_count': vertex_count, 'minimum_m': minimum, 'maximum_m': maximum,
-        'extents_m': [b - a for a, b in zip(minimum, maximum)],
-        'surface_area_m2': surface_area,
-        'scope': 'Blender FBX importer world coordinates times scene unit scale; Z-up',
-    })
+            cross = (
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            )
+            surface_area += math.sqrt(sum(value * value for value in cross)) / 2
+    world_geometry = (
+        None
+        if not vertex_count
+        else {
+            'frame': frames[0],
+            'vertex_count': vertex_count,
+            'minimum_m': minimum,
+            'maximum_m': maximum,
+            'extents_m': [b - a for a, b in zip(minimum, maximum, strict=False)],
+            'surface_area_m2': surface_area,
+            'scope': 'Blender FBX importer world coordinates times scene unit scale; Z-up',
+        }
+    )
     if hashlib.sha256(source.read_bytes()).hexdigest() != before_hash:
         raise ValueError('MOTION_SOURCE_INPUT_CHANGED')
     result = {

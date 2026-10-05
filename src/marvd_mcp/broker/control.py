@@ -16,7 +16,11 @@ def _store(root: Path | None) -> JobStore:
 
 
 def submit(
-    kind: str, request: dict, *, job_id: str | None = None, root: Path | None = None,
+    kind: str,
+    request: dict,
+    *,
+    job_id: str | None = None,
+    root: Path | None = None,
     max_bytes: int = MAX_FRAME_BYTES,
 ) -> dict:
     return public_job_status(_store(root).submit(kind, request, job_id=job_id), max_bytes=max_bytes)
@@ -27,12 +31,18 @@ def status(job_id: str, *, root: Path | None = None, max_bytes: int = MAX_FRAME_
 
 
 def result(
-    job_id: str, *, offset: int = 0, limit: int = RESULT_CHUNK_BYTES,
-    field: str = "result", sha256: str | None = None, root: Path | None = None,
+    job_id: str,
+    *,
+    offset: int = 0,
+    limit: int = RESULT_CHUNK_BYTES,
+    field: str = "result",
+    sha256: str | None = None,
+    root: Path | None = None,
     max_bytes: int = MAX_FRAME_BYTES,
 ) -> dict:
-    return _store(root).result_chunk(job_id, offset=offset, limit=limit, field=field,
-                                    sha256=sha256, max_bytes=max_bytes)
+    return _store(root).result_chunk(
+        job_id, offset=offset, limit=limit, field=field, sha256=sha256, max_bytes=max_bytes
+    )
 
 
 def events(job_id: str, *, after: int = 0, root: Path | None = None) -> list[dict]:

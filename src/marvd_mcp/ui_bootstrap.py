@@ -25,7 +25,8 @@ def require_matching_state_root(pid: int, root: Path) -> None:
         environment = psutil.Process(pid).environ()
     except (psutil.Error, OSError) as error:
         raise BootstrapError(
-            "Cannot determine MD's dispatcher state root; reconnect with a readable process environment",
+            "Cannot determine MD's dispatcher state root; reconnect with a readable process "
+            "environment",
             delivery_uncertain=False,
         ) from error
     # Windows environment keys are case insensitive.
@@ -51,11 +52,15 @@ def invoke_dispatcher(pid: int, request_id: str, *, timeout: float) -> None:
     try:
         child = subprocess.Popen(
             [sys.executable, "-m", "marvd_mcp.ui_bootstrap"],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
             **kwargs,
         )
     except OSError as error:
-        raise BootstrapError("UI bootstrap worker could not start", delivery_uncertain=False) from error
+        raise BootstrapError(
+            "UI bootstrap worker could not start", delivery_uncertain=False
+        ) from error
     payload = json.dumps({"pid": pid, "request_id": request_id, "timeout": timeout}).encode()
     timed_out = False
     try:
@@ -66,13 +71,19 @@ def invoke_dispatcher(pid: int, request_id: str, *, timeout: float) -> None:
         try:
             output, _ = child.communicate(timeout=1.0)
         except subprocess.TimeoutExpired as error:
-            raise BootstrapError("UI bootstrap worker termination is uncertain", delivery_uncertain=True) from error
+            raise BootstrapError(
+                "UI bootstrap worker termination is uncertain", delivery_uncertain=True
+            ) from error
     try:
         events = [json.loads(line) for line in output.splitlines()]
-        if any(type(event) is not dict or event.get("request_id") != request_id for event in events):
+        if any(
+            type(event) is not dict or event.get("request_id") != request_id for event in events
+        ):
             raise ValueError("Invalid worker correlation")
     except (ValueError, UnicodeError) as error:
-        raise BootstrapError("Invalid UI bootstrap worker reply", delivery_uncertain=True) from error
+        raise BootstrapError(
+            "Invalid UI bootstrap worker reply", delivery_uncertain=True
+        ) from error
     attempted = any(event.get("stage") == "dispatch_attempted" for event in events)
     if not timed_out and child.returncode == 0 and events and events[-1].get("stage") == "complete":
         return

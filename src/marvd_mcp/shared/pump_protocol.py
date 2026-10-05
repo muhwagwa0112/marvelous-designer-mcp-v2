@@ -35,7 +35,11 @@ def process_start_time(pid: int) -> int:
     created, exited, kernel, user = (wintypes.FILETIME() for _ in range(4))
     try:
         if not kernel32.GetProcessTimes(
-            handle, ctypes.byref(created), ctypes.byref(exited), ctypes.byref(kernel), ctypes.byref(user)
+            handle,
+            ctypes.byref(created),
+            ctypes.byref(exited),
+            ctypes.byref(kernel),
+            ctypes.byref(user),
         ):
             raise ctypes.WinError(ctypes.get_last_error())
         return (created.dwHighDateTime << 32) | created.dwLowDateTime
@@ -53,7 +57,9 @@ def read_pump(
     path: Path, *, secret: bytes, identity: dict, bundle_id: str
 ) -> dict[str, Any] | None:
     """A stale, replaced, unsigned or disabled pump is never a delivery target."""
-    return _read_pump(path, secret=secret, identity=identity, bundle_id=bundle_id, require_fresh=True)
+    return _read_pump(
+        path, secret=secret, identity=identity, bundle_id=bundle_id, require_fresh=True
+    )
 
 
 def _read_pump(path, *, secret, identity, bundle_id, require_fresh):
@@ -127,18 +133,25 @@ def _notify_pump(info: dict[str, Any], message: int) -> bool:
     user32 = ctypes.WinDLL("user32", use_last_error=True)
     # MD can defer posted messages while inactive. A cross-thread notification
     # reaches the same owned window procedure without waiting for native work.
-    user32.SendNotifyMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    user32.SendNotifyMessageW.argtypes = [
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPARAM,
+    ]
     user32.SendNotifyMessageW.restype = wintypes.BOOL
     return bool(user32.SendNotifyMessageW(info["hwnd"], message, 0, 0))
 
 
-def refresh_pump(path: Path, *, secret: bytes, identity: dict, bundle_id: str,
-                 timeout: float = 2.0) -> dict[str, Any] | None:
+def refresh_pump(
+    path: Path, *, secret: bytes, identity: dict, bundle_id: str, timeout: float = 2.0
+) -> dict[str, Any] | None:
     """Ask only for liveness, then require a new authenticated heartbeat. Never drain a queue."""
     if isinstance(timeout, bool) or not math.isfinite(timeout) or not 0 < timeout <= 3:
         raise ValueError("Invalid pump liveness budget")
-    previous = _read_pump(path, secret=secret, identity=identity, bundle_id=bundle_id,
-                          require_fresh=False)
+    previous = _read_pump(
+        path, secret=secret, identity=identity, bundle_id=bundle_id, require_fresh=False
+    )
     if previous is None or not _notify_pump(previous, HEARTBEAT_MESSAGE):
         return None
     deadline = time.monotonic() + timeout

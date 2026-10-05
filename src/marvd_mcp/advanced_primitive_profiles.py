@@ -49,11 +49,13 @@ FAMILIES = {
 # These concrete signatures are present in the stored native probe but absent
 # from the older shipped documentation. Their exact ABI still must match the
 # current fingerprinted manifest; do not manufacture a documented signature.
-OBSERVED_ONLY = frozenset({
-    "utility_api.GetGraphicStyleListWithIndex",
-    "utility_api.GetTrimStyleListWithIndex",
-    "utility_api.AddGraphicStyleToPatternV2",
-})
+OBSERVED_ONLY = frozenset(
+    {
+        "utility_api.GetGraphicStyleListWithIndex",
+        "utility_api.GetTrimStyleListWithIndex",
+        "utility_api.AddGraphicStyleToPatternV2",
+    }
+)
 
 
 def advanced_primitive_bindings(official, runtime, *, profile_id="final", family="all"):
@@ -150,7 +152,8 @@ def advanced_primitive_bindings(official, runtime, *, profile_id="final", family
             for row in official.get("modules", {}).get(module, {}).get("functions", [])
         )
         documented = (
-            None if capability in OBSERVED_ONLY and not has_documentation
+            None
+            if capability in OBSERVED_ONLY and not has_documentation
             else matched(official, False)
         )
         actual = matched(runtime, True)
@@ -176,7 +179,9 @@ def advanced_primitive_bindings(official, runtime, *, profile_id="final", family
             "paths": [],
             "argument_aliases": {
                 d.name: a.name
-                for d, a in zip(documented.parameters if documented else (), actual.parameters, strict=False)
+                for d, a in zip(
+                    documented.parameters if documented else (), actual.parameters, strict=False
+                )
                 if d.name != a.name
             },
             "validators": [

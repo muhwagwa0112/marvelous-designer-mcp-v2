@@ -1,10 +1,14 @@
 """Bind an installer-registered project copy to the live managed document before edits."""
+
 from pathlib import Path
 
 from ..shared.fence import physical_instance_key
 from ..state.db import InstanceBusy
 from ..workorder.policy import (
-    PolicyDenied, document_session_ref, load_fixture_manifest, revalidate_policy_grant,
+    PolicyDenied,
+    document_session_ref,
+    load_fixture_manifest,
+    revalidate_policy_grant,
 )
 from .documents import normalize_path
 from .store import JobStore
@@ -34,9 +38,11 @@ def require_project_document(job, bridge, *, pid=None, session=None):
         revalidate_policy_grant(policy, root=root, fixture_manifest=manifest)
     except PolicyDenied as error:
         raise FixtureDocumentRefused(error.reason_code) from error
-    if (Path(manifest['deployment_path']).resolve() != bridge.deployment_path.resolve()
-            or manifest['config_sha256'] != bridge.config_sha256
-            or manifest['bundle_id'] != bridge.deployment['bundle_id']):
+    if (
+        Path(manifest['deployment_path']).resolve() != bridge.deployment_path.resolve()
+        or manifest['config_sha256'] != bridge.config_sha256
+        or manifest['bundle_id'] != bridge.deployment['bundle_id']
+    ):
         raise FixtureDocumentRefused('FIXTURE_DEPLOYMENT_MISMATCH')
     session = session if session is not None else bridge.session(pid)
     try:
@@ -45,17 +51,25 @@ def require_project_document(job, bridge, *, pid=None, session=None):
         raise FixtureDocumentRefused('INSTANCE_BUSY') from error
     observation = snapshot.get('document_observation') or {}
     try:
-        revalidate_policy_grant(policy, root=root, fixture_manifest=manifest,
-            observed_session_ref=document_session_ref(snapshot['document_id'],
-                observation['document_generation']))
+        revalidate_policy_grant(
+            policy,
+            root=root,
+            fixture_manifest=manifest,
+            observed_session_ref=document_session_ref(
+                snapshot['document_id'], observation['document_generation']
+            ),
+        )
     except PolicyDenied as error:
         raise FixtureDocumentRefused(error.reason_code) from error
     registry = session._document_registry()
     if registry is None:
         raise FixtureDocumentRefused('FIXTURE_DOCUMENT_IDENTITY_UNAVAILABLE')
     document = registry.session(snapshot['document_id'])
-    if (not document or not document.get('confirmed')
-            or document['instance_process_key'] != physical_instance_key(session.instance)
-            or document['plugin_nonce'] != session.instance.plugin_session_nonce
-            or normalize_path(manifest['canonical_path']) not in document['aliases']):
+    if (
+        not document
+        or not document.get('confirmed')
+        or document['instance_process_key'] != physical_instance_key(session.instance)
+        or document['plugin_nonce'] != session.instance.plugin_session_nonce
+        or normalize_path(manifest['canonical_path']) not in document['aliases']
+    ):
         raise FixtureDocumentRefused('FIXTURE_DOCUMENT_NOT_LOADED')

@@ -13,8 +13,8 @@ rather than reporting a completed edit from a closed dialog.
 
 from __future__ import annotations
 
-import uuid
 import math
+import uuid
 from pathlib import Path
 
 from .adapters.advanced import SemanticObservation
@@ -114,9 +114,7 @@ def _range_matches(plan: dict, measured: dict) -> dict:
         and math.isfinite(rate)
         and abs(rate - expected_rate) <= 1e-9
         and all(
-            type(actual) in (int, float)
-            and math.isfinite(actual)
-            and abs(actual - wanted) <= 1e-6
+            type(actual) in (int, float) and math.isfinite(actual) and abs(actual - wanted) <= 1e-6
             for actual, wanted in zip(samples, expected, strict=True)
         )
     )

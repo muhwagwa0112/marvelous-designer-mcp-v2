@@ -1,4 +1,5 @@
 """Local installer registration of an owned project copy; never an MCP approval endpoint."""
+
 from __future__ import annotations
 
 import hashlib
@@ -14,13 +15,21 @@ from .shared.bootstrap import verify_bundle
 from .shared.codec import loads
 from .shared.config_codec import compute_config_digest, load_bridge_config
 from .workorder.policy import (
-    INSTALLATION_POLICY_FILE, allowed_output_roots_for, load_installation_policy,
+    INSTALLATION_POLICY_FILE,
+    allowed_output_roots_for,
+    load_installation_policy,
     record_owned_fixture,
 )
 
 
-def register_project_copy(deployment_path: Path, source: Path, reference: str, *,
-                          allow_installed_outputs: bool = False, broker_root: Path | None = None) -> dict:
+def register_project_copy(
+    deployment_path: Path,
+    source: Path,
+    reference: str,
+    *,
+    allow_installed_outputs: bool = False,
+    broker_root: Path | None = None,
+) -> dict:
     reference = validate_fixture_ref(reference)
     selected = Path(deployment_path).resolve(strict=True)
     deployment = loads(selected.read_bytes())
@@ -62,9 +71,13 @@ def register_project_copy(deployment_path: Path, source: Path, reference: str, *
                     roots.append(str(output))
             allowed_output_roots_for(dict(policy, allowed_output_roots=roots))
         old = (policy.get('fixtures') or {}).get(reference)
-        if old and (old.get('sha256') != before or Path(old.get('canonical_path', '')).resolve() != target):
+        if old and (
+            old.get('sha256') != before or Path(old.get('canonical_path', '')).resolve() != target
+        ):
             raise ValueError('EXISTING_FIXTURE_REGISTRATION_CHANGED')
-        if target.exists() and (not target.is_file() or target.is_symlink() or sha256_file(target) != before):
+        if target.exists() and (
+            not target.is_file() or target.is_symlink() or sha256_file(target) != before
+        ):
             raise ValueError('EXISTING_FIXTURE_COPY_CHANGED')
         if not target.exists():
             staging.mkdir(parents=True, exist_ok=True)
@@ -83,11 +96,17 @@ def register_project_copy(deployment_path: Path, source: Path, reference: str, *
             finally:
                 temporary.unlink(missing_ok=True)
         entry = {
-            'work_order_id': policy['work_order_id'], 'owner': 'cdwo',
-            'canonical_path': str(target), 'sha256': before, 'staging_root': str(staging),
-            'source_path': str(source), 'source_sha256': before,
-            'registration_kind': 'project_copy', 'deployment_path': str(anchor),
-            'config_sha256': deployment['config_sha256'], 'bundle_id': deployment['bundle_id'],
+            'work_order_id': policy['work_order_id'],
+            'owner': 'cdwo',
+            'canonical_path': str(target),
+            'sha256': before,
+            'staging_root': str(staging),
+            'source_path': str(source),
+            'source_sha256': before,
+            'registration_kind': 'project_copy',
+            'deployment_path': str(anchor),
+            'config_sha256': deployment['config_sha256'],
+            'bundle_id': deployment['bundle_id'],
         }
         if sha256_file(source) != before:
             raise ValueError('FIXTURE_SOURCE_CHANGED_DURING_REGISTRATION')
@@ -98,7 +117,12 @@ def register_project_copy(deployment_path: Path, source: Path, reference: str, *
             allowed_output_roots_for(candidate)
             atomic_write_json(root / INSTALLATION_POLICY_FILE, candidate)
             policy = candidate
-        return {'fixture_ref': reference, 'execution_policy_id': policy['policy_id'],
-                'canonical_path': str(target), 'sha256': before,
-                'allowed_output_roots': list(allowed_output_roots_for(policy)),
-                'source_unchanged': sha256_file(source) == before, 'native_called': False}
+        return {
+            'fixture_ref': reference,
+            'execution_policy_id': policy['policy_id'],
+            'canonical_path': str(target),
+            'sha256': before,
+            'allowed_output_roots': list(allowed_output_roots_for(policy)),
+            'source_unchanged': sha256_file(source) == before,
+            'native_called': False,
+        }

@@ -143,16 +143,26 @@ SIGNATURE_ADAPTER_SOURCE = "artifacts/host-fixtures/current-runtime-manifest.jso
 # These pairs qualify the already-installed animation roles, not additional
 # default builtin bindings. Observed on MD 2026.1.149.58486 / CPython 3.11.
 _ANIMATION_SIGNATURE_PAIRS = {
-    **{'api.utility_api.' + name: (
-        name + '(_frame: double) -> None', name + '(arg0: float) -> None')
-       for name in ('SetStartAnimationFrame', 'SetEndAnimationFrame',
-                    'SetCurrentAnimationFrame', 'MoveAnimationFrame')},
+    **{
+        'api.utility_api.' + name: (
+            name + '(_frame: double) -> None',
+            name + '(arg0: float) -> None',
+        )
+        for name in (
+            'SetStartAnimationFrame',
+            'SetEndAnimationFrame',
+            'SetCurrentAnimationFrame',
+            'MoveAnimationFrame',
+        )
+    },
     'api.utility_api.SetAnimationRecording': (
         'SetAnimationRecording(_bStart: bool) -> None',
-        'SetAnimationRecording(arg0: bool) -> None'),
+        'SetAnimationRecording(arg0: bool) -> None',
+    ),
     'api.utility_api.RunAnimationRecording': (
         'RunAnimationRecording(_startFrame: double, _endFrame: double) -> None',
-        'RunAnimationRecording(arg0: float, arg1: float) -> None'),
+        'RunAnimationRecording(arg0: float, arg1: float) -> None',
+    ),
 }
 
 
@@ -182,9 +192,12 @@ def reviewed_signature_adapter(capability_id: str, documented: str, runtime: str
                     for a, b in zip(expected.parameters, observed.parameters, strict=False)
                     if a.type.name != b.type.name
                 ),
-                "source": ('MD 2026.1.149.58486 native observation; '
-                           'https://developer.marvelousdesigner.com/list.html'
-                           if animation else SIGNATURE_ADAPTER_SOURCE),
+                "source": (
+                    'MD 2026.1.149.58486 native observation; '
+                    'https://developer.marvelousdesigner.com/list.html'
+                    if animation
+                    else SIGNATURE_ADAPTER_SOURCE
+                ),
             }
     return None
 

@@ -72,7 +72,8 @@ def _register_plugin(*, replace_existing: bool = False) -> dict[str, Any]:
         raise FileNotFoundError(DISPATCHER_PATH)
     settings = (
         json.loads(PUBLIC_PLUGIN_SETTINGS.read_text(encoding="utf-8-sig"))
-        if PUBLIC_PLUGIN_SETTINGS.exists() else None
+        if PUBLIC_PLUGIN_SETTINGS.exists()
+        else None
     ) or {
         "plugins": [],
         "version": 2,
@@ -186,9 +187,11 @@ def _toml_value(value: Any) -> str:
     if isinstance(value, list):
         return "[" + ", ".join(_toml_value(item) for item in value) + "]"
     if isinstance(value, dict):
-        return "{ " + ", ".join(
-            f"{_toml_value(key)} = {_toml_value(item)}" for key, item in value.items()
-        ) + " }"
+        return (
+            "{ "
+            + ", ".join(f"{_toml_value(key)} = {_toml_value(item)}" for key, item in value.items())
+            + " }"
+        )
     raise ValueError(f"Unsupported MCP configuration value: {type(value).__name__}")
 
 
@@ -211,10 +214,12 @@ def _replace_mcp_table(raw: bytes, name: str, entry: dict[str, Any]) -> bytes:
                 try:
                     parsed = tomllib.loads(statement)
                     break
-                except tomllib.TOMLDecodeError:
+                except tomllib.TOMLDecodeError as error:
                     following = next(lines, None)
                     if following is None:
-                        raise ValueError("Cannot safely locate the selected MCP TOML table")
+                        raise ValueError(
+                            "Cannot safely locate the selected MCP TOML table"
+                        ) from error
                     statement += following
             if statement.lstrip().startswith("["):
                 path = []
@@ -237,7 +242,9 @@ def _replace_mcp_table(raw: bytes, name: str, entry: dict[str, Any]) -> bytes:
     expected = tomllib.loads(text)
     expected.setdefault("mcp_servers", {})[name] = entry
     if tomllib.loads(result) != expected:
-        raise ValueError("Selected MCP entry must use a dedicated TOML table; configuration unchanged")
+        raise ValueError(
+            "Selected MCP entry must use a dedicated TOML table; configuration unchanged"
+        )
     return (b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b"") + result.encode("utf-8")
 
 
@@ -256,11 +263,19 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
     python = str(Path(sys.executable).resolve())
     arguments = ["-m", "marvd_mcp", "--runtime", "authoring"]
     selected = dict(existing or {})
-    for key in ("cwd", "url", "bearer_token_env_var", "http_headers", "env_http_headers", "transport"):
+    for key in (
+        "cwd",
+        "url",
+        "bearer_token_env_var",
+        "http_headers",
+        "env_http_headers",
+        "transport",
+    ):
         selected.pop(key, None)
     route_env = {"MARVD_MCP_STATE", "MARVD_RUNTIME", "MARVD_DISPATCHER_PATH", "PYTHONPATH"}
     environment = {
-        key: value for key, value in selected.get("env", {}).items()
+        key: value
+        for key, value in selected.get("env", {}).items()
         if key not in route_env and not key.startswith(("MARVD_BROKER_", "MARVD_DEPLOY"))
     }
     environment["MARVD_MCP_STATE"] = str(root)
@@ -290,7 +305,8 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
     if plugin_bytes is not None:
         atomic_write_bytes(plugin_backup, plugin_bytes)
     manifest = {
-        "mode": "authoring", "name": name,
+        "mode": "authoring",
+        "name": name,
         "codex_config_path": str(CODEX_CONFIG),
         "codex_config_backup": str(config_backup) if config_bytes is not None else None,
         "plugin_settings_path": str(PUBLIC_PLUGIN_SETTINGS),
@@ -301,7 +317,8 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
         secret = load_or_create_secret(root / "secret.bin")
         restrict_path_to_current_user(root / "secret.bin")
         for target, original in (
-            (CODEX_CONFIG, config_bytes), (PUBLIC_PLUGIN_SETTINGS, plugin_bytes),
+            (CODEX_CONFIG, config_bytes),
+            (PUBLIC_PLUGIN_SETTINGS, plugin_bytes),
         ):
             current = target.read_bytes() if target.exists() else None
             if current != original:
@@ -310,11 +327,14 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
         if not matches:
             current_bytes = CODEX_CONFIG.read_bytes() if CODEX_CONFIG.exists() else None
             if current_bytes != config_bytes:
-                raise RuntimeError("Codex configuration changed during installation; refusing overwrite")
+                raise RuntimeError(
+                    "Codex configuration changed during installation; refusing overwrite"
+                )
             atomic_write_bytes(CODEX_CONFIG, updated_config)
     except Exception as error:
         raise RuntimeError(
-            f"Authoring installation did not finish; original configuration is backed up at {backup}"
+            "Authoring installation did not finish; original configuration is backed up at "
+            f"{backup}"
         ) from error
     manifest.update(
         codex_config_post_sha256=sha256_file(CODEX_CONFIG),
@@ -322,9 +342,14 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
     )
     atomic_write_json(backup / "manifest.json", manifest)
     return {
-        "authoring": True, "name": name, "backup": str(backup),
-        "plugin": plugin, "command": python, "args": arguments,
-        "state_root": str(root), "secret_path": str(root / "secret.bin"),
+        "authoring": True,
+        "name": name,
+        "backup": str(backup),
+        "plugin": plugin,
+        "command": python,
+        "args": arguments,
+        "state_root": str(root),
+        "secret_path": str(root / "secret.bin"),
         "secret_length": len(secret),
     }
 
@@ -440,12 +465,18 @@ def rollback(backup: Path | None = None) -> dict[str, Any]:
         raise ValueError(f"Invalid backup manifest: {backup}")
     if manifest.get("mode") == "authoring":
         targets = (
-            (Path(manifest["codex_config_path"]), "codex_config_post_sha256", "codex_config_backup"),
+            (
+                Path(manifest["codex_config_path"]),
+                "codex_config_post_sha256",
+                "codex_config_backup",
+            ),
             (Path(manifest["plugin_settings_path"]), "plugin_post_sha256", "plugin_backup"),
         )
         for target, digest_key, _ in targets:
             if not target.is_file() or sha256_file(target) != manifest.get(digest_key):
-                raise RuntimeError(f"{target} changed or installation did not finish; refusing rollback")
+                raise RuntimeError(
+                    f"{target} changed or installation did not finish; refusing rollback"
+                )
         for target, _, backup_key in targets:
             saved = manifest.get(backup_key)
             if saved is None:
@@ -485,7 +516,9 @@ def main() -> None:
     parser.add_argument("--rollback", action="store_true")
     parser.add_argument("--cutover", action="store_true")
     parser.add_argument("--backup", type=Path)
-    parser.add_argument("--authoring", action="store_true", help="install ordinary resident authoring")
+    parser.add_argument(
+        "--authoring", action="store_true", help="install ordinary resident authoring"
+    )
     parser.add_argument("--name", help="authoring MCP server name (default: marvd)")
     parser.add_argument("--replace-existing", action="store_true")
     args = parser.parse_args()

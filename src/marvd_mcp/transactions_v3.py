@@ -52,7 +52,8 @@ class NativeTransactions:
             self._save(record)
             try:
                 coordinator.release_instance(
-                    InstanceIdentity.from_mapping(record["instance"]), record["owner_token"],
+                    InstanceIdentity.from_mapping(record["instance"]),
+                    record["owner_token"],
                 )
             except (StateConflict, LookupError):
                 record["status"] = "recovery_required"
@@ -124,7 +125,9 @@ class NativeTransactions:
             "path_observed": session._path_observed,
             "fabric_epochs": {str(key): value for key, value in session._fabric_epochs.items()},
             "fabric_catalog": {str(key): value for key, value in session._fabric_catalog.items()},
-            "legacy_save_aliases": {key: list(value) for key, value in session._legacy_save_aliases.items()},
+            "legacy_save_aliases": {
+                key: list(value) for key, value in session._legacy_save_aliases.items()
+            },
         }
 
     @staticmethod
@@ -132,7 +135,9 @@ class NativeTransactions:
         """Prove death from a kernel handle; access errors are never death proof."""
         owner = record.get("owner_process")
         if not isinstance(owner, dict):
-            raise ValueError("TRANSACTION_CREATOR_IDENTITY_MISSING: legacy transaction cannot be recovered")
+            raise ValueError(
+                "TRANSACTION_CREATOR_IDENTITY_MISSING: legacy transaction cannot be recovered"
+            )
         pid = owner.get("pid")
         if type(pid) is not int or not 0 < pid < 2**32:
             raise ValueError("TRANSACTION_CREATOR_IDENTITY_INVALID")
@@ -148,7 +153,9 @@ class NativeTransactions:
         kernel.OpenProcess.restype = wintypes.HANDLE
         kernel.CloseHandle.argtypes = [wintypes.HANDLE]
         kernel.CloseHandle.restype = wintypes.BOOL
-        kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+        kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [
+            ctypes.POINTER(wintypes.FILETIME)
+        ] * 4
         kernel.GetProcessTimes.restype = wintypes.BOOL
         kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         kernel.WaitForSingleObject.restype = wintypes.DWORD
@@ -160,8 +167,13 @@ class NativeTransactions:
             raise ValueError(f"TRANSACTION_CREATOR_STATE_UNKNOWN: winerror={error}")
         try:
             creation, exited, kernel_time, user_time = [wintypes.FILETIME() for _ in range(4)]
-            if not kernel.GetProcessTimes(handle, ctypes.byref(creation), ctypes.byref(exited),
-                                          ctypes.byref(kernel_time), ctypes.byref(user_time)):
+            if not kernel.GetProcessTimes(
+                handle,
+                ctypes.byref(creation),
+                ctypes.byref(exited),
+                ctypes.byref(kernel_time),
+                ctypes.byref(user_time),
+            ):
                 raise ValueError("TRANSACTION_CREATOR_STATE_UNKNOWN")
             ticks = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
             created = datetime(1601, 1, 1, tzinfo=UTC) + timedelta(microseconds=ticks // 10)
@@ -178,25 +190,39 @@ class NativeTransactions:
 
     def _recovery_state(self, record):
         death = self._creator_exit(record)
-        if record.get("status") not in {"active", "preparing", "interrupted", "recovery_required", "recovering"}:
+        if record.get("status") not in {
+            "active",
+            "preparing",
+            "interrupted",
+            "recovery_required",
+            "recovering",
+        }:
             raise ValueError("TRANSACTION_RECOVERY_NOT_REQUIRED")
         instance = InstanceIdentity.from_mapping(record["instance"])
         if instance.key in self.active:
             raise ValueError("INSTANCE_TRANSACTION_ACTIVE")
         deployment = self.bridge.deployment
         receipt = bootstrap_probe(
-            deployment["sidecar_path"], pid=instance.pid,
-            wrapper_path=deployment["wrapper_path"], bundle_id=deployment["bundle_id"],
-            expected_instance=instance.to_dict(), expected_wrapper_sha256=deployment["wrapper_sha256"],
+            deployment["sidecar_path"],
+            pid=instance.pid,
+            wrapper_path=deployment["wrapper_path"],
+            bundle_id=deployment["bundle_id"],
+            expected_instance=instance.to_dict(),
+            expected_wrapper_sha256=deployment["wrapper_sha256"],
         )
         # Do not touch bridge.database: constructing a writable accessor may
         # initialize/migrate it. Inspection must not provision or release state.
-        database = StateDatabase(self.bridge.root / "state-v3.sqlite3", clock=time.time, read_only=True)
+        database = StateDatabase(
+            self.bridge.root / "state-v3.sqlite3", clock=time.time, read_only=True
+        )
         with database.connection() as db:
             db.execute("BEGIN")
-            writer = db.execute("SELECT * FROM writers WHERE instance_key=?", (instance.key,)).fetchone()
+            writer = db.execute(
+                "SELECT * FROM writers WHERE instance_key=?", (instance.key,)
+            ).fetchone()
             unsettled = db.execute(
-                "SELECT id,state FROM requests WHERE instance_key=? AND state NOT IN ('responded','cancelled')",
+                "SELECT id,state FROM requests WHERE instance_key=? AND state NOT IN "
+                "('responded','cancelled')",
                 (instance.key,),
             ).fetchall()
         if unsettled:
@@ -215,14 +241,25 @@ class NativeTransactions:
         try:
             _, _, death, writer_present = self._recovery_state(record)
         except (ValueError, RuntimeError, OSError, LookupError) as error:
-            return {"status": "refused", "transaction_id": identifier, "reason_code": str(error),
-                    "replay_allowed": False}
-        return {"status": "ok", "transaction_id": identifier, "transaction_status": record["status"],
-                "owner_process": record["owner_process"], "creator_exit": death,
-                "instance": record["instance"], "writer_present": writer_present,
-                "checkpoint": deepcopy(record.get("checkpoint")),
-                "observed_after": deepcopy(record.get("observed_after")),
-                "replay_allowed": False, "approval_required": True}
+            return {
+                "status": "refused",
+                "transaction_id": identifier,
+                "reason_code": str(error),
+                "replay_allowed": False,
+            }
+        return {
+            "status": "ok",
+            "transaction_id": identifier,
+            "transaction_status": record["status"],
+            "owner_process": record["owner_process"],
+            "creator_exit": death,
+            "instance": record["instance"],
+            "writer_present": writer_present,
+            "checkpoint": deepcopy(record.get("checkpoint")),
+            "observed_after": deepcopy(record.get("observed_after")),
+            "replay_allowed": False,
+            "approval_required": True,
+        }
 
     def prepare_recovery(self, identifier: str, action: str) -> dict:
         """Seal a read-only proposal. This is not approval to release a writer."""
@@ -235,11 +272,19 @@ class NativeTransactions:
         if action == "rollback":
             if record.get("restore_attempted") or record.get("restore") is not None:
                 raise ValueError("TRANSACTION_RESTORE_ALREADY_ATTEMPTED: mutation replay refused")
-            if (not (record.get("checkpoint") or {}).get("valid")
-                    or not record.get("observed_after") or not record.get("recovery_context")):
+            if (
+                not (record.get("checkpoint") or {}).get("valid")
+                or not record.get("observed_after")
+                or not record.get("recovery_context")
+            ):
                 raise ValueError("TRANSACTION_RECOVERY_OBSERVATION_MISSING")
-        proposal = {"transaction_id": identifier, "action": action, "record_sha256": digest(record),
-                    "recovery_session_id": self.bridge.session_id, "expires_at": time.time() + 300}
+        proposal = {
+            "transaction_id": identifier,
+            "action": action,
+            "record_sha256": digest(record),
+            "recovery_session_id": self.bridge.session_id,
+            "expires_at": time.time() + 300,
+        }
         return {**proposal, "signature": sign(proposal, self.bridge.secret)}
 
     def _recovery_session(self, record, instance, receipt):
@@ -255,22 +300,41 @@ class NativeTransactions:
             raise ValueError("DOCUMENT_TARGET_STALE")
         # Rehydrate only signed managed identity, never scene contents. Native
         # observation still has to match every comparable field before restore.
-        for name in ("document_id", "document_generation", "document_bound", "topology_epoch", "original_path"):
+        for name in (
+            "document_id",
+            "document_generation",
+            "document_bound",
+            "topology_epoch",
+            "original_path",
+        ):
             setattr(session, name, context[name])
-        session._active_path, session._path_observed = context["active_path"], context["path_observed"]
-        session._fabric_epochs = {int(key): value for key, value in context["fabric_epochs"].items()}
-        session._fabric_catalog = {int(key): value for key, value in context["fabric_catalog"].items()}
-        session._legacy_save_aliases = {key: tuple(value) for key, value in context["legacy_save_aliases"].items()}
+        session._active_path, session._path_observed = (
+            context["active_path"],
+            context["path_observed"],
+        )
+        session._fabric_epochs = {
+            int(key): value for key, value in context["fabric_epochs"].items()
+        }
+        session._fabric_catalog = {
+            int(key): value for key, value in context["fabric_catalog"].items()
+        }
+        session._legacy_save_aliases = {
+            key: tuple(value) for key, value in context["legacy_save_aliases"].items()
+        }
         observed = session.inspect().value
-        if (session.document_id != record["document_id"]
-                or session.document_generation != context["document_generation"]
-                or observed["document_observation"]["active_path"] != context["active_path"]
-                or snapshot_hash(observed) != snapshot_hash(record["observed_after"])):
+        if (
+            session.document_id != record["document_id"]
+            or session.document_generation != context["document_generation"]
+            or observed["document_observation"]["active_path"] != context["active_path"]
+            or snapshot_hash(observed) != snapshot_hash(record["observed_after"])
+        ):
             raise ValueError("MANUAL_EDIT_CONFLICT")
         self.bridge._sessions[instance.pid] = session
         return session
 
-    def apply_recovery(self, identifier: str, preparation: dict, *, recovery_acknowledgement: str) -> dict:
+    def apply_recovery(
+        self, identifier: str, preparation: dict, *, recovery_acknowledgement: str
+    ) -> dict:
         """Trusted Engine adapter only: acknowledgement must come from its approval guard.
 
         Caller wire arguments must never be forwarded as recovery_acknowledgement.
@@ -279,12 +343,16 @@ class NativeTransactions:
         strict_uuid(recovery_acknowledgement)
         if not isinstance(preparation, dict) or not verify(preparation, self.bridge.secret):
             raise ValueError("TRANSACTION_RECOVERY_PREPARATION_INVALID")
-        if (preparation.get("transaction_id") != identifier
-                or preparation.get("recovery_session_id") != self.bridge.session_id
-                or preparation.get("action") not in {"commit", "rollback"}
-                or not time.time() < preparation.get("expires_at", 0)):
+        if (
+            preparation.get("transaction_id") != identifier
+            or preparation.get("recovery_session_id") != self.bridge.session_id
+            or preparation.get("action") not in {"commit", "rollback"}
+            or not time.time() < preparation.get("expires_at", 0)
+        ):
             raise ValueError("TRANSACTION_RECOVERY_PREPARATION_STALE")
-        with InterProcessLock("recovery-" + strict_uuid(identifier), directory=self._path(identifier).parent):
+        with InterProcessLock(
+            "recovery-" + strict_uuid(identifier), directory=self._path(identifier).parent
+        ):
             record = self.get(identifier)
             if digest(record) != preparation["record_sha256"]:
                 raise ValueError("TRANSACTION_RECOVERY_PREPARATION_STALE")
@@ -292,24 +360,37 @@ class NativeTransactions:
             action = preparation["action"]
             if action == "rollback" and not self.bridge.allow_local_restore:
                 raise ValueError("LOCAL_RESTORE_POLICY_REQUIRED")
-            if action == "rollback" and (record.get("restore_attempted") or record.get("restore") is not None):
+            if action == "rollback" and (
+                record.get("restore_attempted") or record.get("restore") is not None
+            ):
                 raise ValueError("TRANSACTION_RESTORE_ALREADY_ATTEMPTED: mutation replay refused")
             owner_process = observe_process_identity(os.getpid())
             coordinator = InstanceCoordinator(self.bridge.database)
             if writer_present:
-                coordinator.release_instance(instance, record["owner_token"],
-                    recovery_acknowledgement=recovery_acknowledgement)
+                coordinator.release_instance(
+                    instance,
+                    record["owner_token"],
+                    recovery_acknowledgement=recovery_acknowledgement,
+                )
             owner = coordinator.claim_instance(instance, self.bridge.session_id, lease_seconds=3600)
             # Keep the original signed result/checkpoint in full; no native
             # request is cancelled, reconciled, or replayed by recovery.
             record.setdefault("recovery_origin", deepcopy(record))
-            record.update(owner_token=owner, owner_process=owner_process,
-                          session_id=self.bridge.session_id, status="recovering")
-            record.setdefault("recovery_attempts", []).append({
-                "action": action, "approval_id": recovery_acknowledgement,
-                "creator_exit": death, "owner_process": owner_process,
-                "session_id": self.bridge.session_id,
-            })
+            record.update(
+                owner_token=owner,
+                owner_process=owner_process,
+                session_id=self.bridge.session_id,
+                status="recovering",
+            )
+            record.setdefault("recovery_attempts", []).append(
+                {
+                    "action": action,
+                    "approval_id": recovery_acknowledgement,
+                    "creator_exit": death,
+                    "owner_process": owner_process,
+                    "session_id": self.bridge.session_id,
+                }
+            )
             self.active[instance.key] = record
             try:
                 self._save(record)
@@ -319,8 +400,13 @@ class NativeTransactions:
                     self.active.pop(instance.key)
                     record["status"] = "committed"
                     self._save(record)
-                    return {"status": "ok", "transaction_id": identifier, "recovered": True,
-                            "checkpoint_retained": True, "file_saved_by_commit": False}
+                    return {
+                        "status": "ok",
+                        "transaction_id": identifier,
+                        "recovered": True,
+                        "checkpoint_retained": True,
+                        "file_saved_by_commit": False,
+                    }
                 result = self._rollback_owned(session, record)
                 return {**result, "recovered": True}
             except Exception:

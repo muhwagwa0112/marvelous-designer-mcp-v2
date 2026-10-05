@@ -8,9 +8,8 @@ does). These operations never retry, roll back, save, or reorder avatars.
 import hashlib
 import json
 import math
-from pathlib import Path
 import shlex
-
+from pathlib import Path
 
 _OWNER_CAVEAT = (
     "In the observed build the arrangement API belongs to the last loaded avatar; "
@@ -18,8 +17,7 @@ _OWNER_CAVEAT = (
     "does not prove load order. No avatar is reordered or reimported here."
 )
 _PLACEMENT_CAVEAT = (
-    "Native calls and metadata do not verify physical placement, fit, collision, "
-    "or simulation."
+    "Native calls and metadata do not verify physical placement, fit, collision, or simulation."
 )
 _MAX_OBJ_BYTES = 256 * 1024 * 1024
 _MAX_MTL_BYTES = 8 * 1024 * 1024
@@ -48,8 +46,9 @@ def _label(value, label):
 
 
 def _fingerprint(value):
-    encoded = json.dumps(value, sort_keys=True, ensure_ascii=False,
-                         separators=(",", ":"), allow_nan=False).encode("utf-8")
+    encoded = json.dumps(
+        value, sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
@@ -75,8 +74,9 @@ def _avatars(load_module):
 
 
 def _avatar_change(before, after):
-    available = [key for key in ("count", "names")
-                 if before[key] is not None and after[key] is not None]
+    available = [
+        key for key in ("count", "names") if before[key] is not None and after[key] is not None
+    ]
     if any(before[key] != after[key] for key in available):
         return True
     return False if len(available) == 2 else None
@@ -124,7 +124,11 @@ def _records(path, material=False):
                 raise ValueError("OBJ/MTL continued-line limit exceeded: " + str(path))
             head = line.split(None, 1)
             key = head[0].lower() if head else ""
-            relevant = (key.startswith("map_") or key in {"bump", "disp", "decal", "refl", "norm"}) if material else key == "mtllib"
+            relevant = (
+                (key.startswith("map_") or key in {"bump", "disp", "decal", "refl", "norm"})
+                if material
+                else key == "mtllib"
+            )
             if not relevant:
                 continue
             if line.endswith("\\"):
@@ -145,9 +149,19 @@ def _records(path, material=False):
 
 
 def _texture_reference(tokens):
-    fixed = {"-blendu": 1, "-blendv": 1, "-boost": 1, "-mm": 2,
-             "-texres": 1, "-clamp": 1, "-bm": 1, "-imfchan": 1,
-             "-type": 1, "-cc": 1, "-colorspace": 1}
+    fixed = {
+        "-blendu": 1,
+        "-blendv": 1,
+        "-boost": 1,
+        "-mm": 2,
+        "-texres": 1,
+        "-clamp": 1,
+        "-bm": 1,
+        "-imfchan": 1,
+        "-type": 1,
+        "-cc": 1,
+        "-colorspace": 1,
+    }
     index = 0
     while index < len(tokens) and tokens[index].startswith("-"):
         option = tokens[index].lower()
@@ -190,8 +204,14 @@ def _dependencies(path):
             material = (path.parent / reference).resolve()
             if material not in material_paths:
                 material_paths.add(material)
-                dependencies.append({"kind": "mtl", "path": str(material),
-                                     "source": str(path), "exists": material.is_file()})
+                dependencies.append(
+                    {
+                        "kind": "mtl",
+                        "path": str(material),
+                        "source": str(path),
+                        "exists": material.is_file(),
+                    }
+                )
                 if len(dependencies) > _MAX_DEPENDENCIES:
                     raise ValueError("OBJ dependency-count limit exceeded")
     material_bytes = 0
@@ -205,8 +225,14 @@ def _dependencies(path):
             key = tokens[0].lower()
             if key.startswith("map_") or key in {"bump", "disp", "decal", "refl", "norm"}:
                 texture = (material.parent / _texture_reference(tokens[1:])).resolve()
-                dependencies.append({"kind": "texture", "path": str(texture),
-                                     "source": str(material), "exists": texture.is_file()})
+                dependencies.append(
+                    {
+                        "kind": "texture",
+                        "path": str(texture),
+                        "source": str(material),
+                        "exists": texture.is_file(),
+                    }
+                )
                 if len(dependencies) > _MAX_DEPENDENCIES:
                     raise ValueError("OBJ dependency-count limit exceeded")
     return dependencies
@@ -220,9 +246,13 @@ def _import_obj_trim(kwargs, load_module, result):
     scale = kwargs.get("scale", 1.0)
     if type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0:
         raise ValueError("scale must be positive and finite; 1.0 uses native millimetres")
-    result.update(path=str(path), scale=float(scale), instance_verified=False,
-                  placement_verified=False,
-                  caveats=["Trim style catalog creation does not verify a trim instance or its placement."])
+    result.update(
+        path=str(path),
+        scale=float(scale),
+        instance_verified=False,
+        placement_verified=False,
+        caveats=["Trim style catalog creation does not verify a trim instance or its placement."],
+    )
     result["dependencies"] = _dependencies(path)
     missing = [row["path"] for row in result["dependencies"] if not row["exists"]]
     if missing:
@@ -231,18 +261,36 @@ def _import_obj_trim(kwargs, load_module, result):
     importer = _method(load_module("import_api"), "ImportFileW")
     style_reader = _method(load_module("utility_api"), "GetTrimStyleListWithIndex")
     options = _method(load_module("ApiTypes"), "ImportExportOption")()
-    fields = {"ImportObjectType": 1, "bAdd": True, "bAddArrangementPoints": False,
-              "bAutoTranslate": False, "bMoveGarment": False, "scale": float(scale),
-              "axisX": 0, "axisY": 1, "axisZ": 2,
-              "bInvertX": False, "bInvertY": False, "bInvertZ": False}
+    fields = {
+        "ImportObjectType": 1,
+        "bAdd": True,
+        "bAddArrangementPoints": False,
+        "bAutoTranslate": False,
+        "bMoveGarment": False,
+        "scale": float(scale),
+        "axisX": 0,
+        "axisY": 1,
+        "axisZ": 2,
+        "bInvertX": False,
+        "bInvertY": False,
+        "bInvertZ": False,
+    }
     for field, value in fields.items():
         if field not in dir(options):
             raise ValueError("ImportExportOption field unavailable: " + field)
         setattr(options, field, value)
         retained = getattr(options, field)
-        matches = (isinstance(retained, (int, float)) and not isinstance(retained, bool)
-                   and math.isfinite(retained) and retained > 0
-                   and math.isclose(retained, value, rel_tol=1e-6)) if field == "scale" else retained == value
+        matches = (
+            (
+                isinstance(retained, (int, float))
+                and not isinstance(retained, bool)
+                and math.isfinite(retained)
+                and retained > 0
+                and math.isclose(retained, value, rel_tol=1e-6)
+            )
+            if field == "scale"
+            else retained == value
+        )
         if not matches:
             raise ValueError("ImportExportOption field was not retained: " + field)
     result["options"] = fields
@@ -272,41 +320,72 @@ def _import_obj_trim(kwargs, load_module, result):
     added = [row for row in after if row["Index"] not in previous]
     removed = [row for row in before if row["Index"] not in current]
     changed = [row for row in after if row["Index"] in previous and row != previous[row["Index"]]]
-    result.update(styles_added=added, styles_removed=removed, styles_changed=changed,
-                  style_creation_observed=bool(added), catalog_changed=previous != current)
+    result.update(
+        styles_added=added,
+        styles_removed=removed,
+        styles_changed=changed,
+        style_creation_observed=bool(added),
+        catalog_changed=previous != current,
+    )
     if previous != current or result["avatar_changed"] is True:
         result["mutation_state"] = "observed"
         result.update(changed=True, effect_state="partial")
     if result["avatar_changed"] is None:
-        result["caveats"].append("Avatar changes could not be fully determined from the available getters.")
+        result["caveats"].append(
+            "Avatar changes could not be fully determined from the available getters."
+        )
     if native_error is not None:
-        result.update(status="unknown_outcome", reason_code="IMPORT_NATIVE_EXCEPTION", error=native_error)
+        result.update(
+            status="unknown_outcome", reason_code="IMPORT_NATIVE_EXCEPTION", error=native_error
+        )
     elif result.get("native_result") is False:
-        result.update(status="error", reason_code="IMPORT_NATIVE_FALSE", error="ImportFileW returned False")
+        result.update(
+            status="error", reason_code="IMPORT_NATIVE_FALSE", error="ImportFileW returned False"
+        )
     elif result.get("native_result") is not True:
-        result.update(status="unknown_outcome", reason_code="IMPORT_RETURN_UNEXPECTED",
-                      error="ImportFileW did not return a documented bool")
+        result.update(
+            status="unknown_outcome",
+            reason_code="IMPORT_RETURN_UNEXPECTED",
+            error="ImportFileW did not return a documented bool",
+        )
     elif result["avatar_changed"] is True:
-        result.update(status="error", reason_code="IMPORT_AVATAR_CHANGED",
-                      error="Unexpected avatar changes accompanied the trim import")
+        result.update(
+            status="error",
+            reason_code="IMPORT_AVATAR_CHANGED",
+            error="Unexpected avatar changes accompanied the trim import",
+        )
     elif added and not removed and not changed:
-        result.update(status="ok", evidence="trim_style_catalog_creation", effect_state="applied",
-                      effect_scope="trim_style_catalog_only")
+        result.update(
+            status="ok",
+            evidence="trim_style_catalog_creation",
+            effect_state="applied",
+            effect_scope="trim_style_catalog_only",
+        )
     else:
-        result.update(status="unknown_outcome", reason_code="TRIM_STYLE_CREATION_UNCONFIRMED",
-                      error="No unambiguous trim style creation; instance creation is unverified")
+        result.update(
+            status="unknown_outcome",
+            reason_code="TRIM_STYLE_CREATION_UNCONFIRMED",
+            error="No unambiguous trim style creation; instance creation is unverified",
+        )
 
 
 def _arrangement_context(load_module, result):
     rows = _catalog(load_module("pattern_api"))
-    result.update(arrangements=rows, catalog_fingerprint=_fingerprint(rows),
-                  avatars=_avatars(load_module), owner_verified=False,
-                  caveats=[_OWNER_CAVEAT, _PLACEMENT_CAVEAT])
+    result.update(
+        arrangements=rows,
+        catalog_fingerprint=_fingerprint(rows),
+        avatars=_avatars(load_module),
+        owner_verified=False,
+        caveats=[_OWNER_CAVEAT, _PLACEMENT_CAVEAT],
+    )
     result["supported"] = bool(rows)
     result["status"] = "ok" if rows else "precondition_failed"
     if not rows:
         result["reason_code"] = "ARRANGEMENT_CATALOG_EMPTY_UNSUPPORTED"
-        result["error"] = "The active arrangement API catalog is empty; arrangement is unsupported in this context"
+        result["error"] = (
+            "The active arrangement API catalog is empty; arrangement is unsupported in this "
+            "context"
+        )
 
 
 def _pattern_identity(pattern_api, index, name):
@@ -335,15 +414,29 @@ def _arrange_pattern(kwargs, load_module, result):
     if expected is not None:
         _label(expected, "expected_catalog_fingerprint")
     pattern_api = load_module("pattern_api")
-    methods = {key: _method(pattern_api, key) for key in (
-        "SetArrangement", "SetArrangementOrientation", "SetArrangementPosition",
-        "SetArrangementShapeStyle")}
+    methods = {
+        key: _method(pattern_api, key)
+        for key in (
+            "SetArrangement",
+            "SetArrangementOrientation",
+            "SetArrangementPosition",
+            "SetArrangementShapeStyle",
+        )
+    }
     identity_reader = _method(pattern_api, "GetPatternPieceName")
-    result.update(pattern_index=index, pattern_name=name, arrangement_name=arrangement,
-                  position=position, orientation=orientation, shape=shape,
-                  placement_verified=False, owner_verified=False,
-                  caveats=[_OWNER_CAVEAT, _PLACEMENT_CAVEAT], steps=[],
-                  commands_completed=False)
+    result.update(
+        pattern_index=index,
+        pattern_name=name,
+        arrangement_name=arrangement,
+        position=position,
+        orientation=orientation,
+        shape=shape,
+        placement_verified=False,
+        owner_verified=False,
+        caveats=[_OWNER_CAVEAT, _PLACEMENT_CAVEAT],
+        steps=[],
+        commands_completed=False,
+    )
     _pattern_identity(pattern_api, index, name)
     _arrangement_context(load_module, result)
     if result["status"] == "precondition_failed":
@@ -374,7 +467,9 @@ def _arrange_pattern(kwargs, load_module, result):
             raise ValueError("GetArrangementOfPattern(index) did not return an object")
         result["arrangement_before"] = dict(before)
     else:
-        result["caveats"].append("Arrangement metadata readback is unavailable; changed=False does not prove no effect.")
+        result["caveats"].append(
+            "Arrangement metadata readback is unavailable; changed=False does not prove no effect."
+        )
     # Recheck identity and catalog immediately before entering the mutation sequence.
     _pattern_identity(pattern_api, index, name)
     latest = _catalog(pattern_api)
@@ -383,13 +478,17 @@ def _arrange_pattern(kwargs, load_module, result):
     avatars_now = _avatars(load_module)
     if _avatar_change(result["avatars"], avatars_now) is True:
         raise ValueError("Avatar context changed during preflight; no mutation attempted")
-    result["caveats"].append("Identity and catalog checks cannot lock out concurrent native UI changes.")
+    result["caveats"].append(
+        "Identity and catalog checks cannot lock out concurrent native UI changes."
+    )
     alternate = "Curved" if shape == "Flat" else "Flat"
-    calls = (("SetArrangement", [index, arrangement_index]),
-             ("SetArrangementOrientation", [index, orientation]),
-             ("SetArrangementPosition", [index] + position),
-             ("SetArrangementShapeStyle", [index, alternate]),
-             ("SetArrangementShapeStyle", [index, shape]))
+    calls = (
+        ("SetArrangement", [index, arrangement_index]),
+        ("SetArrangementOrientation", [index, orientation]),
+        ("SetArrangementPosition", [index] + position),
+        ("SetArrangementShapeStyle", [index, alternate]),
+        ("SetArrangementShapeStyle", [index, shape]),
+    )
     try:
         for method, arguments in calls:
             result.update(native_started=True, effect_state="unknown")
@@ -400,8 +499,11 @@ def _arrange_pattern(kwargs, load_module, result):
             value = methods[method](*arguments)
             step.update(native_result=value, state="returned")
             if value is False:
-                result.update(status="error", reason_code="ARRANGEMENT_NATIVE_FALSE",
-                              error=method + " returned False; earlier changes may remain")
+                result.update(
+                    status="error",
+                    reason_code="ARRANGEMENT_NATIVE_FALSE",
+                    error=method + " returned False; earlier changes may remain",
+                )
                 return
             if value is not None:
                 raise RuntimeError(method + " returned an undocumented value; effects are unknown")
@@ -424,21 +526,32 @@ def _arrange_pattern(kwargs, load_module, result):
             try:
                 observed_name = identity_reader(index)
                 result["identity_readback"] = {
-                    "pattern_index": index, "expected_pattern_name": name,
-                    "pattern_name": observed_name, "matches": observed_name == name,
+                    "pattern_index": index,
+                    "expected_pattern_name": name,
+                    "pattern_name": observed_name,
+                    "matches": observed_name == name,
                 }
             except Exception as error:
                 result["identity_readback_error"] = str(error)
-    result.update(status="ok", evidence="native_call_sequence_completed",
-                  mutation_state="calls_completed_effect_unverified")
+    result.update(
+        status="ok",
+        evidence="native_call_sequence_completed",
+        mutation_state="calls_completed_effect_unverified",
+    )
     # Even different metadata does not establish realization of the requested shape.
     result["effect_state"] = "unknown"
     if "readback_error" in result or "identity_readback_error" in result:
-        result.update(status="unknown_outcome", reason_code="ARRANGEMENT_READBACK_FAILED",
-                      error="Commands completed but native readback failed")
+        result.update(
+            status="unknown_outcome",
+            reason_code="ARRANGEMENT_READBACK_FAILED",
+            error="Commands completed but native readback failed",
+        )
     elif not result.get("identity_readback", {}).get("matches"):
-        result.update(status="unknown_outcome", reason_code="PATTERN_IDENTITY_CHANGED",
-                      error="Commands completed but the pattern identity readback differs")
+        result.update(
+            status="unknown_outcome",
+            reason_code="PATTERN_IDENTITY_CHANGED",
+            error="Commands completed but the pattern identity readback differs",
+        )
 
 
 def execute(name, kwargs, load_module):
@@ -454,17 +567,31 @@ def execute(name, kwargs, load_module):
     Any failure after a native setter/import was entered preserves steps and
     mutation_state; callers must not automatically retry it.
     """
-    result = {"operation": name, "status": "precondition_failed", "phase": "preflight",
-              "changed": False, "effect_state": "none", "native_started": False,
-              "mutation_state": "not_attempted", "retry_safe": False}
+    result = {
+        "operation": name,
+        "status": "precondition_failed",
+        "phase": "preflight",
+        "changed": False,
+        "effect_state": "none",
+        "native_started": False,
+        "mutation_state": "not_attempted",
+        "retry_safe": False,
+    }
     try:
         if not isinstance(kwargs, dict):
             raise ValueError("workflow kwargs must be an object")
         allowed = {
             "import_obj_trim": {"path", "scale"},
             "arrangement_context": set(),
-            "arrange_pattern": {"pattern_index", "pattern_name", "arrangement_name",
-                                "position", "orientation", "shape", "expected_catalog_fingerprint"},
+            "arrange_pattern": {
+                "pattern_index",
+                "pattern_name",
+                "arrangement_name",
+                "position",
+                "orientation",
+                "shape",
+                "expected_catalog_fingerprint",
+            },
         }
         if name not in allowed:
             raise ValueError("Unknown authoring operation: " + str(name))
@@ -481,11 +608,14 @@ def execute(name, kwargs, load_module):
             raise ValueError("Unknown authoring operation: " + str(name))
     except Exception as error:
         result["status"] = "unknown_outcome" if result["native_started"] else "precondition_failed"
-        result["reason_code"] = "NATIVE_EFFECT_UNKNOWN" if result["native_started"] else "AUTHORING_PRECONDITION_FAILED"
+        result["reason_code"] = (
+            "NATIVE_EFFECT_UNKNOWN" if result["native_started"] else "AUTHORING_PRECONDITION_FAILED"
+        )
         result["error"] = str(error)
         result["error_type"] = type(error).__name__
     result["success_scope"] = (
         result.get("effect_scope", result.get("evidence", "native_arrangement_catalog"))
-        if result["status"] == "ok" else "not_confirmed"
+        if result["status"] == "ok"
+        else "not_confirmed"
     )
     return result

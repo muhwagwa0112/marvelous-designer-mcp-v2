@@ -65,6 +65,7 @@ _FIELD_TYPES = {
     'axisZ': 'int',
 }
 
+
 def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict]:
     """Return the binding and explicit native-codec options from observations.
 
@@ -98,8 +99,9 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
     from .presets.export_profiles import CACHE_EXPORT_FIELD_TYPES
 
     field_types = dict(_FIELD_TYPES)
-    field_types.update({name: kind for name, kind in FBX_IMPORT_FIELD_TYPES.items()
-                        if name in observed})
+    field_types.update(
+        {name: kind for name, kind in FBX_IMPORT_FIELD_TYPES.items() if name in observed}
+    )
     for name, kind in CACHE_EXPORT_FIELD_TYPES.items():
         if name in observed:
             # This observed extension is disabled for avatar-only imports.
@@ -112,16 +114,22 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
         if name not in observed:
             continue  # Older whitelists did not probe this field; do not invent a value.
         row = observed[name]
-        if (row.get('default_observed') is False and row.get('documented_type') == kind
-                and row.get('error') == 'AttributeError'
-                and 'value' not in row and 'runtime_type' not in row):
+        if (
+            row.get('default_observed') is False
+            and row.get('documented_type') == kind
+            and row.get('error') == 'AttributeError'
+            and 'value' not in row
+            and 'runtime_type' not in row
+        ):
             optional_unavailable.add(name)
         else:
             # The ordinary strict type/value checks below admit only real bool
             # observations and preserve their defaults, including True.
             field_types[name] = kind
-    if (len(observed) != len(rows)
-            or set(observed) != set(field_types) | {'bExportAnimation'} | optional_unavailable):
+    if (
+        len(observed) != len(rows)
+        or set(observed) != set(field_types) | {'bExportAnimation'} | optional_unavailable
+    ):
         raise ValueError('AVATAR_IMPORT_OPTION_SCHEMA_CHANGED')
     unavailable = observed['bExportAnimation']
     if (

@@ -52,11 +52,14 @@ class StateDatabase:
             # An already committed v4/WAL schema needs no writer transaction
             # merely to construct another accessor. Keep the fail-fast/bounded
             # timeout selected by its caller; migrations still use the path below.
-            existing = sqlite3.connect(self.path.as_uri() + '?mode=ro', uri=True,
-                                       timeout=self.busy_timeout)
+            existing = sqlite3.connect(
+                self.path.as_uri() + '?mode=ro', uri=True, timeout=self.busy_timeout
+            )
             try:
-                ready = (existing.execute('PRAGMA user_version').fetchone()[0] == 4
-                         and existing.execute('PRAGMA journal_mode').fetchone()[0].lower() == 'wal')
+                ready = (
+                    existing.execute('PRAGMA user_version').fetchone()[0] == 4
+                    and existing.execute('PRAGMA journal_mode').fetchone()[0].lower() == 'wal'
+                )
             finally:
                 existing.close()
             if ready:

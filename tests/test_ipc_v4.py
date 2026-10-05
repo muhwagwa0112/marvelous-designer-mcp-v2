@@ -23,6 +23,7 @@ from marvd_mcp.ipc_v4 import (  # noqa: E402
     DispatcherPortV4,
     ExecutionRefused,
 )
+from marvd_mcp.native_runtime import V4_DATABASE_BUSY_TIMEOUT_SECONDS  # noqa: E402
 from marvd_mcp.shared.codec import canonical_bytes  # noqa: E402
 from marvd_mcp.shared.command_v4 import parse_command  # noqa: E402
 from marvd_mcp.shared.fence import InstanceGuard, execution_guard_name  # noqa: E402
@@ -31,7 +32,6 @@ from marvd_mcp.shared.protocol import (  # noqa: E402
     iso_time,
     signed,  # noqa: E402
 )
-from marvd_mcp.native_runtime import V4_DATABASE_BUSY_TIMEOUT_SECONDS  # noqa: E402
 from marvd_mcp.state import StateDatabase  # noqa: E402
 from marvd_mcp.state.execution import ExecutionStore  # noqa: E402
 

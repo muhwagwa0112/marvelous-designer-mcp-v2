@@ -51,13 +51,21 @@ def test_dispatcher_skips_expired_and_unreadable_requests(plugin):
     request_dir.mkdir(parents=True)
     stale, corrupt, live = (str(uuid.uuid4()) for _ in range(3))
     deadline = datetime.now(UTC)
-    atomic_write_json(request_dir / f"{stale}.json", {
-        "request_id": stale, "deadline_at": (deadline - timedelta(minutes=1)).isoformat(),
-    })
+    atomic_write_json(
+        request_dir / f"{stale}.json",
+        {
+            "request_id": stale,
+            "deadline_at": (deadline - timedelta(minutes=1)).isoformat(),
+        },
+    )
     (request_dir / f"{corrupt}.json").write_text("{", encoding="utf-8")
-    atomic_write_json(request_dir / f"{live}.json", {
-        "request_id": live, "deadline_at": (deadline + timedelta(minutes=1)).isoformat(),
-    })
+    atomic_write_json(
+        request_dir / f"{live}.json",
+        {
+            "request_id": live,
+            "deadline_at": (deadline + timedelta(minutes=1)).isoformat(),
+        },
+    )
     for order, request_id in enumerate((stale, corrupt, live), 1):
         stamp = order * 1_000_000_000
         plugin["os"].utime(request_dir / f"{request_id}.json", ns=(stamp, stamp))
@@ -72,9 +80,11 @@ def test_option_field_validation_does_not_invoke_native_getter(plugin, monkeypat
         @property
         def method(self):
             raise TypeError("Native enum getter has no Python binding")
+
         @method.setter
         def method(self, value):
             self.assigned = value
+
     native(monkeypatch, "ApiTypes", NativeOption=NativeOption)
     result = plugin["_decode"]({"$type": "NativeOption", "fields": {"method": 7}})
     assert result.assigned == 7

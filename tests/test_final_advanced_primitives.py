@@ -257,7 +257,7 @@ def test_advanced_adapter_calls_real_primitives_with_generated_sources(
             value={
                 "patterns": [{"ref": "p", "index": 0, "name": "Owned", "resolution": "resolved"}]
             }
-        )
+        ),
     )
     runner = SimpleNamespace(
         session=session,

@@ -63,9 +63,11 @@ class NativePatternJSONValidation:
 
     def to_dict(self) -> dict:
         return {
-            'pattern_count': self.pattern_count, 'shape_count': self.shape_count,
+            'pattern_count': self.pattern_count,
+            'shape_count': self.shape_count,
             'seam_pair_count': self.seam_pair_count,
-            'limitations': list(self.limitations), 'windings': list(self.windings),
+            'limitations': list(self.limitations),
+            'windings': list(self.windings),
             'native_crash_safety_proven': False,
         }
 
@@ -82,7 +84,11 @@ def _object(value, path):
 
 def _rows(value, path, *, nonempty=False):
     if type(value) is not list or (nonempty and not value):
-        _fail('NATIVE_PATTERN_ARRAY_REQUIRED', path, 'Expected an array' + (' with entries.' if nonempty else '.'))
+        _fail(
+            'NATIVE_PATTERN_ARRAY_REQUIRED',
+            path,
+            'Expected an array' + (' with entries.' if nonempty else '.'),
+        )
     if len(value) > MAX_ROWS:
         _fail('NATIVE_PATTERN_RESOURCE_LIMIT', path, f'More than {MAX_ROWS} rows.')
     return value
@@ -106,7 +112,9 @@ def _number(value, path):
     except OverflowError:
         valid = False
     if not valid:
-        _fail('NATIVE_PATTERN_NONFINITE_NUMBER', path, 'Expected a finite JSON number, not a boolean.')
+        _fail(
+            'NATIVE_PATTERN_NONFINITE_NUMBER', path, 'Expected a finite JSON number, not a boolean.'
+        )
     return float(value)
 
 
@@ -129,7 +137,11 @@ def _point(value, path, scale):
         _fail('NATIVE_PATTERN_POINT_REQUIRED', path, 'Expected [x, y] or an x/y object.')
     point = (_number(x, path + '/x'), _number(y, path + '/y'))
     if any(abs(axis) > 1e9 or abs(axis * scale) > 1e9 for axis in point):
-        _fail('GEOMETRY_RANGE_EXCEEDED', path, 'Coordinate exceeds the geometry module 1e9 mm ceiling.')
+        _fail(
+            'GEOMETRY_RANGE_EXCEEDED',
+            path,
+            'Coordinate exceeds the geometry module 1e9 mm ceiling.',
+        )
     return point
 
 
@@ -144,35 +156,54 @@ def _topology(vertices, closed, path, budget=None):
     coincident vertices, exact zero area and overlapping edges are rejected.
     """
     if len(vertices) < (3 if closed else 2):
-        _fail('TOO_FEW_POINTS', path, 'A closed contour needs three vertices; an open line needs two.')
+        _fail(
+            'TOO_FEW_POINTS', path, 'A closed contour needs three vertices; an open line needs two.'
+        )
     if len(vertices) > MAX_PATH_SPANS:
         _fail('NATIVE_PATTERN_RESOURCE_LIMIT', path, 'Path exceeds topology-check span budget.')
     if len(set(vertices)) != len(vertices):
         _fail('DUPLICATE_POINT', path, 'Nonterminal vertices coincide.')
-    spans = list(zip(vertices, vertices[1:] + (vertices[:1] if closed else [])))
+    spans = list(zip(vertices, vertices[1:] + (vertices[:1] if closed else []), strict=False))
     budget = [2_000_000] if budget is None else budget
     for i, (a, b) in enumerate(spans):
         for j in range(i + 1, len(spans)):
             budget[0] -= 1
             if budget[0] < 0:
-                _fail('NATIVE_PATTERN_RESOURCE_LIMIT', path, 'Topology preflight work limit exceeded.')
+                _fail(
+                    'NATIVE_PATTERN_RESOURCE_LIMIT', path, 'Topology preflight work limit exceeded.'
+                )
             c, d = spans[j]
             adjacent = j == i + 1 or (closed and i == 0 and j == len(spans) - 1)
             if adjacent:
                 shared = b if j == i + 1 else a
                 first = a if j == i + 1 else b
                 last = d if j == i + 1 else c
-                if (_cross(first, shared, last) == 0 and
-                    (first[0] - shared[0]) * (last[0] - shared[0]) +
-                    (first[1] - shared[1]) * (last[1] - shared[1]) > 0):
-                    _fail('ADJACENT_EDGE_OVERLAP', path, f'Segments {i} and {j} backtrack over one another.')
+                if (
+                    _cross(first, shared, last) == 0
+                    and (first[0] - shared[0]) * (last[0] - shared[0])
+                    + (first[1] - shared[1]) * (last[1] - shared[1])
+                    > 0
+                ):
+                    _fail(
+                        'ADJACENT_EDGE_OVERLAP',
+                        path,
+                        f'Segments {i} and {j} backtrack over one another.',
+                    )
                 continue
-            if (max(a[0], b[0]) < min(c[0], d[0]) or max(c[0], d[0]) < min(a[0], b[0]) or
-                max(a[1], b[1]) < min(c[1], d[1]) or max(c[1], d[1]) < min(a[1], b[1])):
+            if (
+                max(a[0], b[0]) < min(c[0], d[0])
+                or max(c[0], d[0]) < min(a[0], b[0])
+                or max(a[1], b[1]) < min(c[1], d[1])
+                or max(c[1], d[1]) < min(a[1], b[1])
+            ):
                 continue
             u, v, w, z = _cross(a, b, c), _cross(a, b, d), _cross(c, d, a), _cross(c, d, b)
-            if ((u <= 0 <= v or v <= 0 <= u) and (w <= 0 <= z or z <= 0 <= w)):
-                _fail('SELF_INTERSECTION_OR_TOUCH', path, f'Nonadjacent segments {i} and {j} intersect or touch.')
+            if (u <= 0 <= v or v <= 0 <= u) and (w <= 0 <= z or z <= 0 <= w):
+                _fail(
+                    'SELF_INTERSECTION_OR_TOUCH',
+                    path,
+                    f'Nonadjacent segments {i} and {j} intersect or touch.',
+                )
     if not closed:
         return None
     origin = vertices[0]
@@ -200,8 +231,12 @@ def validate_straight_outline(points, *, unit='mm', path='/points') -> dict:
     if len(vertices) > 1 and vertices[0] == vertices[-1]:
         vertices.pop()
     winding = _topology(vertices, True, path)
-    return {'winding': winding, 'vertex_count': len(vertices), 'unit': unit,
-            'native_crash_safety_proven': False}
+    return {
+        'winding': winding,
+        'vertex_count': len(vertices),
+        'unit': unit,
+        'native_crash_safety_proven': False,
+    }
 
 
 def _document(value):
@@ -268,7 +303,11 @@ def _shape(raw, identifier, closed, path, unit, shapes, limitations, windings, b
         line = _object(raw_line, lp)
         lid = _id(line.get('ID'), lp + '/ID')
         if lid in addressed:
-            _fail('NATIVE_PATTERN_DUPLICATE_LINE_ID', lp + '/ID', f'LineID {lid!r} repeats in shape {identifier!r}.')
+            _fail(
+                'NATIVE_PATTERN_DUPLICATE_LINE_ID',
+                lp + '/ID',
+                f'LineID {lid!r} repeats in shape {identifier!r}.',
+            )
         entries = _rows(line.get('PointList'), lp + '/PointList', nonempty=True)
         if len(entries) < 2:
             _fail('CURVE_POINTS_INVALID', lp + '/PointList', 'A line needs at least two points.')
@@ -279,17 +318,31 @@ def _shape(raw, identifier, closed, path, unit, shapes, limitations, windings, b
             kind = entry.get('PointType')
             if kind not in ('Straight', 'Polyline', 'Bezier Curve'):
                 _fail('CURVE_POINT_TYPE_UNKNOWN', pp, 'Native point type is not supported.')
-            points.append(_point(_object(entry.get('Position'), pp + '/Position'), pp + '/Position', _UNIT_SCALE[unit]))
+            points.append(
+                _point(
+                    _object(entry.get('Position'), pp + '/Position'),
+                    pp + '/Position',
+                    _UNIT_SCALE[unit],
+                )
+            )
             kinds.append(kind)
-        for pi, (entry, point) in enumerate(zip(entries, points)):
+        for pi, (entry, point) in enumerate(zip(entries, points, strict=False)):
             pid = _id(entry.get('ID'), f'{lp}/PointList/{pi}/ID')
             old = points_by_id.get(pid)
             if old is not None and old != point:
-                _fail('NATIVE_PATTERN_POINT_ID_CONFLICT', f'{lp}/PointList/{pi}', f'PointID {pid!r} has conflicting positions in one shape.')
+                _fail(
+                    'NATIVE_PATTERN_POINT_ID_CONFLICT',
+                    f'{lp}/PointList/{pi}',
+                    f'PointID {pid!r} has conflicting positions in one shape.',
+                )
             points_by_id[pid] = point
         start, end = points[0], points[-1]
         if previous is not None and previous != start:
-            _fail('NATIVE_PATTERN_DISCONNECTED_LINES', lp, 'Previous line endpoint does not equal this line start.')
+            _fail(
+                'NATIVE_PATTERN_DISCONNECTED_LINES',
+                lp,
+                'Previous line endpoint does not equal this line start.',
+            )
         if first is None:
             first = start
         previous = end
@@ -298,15 +351,23 @@ def _shape(raw, identifier, closed, path, unit, shapes, limitations, windings, b
         addressed[lid] = line
         length = 0.0
         if is_straight:
-            for pi, (a, b) in enumerate(zip(points, points[1:])):
+            for _pi, (a, b) in enumerate(zip(points, points[1:], strict=False)):
                 span = math.dist(a, b)
                 if span == 0:
-                    _fail('NATIVE_PATTERN_ZERO_LENGTH_EDGE', lp, 'Straight line contains coincident successive points.')
+                    _fail(
+                        'NATIVE_PATTERN_ZERO_LENGTH_EDGE',
+                        lp,
+                        'Straight line contains coincident successive points.',
+                    )
                 length += span
                 vertices.append(a)
         lengths.append(length)
     if closed and previous != first:
-        _fail('NATIVE_PATTERN_OPEN_CONTOUR', path, 'IsClosed is true but last endpoint does not equal first start.')
+        _fail(
+            'NATIVE_PATTERN_OPEN_CONTOUR',
+            path,
+            'IsClosed is true but last endpoint does not equal first start.',
+        )
     intervals = None
     if straight:
         if not closed:
@@ -316,15 +377,19 @@ def _shape(raw, identifier, closed, path, unit, shapes, limitations, windings, b
             # Both orientations are valid, including mirrored exported panels.
             windings.append({'shape_id': identifier, 'winding': winding})
         total, cumulative, intervals = math.fsum(lengths), 0.0, {}
-        for lid, length in zip(addressed, lengths):
+        for lid, length in zip(addressed, lengths, strict=False):
             intervals[lid] = (cumulative / total, (cumulative + length) / total)
             cumulative += length
     else:
-        limitations.append({
-            'path': path, 'shape_id': identifier,
-            'reason_code': 'CURVED_NATIVE_SAMPLING_UNVERIFIED',
-            'detail': 'Connectivity checked; curved self-intersection, winding and target-edge arc-length intervals not established.',
-        })
+        limitations.append(
+            {
+                'path': path,
+                'shape_id': identifier,
+                'reason_code': 'CURVED_NATIVE_SAMPLING_UNVERIFIED',
+                'detail': 'Connectivity checked; curved self-intersection, winding and target-edge '
+                'arc-length intervals not established.',
+            }
+        )
     shapes[identifier] = _Shape(addressed, intervals)
 
 
@@ -339,16 +404,33 @@ def _seam_end(value, path, shapes):
     start = _number(params.get('fStart'), path + '/LengthParam/fStart')
     finish = _number(params.get('fEnd'), path + '/LengthParam/fEnd')
     if not (0 <= start <= 1 and 0 <= finish <= 1):
-        _fail('NATIVE_PATTERN_SEAM_RATIO_RANGE', path + '/LengthParam', 'Shape-relative length ratios must be within [0, 1].')
+        _fail(
+            'NATIVE_PATTERN_SEAM_RATIO_RANGE',
+            path + '/LengthParam',
+            'Shape-relative length ratios must be within [0, 1].',
+        )
     if start == finish:
         _fail('NATIVE_PATTERN_EMPTY_SEAM_SPAN', path, 'Sewing interval has zero length.')
     if direction != (finish > start):
-        _fail('NATIVE_PATTERN_SEAM_DIRECTION_MISMATCH', path, 'Direction=True requires increasing length parameters; False requires decreasing parameters.')
+        _fail(
+            'NATIVE_PATTERN_SEAM_DIRECTION_MISMATCH',
+            path,
+            'Direction=True requires increasing length parameters; False requires decreasing '
+            'parameters.',
+        )
     intervals = shapes[sid].intervals
     if intervals is not None:
         low, high = intervals[lid]
-        if min(start, finish) < low - PARAMETER_TOLERANCE or max(start, finish) > high + PARAMETER_TOLERANCE:
-            _fail('NATIVE_PATTERN_SEAM_OUTSIDE_TARGET_LINE', path + '/LengthParam', f'Interval [{start}, {finish}] exceeds LineID {lid!r} shape-relative interval [{low}, {high}].')
+        if (
+            min(start, finish) < low - PARAMETER_TOLERANCE
+            or max(start, finish) > high + PARAMETER_TOLERANCE
+        ):
+            _fail(
+                'NATIVE_PATTERN_SEAM_OUTSIDE_TARGET_LINE',
+                path + '/LengthParam',
+                f'Interval [{start}, {finish}] exceeds LineID {lid!r} shape-relative interval '
+                f'[{low}, {high}].',
+            )
 
 
 def validate_native_pattern_json(payload: Any) -> NativePatternJSONValidation:
@@ -362,7 +444,11 @@ def validate_native_pattern_json(payload: Any) -> NativePatternJSONValidation:
     document = _document(payload)
     version = document.get('formatVersion')
     if type(version) is not int or version != 1:
-        _fail('NATIVE_PATTERN_SCHEMA_UNSUPPORTED', '/formatVersion', 'Only observed native formatVersion 1 is supported.')
+        _fail(
+            'NATIVE_PATTERN_SCHEMA_UNSUPPORTED',
+            '/formatVersion',
+            'Only observed native formatVersion 1 is supported.',
+        )
     unit = document.get('Unit')
     _unit(unit, '/Unit')
     patterns = _rows(document.get('PatternList'), '/PatternList')
@@ -384,26 +470,58 @@ def validate_native_pattern_json(payload: Any) -> NativePatternJSONValidation:
         pattern_ids.add(pid)
         closed = _boolean(pattern.get('IsClosed'), path + '/IsClosed')
         if not closed:
-            _fail('NATIVE_PATTERN_OPEN_OUTLINE', path + '/IsClosed', 'A pattern outer contour must be closed.')
-        _shape(pattern.get('ShapeInfo'), pid, True, path + '/ShapeInfo', unit, shapes, limitations, windings, budget)
-        for j, raw_internal in enumerate(_rows(pattern.get('InternalLineList', []), path + '/InternalLineList')):
+            _fail(
+                'NATIVE_PATTERN_OPEN_OUTLINE',
+                path + '/IsClosed',
+                'A pattern outer contour must be closed.',
+            )
+        _shape(
+            pattern.get('ShapeInfo'),
+            pid,
+            True,
+            path + '/ShapeInfo',
+            unit,
+            shapes,
+            limitations,
+            windings,
+            budget,
+        )
+        for j, raw_internal in enumerate(
+            _rows(pattern.get('InternalLineList', []), path + '/InternalLineList')
+        ):
             ip = f'{path}/InternalLineList/{j}'
             internal = _object(raw_internal, ip)
-            _shape(internal, _id(internal.get('ID'), ip + '/ID'),
-                   _boolean(internal.get('IsClosed'), ip + '/IsClosed'),
-                   ip, unit, shapes, limitations, windings, budget)
+            _shape(
+                internal,
+                _id(internal.get('ID'), ip + '/ID'),
+                _boolean(internal.get('IsClosed'), ip + '/IsClosed'),
+                ip,
+                unit,
+                shapes,
+                limitations,
+                windings,
+                budget,
+            )
         fid = pattern.get('CurrentFabricUUID')
         if fid not in (None, '', 'None'):
             _id(fid, path + '/CurrentFabricUUID')
             if fabrics is not None and fid not in fabrics:
-                _fail('NATIVE_PATTERN_FABRIC_REFERENCE_MISSING', path + '/CurrentFabricUUID', f'No fabric {fid!r} in FabricList.')
+                _fail(
+                    'NATIVE_PATTERN_FABRIC_REFERENCE_MISSING',
+                    path + '/CurrentFabricUUID',
+                    f'No fabric {fid!r} in FabricList.',
+                )
     pair_count = 0
-    for i, raw in enumerate(_rows(document.get('SeamLinePairGroupList', []), '/SeamLinePairGroupList')):
+    for i, raw in enumerate(
+        _rows(document.get('SeamLinePairGroupList', []), '/SeamLinePairGroupList')
+    ):
         path = f'/SeamLinePairGroupList/{i}'
         group = _object(raw, path)
         if 'bIsTurned' in group:
             _boolean(group['bIsTurned'], path + '/bIsTurned')
-        for j, raw_pair in enumerate(_rows(group.get('PairList'), path + '/PairList', nonempty=True)):
+        for j, raw_pair in enumerate(
+            _rows(group.get('PairList'), path + '/PairList', nonempty=True)
+        ):
             pp = f'{path}/PairList/{j}'
             pair = _object(raw_pair, pp)
             for side in ('First', 'Second'):
@@ -415,14 +533,24 @@ def validate_native_pattern_json(payload: Any) -> NativePatternJSONValidation:
             relation = _object(raw, path)
             origin = _id(relation.get('OriginPatternID'), path + '/OriginPatternID')
             if origin not in pattern_ids:
-                _fail('NATIVE_PATTERN_REFERENCE_MISSING', path, f'Unknown origin pattern {origin!r}.')
+                _fail(
+                    'NATIVE_PATTERN_REFERENCE_MISSING', path, f'Unknown origin pattern {origin!r}.'
+                )
             if key == 'InstanceDataList':
-                refs = [(ref, f'{path}/InstancePatternIDArray/{j}') for j, ref in enumerate(
-                    _rows(relation.get('InstancePatternIDArray'), path + '/InstancePatternIDArray'))]
+                refs = [
+                    (ref, f'{path}/InstancePatternIDArray/{j}')
+                    for j, ref in enumerate(
+                        _rows(
+                            relation.get('InstancePatternIDArray'), path + '/InstancePatternIDArray'
+                        )
+                    )
+                ]
             else:
                 ref = relation.get('SymmetricPatternID')
                 refs = [] if ref == 'None' else [(ref, path + '/SymmetricPatternID')]
             for ref, rp in refs:
                 if _id(ref, rp) not in pattern_ids:
                     _fail('NATIVE_PATTERN_REFERENCE_MISSING', rp, f'Unknown pattern {ref!r}.')
-    return NativePatternJSONValidation(len(patterns), len(shapes), pair_count, tuple(limitations), tuple(windings))
+    return NativePatternJSONValidation(
+        len(patterns), len(shapes), pair_count, tuple(limitations), tuple(windings)
+    )

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import time
@@ -108,10 +109,8 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         if not closed:
             closed = True
             for job_id in tuple(owned_jobs):
-                try:
+                with contextlib.suppress(LookupError, ValueError, OSError):
                     engine.jobs.cancel(job_id)
-                except (LookupError, ValueError, OSError):
-                    pass
             executor.shutdown(wait=True, cancel_futures=True)
             callback_executor.shutdown(wait=True, cancel_futures=True)
             engine.close()
@@ -162,9 +161,13 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         try:
             return normalize_usd_normals(Path(source_path))
         except Exception as error:
-            return {'status': 'failed', 'native_mutation_started': False,
-                    'reason_code': getattr(error, 'reason_code', 'USD_NORMALS_NORMALIZATION_FAILED'),
-                    'exception_type': type(error).__name__, 'exception_detail': str(error)[:240]}
+            return {
+                'status': 'failed',
+                'native_mutation_started': False,
+                'reason_code': getattr(error, 'reason_code', 'USD_NORMALS_NORMALIZATION_FAILED'),
+                'exception_type': type(error).__name__,
+                'exception_detail': str(error)[:240],
+            }
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_app(action: Literal["status", "launch"] = "status") -> dict[str, Any]:
@@ -238,8 +241,16 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         if as_job:
             job = create_owned_job(f"api.{module}.{function}")
             executor.submit(
-                _run_api_job, job.id, module, function, args, kwargs, pid,
-                confirmation_token, timeout, checkpoint,
+                _run_api_job,
+                job.id,
+                module,
+                function,
+                args,
+                kwargs,
+                pid,
+                confirmation_token,
+                timeout,
+                checkpoint,
             )
             return {"status": "working", "job": job.model_dump(mode="json")}
         return engine.api_invoke(
@@ -268,9 +279,15 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
         """
         from .simulation_jobs import submit_simulation
 
-        return submit_simulation(engine, executor, steps=steps, chunk_steps=chunk_steps,
-                                 pid=pid, timeout_per_chunk=timeout_per_chunk,
-                                 create_job=create_owned_job)
+        return submit_simulation(
+            engine,
+            executor,
+            steps=steps,
+            chunk_steps=chunk_steps,
+            pid=pid,
+            timeout_per_chunk=timeout_per_chunk,
+            create_job=create_owned_job,
+        )
 
     def _run_api_job(
         job_id, module, function, args, kwargs, pid, confirmation_token, timeout, checkpoint
@@ -279,12 +296,19 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             return
         try:
             result = engine.api_invoke(
-                module, function, args, kwargs, pid=pid,
-                confirmation_token=confirmation_token, timeout=timeout, checkpoint=checkpoint,
+                module,
+                function,
+                args,
+                kwargs,
+                pid=pid,
+                confirmation_token=confirmation_token,
+                timeout=timeout,
+                checkpoint=checkpoint,
             )
         except Exception as error:
             result = {
-                "status": "unknown_outcome", "effect_state": "unknown",
+                "status": "unknown_outcome",
+                "effect_state": "unknown",
                 "error": f"API job interrupted: {type(error).__name__}: {error}",
             }
         engine.jobs.complete(job_id, result)
@@ -329,7 +353,10 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
 
             deployment = deployment_anchor(context)
             if deployment is None:
-                return {"status": "precondition_failed", "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED"}
+                return {
+                    "status": "precondition_failed",
+                    "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED",
+                }
             value = dict(payload or {})
             if set(value) != {"draft_id", "recipe_profile", "length_policy"}:
                 return {
@@ -492,6 +519,7 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
             if context.bridge is not None:
                 # v3 never writes the legacy callback DB or treats token echo as consent.
                 from .state.db import StateConflict
+
                 operation = {
                     "kind": "workflow",
                     "capability_id": "workflow." + workflow,
@@ -508,8 +536,11 @@ def create_server(context: RuntimeContext | None = None) -> FastMCP:
                         service.authorize_action(prepared_action_id)
                 except (ValueError, StateConflict, FileNotFoundError) as error:
                     return {
-                        "status": "precondition_failed", "reason_code": str(error),
-                        "changed": False, "effect_state": "none", "api_outcome": "not_called",
+                        "status": "precondition_failed",
+                        "reason_code": str(error),
+                        "changed": False,
+                        "effect_state": "none",
+                        "api_outcome": "not_called",
                     }
                 if prepared_action_id is None:
                     return {
@@ -683,8 +714,11 @@ catalog."""
             job = engine.jobs.get(job_id)
             if context.bridge is None and job.status == "unknown_outcome":
                 from .ipc import DispatcherClient
+
                 try:
-                    job = engine.jobs.reconcile(job_id, DispatcherClient.observer(context.state_root))
+                    job = engine.jobs.reconcile(
+                        job_id, DispatcherClient.observer(context.state_root)
+                    )
                 except (LookupError, ValueError, OSError) as error:
                     return {**job.model_dump(mode="json"), "observation_error": str(error)}
             return job.model_dump(mode="json")
@@ -693,12 +727,15 @@ catalog."""
 
     @mcp.tool(annotations=GUARDED, structured_output=True)
     def md_transaction_recover(
-        transaction_id: str, action: Literal["inspect", "commit", "rollback"] = "inspect",
-        preparation: dict[str, Any] | None = None, confirmation_token: str | None = None,
+        transaction_id: str,
+        action: Literal["inspect", "commit", "rollback"] = "inspect",
+        preparation: dict[str, Any] | None = None,
+        confirmation_token: str | None = None,
     ) -> dict[str, Any]:
         """Inspect or explicitly recover a dead client's settled transaction without replay."""
-        return engine.transaction_recover(transaction_id, action, preparation=preparation,
-                                          confirmation_token=confirmation_token)
+        return engine.transaction_recover(
+            transaction_id, action, preparation=preparation, confirmation_token=confirmation_token
+        )
 
     @mcp.tool(annotations=MUTATING, structured_output=True)
     def md_job_cancel(job_id: str) -> dict[str, Any]:
@@ -1098,8 +1135,9 @@ changes."""
                 request["owned_fixture_ref"] = owned_fixture_ref
             if document_session_ref is not None:
                 request["document_session_ref"] = document_session_ref
-            return submit_domain_job(kind=f"domain.{domain}", request=request,
-                                     **broker_submission_target())
+            return submit_domain_job(
+                kind=f"domain.{domain}", request=request, **broker_submission_target()
+            )
         return run_domain(context, domain, profile_id, payload, pid)
 
     mcp.marvd_engine = engine
@@ -1144,8 +1182,11 @@ changes."""
 
     @mcp.tool(annotations=READ_ONLY, structured_output=True)
     def md_broker_result(
-        job_id: str, offset: int = 0, limit: int = 32768,
-        field: str = "result", sha256: str | None = None,
+        job_id: str,
+        offset: int = 0,
+        limit: int = 32768,
+        field: str = "result",
+        sha256: str | None = None,
     ) -> dict[str, Any]:
         """Read durable JSON as base64 byte chunks, up to 32 KiB per request.
 
@@ -1157,7 +1198,8 @@ changes."""
 
         try:
             return BrokerClient(installed_broker_root()).result(
-                job_id, offset=offset, limit=limit, field=field, sha256=sha256)
+                job_id, offset=offset, limit=limit, field=field, sha256=sha256
+            )
         except LookupError as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
         except (TypeError, ValueError) as error:
@@ -1169,7 +1211,9 @@ changes."""
         from .broker.client import BrokerClient
 
         try:
-            return BrokerClient(installed_broker_root()).control("events", job_id=job_id, after=after)
+            return BrokerClient(installed_broker_root()).control(
+                "events", job_id=job_id, after=after
+            )
         except (LookupError, ValueError) as error:
             return {"status": "not_found", "job_id": job_id, "reason_code": str(error)}
 
@@ -1218,8 +1262,10 @@ def main() -> None:
     )
     parser.add_argument("--state-root", type=Path)
     parser.add_argument(
-        "--runtime", choices=("authoring", "qualified"),
-        help="authoring edits ordinary MD documents; qualified uses an installed fixture deployment",
+        "--runtime",
+        choices=("authoring", "qualified"),
+        help="authoring edits ordinary MD documents; qualified uses an installed fixture "
+        "deployment",
     )
     parser.add_argument("--deployment", type=Path, help="installed v3 deployment receipt")
     parser.add_argument(

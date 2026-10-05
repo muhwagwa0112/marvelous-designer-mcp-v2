@@ -62,9 +62,11 @@ def export_animation_bundle(
         "solver_scope": record.get("solver_scope", "synchronous_completion_receipts"),
     }
     if record.get('capture_range') is not None:
-        metadata.update(capture_range=deepcopy(record['capture_range']),
-                        capture_scope='acquisition_only_not_source_motion_coverage',
-                        export_range_restoration=deepcopy(record.get('export_range_restoration')))
+        metadata.update(
+            capture_range=deepcopy(record['capture_range']),
+            capture_scope='acquisition_only_not_source_motion_coverage',
+            export_range_restoration=deepcopy(record.get('export_range_restoration')),
+        )
     if profile.get("required_level") not in {"structure", "dependency_closure", "consumer"}:
         raise SimulationError("ANIMATION_EXPORT_REQUIRES_STRUCTURE_VERIFICATION")
     base = exporter.inspectors.get(profile["format"])
@@ -88,8 +90,9 @@ def export_animation_bundle(
         allow_partial=allow_partial,
     )
     validated_preconditions = getattr(operation_factory, 'validated_preconditions', ())
-    if (type(validated_preconditions) is not tuple
-            or set(validated_preconditions) - {'calibration_options_explicit'}):
+    if type(validated_preconditions) is not tuple or set(validated_preconditions) - {
+        'calibration_options_explicit'
+    }:
         raise SimulationError('ANIMATION_EXPORT_VALIDATION_SCOPE_INVALID')
     result = scoped.run_bundle(
         filename=profile["filename"],
@@ -102,7 +105,8 @@ def export_animation_bundle(
         require_uv=profile.get("require_uv", False),
         require_materials=profile.get("require_materials", False),
         consumer_id=profile.get("consumer_id"),
-        observed_preconditions=validated_preconditions + (
+        observed_preconditions=validated_preconditions
+        + (
             "export_options_validated",
             "fresh_output_approved",
             "recorded_cache_verified",
@@ -207,7 +211,11 @@ class AnimationRunner:
                 raise SimulationError("NATIVE_RECORDING_RANGE_CONTEXT_REQUIRED")
             if end_frame + 1 > MAX_FRAME:
                 raise SimulationError('NATIVE_RECORDING_CAPTURE_RANGE_INVALID')
-            capture_range = {'start_frame': start_frame, 'end_frame': end_frame + 1, 'post_roll_frames': 1}
+            capture_range = {
+                'start_frame': start_frame,
+                'end_frame': end_frame + 1,
+                'post_roll_frames': 1,
+            }
         # Solver iterations are a separate user/fixture budget, never fps-derived.
         sim = self.simulation.prepare(simulation_profile, avatar)
         continuity = (
@@ -225,20 +233,34 @@ class AnimationRunner:
                 ("set_start_frame", {"frame": float(range_plan["start_frame"])}),
                 ("set_end_frame", {"frame": float(capture_range["end_frame"])}),
                 ("set_current_frame", {"frame": float(range_plan["start_frame"])}),
-                ("record_range", {"start": float(range_plan["start_frame"]),
-                                  "end": float(capture_range["end_frame"])}),
+                (
+                    "record_range",
+                    {
+                        "start": float(range_plan["start_frame"]),
+                        "end": float(capture_range["end_frame"]),
+                    },
+                ),
             ]
-            operations = [(role, self.adapter.bindings.operation(role, values))
-                          for role, values in roles]
+            operations = [
+                (role, self.adapter.bindings.operation(role, values)) for role, values in roles
+            ]
             self.recording_context.require_range_binding(operations[-1][1])
             export_range_operations = [
                 (role, self.adapter.bindings.operation(role, {'frame': float(frame)}))
-                for role, frame in (('set_end_frame', end_frame), ('set_current_frame', start_frame))]
-            frame_functions = {'set_start_frame': 'SetStartAnimationFrame',
-                               'set_end_frame': 'SetEndAnimationFrame',
-                               'set_current_frame': 'MoveAnimationFrame'}
+                for role, frame in (
+                    ('set_end_frame', end_frame),
+                    ('set_current_frame', start_frame),
+                )
+            ]
+            frame_functions = {
+                'set_start_frame': 'SetStartAnimationFrame',
+                'set_end_frame': 'SetEndAnimationFrame',
+                'set_current_frame': 'MoveAnimationFrame',
+            }
             for role, operation in [*operations[:-1], *export_range_operations]:
-                self.recording_context.require_frame_binding(operation, expected_function=frame_functions[role])
+                self.recording_context.require_frame_binding(
+                    operation, expected_function=frame_functions[role]
+                )
         else:
             operations = self.adapter.operations(range_plan)
         snapshot = self.session.inspect()
@@ -259,13 +281,20 @@ class AnimationRunner:
             "resume_supported": False,
         }
         record["recording_continuity_verified"] = continuity
-        record["recording_state_scope"] = "synchronous_range" if synchronous_range else "recording_mode"
+        record["recording_state_scope"] = (
+            "synchronous_range" if synchronous_range else "recording_mode"
+        )
         if synchronous_range:
-            record.update(capture_range=capture_range, export_range_operations=export_range_operations,
-                          capture_scope='acquisition_only_not_source_motion_coverage')
+            record.update(
+                capture_range=capture_range,
+                export_range_operations=export_range_operations,
+                capture_scope='acquisition_only_not_source_motion_coverage',
+            )
         if self.recording_context is not None:
             self.recording_context.bind_plan(
-                record["id"], range_plan, motion,
+                record["id"],
+                range_plan,
+                motion,
                 requested_solver_steps=simulation_profile.total_steps,
                 **({'capture_range': capture_range} if synchronous_range else {}),
             )
@@ -291,21 +320,40 @@ class AnimationRunner:
         context.require_timeline(plan['capture_range'], stopped=True)
         for role, operation in plan['export_range_operations']:
             if cancel():
-                report.update(status='cancelled', reason_code='ANIMATION_CANCELLED_EXPORT_RANGE_PENDING')
+                report.update(
+                    status='cancelled', reason_code='ANIMATION_CANCELLED_EXPORT_RANGE_PENDING'
+                )
                 return False
             before = self.session.inspect()
             report['effect_state'] = 'unknown'
-            receipt = self.session.call(operation, timeout=timeout, observed_preconditions=(
-                'recording_preconditions_observed', 'motion_rest_pose_validated', 'owned_fixture_checkpoint'))
-            row = {'phase': 'restore_export_range', 'role': role,
-                   'operation': deepcopy(operation), 'result': receipt}
+            receipt = self.session.call(
+                operation,
+                timeout=timeout,
+                observed_preconditions=(
+                    'recording_preconditions_observed',
+                    'motion_rest_pose_validated',
+                    'owned_fixture_checkpoint',
+                ),
+            )
+            row = {
+                'phase': 'restore_export_range',
+                'role': role,
+                'operation': deepcopy(operation),
+                'result': receipt,
+            }
             report['lifecycle'].append(row)
             report['effect_state'] = receipt.get('effect_state', 'unknown')
-            context.remember_export_frame(plan['id'], receipt, operation=operation, before_snapshot=before)
+            context.remember_export_frame(
+                plan['id'], receipt, operation=operation, before_snapshot=before
+            )
             proof = context.range_recording['export_range_restoration']['steps'][-1]
-            row.update(signed_receipt=deepcopy(proof['signed_receipt']),
-                       signed_request=deepcopy(proof['signed_request']))
-            report['export_range_restoration'] = deepcopy(context.range_recording['export_range_restoration'])
+            row.update(
+                signed_receipt=deepcopy(proof['signed_receipt']),
+                signed_request=deepcopy(proof['signed_request']),
+            )
+            report['export_range_restoration'] = deepcopy(
+                context.range_recording['export_range_restoration']
+            )
         report['export_range_restoration'] = context.confirm_export_range(plan['id'])
         report.update(export_range_restored=True, recording_active=False, cleanup_required=False)
         return True
@@ -331,8 +379,11 @@ class AnimationRunner:
             "rest_pose_sha256": motion.rest_pose_sha256,
             "lifecycle": [],
             "recording_active": None,
-            "recording_state_scope": ("recording_mode" if self.recording_context is not None
-                                      else "accepted_start_stop_receipts"),
+            "recording_state_scope": (
+                "recording_mode"
+                if self.recording_context is not None
+                else "accepted_start_stop_receipts"
+            ),
             "recording_active_scope": "workflow start/stop state; not solver activity",
             "recording_backend": plan.get("recording_backend", "recording_mode"),
             "solver_scope": "synchronous_completion_receipts",
@@ -348,14 +399,18 @@ class AnimationRunner:
         if synchronous_range:
             report.update(
                 recording_state_scope="synchronous_range",
-                recording_active_scope="observed recording mode before/after synchronous range; no transient mode assumed",
-                solver_scope="bounded_preparation_completion_receipts; range solver continuity unobserved",
+                recording_active_scope="observed recording mode before/after synchronous range; no "
+                "transient mode assumed",
+                solver_scope="bounded_preparation_completion_receipts; range solver continuity "
+                "unobserved",
                 recording_continuity_verified=False,
                 cache_receipt_scope="synchronous_range_request; no separate stop call",
                 capture_range=deepcopy(plan['capture_range']),
                 capture_scope='acquisition_only_not_source_motion_coverage',
-                export_range_restoration_attempted=False, export_range_restored=False,
-                export_range_restoration=None, sample_coverage_state='pending_authored_usd_cache',
+                export_range_restoration_attempted=False,
+                export_range_restored=False,
+                export_range_restoration=None,
+                sample_coverage_state='pending_authored_usd_cache',
             )
         last_result = None
         try:
@@ -401,7 +456,9 @@ class AnimationRunner:
                             report["status"] = "cancelled"
                             break
                         if synchronous_range:
-                            state = self._observe_state(motion, plan["range"], self.session.inspect())
+                            state = self._observe_state(
+                                motion, plan["range"], self.session.inspect()
+                            )
                             report["recording_active"] = state.recording
                             if state.recording is not False:
                                 raise SimulationError("RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED")
@@ -440,12 +497,15 @@ class AnimationRunner:
                                 # getter; retain the accepted-receipt lifecycle.
                                 report["recording_active"] = True
                     else:
+
                         def preparation_cancel():
                             if cancel():
                                 return True
                             # This observation is at each synchronous call boundary;
                             # it makes no claim about mode or solver state inside a call.
-                            state = self._observe_state(motion, plan["range"], self.session.inspect())
+                            state = self._observe_state(
+                                motion, plan["range"], self.session.inspect()
+                            )
                             report["recording_active"] = state.recording
                             if state.recording is not False:
                                 raise SimulationError("RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED")
@@ -475,63 +535,106 @@ class AnimationRunner:
                                 state = self._observe_state(motion, plan["range"], before_range)
                                 report["recording_active"] = state.recording
                                 if state.recording is not False:
-                                    raise SimulationError("RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED")
+                                    raise SimulationError(
+                                        "RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED"
+                                    )
                                 self.recording_context.remember_simulation(
-                                    plan_id, simulation, preparation_state=state)
+                                    plan_id, simulation, preparation_state=state
+                                )
                                 report["preparation_recording_evidence_id"] = state.evidence_id
                             elif not synchronous_range:
                                 self.recording_context.remember_simulation(plan_id, simulation)
-                        if simulation['status'] == 'completed' and synchronous_range and not cancel():
+                        if (
+                            simulation['status'] == 'completed'
+                            and synchronous_range
+                            and not cancel()
+                        ):
                             # Recording a source clip is a native frame-range operation,
                             # separate from the explicit preparation solver-step budget.
                             self.recording_context.require_timeline(
-                                plan['capture_range'], current_frame=plan['range']['start_frame'], stopped=True)
-                            report.update(effect_state="unknown", recording_active=None,
-                                          recording_range_attempted=True)
+                                plan['capture_range'],
+                                current_frame=plan['range']['start_frame'],
+                                stopped=True,
+                            )
+                            report.update(
+                                effect_state="unknown",
+                                recording_active=None,
+                                recording_range_attempted=True,
+                            )
                             last_result = self.session.call(
                                 plan["operations"][-1][1],
                                 timeout=profile.timeout,
-                                observed_preconditions=('owned_fixture_checkpoint',))
+                                observed_preconditions=('owned_fixture_checkpoint',),
+                            )
                             report['native_animation_range'] = last_result
-                            report['lifecycle'].append({'phase': 'record_range', 'result': last_result})
+                            report['lifecycle'].append(
+                                {'phase': 'record_range', 'result': last_result}
+                            )
                             report['effect_state'] = last_result.get('effect_state', 'unknown')
                             if not settled_result(last_result):
-                                report.update(status="recovery_required", cleanup_required=True,
-                                              reason_code=last_result.get("reason_code"))
+                                report.update(
+                                    status="recovery_required",
+                                    cleanup_required=True,
+                                    reason_code=last_result.get("reason_code"),
+                                )
                             else:
-                                state = self._observe_state(motion, plan["range"], self.session.inspect())
+                                state = self._observe_state(
+                                    motion, plan["range"], self.session.inspect()
+                                )
                                 report["recording_active"] = state.recording
                                 report["recording_range_evidence_id"] = state.evidence_id
                                 self.recording_context.remember_range(
-                                    plan_id, last_result, state,
+                                    plan_id,
+                                    last_result,
+                                    state,
                                     operation=plan["operations"][-1][1],
                                     before_snapshot=before_range,
                                 )
                                 range_record = self.recording_context.range_recording
-                                report["recording_observation"] = deepcopy(range_record["observation"])
-                                report["signed_recording_receipt"] = deepcopy(range_record["signed_receipt"])
-                                report["signed_recording_request"] = deepcopy(range_record["signed_request"])
-                                report["recording_generation_proof_scope"] = range_record["generation_proof_scope"]
+                                report["recording_observation"] = deepcopy(
+                                    range_record["observation"]
+                                )
+                                report["signed_recording_receipt"] = deepcopy(
+                                    range_record["signed_receipt"]
+                                )
+                                report["signed_recording_request"] = deepcopy(
+                                    range_record["signed_request"]
+                                )
+                                report["recording_generation_proof_scope"] = range_record[
+                                    "generation_proof_scope"
+                                ]
                                 report["native_recording_verified"] = True
-                                report['recording_candidate'] = deepcopy(range_record['recording_candidate'])
-                                publish = getattr(getattr(self.session, 'bridge', None),
-                                                  'record_job_progress', None)
+                                report['recording_candidate'] = deepcopy(
+                                    range_record['recording_candidate']
+                                )
+                                publish = getattr(
+                                    getattr(self.session, 'bridge', None),
+                                    'record_job_progress',
+                                    None,
+                                )
                                 if callable(publish):
                                     publish('recorded_native_range', report)
                                 # Keep the authenticated Run request as cache identity;
                                 # restoration setter IDs are separate lifecycle evidence.
                                 range_request_id = range_record['request_id']
-                                if self._restore_export_range(plan, report, profile.timeout, cancel):
+                                if self._restore_export_range(
+                                    plan, report, profile.timeout, cancel
+                                ):
                                     if cancel():
                                         report['status'] = 'cancelled'
                                     else:
                                         observed = self.cache_observer(plan_id, range_request_id)
                                         report["cache_verification"] = verify_time_samples(
-                                            plan["range"], observed, source=self.session,
-                                            recording_id=plan_id, stop_request_id=range_request_id,
+                                            plan["range"],
+                                            observed,
+                                            source=self.session,
+                                            recording_id=plan_id,
+                                            stop_request_id=range_request_id,
                                             topology_policy=self.adapter.contract.topology_policy,
                                         )
-                                        report['sample_coverage_state'] = 'verified_authored_usd_cache'
+                                        report['sample_coverage_state'] = (
+                                            'verified_authored_usd_cache'
+                                        )
                         elif synchronous_range and simulation["status"] == "completed":
                             report["status"] = "cancelled"
                     if report["recording_active"] is True and not synchronous_range:
@@ -549,7 +652,9 @@ class AnimationRunner:
                                 )
                                 report["recording_active"] = state.recording
                                 if state.recording is not True:
-                                    raise SimulationError("RECORDING_MODE_DISABLED_BEFORE_WORKFLOW_STOP")
+                                    raise SimulationError(
+                                        "RECORDING_MODE_DISABLED_BEFORE_WORKFLOW_STOP"
+                                    )
                                 self.recording_context.require_owned_mode(plan_id, state)
                             role, stop = plan["operations"][-1]
                             report.update(recording_active=None, effect_state="unknown")
@@ -598,7 +703,9 @@ class AnimationRunner:
                                 cleanup_required=True,
                                 reason_code="SAFE_RECORDING_STOP_UNAVAILABLE",
                             )
-                    elif report["recording_active"] is None or (synchronous_range and report["recording_active"] is True):
+                    elif report["recording_active"] is None or (
+                        synchronous_range and report["recording_active"] is True
+                    ):
                         report.update(
                             status="recovery_required",
                             cleanup_required=True,
@@ -616,9 +723,13 @@ class AnimationRunner:
                 reason_code=error.reason_code
                 if isinstance(error, SimulationError)
                 else "ANIMATION_ADAPTER_ERROR",
-                cleanup_required=(report["recording_start_attempted"] or report["recording_range_attempted"])
-                and (report["recording_active"] is not False
-                     or (synchronous_range and not report.get('export_range_restored', False))),
+                cleanup_required=(
+                    report["recording_start_attempted"] or report["recording_range_attempted"]
+                )
+                and (
+                    report["recording_active"] is not False
+                    or (synchronous_range and not report.get('export_range_restored', False))
+                ),
             )
             if getattr(error, "missing_native_surfaces", None):
                 report["missing_native_surfaces"] = list(error.missing_native_surfaces)
@@ -656,8 +767,11 @@ class AnimationRunner:
             verification = record["cache_verification"]
             fresh = self.cache_observer(plan_id, verification["stop_request_id"])
             verify_time_samples(
-                record["range"], fresh, source=self.session,
-                recording_id=plan_id, stop_request_id=verification["stop_request_id"],
+                record["range"],
+                fresh,
+                source=self.session,
+                recording_id=plan_id,
+                stop_request_id=verification["stop_request_id"],
                 topology_policy=self.adapter.contract.topology_policy,
                 allow_partial=not verification["complete"],
             )

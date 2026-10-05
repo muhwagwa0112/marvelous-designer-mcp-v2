@@ -106,8 +106,16 @@ def _expected_command(launched, root):
         if type(sid) is not str or not sid or type(session_id) is not int:
             raise ValueError("BROKER_LAUNCH_IDENTITY_MISMATCH")
         return [
-            str(Path(sys.executable).resolve()), "-m", "marvd_mcp.cli", "--root", str(root),
-            "broker-serve", "--expected-user-sid", sid, "--expected-session-id", str(session_id),
+            str(Path(sys.executable).resolve()),
+            "-m",
+            "marvd_mcp.cli",
+            "--root",
+            str(root),
+            "broker-serve",
+            "--expected-user-sid",
+            sid,
+            "--expected-session-id",
+            str(session_id),
         ]
     return [sys.executable, "-m", "marvd_mcp.cli", "--root", str(root), "broker-serve"]
 

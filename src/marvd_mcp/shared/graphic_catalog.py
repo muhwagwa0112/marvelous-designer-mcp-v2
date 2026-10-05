@@ -2,7 +2,6 @@
 
 from .codec import loads
 
-
 # Observed in MD 2026.1.149; older documentation uses a different enum order.
 # Raw native integers are never translated through this table.
 GRAPHIC_FACE_MAPPINGS = {"MD2026.1.149": {"both": 0, "front": 1, "back": 2}}
@@ -31,8 +30,11 @@ def parse_style_catalog(value):
             raise ValueError("STYLE_CATALOG_ENTRY_INVALID")
         index, name = row.get("Index"), row.get("Name")
         if (
-            type(index) is not int or not 0 <= index <= 16383
-            or type(name) is not str or not name or "\x00" in name
+            type(index) is not int
+            or not 0 <= index <= 16383
+            or type(name) is not str
+            or not name
+            or "\x00" in name
             or index in catalog
         ):
             raise ValueError("STYLE_CATALOG_ENTRY_INVALID_OR_DUPLICATE_INDEX")

@@ -105,26 +105,33 @@ class JobStore:
             ):
                 return job  # The uncertain chunk has no correlated dispatch to observe.
             result = dispatcher.observe(request_id)
-            if not result.get("authenticated_response") or result.get("transport_state") != "responded":
+            if (
+                not result.get("authenticated_response")
+                or result.get("transport_state") != "responded"
+            ):
                 return job
             if result.get("request_id") != request_id:
                 raise ValueError("Late response request does not match the job")
             if job.capability_id == "workflow.simulation_chunks":
                 progress = dict(job.result or {})
                 native = progress.get("native_result") or {}
-                if (native.get("request_id") != request_id
-                        or native.get("capability_id") != result.get("capability_id")):
+                if native.get("request_id") != request_id or native.get(
+                    "capability_id"
+                ) != result.get("capability_id"):
                     raise ValueError("Late response does not match the pending simulation dispatch")
                 pending = progress.get("pending_chunk_steps", 0)
                 completed = progress.get("completed_steps", 0)
                 requested = progress.get("requested_steps", 0)
-                if any(type(value) is not int or value < 0 for value in (pending, completed, requested)):
+                if any(
+                    type(value) is not int or value < 0 for value in (pending, completed, requested)
+                ):
                     raise ValueError("Invalid simulation step accounting")
                 if completed + pending > requested:
                     raise ValueError("Pending simulation chunk exceeds requested steps")
                 confirmed = (
                     result.get("capability_id") == "api.utility_api.Simulate"
-                    and result.get("status") == "ok" and result.get("result") is True
+                    and result.get("status") == "ok"
+                    and result.get("result") is True
                 )
                 if confirmed:
                     completed += pending
@@ -138,12 +145,17 @@ class JobStore:
                     job.status = "unknown_outcome"
                 else:
                     progress["pending_chunk_steps"] = 0
-                    job.status = "completed" if confirmed and completed == requested else "interrupted"
+                    job.status = (
+                        "completed" if confirmed and completed == requested else "interrupted"
+                    )
                 progress["status"] = "ok" if job.status == "completed" else job.status
                 effect = result.get("effect_state", "unknown")
                 progress["effect_state"] = (
-                    "applied" if job.status == "completed"
-                    else "partial" if confirmed or (completed and effect == "none") else effect
+                    "applied"
+                    if job.status == "completed"
+                    else "partial"
+                    if confirmed or (completed and effect == "none")
+                    else effect
                 )
                 job.result = progress
                 self._write(job)
@@ -151,7 +163,8 @@ class JobStore:
             if result.get("capability_id") != job.capability_id:
                 raise ValueError("Late response capability does not match the job")
             job.status = {
-                "ok": "completed", "unknown_outcome": "unknown_outcome",
+                "ok": "completed",
+                "unknown_outcome": "unknown_outcome",
                 "input_required": "input_required",
             }.get(result.get("status"), "failed")
             job.request_id = request_id

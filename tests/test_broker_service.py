@@ -82,8 +82,12 @@ def test_leader_loss_keeps_committed_phase_data_without_resurrecting_job(tmp_pat
     store = JobStore(tmp_path)
     job_id = store.submit('broker.selftest', {'sleep_seconds': 0})['job_id']
     assert store.claim_next()['job_id'] == job_id
-    prefix = {'request_id': 'observed-request', 'effect_state': 'applied',
-              'path': 'owned-cache.usd', 'cache_verified': False}
+    prefix = {
+        'request_id': 'observed-request',
+        'effect_state': 'applied',
+        'path': 'owned-cache.usd',
+        'cache_verified': False,
+    }
     store.record_progress(job_id, 'native_cache_export', prefix)
     assert store.status(job_id)['state'] == 'running'
     assert store.reconcile_running() == [job_id]

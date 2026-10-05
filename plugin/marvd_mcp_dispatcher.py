@@ -187,15 +187,17 @@ def _probe_runtime() -> dict[str, Any]:
             if not isinstance(value, type):
                 continue
             fields = list(dto.public_data_fields(value))
-            option_types.append({
-                "name": name,
-                "fields": fields,
-                "constructor_called": False,
-                "field_values_observed": False,
-                "serializable_fields": [
-                    field for field in dto.DTO_FIELDS.get(name, ()) if field in fields
-                ],
-            })
+            option_types.append(
+                {
+                    "name": name,
+                    "fields": fields,
+                    "constructor_called": False,
+                    "field_values_observed": False,
+                    "serializable_fields": [
+                        field for field in dto.DTO_FIELDS.get(name, ()) if field in fields
+                    ],
+                }
+            )
     except Exception as error:
         option_types.append({"name": "$error", "fields": [], "error": str(error)})
     return {
@@ -220,13 +222,23 @@ def _native_json_input(path: str):
         from ctypes import wintypes
 
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-                                      wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        kernel.CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
         kernel.CreateFileW.restype = wintypes.HANDLE
         kernel.CloseHandle.argtypes = [wintypes.HANDLE]
         handle = kernel.CreateFileW(path, 0x80000000, 1, None, 3, 0x80, None)
         if handle == ctypes.c_void_p(-1).value:
-            raise NativeInputError(f"Pattern JSON cannot be opened for stable reading: {ctypes.WinError(ctypes.get_last_error())}")
+            raise NativeInputError(
+                "Pattern JSON cannot be opened for stable reading: "
+                f"{ctypes.WinError(ctypes.get_last_error())}"
+            )
         try:
             descriptor = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
         except Exception:
@@ -234,7 +246,7 @@ def _native_json_input(path: str):
             raise
         stream = os.fdopen(descriptor, "rb")
     else:
-        stream = open(path, "rb")
+        stream = open(path, "rb")  # noqa: SIM115 - closed by the shared `with stream:` below
     with stream:
         validator = _shared_module("native_pattern_json")
         raw = stream.read(validator.MAX_BYTES + 1)
@@ -253,7 +265,9 @@ def _preflight_pattern_edit(module, function, args, kwargs):
     elif function == "MovePatternPoint":
         values = list(args) if args else [kwargs.get(f"arg{i}") for i in range(4)]
         if len(values) != 4 or type(values[0]) is not int or type(values[1]) is not int:
-            raise NativeInputError("MovePatternPoint requires pattern index, point index and XY coordinates")
+            raise NativeInputError(
+                "MovePatternPoint requires pattern index, point index and XY coordinates"
+            )
         if values[0] < 0 or values[0] >= module.GetPatternCount() or values[1] < 0:
             raise NativeInputError("Point-edit target is outside the current pattern list")
         if any(type(v) not in (int, float) or not math.isfinite(v) for v in values[2:]):
@@ -292,6 +306,7 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
     args = _decode(operation.get("args", []))
     kwargs = _decode(operation.get("kwargs", {}))
     native_entered = False
+
     def call():
         nonlocal native_entered
         native_entered = True
@@ -309,7 +324,10 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
                 )
         if module_name == "utility_api" and function_name == "Simulate":
             _shared_module("simulation_limits").simulation_steps(args, kwargs)
-        if module_name == "pattern_api" and function_name in {"CreatePatternWithPoints", "MovePatternPoint"}:
+        if module_name == "pattern_api" and function_name in {
+            "CreatePatternWithPoints",
+            "MovePatternPoint",
+        }:
             _preflight_pattern_edit(module, function_name, args, kwargs)
         if module_name == "pattern_api" and function_name == "ImportPatternJSON":
             path = args[0] if args else kwargs.get("arg0", kwargs.get("_path"))
@@ -683,16 +701,28 @@ def _claim_request(*, allow_legacy: bool = True) -> tuple[Path, dict[str, Any]] 
             # A discarded queue item must settle explicitly; otherwise a timed-out
             # client can never distinguish expiry from a still-running native call.
             secret = SECRET_PATH.read_bytes() if SECRET_PATH.is_file() else b""
-            if len(secret) >= 32 and _verify(request, secret) and request.get("request_id") == source.stem:
-                operation = request.get("operation") if isinstance(request.get("operation"), dict) else {}
+            if (
+                len(secret) >= 32
+                and _verify(request, secret)
+                and request.get("request_id") == source.stem
+            ):
+                operation = (
+                    request.get("operation") if isinstance(request.get("operation"), dict) else {}
+                )
                 response = {
-                    "status": "precondition_failed", "request_id": source.stem,
-                    "session_id": request.get("session_id"), "protocol_version": PROTOCOL_VERSION,
-                    "target_pid": os.getpid(), "target_instance": request.get("target_instance"),
+                    "status": "precondition_failed",
+                    "request_id": source.stem,
+                    "session_id": request.get("session_id"),
+                    "protocol_version": PROTOCOL_VERSION,
+                    "target_pid": os.getpid(),
+                    "target_instance": request.get("target_instance"),
                     "capability_id": operation.get("capability_id", "unknown"),
                     "route": "python_api" if operation.get("kind") == "api" else "workflow",
-                    "changed": False, "effect_state": "none", "native_started": False,
-                    "success_scope": "not_executed", "result": None,
+                    "changed": False,
+                    "effect_state": "none",
+                    "native_started": False,
+                    "success_scope": "not_executed",
+                    "result": None,
                     "reason_code": "REQUEST_EXPIRED_BEFORE_DISPATCH",
                     "error": "Request deadline expired before native entry",
                 }
@@ -718,11 +748,13 @@ def _refresh_view() -> dict[str, Any]:
         if not callable(refresh):
             return {"status": "unavailable", "pixels_verified": False}
         value = refresh()
-        return {"status": "failed" if value is False else "call_returned",
-                "pixels_verified": False}
+        return {"status": "failed" if value is False else "call_returned", "pixels_verified": False}
     except Exception as error:
-        return {"status": "failed", "error": f"{type(error).__name__}: {error}",
-                "pixels_verified": False}
+        return {
+            "status": "failed",
+            "error": f"{type(error).__name__}: {error}",
+            "pixels_verified": False,
+        }
 
 
 def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
@@ -781,12 +813,17 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             kind = operation.get("kind")
             saving = (
                 kind == "workflow" and operation.get("workflow") in {"checkpoint", "save_project"}
-            ) or (kind == "api" and operation.get("module") == "export_api"
-                  and operation.get("function") in {"ExportZPrj", "ExportZPrjW", "ExportSnapshot3D"})
+            ) or (
+                kind == "api"
+                and operation.get("module") == "export_api"
+                and operation.get("function") in {"ExportZPrj", "ExportZPrjW", "ExportSnapshot3D"}
+            )
             if saving:
                 response["viewport_refresh"] = _refresh_view()
                 if response["viewport_refresh"]["status"] != "call_returned":
-                    response["warnings"].append("Viewport refresh unavailable or failed; output may use a stale view.")
+                    response["warnings"].append(
+                        "Viewport refresh unavailable or failed; output may use a stale view."
+                    )
             response["changed"] = request.get("risk") != "read_only"
             response["effect_state"] = "unknown" if response["changed"] else "none"
             if kind == "probe":
@@ -795,10 +832,12 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                 response["changed"] = False
                 response["effect_state"] = "none"
                 response["native_started"] = False
+
                 def entered():
                     response["native_started"] = True
                     response["changed"] = request.get("risk") != "read_only"
                     response["effect_state"] = "unknown" if response["changed"] else "none"
+
                 value = _invoke_api(operation, before_native=entered)
             elif kind == "workflow":
                 value = _workflow(str(operation.get("workflow")), operation.get("kwargs", {}))
@@ -809,16 +848,40 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             if kind == "workflow" and operation.get("workflow") in {"checkpoint", "save_project"}:
                 response["success_scope"] = "artifact_presence"
             response["result"] = _serialize(value)
-            if kind == "workflow" and operation.get("workflow") in {"import_obj_trim", "arrangement_context", "arrange_pattern", "list_graphic_styles", "place_graphic"}:
-                if isinstance(value, dict):
-                    for field in ("status", "changed", "effect_state", "native_started", "reason_code", "error", "success_scope"):
-                        if field in value:
-                            response[field] = value[field]
-                    if (response["status"] == "ok" and value.get("native_started")
-                            and operation.get("workflow") in {"import_obj_trim", "arrange_pattern", "place_graphic"}):
-                        response["viewport_refresh"] = _refresh_view()
-                        if response["viewport_refresh"]["status"] != "call_returned":
-                            response["warnings"].append("Native workflow returned; viewport refresh failed or is unavailable.")
+            if (
+                kind == "workflow"
+                and operation.get("workflow")
+                in {
+                    "import_obj_trim",
+                    "arrangement_context",
+                    "arrange_pattern",
+                    "list_graphic_styles",
+                    "place_graphic",
+                }
+                and isinstance(value, dict)
+            ):
+                for field in (
+                    "status",
+                    "changed",
+                    "effect_state",
+                    "native_started",
+                    "reason_code",
+                    "error",
+                    "success_scope",
+                ):
+                    if field in value:
+                        response[field] = value[field]
+                if (
+                    response["status"] == "ok"
+                    and value.get("native_started")
+                    and operation.get("workflow")
+                    in {"import_obj_trim", "arrange_pattern", "place_graphic"}
+                ):
+                    response["viewport_refresh"] = _refresh_view()
+                    if response["viewport_refresh"]["status"] != "call_returned":
+                        response["warnings"].append(
+                            "Native workflow returned; viewport refresh failed or is unavailable."
+                        )
             if kind == "api" and operation.get("module") == "utility_api":
                 function = operation.get("function")
                 if function == "Simulate" and value is True:
@@ -826,12 +889,22 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                     response["success_scope"] = "native_solver_steps_returned"
                     response["viewport_refresh"] = _refresh_view()
                     if response["viewport_refresh"]["status"] != "call_returned":
-                        response["warnings"].append("Solver call completed; viewport refresh failed or is unavailable. Do not replay simulation to refresh the view.")
+                        response["warnings"].append(
+                            "Solver call completed; viewport refresh failed or is unavailable. "
+                            "Do not replay simulation to refresh the view."
+                        )
                 elif function == "SetGraphicStyleToGraphic":
-                    response["warnings"].append("Native reassignment can reset graphic dimensions and position. Item indices follow insertion order, not pattern order; layout preservation is not asserted.")
+                    response["warnings"].append(
+                        "Native reassignment can reset graphic dimensions and position. "
+                        "Item indices follow insertion order, not pattern order; "
+                        "layout preservation is not asserted."
+                    )
             if kind == "api" and operation.get("module") == "import_api" and value is False:
                 response["status"] = "error"
-                response["error"] = "Native import returned False; partial effects are unknown. Inspect the scene before any retry."
+                response["error"] = (
+                    "Native import returned False; partial effects are unknown. "
+                    "Inspect the scene before any retry."
+                )
                 response["reason_code"] = "NATIVE_IMPORT_RETURNED_FALSE"
     except NativeInputError as error:
         response["status"] = "precondition_failed"
@@ -904,7 +977,8 @@ def _running_in_md() -> bool:
     executable = ctypes.create_unicode_buffer(32768)
     kernel32.GetModuleFileNameW(None, executable, len(executable))
     return Path(executable.value).name.lower() in {
-        "marvelousdesigner_personal.exe", "marvelousdesigner.exe"
+        "marvelousdesigner_personal.exe",
+        "marvelousdesigner.exe",
     }
 
 
@@ -948,9 +1022,10 @@ def main() -> None:
         # MD's script globals may be reused by another menu entry. Give the
         # resident handlers their own retained module before the script returns.
         path = Path(__file__).resolve()
-        name = "_marvd_mcp_v2_dispatcher_" + hashlib.sha256(
-            str(path).encode("utf-8") + path.read_bytes()
-        ).hexdigest()
+        name = (
+            "_marvd_mcp_v2_dispatcher_"
+            + hashlib.sha256(str(path).encode("utf-8") + path.read_bytes()).hexdigest()
+        )
         if name in sys.modules:
             sys.modules[name].main()
             return

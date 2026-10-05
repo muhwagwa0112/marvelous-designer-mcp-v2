@@ -10,8 +10,14 @@ from .contracts import runtime_fingerprint
 def _current_cadence_complete(result):
     # The current-document runner deliberately cannot certify external motion.
     # Its actual recording/cache guarantees qualify cadence, not the complete journey.
-    return result.get('status') == 'completed' and all(result.get(key) is True for key in (
-        'native_recording_verified', 'recording_complete', 'exported_cache_geometry_verified'))
+    return result.get('status') == 'completed' and all(
+        result.get(key) is True
+        for key in (
+            'native_recording_verified',
+            'recording_complete',
+            'exported_cache_geometry_verified',
+        )
+    )
 
 
 def build_domain_factories(bridge):
@@ -76,8 +82,11 @@ def build_domain_factories(bridge):
             # transition before ordinary export. Never resolve the sentinel
             # against the broker's working directory as an original file.
             raise ValueError('EXPORT_UNSAVED_PROJECT_REQUIRES_CHECKPOINT')
-        protected = ((Path(session.original_path),)
-                     if session.original_path and session.original_path != 'NULL' else ())
+        protected = (
+            (Path(session.original_path),)
+            if session.original_path and session.original_path != 'NULL'
+            else ()
+        )
         consumer = None
         if config.get('consumer') is not None:
             consumer_config = dict(config['consumer'])
@@ -150,7 +159,10 @@ def build_domain_factories(bridge):
                 from .artifacts.usd_normalization import with_usd_normals_compatibility
 
                 return with_usd_normals_compatibility(
-                    exported, Path(exported['staging_path']) / profile.expected_files[0], cancel=cancel)
+                    exported,
+                    Path(exported['staging_path']) / profile.expected_files[0],
+                    cancel=cancel,
+                )
             return exported
 
         # The animation factory can reuse this exact installed runner/compiler;
@@ -215,7 +227,8 @@ def build_domain_factories(bridge):
             # Refuse that known limitation before checkpointing or creating any panels.
             if any(seam.first.pattern_id == seam.second.pattern_id for seam in recipe.seams):
                 return {
-                    "status": "precondition_failed", "effect_state": "none",
+                    "status": "precondition_failed",
+                    "effect_state": "none",
                     "reason_code": "RECIPE_SELF_SEWING_TARGET",
                     "requested_operation_state": "not_submitted",
                 }
@@ -241,24 +254,36 @@ def build_domain_factories(bridge):
         )
         arrangement_context = None
         arrangement_config = config['arrangement_observer']
-        if isinstance(arrangement_config, dict) and arrangement_config.get('kind') == 'matched_motion_obj':
+        if (
+            isinstance(arrangement_config, dict)
+            and arrangement_config.get('kind') == 'matched_motion_obj'
+        ):
             from .native_arrangement import NativeMotionArrangementObserver
             from .simulation_geometry import NativeObjGeometryObserver
 
             def mesh_reader(key, kind):
                 name = arrangement_config[key]
-                return NativeObjGeometryObserver(session, export_factory(session, name),
-                    profile_config=configuration('export', name), target_kind=kind)
+                return NativeObjGeometryObserver(
+                    session,
+                    export_factory(session, name),
+                    profile_config=configuration('export', name),
+                    target_kind=kind,
+                )
 
             arrangement_context = NativeMotionArrangementObserver(
-                session, mesh_reader('garment_export_profile', 'garment'),
-                mesh_reader('avatar_export_profile', 'avatar'))
+                session,
+                mesh_reader('garment_export_profile', 'garment'),
+                mesh_reader('avatar_export_profile', 'avatar'),
+            )
             arrangement_observer = arrangement_context
         else:
             observation = bridge.observation_adapters.get(arrangement_config)
             if observation is None:
                 raise ValueError("ARRANGEMENT_OBSERVER_UNAVAILABLE")
-            arrangement_observer = lambda snapshot: observation(session, snapshot)
+
+            def arrangement_observer(snapshot):
+                return observation(session, snapshot)
+
         continuity = None
         if config.get('continuity_evidence') is not None:
             from .presets.simulation_profiles import ContinuityEvidence
@@ -335,8 +360,13 @@ def build_domain_factories(bridge):
                 from .animation_motion import load_motion
 
                 motion = MotionSource(avatar.path, avatar.source_sha256, avatar.pose_sha256, True)
-                loaded = load_motion(session, configuration('animation', config['motion_load_profile']),
-                                     motion, cancel=cancel, avatar=avatar)
+                loaded = load_motion(
+                    session,
+                    configuration('animation', config['motion_load_profile']),
+                    motion,
+                    cancel=cancel,
+                    avatar=avatar,
+                )
                 if loaded.get('loaded_verified') is not True:
                     return loaded
                 runner.arrangement_context.bind_loaded_motion(avatar, motion, loaded)
@@ -349,23 +379,25 @@ def build_domain_factories(bridge):
     def animation_factory(session, profile_id):
         from .adapters.animation import AnimationAdapter, MotionSource, RecordingContract
         from .adapters.avatar import AvatarSource
-        from .workflows.animation import AnimationRunner
-        from .workflows.export import ExportRunner
+        from .native_animation_cache import (
+            USD_CACHE_READER,
+            NativeStoppedCacheObserver,
+            NativeUsdRecordingCacheReader,
+        )
         from .native_animation_recording import (
             AnimationObservationUnavailable,
             NativeRecordingObserver,
         )
-        from .native_animation_cache import (
-            NativeStoppedCacheObserver,
-            NativeUsdRecordingCacheReader,
-            USD_CACHE_READER,
-        )
+        from .workflows.animation import AnimationRunner
+        from .workflows.export import ExportRunner
 
         config = configuration("animation", profile_id)
         if config.get('kind') == 'native_current_animation':
             from .current_animation import NativeCurrentAnimationRunner
 
-            return NativeCurrentAnimationRunner(session, config, export_factory=export_factory).handler()
+            return NativeCurrentAnimationRunner(
+                session, config, export_factory=export_factory
+            ).handler()
         from .animation_motion import load_motion
 
         if config.get('kind') == 'motion_load':
@@ -381,9 +413,12 @@ def build_domain_factories(bridge):
                     from .adapters.simulation import settled_result
 
                     if settled_result(receipt):
-                        return {**result, 'status': 'completed',
-                                'native_started': receipt.get('native_started'),
-                                'postcondition_state': receipt.get('postcondition_state')}
+                        return {
+                            **result,
+                            'status': 'completed',
+                            'native_started': receipt.get('native_started'),
+                            'postcondition_state': receipt.get('postcondition_state'),
+                        }
                 return result
 
             return execute_load
@@ -404,8 +439,11 @@ def build_domain_factories(bridge):
                     if type(payload) is not dict or set(payload) != {"avatar", "motion", "range"}:
                         raise ValueError("ANIMATION_PAYLOAD_FIELDS_INVALID")
                     if cancel():
-                        return {"status": "cancelled", "effect_state": "none",
-                                "animation_complete": False}
+                        return {
+                            "status": "cancelled",
+                            "effect_state": "none",
+                            "animation_complete": False,
+                        }
                     from copy import deepcopy
 
                     return deepcopy(refusal)
@@ -416,6 +454,7 @@ def build_domain_factories(bridge):
             "roles": config["roles"],
         }
         from .presets.simulation_profiles import SimulationError
+
         try:
             simulation, simulation_profile = make_simulation(session, simulation_config)
         except SimulationError as error:
@@ -427,35 +466,44 @@ def build_domain_factories(bridge):
             def execute_profile_unavailable(payload, *, cancel=lambda: False):
                 if type(payload) is not dict or set(payload) != {'avatar', 'motion', 'range'}:
                     raise ValueError('ANIMATION_PAYLOAD_FIELDS_INVALID')
-                return {'status': 'cancelled' if cancel() else 'blocked',
-                        'reason_code': reason, 'effect_state': 'none',
-                        'native_mutation_started': False, 'animation_complete': False,
-                        'scope': 'profile_preflight'}
+                return {
+                    'status': 'cancelled' if cancel() else 'blocked',
+                    'reason_code': reason,
+                    'effect_state': 'none',
+                    'native_mutation_started': False,
+                    'animation_complete': False,
+                    'scope': 'profile_preflight',
+                }
 
             return execute_profile_unavailable
         linked_export = 'export_profile_id' in config
         if linked_export:
             if set(config) & {'export', 'export_capability', 'export_options', 'output_root'}:
                 raise ValueError('ANIMATION_EXPORT_PROFILE_AMBIGUOUS')
-            from .adapters.export import compile_export_options, export_operation as compiled_export_operation
+            from .adapters.export import compile_export_options
+            from .adapters.export import export_operation as compiled_export_operation
 
             handler = export_factory(session, config['export_profile_id'])
             exporter = getattr(handler, 'export_runner', None)
             export_profile = getattr(handler, 'export_profile', None)
-            if (exporter is None or export_profile is None
-                    or export_profile.animation_scope != 'cloth_cache'
-                    or export_profile.format != 'usd'
-                    or export_profile.options.get('bCreateClothCacheAnimation') is not True
-                    or export_profile.options.get('bExportGarment') is not True
-                    or export_profile.options.get('bExportAvatar') is not False
-                    or (export_profile.usd_options or {}).get('m_bExportSimulationData') is not False
-                    or export_profile.usd_options.get('m_bAssignGarment') is not True
-                    or export_profile.usd_options.get('m_bAssignAvatar') is not False
-                    or export_profile.usd_options.get('m_bAssignSceneNProp') is not False):
+            if (
+                exporter is None
+                or export_profile is None
+                or export_profile.animation_scope != 'cloth_cache'
+                or export_profile.format != 'usd'
+                or export_profile.options.get('bCreateClothCacheAnimation') is not True
+                or export_profile.options.get('bExportGarment') is not True
+                or export_profile.options.get('bExportAvatar') is not False
+                or (export_profile.usd_options or {}).get('m_bExportSimulationData') is not False
+                or export_profile.usd_options.get('m_bAssignGarment') is not True
+                or export_profile.usd_options.get('m_bAssignAvatar') is not False
+                or export_profile.usd_options.get('m_bAssignSceneNProp') is not False
+            ):
                 raise ValueError('ANIMATION_GARMENT_CACHE_PROFILE_REQUIRED')
             output_root = exporter.output_root.resolve()
             export_config = {
-                'format': export_profile.format, 'filename': export_profile.expected_files[0],
+                'format': export_profile.format,
+                'filename': export_profile.expected_files[0],
                 'expected_files': list(export_profile.expected_files),
                 'required_level': export_profile.required_level,
                 'require_uv': export_profile.require_uv,
@@ -463,7 +511,8 @@ def build_domain_factories(bridge):
                 'consumer_id': export_profile.consumer_id,
             }
             native_options = compile_export_options(
-                export_profile, exporter.binding, runtime_fingerprint=exporter.runtime_fingerprint)
+                export_profile, exporter.binding, runtime_fingerprint=exporter.runtime_fingerprint
+            )
 
             def export_operation(path, metadata):
                 return compiled_export_operation(export_profile, Path(path), native_options)
@@ -486,13 +535,20 @@ def build_domain_factories(bridge):
                 raise ValueError('OPENUSD_CACHE_DEPENDENCY_UNAVAILABLE') from error
             if recording_context is not None:
                 cache_reader = NativeUsdRecordingCacheReader(
-                    session, mesh_paths=(config.get('cache_mesh_paths') if linked_export
-                                         else config['cache_mesh_paths']), recording=recording_context
+                    session,
+                    mesh_paths=(
+                        config.get('cache_mesh_paths')
+                        if linked_export
+                        else config['cache_mesh_paths']
+                    ),
+                    recording=recording_context,
                 )
             else:
                 if config['export_cache_reader'] == USD_CACHE_READER:
                     raise ValueError('NATIVE_RECORDING_CONTEXT_REQUIRED')
-                cache_reader_impl = UsdExportCacheReader(session, mesh_paths=config['cache_mesh_paths'])
+                cache_reader_impl = UsdExportCacheReader(
+                    session, mesh_paths=config['cache_mesh_paths']
+                )
 
                 def cache_reader(observed_session, path, record_id, stop_id):
                     if observed_session is not session:
@@ -536,8 +592,11 @@ def build_domain_factories(bridge):
             if recording_context is None:
                 raise ValueError('NATIVE_RECORDING_CONTEXT_REQUIRED')
             cache_observer = cache_observer.bind(
-                session, recording=recording_context, reader=cache_reader,
-                output_root=output_root, profile=export_config,
+                session,
+                recording=recording_context,
+                reader=cache_reader,
+                output_root=output_root,
+                profile=export_config,
                 operation_factory=export_operation,
                 topology_policy=config['recording_contract'].get('topology_policy', 'fixed'),
                 runtime_fingerprint=config['recording_contract']['runtime_fingerprint'],
@@ -563,13 +622,19 @@ def build_domain_factories(bridge):
         def run_external(payload, progress, *, cancel=lambda: False):
             if type(payload) is not dict or set(payload) != {"avatar", "motion", "range"}:
                 raise ValueError("ANIMATION_PAYLOAD_FIELDS_INVALID")
-            if (config.get('cadence_profile')
-                    and config.get('cadence_measurement_only') is not True
-                    and 'measure_motion_cadence' in bridge.domain_profiles.get('animation', {})):
-                return {'status': 'precondition_failed', 'effect_state': 'none',
-                        'animation_complete': False, 'native_mutation_started': False,
-                        'reason_code': 'HOST_CADENCE_MEASUREMENT_REQUIRED',
-                        'calibration_profile': 'measure_motion_cadence'}
+            if (
+                config.get('cadence_profile')
+                and config.get('cadence_measurement_only') is not True
+                and 'measure_motion_cadence' in bridge.domain_profiles.get('animation', {})
+            ):
+                return {
+                    'status': 'precondition_failed',
+                    'effect_state': 'none',
+                    'animation_complete': False,
+                    'native_mutation_started': False,
+                    'reason_code': 'HOST_CADENCE_MEASUREMENT_REQUIRED',
+                    'calibration_profile': 'measure_motion_cadence',
+                }
             motion = MotionSource(**payload['motion'])
             from .adapters.animation import compile_animation_range
             from .adapters.avatar import validate_source_files
@@ -595,20 +660,37 @@ def build_domain_factories(bridge):
                 publish('motion_load', loaded)
             if loaded.get('loaded_verified') is not True:
                 return loaded
-            samples = ((loaded.get('observation') or {}).get('frame_range') or {}).get('sample_frames')
-            if (not samples or payload['range']['start_frame'] < samples[0]['host_frame']
-                    or payload['range']['end_frame'] > samples[-1]['host_frame']):
+            samples = ((loaded.get('observation') or {}).get('frame_range') or {}).get(
+                'sample_frames'
+            )
+            if (
+                not samples
+                or payload['range']['start_frame'] < samples[0]['host_frame']
+                or payload['range']['end_frame'] > samples[-1]['host_frame']
+            ):
                 raise ValueError('ANIMATION_REQUESTED_RANGE_OUTSIDE_OBSERVED_SOURCE')
-            initial_frame = session.call({
-                'kind': 'api', 'capability_id': 'api.utility_api.MoveAnimationFrame',
-                'module': 'utility_api', 'function': 'MoveAnimationFrame', 'workflow': None,
-                'args': [float(payload['range']['start_frame'])], 'kwargs': {},
-            }, observed_preconditions=('owned_fixture_checkpoint',))
+            initial_frame = session.call(
+                {
+                    'kind': 'api',
+                    'capability_id': 'api.utility_api.MoveAnimationFrame',
+                    'module': 'utility_api',
+                    'function': 'MoveAnimationFrame',
+                    'workflow': None,
+                    'args': [float(payload['range']['start_frame'])],
+                    'kwargs': {},
+                },
+                observed_preconditions=('owned_fixture_checkpoint',),
+            )
             from .adapters.simulation import settled_result
+
             progress['initial_frame'] = initial_frame
             if not settled_result(initial_frame):
-                return {**progress, 'status': 'recovery_required', 'animation_complete': False,
-                        'effect_state': initial_frame.get('effect_state', 'unknown')}
+                return {
+                    **progress,
+                    'status': 'recovery_required',
+                    'animation_complete': False,
+                    'effect_state': initial_frame.get('effect_state', 'unknown'),
+                }
             if recording_context is not None:
                 recording_context.bind_loaded_motion(motion, loaded, session.inspect())
             if simulation.arrangement_context is not None:
@@ -624,56 +706,88 @@ def build_domain_factories(bridge):
                 prepared = simulation.run(preparation['id'], cancel=cancel)
                 progress['simulation_preparation'] = prepared
                 if prepared.get('status') != 'completed':
-                    return {**progress, 'status': prepared.get('status', 'failed'),
-                            'reason_code': prepared.get('reason_code'),
-                            'effect_state': prepared.get('effect_state', 'unknown'),
-                            'animation_complete': False}
+                    return {
+                        **progress,
+                        'status': prepared.get('status', 'failed'),
+                        'reason_code': prepared.get('reason_code'),
+                        'effect_state': prepared.get('effect_state', 'unknown'),
+                        'animation_complete': False,
+                    }
                 start = payload['range']['start_frame']
                 end = min(start + 2, payload['range']['end_frame'])
                 cadence = NativeCurrentAnimationRunner(
-                    session, configuration('animation', config['cadence_profile']),
-                    export_factory=export_factory).handler()(
-                        {'start_frame': start, 'end_frame': end, 'fps': payload['range']['fps']},
-                        cancel=cancel)
+                    session,
+                    configuration('animation', config['cadence_profile']),
+                    export_factory=export_factory,
+                ).handler()(
+                    {'start_frame': start, 'end_frame': end, 'fps': payload['range']['fps']},
+                    cancel=cancel,
+                )
                 progress['cadence_measurement'] = cadence
                 if callable(publish):
                     publish('cadence_measurement', cadence)
                 if not _current_cadence_complete(cadence):
                     status = cadence.get('status', 'failed')
-                    return {'status': 'failed' if status in {'completed', 'ok'} else status,
-                            'motion_load': loaded,
-                            'cadence_measurement': cadence, 'animation_complete': False,
-                            'reason_code': cadence.get('reason_code') or 'CADENCE_RECORDING_INCOMPLETE',
-                            'effect_state': cadence.get('effect_state', 'unknown')}
+                    return {
+                        'status': 'failed' if status in {'completed', 'ok'} else status,
+                        'motion_load': loaded,
+                        'cadence_measurement': cadence,
+                        'animation_complete': False,
+                        'reason_code': cadence.get('reason_code') or 'CADENCE_RECORDING_INCOMPLETE',
+                        'effect_state': cadence.get('effect_state', 'unknown'),
+                    }
                 if config.get('cadence_measurement_only') is True:
-                    return {**progress, 'status': 'completed',
-                            'scope': 'measured_host_recording_cadence',
-                            'animation_complete': False,
-                            'effect_state': cadence['effect_state'],
-                            'native_started': cadence['native_started'],
-                            'postcondition_state': cadence['postcondition_state'],
-                            'native_result': cadence['native_result'],
-                            'full_animation_lifecycle_executed': False}
+                    return {
+                        **progress,
+                        'status': 'completed',
+                        'scope': 'measured_host_recording_cadence',
+                        'animation_complete': False,
+                        'effect_state': cadence['effect_state'],
+                        'native_started': cadence['native_started'],
+                        'postcondition_state': cadence['postcondition_state'],
+                        'native_result': cadence['native_result'],
+                        'full_animation_lifecycle_executed': False,
+                    }
                 bound = recording_context.loaded
                 recording_context.loaded['recording_cache'] = {
-                    **{k: bound[k] for k in ('instance', 'document_id', 'document_generation',
-                                            'import_request_id')},
+                    **{
+                        k: bound[k]
+                        for k in (
+                            'instance',
+                            'document_id',
+                            'document_generation',
+                            'import_request_id',
+                        )
+                    },
                     'path': cadence['cache_artifact']['path'],
                     'cache_sha256': cadence['cache_artifact']['sha256'],
                     'mesh_paths': cadence['cache_observation']['mesh_paths'],
                     'export_receipt': cadence['export']['native_result'],
                 }
                 # Return to the requested initial sample before preparation.
-                moved = session.call({
-                    'kind': 'api', 'capability_id': 'api.utility_api.MoveAnimationFrame',
-                    'module': 'utility_api', 'function': 'MoveAnimationFrame', 'workflow': None,
-                    'args': [float(start)], 'kwargs': {},
-                }, observed_preconditions=('owned_fixture_checkpoint',))
+                moved = session.call(
+                    {
+                        'kind': 'api',
+                        'capability_id': 'api.utility_api.MoveAnimationFrame',
+                        'module': 'utility_api',
+                        'function': 'MoveAnimationFrame',
+                        'workflow': None,
+                        'args': [float(start)],
+                        'kwargs': {},
+                    },
+                    observed_preconditions=('owned_fixture_checkpoint',),
+                )
                 from .adapters.simulation import settled_result
+
                 if not settled_result(moved):
-                    return {'status': 'recovery_required', 'motion_load': loaded,
-                            'cadence_measurement': cadence, 'initial_frame_result': moved,
-                            'animation_complete': False, 'effect_state': moved.get('effect_state', 'unknown')}
+                    return {
+                        'status': 'recovery_required',
+                        'motion_load': loaded,
+                        'cadence_measurement': cadence,
+                        'initial_frame_result': moved,
+                        'animation_complete': False,
+                        'effect_state': moved.get('effect_state', 'unknown'),
+                    }
             plan = runner.prepare(
                 avatar=avatar,
                 motion=motion,
@@ -688,17 +802,23 @@ def build_domain_factories(bridge):
             progress['export'] = exported
             imported_receipt = loaded.get('result') or {}
             exported_receipt = exported.get('native_result') or {}
-            complete = (loaded.get('loaded_verified') is True
-                        and recorded.get('status') == 'completed'
-                        and exported.get('animation_complete') is True
-                        and all(settled_result(receipt) and receipt.get('native_started') is True
-                                for receipt in (imported_receipt, exported_receipt)))
+            complete = (
+                loaded.get('loaded_verified') is True
+                and recorded.get('status') == 'completed'
+                and exported.get('animation_complete') is True
+                and all(
+                    settled_result(receipt) and receipt.get('native_started') is True
+                    for receipt in (imported_receipt, exported_receipt)
+                )
+            )
             return {
                 "status": "completed" if complete else "failed",
                 "animation_complete": complete,
                 "native_started": imported_receipt.get('native_started'),
                 "postcondition_state": 'passed' if complete else 'unavailable',
-                "reason_code": None if complete else exported.get('reason_code') or 'EXTERNAL_ANIMATION_INCOMPLETE',
+                "reason_code": None
+                if complete
+                else exported.get('reason_code') or 'EXTERNAL_ANIMATION_INCOMPLETE',
                 "recording": recorded,
                 "export": exported,
                 "motion_load": loaded,
@@ -714,25 +834,42 @@ def build_domain_factories(bridge):
                 if not progress:
                     raise
                 arrangement = simulation.arrangement_context
-                exports = ([] if arrangement is None else
-                           [*arrangement.garment.records, *arrangement.avatar.records])
-                unknown = (getattr(session, 'recovery_required', False)
-                           or any(v.get('effect_state') == 'unknown' for v in progress.values())
-                           or any(row.get('export', {}).get('effect_state') == 'unknown'
-                                  for row in exports))
-                return {**progress, 'status': 'recovery_required' if unknown else 'failed',
-                        'reason_code': getattr(error, 'reason_code', None) or str(error),
-                        'error_type': type(error).__name__, 'animation_complete': False,
-                        'effect_state': 'unknown' if unknown else 'applied',
-                        'automatic_replay_allowed': False,
-                        'arrangement_observation': getattr(arrangement, 'last', None),
-                        'arrangement_exports': exports}
+                exports = (
+                    []
+                    if arrangement is None
+                    else [*arrangement.garment.records, *arrangement.avatar.records]
+                )
+                unknown = (
+                    getattr(session, 'recovery_required', False)
+                    or any(v.get('effect_state') == 'unknown' for v in progress.values())
+                    or any(
+                        row.get('export', {}).get('effect_state') == 'unknown' for row in exports
+                    )
+                )
+                return {
+                    **progress,
+                    'status': 'recovery_required' if unknown else 'failed',
+                    'reason_code': getattr(error, 'reason_code', None) or str(error),
+                    'error_type': type(error).__name__,
+                    'animation_complete': False,
+                    'effect_state': 'unknown' if unknown else 'applied',
+                    'automatic_replay_allowed': False,
+                    'arrangement_observation': getattr(arrangement, 'last', None),
+                    'arrangement_exports': exports,
+                }
             if progress:
                 arrangement = simulation.arrangement_context
-                return {**progress, **result, 'automatic_replay_allowed': False,
-                        'arrangement_observation': getattr(arrangement, 'last', None),
-                        'arrangement_exports': ([] if arrangement is None else
-                            [*arrangement.garment.records, *arrangement.avatar.records])}
+                return {
+                    **progress,
+                    **result,
+                    'automatic_replay_allowed': False,
+                    'arrangement_observation': getattr(arrangement, 'last', None),
+                    'arrangement_exports': (
+                        []
+                        if arrangement is None
+                        else [*arrangement.garment.records, *arrangement.avatar.records]
+                    ),
+                }
             return result
 
         return execute
@@ -768,11 +905,18 @@ def build_domain_factories(bridge):
                 from .adapters.simulation import settled_result
 
                 receipt = result.get('result') or {}
-                if (settled_result(receipt) and result.get('avatar_count_after') == 1
-                        and result.get('avatar_names_after')):
-                    return {**result, 'status': 'completed', 'import_status': 'imported',
-                            'native_started': receipt.get('native_started'),
-                            'postcondition_state': receipt.get('postcondition_state')}
+                if (
+                    settled_result(receipt)
+                    and result.get('avatar_count_after') == 1
+                    and result.get('avatar_names_after')
+                ):
+                    return {
+                        **result,
+                        'status': 'completed',
+                        'import_status': 'imported',
+                        'native_started': receipt.get('native_started'),
+                        'postcondition_state': receipt.get('postcondition_state'),
+                    }
             return result
 
         return execute_import

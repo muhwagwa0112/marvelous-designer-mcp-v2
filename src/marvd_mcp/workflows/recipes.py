@@ -452,13 +452,18 @@ class RecipeRunner:
                     for pattern in compiled
                 ]
                 for item in record['created']:
-                    row = next(row for row in snapshot.value['patterns']
-                               if row['index'] == item['native_index'])
+                    row = next(
+                        row
+                        for row in snapshot.value['patterns']
+                        if row['index'] == item['native_index']
+                    )
                     if row.get('ref') and row.get('information') is not None:
                         item.update(
-                            snapshot_ref=row['ref'], document_id=snapshot.value['document_id'],
-                            native_identity_sha256=digest({
-                                'name': row['name'], 'information': row['information']}),
+                            snapshot_ref=row['ref'],
+                            document_id=snapshot.value['document_id'],
+                            native_identity_sha256=digest(
+                                {'name': row['name'], 'information': row['information']}
+                            ),
                         )
                 record.update(status="completed", phase="verified_targets", effect_state="applied")
         except Exception as error:
