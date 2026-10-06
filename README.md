@@ -14,6 +14,11 @@ uv run python -m marvd_mcp --runtime authoring
 The authoring installer backs up the affected configuration, replaces only the
 selected MCP entry, preserves its timeouts and unrelated settings, and keeps
 other MD plug-ins. It uses the shared default dispatcher state directory.
+For garment quality (drafting, sewing, plates, staged draping, fabric physics,
+verification) agents should load the `skills/md-garment-authoring` skill; link
+it into `~/.claude/skills/` or `~/.codex/skills/` (a directory junction keeps it
+current with this checkout).
+
 Restart existing MCP connections and MD after updating this source; resident
 modules already loaded in those processes retain their previous code.
 An MCP-only `--state-root` cannot change the environment of an already running
