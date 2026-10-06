@@ -66,6 +66,30 @@ version change breaks something, re-measure with a probe rather than guessing.
   server does this (`activate_process_window`). Never send synthetic ALT.
 - Stale transactions from a dead MD pid are settled automatically by `active_transaction()`.
 
+### MD 2026.1.219 update (measured 2026-10-06)
+- Live update 2026.1.149 → 2026.1.219: the MarvD plug-in and dispatcher kept working; all 653
+  old API functions keep their signatures; `pattern_api.RemovePatternFromAvatarMeasure` was
+  removed; 25 added, notably `pattern_api.AddSeamlinePairGroupPartial` (partial sewing),
+  `FlipPatternNormal`, `PlaceButtonPairsOnEdge` / `DistributeButtonPairsOnEdge`,
+  `utility_api.CreateButtonholesForButtonHeads`, `FastenButtons` / `UnfastenAllButtons`,
+  `ConvertTrimsToButtons`, `GetPatternGroupsBySeamlineConnectivity`, `Get/SetHiResTolerance`
+  (signatures unprobed — read them with `md_capability_describe` before use).
+  `MaterialFaceOptions` / `MaterialPropertyOptions` lost their `Get*` methods;
+  `ImportExportOption` gained `buttonList/graphicList/patternList/zipperList`.
+- After any MD update: re-probe the runtime manifest (`md_workflow_execute(workflow=
+  'runtime_manifest')`; keep a copy of the old one to diff) — runtime-only functions come from it.
+- Build version: `utility_api.GetMajorVersion/GetMinorVersion/GetPatchVersion` (the scene
+  fingerprint's `version` is null on both builds). `place_graphic` face labels stay refused
+  off 2026.1.149 until re-verified; `face_raw` works on any build. Qualified-runtime
+  inspections are calibrated to 149 and refuse other builds by design.
+- Measured on 219 (jacket2: 23 pieces, 56 seams, 4 physics-edited fabrics): single calls
+  45.8 s vs `md_api_batch` 22.8 s (fabrics 5.4→1.8, place 13.9→4.7, sew 21.3→16.2 —
+  native `AddSeamlinePairGroup` dominates, verify 5.2→0.2). Single call 41 ms median; a
+  200-call batch 144 ms. Drape 100 steps from the same saved state: slices 3.9–4.0 s vs ten
+  single `Simulate(10)` calls 4.25–4.3 s (solver-bound).
+- `LayerClonePatternPieceMove` appends the clone as the last pattern, named `<source>_1`
+  (`layer_clone` relies on this and checks the count).
+
 ## 2. Pattern creation
 
 - `pattern_api.CreatePatternWithPoints([[x, y, type], ...])`, millimetres, 2D window space,

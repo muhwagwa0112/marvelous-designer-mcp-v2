@@ -164,7 +164,8 @@ transfer, shape keys for penetration, polycount budgets.
 UI-only: pressure, tacks, adding pins, fold arrangement, pleats tools, superimpose, steam,
 bond/skive, puckering, piping/binding, zipper/button creation on a seam, glue, lacing, 3D pen
 / flatten, auto fitting, avatar size editor. Physics setters do not exist; fold angle, turned
-seams, partial sewing, seam allowance, notches and button placement exist only in pattern JSON;
+seams, seam allowance and notches exist only in pattern JSON (MD 2026.1.219 added API calls for
+partial sewing and button pairs: see marvd-measured "2026.1.219 update");
 freeze/strengthen/pressure/elastic have no getters. Setters that DO exist: elastic and
 shirring per line, strengthen/solidify/freeze, shrinkage, collision thickness, layer,
 topstitch styles. Enum-typed arguments (`PlaceTopstitchOnInternalLine`'s
