@@ -14,7 +14,7 @@ from pywinauto.base_wrapper import BaseWrapper
 
 from .atomic import sha256_file
 from .config import EVIDENCE_DIR, PLUGIN_TITLE, ensure_state_dirs
-from .foreground import focus_window
+from .foreground import activate_process_window, focus_window, process_windows
 from .process import select_instance
 
 PLUGIN_MENU_TITLES = {"플러그인", "Plugin", "Plugins"}
@@ -43,16 +43,19 @@ class UIAutomation:
         self.pid = int(self.instance["pid"])
         self.app = Application(backend="uia").connect(process=self.pid, timeout=10)
 
+    def _process_windows(self) -> list[BaseWrapper]:
+        """UIA wrappers for this process's top-level windows, located by handle.
+
+        Desktop-wide UIA enumeration stalls on any unresponsive provider; handles
+        come from EnumWindows and only this process's provider is queried.
+        """
+        desktop = Desktop(backend="uia")
+        return [desktop.window(handle=hwnd).wrapper_object() for hwnd in process_windows(self.pid)]
+
     def _main_window(self) -> BaseWrapper:
-        windows = Desktop(backend="uia").windows(process=self.pid, visible_only=True)
-        if not windows:
-            raise LookupError(f"No visible Marvelous Designer window for PID {self.pid}")
-        return max(
-            windows,
-            key=lambda window: (
-                max(0, window.rectangle().width()) * max(0, window.rectangle().height())
-            ),
-        )
+        # MD answers UIA only after its main window has been activated once.
+        hwnd = activate_process_window(self.pid)
+        return Desktop(backend="uia").window(handle=hwnd).wrapper_object()
 
     @staticmethod
     def _safe_text(control: BaseWrapper) -> str:
@@ -77,7 +80,7 @@ class UIAutomation:
 
     def _process_controls(self, control_type: str | None = None) -> list[BaseWrapper]:
         selected: list[BaseWrapper] = []
-        for window in Desktop(backend="uia").windows(process=self.pid, visible_only=True):
+        for window in self._process_windows():
             if control_type is None or self._safe_type(window) == control_type:
                 selected.append(window)
             try:
@@ -132,14 +135,24 @@ class UIAutomation:
                 time.sleep(0.1)
 
     def invoke_dispatcher(
-        self, request_id: str, *, before_dispatch: Callable[[], None] | None = None
+        self,
+        request_id: str,
+        *,
+        before_dispatch: Callable[[], None] | None = None,
+        progress: Callable[[str], None] | None = None,
     ) -> None:
+        stage = progress or (lambda name: None)
+        stage("activate")
+        activate_process_window(self.pid)  # before any UIA query (see foreground.py)
+        stage("dialog_check")
         blocking = self._blocking_dialog_text()
         if blocking:
             raise LookupError(f"Marvelous Designer has a blocking dialog: {blocking}")
+        stage("menu_lookup")
         dispatcher = self._locate_dispatcher()
         if dispatcher is None:
             keyboard.send_keys("{ESC}{ESC}")
+            stage("plugin_registry_refresh")
             self._refresh_plugin_registry()
             dispatcher = self._locate_dispatcher()
         if dispatcher is None:
@@ -160,11 +173,7 @@ class UIAutomation:
         roots = _menu_bars(window, deadline=deadline)
         roots.extend(window.children(control_type="Menu"))
         # Qt publishes popup menus as separate visible windows in the same process.
-        roots.extend(
-            item
-            for item in Desktop(backend="uia").windows(process=self.pid, visible_only=True)
-            if self._safe_type(item) == "Menu"
-        )
+        roots.extend(item for item in self._process_windows() if self._safe_type(item) == "Menu")
         items = []
         for root in roots:
             items.extend(
@@ -249,7 +258,7 @@ class UIAutomation:
         manager_controls = []
         manager_window = None
         deadline = time.monotonic() + 5.0
-        for dialog in Desktop(backend="uia").windows(process=self.pid, visible_only=True):
+        for dialog in self._process_windows():
             if dialog == window or self._safe_type(dialog) != "Window":
                 continue
             controls = _bounded_controls(dialog, deadline=deadline)
@@ -286,7 +295,7 @@ class UIAutomation:
         time.sleep(0.3)
 
     def _blocking_dialog_text(self) -> str | None:
-        for control in Desktop(backend="uia").windows(process=self.pid, visible_only=True):
+        for control in self._process_windows():
             auto_id = self._safe_auto_id(control)
             if "DialogMessageBox" not in auto_id:
                 continue

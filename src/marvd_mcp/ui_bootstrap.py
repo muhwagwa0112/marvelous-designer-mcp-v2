@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 
 
@@ -44,6 +45,23 @@ def require_matching_state_root(pid: int, root: Path) -> None:
         )
 
 
+UIA_STAGES = {"connect", "dialog_check", "menu_lookup", "plugin_registry_refresh"}
+
+
+def _kill_tree(child: subprocess.Popen) -> None:
+    """Kill the worker and every descendant (a venv launcher runs the real interpreter)."""
+    try:
+        import psutil
+
+        descendants = psutil.Process(child.pid).children(recursive=True)
+    except Exception:
+        descendants = []
+    for process in descendants:
+        with suppress(Exception):  # already exited
+            process.kill()
+    child.kill()
+
+
 def invoke_dispatcher(pid: int, request_id: str, *, timeout: float) -> None:
     if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
         raise BootstrapError("Bootstrap deadline expired", delivery_uncertain=False)
@@ -67,7 +85,10 @@ def invoke_dispatcher(pid: int, request_id: str, *, timeout: float) -> None:
         output, _ = child.communicate(payload, timeout=max(0.0, deadline - time.monotonic()))
     except subprocess.TimeoutExpired:
         timed_out = True
-        child.kill()  # Terminate only our UIA worker, never MD.
+        # Terminate only our UIA worker, never MD. A venv python.exe can be a launcher
+        # that runs the interpreter as a child; killing just the launcher left that
+        # child orphaned inside UIA calls, holding the desktop input lock.
+        _kill_tree(child)
         try:
             output, _ = child.communicate(timeout=1.0)
         except subprocess.TimeoutExpired as error:
@@ -90,6 +111,14 @@ def invoke_dispatcher(pid: int, request_id: str, *, timeout: float) -> None:
     message = "UI bootstrap timed out" if timed_out else "UI bootstrap failed"
     if events and events[-1].get("stage") == "failed":
         message += ": " + str(events[-1].get("error", "unknown error"))
+    elif timed_out:
+        last = events[-1].get("stage") if events else "worker_start"
+        message += f" during {last}"
+        if last in UIA_STAGES:
+            message += (
+                "; Marvelous Designer's accessibility (UIA) provider is not responding."
+                " Bring Marvelous Designer to the front once; if it persists, restart it."
+            )
     raise BootstrapError(message, delivery_uncertain=attempted)
 
 
@@ -104,9 +133,14 @@ def _main() -> None:
         from .ui import UIAutomation
         from .ui_worker import desktop_input_lock
 
+        emit("lock_wait")
         with desktop_input_lock(payload["timeout"]):
-            UIAutomation(payload["pid"]).invoke_dispatcher(
-                request_id, before_dispatch=lambda: emit("dispatch_attempted")
+            emit("connect")
+            automation = UIAutomation(payload["pid"])
+            automation.invoke_dispatcher(
+                request_id,
+                before_dispatch=lambda: emit("dispatch_attempted"),
+                progress=emit,
             )
         emit("complete")
     except Exception as error:

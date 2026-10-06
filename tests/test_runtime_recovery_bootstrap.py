@@ -168,3 +168,40 @@ def test_unknown_md_state_root_refuses_dispatch(monkeypatch, tmp_path, process):
     with pytest.raises(BootstrapError) as caught:
         require_matching_state_root(4242, tmp_path)
     assert caught.value.delivery_uncertain is False
+
+
+def test_timeout_names_the_stuck_uia_stage(spawn):
+    spawn["child"] = _Child(
+        [_event("lock_wait"), _event("connect"), _event("menu_lookup")], hang=True
+    )
+    with pytest.raises(
+        BootstrapError, match="during menu_lookup.*Bring Marvelous Designer to the front"
+    ):
+        invoke_dispatcher(4242, "r1", timeout=0.01)
+
+
+def test_timeout_kills_the_launched_interpreter_too(spawn, monkeypatch):
+    """A venv python.exe launcher runs the interpreter as a child; both must die."""
+
+    class _Descendant:
+        killed = False
+
+        def kill(self):
+            self.killed = True
+
+    descendant = _Descendant()
+
+    class _Process:
+        def __init__(self, pid):
+            assert pid == 777
+
+        def children(self, recursive=False):
+            assert recursive is True
+            return [descendant]
+
+    monkeypatch.setattr(psutil, "Process", _Process)
+    spawn["child"] = _Child([], hang=True)
+    spawn["child"].pid = 777
+    with pytest.raises(BootstrapError):
+        invoke_dispatcher(4242, "r1", timeout=0.01)
+    assert descendant.killed and spawn["child"].killed
