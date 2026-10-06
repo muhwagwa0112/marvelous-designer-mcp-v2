@@ -23,10 +23,13 @@ from .manifest import AUTHORING_ONLY_WORKFLOWS, infer_domain, infer_ui_risk
 from .marshalling import audit_marshalling_contract
 from .models import Capability, CapabilityState, Risk, Route
 from .planning import compile_edit_plan
-from .runtime_context import RuntimeContext
 from .response_projection import (
-    TERMINAL_STATUSES, job_version, public_job_status, validate_projection,
+    TERMINAL_STATUSES,
+    job_version,
+    public_job_status,
+    validate_projection,
 )
+from .runtime_context import RuntimeContext
 from .security import load_or_create_secret, verify_mapping
 from .tool_surface import tool_visible
 from .verification import CapabilityVerificationStore
@@ -113,6 +116,22 @@ def create_server(
     if tool_mode not in {"core", "advanced", "compat"}:
         raise ValueError("tool_mode must be core, advanced or compat")
     engine = Engine(context)
+    if context.mode == "windows_legacy":
+        # Bounded retention for transport records, stale queue files and dead pumps.
+        import threading
+
+        from .maintenance import prune_state
+
+        def retention() -> None:
+            prune_state(context.state_root)
+            # Automatic checkpoints were only pruned when a new one was made; apply the same
+            # keep-newest policy at start so an old backlog does not wait for the next one.
+            directory = context.state_root / "checkpoints"
+            with contextlib.suppress(OSError, ValueError):  # ValueError: no checkpoints yet
+                newest = max(directory.glob("auto-*.zprj"), key=lambda item: item.stat().st_mtime)
+                engine._prune_automatic_checkpoints(directory, keep_path=newest)
+
+        threading.Thread(target=retention, name="marvd-retention", daemon=True).start()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="marvd-job")
     callback_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="marvd-callback")
     STATE_ROOT = context.state_root
@@ -158,7 +177,11 @@ def create_server(
 
     mcp = FastMCP(SERVER_NAME, instructions=INSTRUCTIONS, log_level="WARNING", lifespan=lifespan)
 
-    def register_tool(**options):
+    def register_tool(*, offload: bool = False, **options):
+        """offload=True registers an async wrapper that runs the tool in a worker thread, so a
+        long wait (md_job_get long-polls) never blocks the server's event loop; the exported
+        function itself stays synchronous for direct callers."""
+
         def register(function):
             if context.bridge is not None and function.__name__ in {
                 "md_read", "md_workflow_execute"
@@ -172,7 +195,19 @@ def create_server(
                 function.__name__, mode=tool_mode, runtime=context.mode,
                 qualified=context.bridge is not None,
             ):
-                mcp.tool(**options)(function)
+                target = function
+                if offload:
+                    import functools
+
+                    import anyio
+
+                    @functools.wraps(function)
+                    async def target(*args, **kwargs):
+                        return await anyio.to_thread.run_sync(
+                            functools.partial(function, *args, **kwargs)
+                        )
+
+                mcp.tool(**options)(target)
             return function
         return register
 
@@ -309,10 +344,14 @@ def create_server(
         pid: int | None = None,
         confirmation_token: str | None = None,
         timeout: float = 120.0,
-        checkpoint: bool = True,
+        checkpoint: bool | None = None,
         as_job: bool = False,
     ) -> dict[str, Any]:
-        """Invoke an MD API through the resident bridge, optionally returning a job handle."""
+        """Invoke an MD API through the resident bridge, optionally returning a job handle.
+
+        checkpoint: None (default) saves an automatic safety .zprj only before destructive
+        calls; True forces one, False skips it. Prefer md_api_batch for many calls.
+        """
         if as_job:
             job = create_owned_job(f"api.{module}.{function}")
             executor.submit(
@@ -337,6 +376,86 @@ def create_server(
             confirmation_token=confirmation_token,
             timeout=timeout,
             checkpoint=checkpoint,
+        )
+
+    @register_tool(annotations=GUARDED, structured_output=True)
+    def md_api_batch(
+        calls: list[dict[str, Any]],
+        pid: int | None = None,
+        confirmation_token: str | None = None,
+        timeout: float = 600.0,
+        checkpoint: bool = False,
+        stop_on_error: bool = True,
+        return_values: Literal["all", "refs", "errors"] = "all",
+    ) -> dict[str, Any]:
+        """Run up to 5000 MD API calls in ONE dispatch (garment builds, readbacks, QA).
+
+        calls=[{id?, module, function, args?, kwargs?, expect?}] with module in export_api,
+        import_api, pattern_api, fabric_api, utility_api. Args may reference an earlier result:
+        {"$ref": "<id>"} or {"$ref": "<id>", "key": k}. expect: a literal (e.g. true), or
+        {"not": v}, {"type": "int"}, {"min": n}. Each call is checked like md_api_invoke; the
+        batch carries its highest risk and a destructive/external batch needs one confirmation.
+        stop_on_error stops at the first failure (earlier calls stay applied: MD has no undo).
+        return_values: all | refs (only calls with an id) | errors. Simulate is not allowed:
+        use md_simulation_run.
+        """
+        return engine.api_batch(
+            calls,
+            pid=pid,
+            confirmation_token=confirmation_token,
+            timeout=timeout,
+            checkpoint=checkpoint,
+            stop_on_error=stop_on_error,
+            return_values=return_values,
+        )
+
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_project_state(path: str, name_prefix: str = "") -> dict[str, Any]:
+        """Per-pattern state stored in a saved .zprj/.zpac (no MD needed).
+
+        Returns, in pattern index order: name, pressure, shrinkage_weft_pct/warp_pct, layer,
+        active, solidified, frozen, collision_thickness_mm — including values the API cannot
+        read (freeze, pressure, active). Reflects the file as saved: save first to inspect
+        the open scene.
+        """
+        from .project_state import project_state
+
+        target = Path(path).expanduser()
+        if not target.is_absolute() or not target.is_file():
+            return {
+                "status": "precondition_failed",
+                "error": "path must be an existing absolute file",
+            }
+        try:
+            return {"status": "ok", "result": project_state(target, name_prefix)}
+        except (OSError, ValueError, KeyError) as error:
+            return {"status": "precondition_failed", "error": f"{type(error).__name__}: {error}"}
+
+    @register_tool(annotations=GUARDED, structured_output=True)
+    def md_fabric_physics(
+        source_path: str,
+        output_path: str | None = None,
+        set: dict[str, float] | None = None,  # noqa: A002 - tool argument name
+        scale: dict[str, float] | None = None,
+        load: Literal["add", "replace"] | None = None,
+        fabric_index: int | None = None,
+        pid: int | None = None,
+        confirmation_token: str | None = None,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Read or edit a fabric's physical properties (the MD API has no physics setters).
+
+        Read: only source_path (.zfab) -> fields bending_weft/warp/bias, stretch_weft/warp,
+        shear, buckling_ratio (0..1, presets 0.3, rigid ~0.01), buckling_stiffness (0..1),
+        thickness_mm, density_gsm, friction, internal_damping (+ raw native keys per block).
+        Write: set={field: value} and/or scale={field|'bending'|'stretch': factor} writes an
+        edited copy (default under the state root); load='add' adds it as a new fabric,
+        load='replace' swaps it into fabric_index in place (patterns keep their assignment).
+        """
+        return engine.fabric_physics(
+            source_path, output_path=output_path, set_values=set, scale=scale, load=load,
+            fabric_index=fabric_index, pid=pid, confirmation_token=confirmation_token,
+            timeout=timeout,
         )
 
     @register_tool(annotations=MUTATING, structured_output=True)
@@ -372,13 +491,16 @@ def create_server(
     @register_tool(annotations=MUTATING, structured_output=True)
     def md_simulation_run(
         steps: int,
-        chunk_steps: int = 5,
+        chunk_steps: int = 10,
         pid: int | None = None,
         timeout_per_chunk: float = 120.0,
+        checkpoint: bool = False,
     ) -> dict[str, Any]:
         """Start an ordinary-document draping job using at most 10 steps per native call.
 
-        Returns immediately. Observe md_job_get; md_job_cancel stops between calls.
+        Each dispatch runs ~1.5 s of such calls inside MD (one round trip and one viewport
+        refresh per slice). Returns immediately. Observe md_job_get; md_job_cancel stops
+        between slices. checkpoint=True saves a safety .zprj first (off by default).
         An in-flight native call cannot be force-cancelled, and a timeout is not replayed.
         Solver history continuity across separate calls is not asserted.
         """
@@ -392,6 +514,7 @@ def create_server(
             pid=pid,
             timeout_per_chunk=timeout_per_chunk,
             create_job=create_owned_job,
+            checkpoint=checkpoint,
         )
         job = submitted.get("job")
         return local_job_ack(job["id"]) if isinstance(job, dict) and job.get("id") else submitted
@@ -504,6 +627,7 @@ def create_server(
         pid: int | None,
         confirmation_token: str | None,
         timeout: float,
+        checkpoint: bool | None = None,
     ) -> None:
         if not engine.jobs.begin(job_id):
             return
@@ -514,6 +638,7 @@ def create_server(
                 pid=pid,
                 confirmation_token=confirmation_token,
                 timeout=timeout,
+                checkpoint=checkpoint,
             )
         except Exception as error:
             result = {
@@ -605,8 +730,13 @@ def create_server(
         timeout: float = 120.0,
         as_job: bool = False,
         prepared_action_id: str | None = None,
+        checkpoint: bool | None = None,
     ) -> dict[str, Any]:
         """Execute a workflow, optionally returning a server-owned job handle.
+
+        checkpoint: None (default) saves an automatic safety .zprj only before
+        open_project/new_project/delete_patterns; True also before arrange_pattern/
+        place_graphic/import_obj_trim; False skips it (use your own stage checkpoints).
 
         Ordinary authoring: list_graphic_styles reads the full indexed browser;
         place_graphic requires pattern_index, expected_pattern_name, x, y, width,
@@ -695,6 +825,7 @@ def create_server(
                 pid=pid,
                 confirmation_token=confirmation_token,
                 timeout=timeout,
+                checkpoint=checkpoint,
             )
         job = create_owned_job(f"workflow.{workflow}")
         executor.submit(
@@ -705,6 +836,7 @@ def create_server(
             pid,
             confirmation_token,
             timeout,
+            checkpoint,
         )
         return local_job_ack(job.id)
 
@@ -845,7 +977,7 @@ catalog."""
             job_backend="prepared_observation", survives_disconnect=True,
         )
 
-    @register_tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True, offload=True)
     def md_job_get(
         job_id: str,
         wait_ms: int = 0,
@@ -1011,7 +1143,9 @@ catalog."""
 
     @mcp.resource("md://batches/{batch_id}", mime_type="application/json")
     def batch_resource(batch_id: str) -> str:
-        return json.dumps(engine.batch_status(batch_id, details=True), ensure_ascii=False, default=str)
+        return json.dumps(
+            engine.batch_status(batch_id, details=True), ensure_ascii=False, default=str
+        )
 
     @mcp.resource("md://pattern-drafts/{draft_id}", mime_type="application/json")
     def pattern_draft_resource(draft_id: str) -> str:
@@ -1083,7 +1217,9 @@ catalog."""
         """Acquire the raw native mesh-type map; never confirms applied retopology."""
         if context.bridge is None:
             return {"status": "precondition_failed", "reason_code": "V3_BRIDGE_REQUIRED"}
-        submitted = candidate_inspection("mesh_counts", pid, wait_ms=wait_ms, pattern_ref=pattern_ref)
+        submitted = candidate_inspection(
+            "mesh_counts", pid, wait_ms=wait_ms, pattern_ref=pattern_ref
+        )
         if submitted is not None:
             return submitted
         from .mesh_inspection import inspect_mesh_counts

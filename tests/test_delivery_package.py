@@ -180,8 +180,10 @@ def test_rw_060_the_scope_flags_stay_false_and_the_main_branch_is_untouched(pack
         text=True,
         check=True,
     ).stdout.strip()
-    # Delivery work happens on a work branch, never on main or a detached checkout.
-    assert branch not in {"main", "master", "HEAD"}
+    # Delivery work never happens on main or master. A detached checkout (abbrev-ref "HEAD",
+    # e.g. a linked worktree) is tolerated: committing there moves no branch, and the ancestry
+    # check below still guards the local main.
+    assert branch not in {"main", "master"}
     # The local main branch was not moved by delivery work: it carries no commit the remote
     # main lacks. It may lag origin/main (the remote legitimately advances after a fetch while
     # the local ref is left alone), so equality with the live remote ref is not the property.

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,11 +26,31 @@ def _inside(path: Path, root: Path) -> bool:
         return False
 
 
+def trusted_roots() -> tuple[Path, ...]:
+    """Folders the user opted into for unconfirmed outputs (MARVD_MCP_TRUSTED_ROOTS).
+
+    os.pathsep-separated absolute folders, e.g. a garment project directory. Exports and
+    saves inside them (including overwrites of earlier outputs) need no confirmation round
+    trip; everything else keeps the default policy. Relative entries are ignored.
+    """
+    raw = os.environ.get("MARVD_MCP_TRUSTED_ROOTS", "")
+    roots = []
+    for item in raw.split(os.pathsep):
+        item = item.strip()
+        if item and Path(item).expanduser().is_absolute():
+            roots.append(Path(item).expanduser().resolve(strict=False))
+    return tuple(roots)
+
+
 def analyze_output_path(
     function: str,
     args: list[Any],
     kwargs: dict[str, Any],
+    *,
+    roots: tuple[Path, ...] = (),
 ) -> PathDecision:
+    """roots: the running context's own guarded roots (its state root and output roots),
+    which differ from the import-time defaults when the server runs with --state-root."""
     if not function.startswith(OUTPUT_PREFIXES):
         return PathDecision(None, False)
     candidates = [item for item in args if isinstance(item, str)]
@@ -44,9 +65,12 @@ def analyze_output_path(
     if not raw.is_absolute():
         return PathDecision(None, False, error="Output paths must be absolute")
     path = raw.resolve(strict=False)
+    if any(_inside(path, root) for root in trusted_roots()):
+        return PathDecision(path, False, reason="inside a user-trusted output root")
     allowed_roots = (
         (REPO_ROOT / "artifacts").resolve(strict=False),
         STATE_ROOT.resolve(strict=False),
+        *(Path(root).resolve(strict=False) for root in roots),
     )
     outside_default_roots = not any(_inside(path, root) for root in allowed_roots)
     if path.exists():

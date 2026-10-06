@@ -234,7 +234,8 @@ def test_checkpoint_exception_after_file_write_is_unknown_not_none(tmp_path):
 
 def test_factory_registers_old_and_new_tools_without_creating_state(tmp_path):
     root = tmp_path / "state-does-not-exist"
-    server = create_server(create_offline_runtime(root))
+    # Old and new tools together form the compat surface; core mode hides them offline.
+    server = create_server(create_offline_runtime(root), tool_mode="compat")
     try:
         names = {tool.name for tool in asyncio.run(server.list_tools())}
         assert {

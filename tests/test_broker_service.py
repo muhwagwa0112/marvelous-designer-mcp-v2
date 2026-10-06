@@ -1,6 +1,7 @@
 """Resident broker slice (R1): one instance per root, session pipe, sequential worker."""
 
 import asyncio
+import base64
 import json
 import time
 from datetime import timedelta
@@ -23,6 +24,20 @@ def wait_for(client, job_id, states, *, timeout=15.0):
         if time.monotonic() >= deadline:
             raise AssertionError(f"job {job_id} stuck in {status.get('state')}")
         time.sleep(0.05)
+
+
+def read_result(client, reference):
+    """Status is a bounded summary; read the durable result explicitly over the client, in
+    chunks pinned to the summary's result reference."""
+    data, offset = b"", 0
+    while True:
+        chunk = client.result(reference["job_id"], offset=offset, sha256=reference["sha256"])
+        assert chunk["status"] == "ok", chunk
+        data += base64.b64decode(chunk["data"])
+        offset = chunk["next_offset"]
+        if chunk["eof"]:
+            assert len(data) == reference["byte_length"]
+            return json.loads(data)
 
 
 @pytest.fixture
@@ -115,8 +130,9 @@ def test_job_settles_over_the_pipe_and_survives_the_client(service):
     assert submitted["state"] == "queued"
     settled = wait_for(client, job_id, {"completed", "failed", "cancelled"})
     assert settled["state"] == "completed", settled
-    assert settled["result"]["broker_pid"] == service.descriptor["pid"]
-    assert settled["result"]["slept_seconds"] == 0.2
+    result = read_result(client, settled["result_ref"])
+    assert result["broker_pid"] == service.descriptor["pid"]
+    assert result["slept_seconds"] == 0.2
     kinds = [row["kind"] for row in client.events(job_id)["events"]]
     assert kinds == ["submitted", "started", "state"]
 
@@ -154,7 +170,7 @@ def test_cancel_while_running_keeps_the_real_result(service):
     assert client.cancel(job_id)["cancel_requested"] is True
     settled = wait_for(client, job_id, {"completed", "failed", "cancelled"})
     assert settled["state"] == "completed"
-    assert settled["result"]["slept_seconds"] == 1.0
+    assert read_result(client, settled["result_ref"])["slept_seconds"] == 1.0
 
 
 def test_client_that_disappears_mid_request_leaves_the_broker_serving(service):
@@ -176,7 +192,9 @@ def test_mcp_submit_reaches_the_resident_broker(service, monkeypatch):
     async def scenario():
         from marvd_mcp.server import create_server
 
-        server = create_server()
+        # md_broker_submit is on the compat surface of an offline server; the default core mode
+        # hides it there (advanced shows it only with a qualified bridge).
+        server = create_server(tool_mode="compat")
         async with create_connected_server_and_client_session(
             server, read_timeout_seconds=timedelta(seconds=60)
         ) as client:
@@ -192,9 +210,10 @@ def test_mcp_submit_reaches_the_resident_broker(service, monkeypatch):
     assert submitted["state"] in {"queued", "running", "completed"}, submitted
     # The client session is closed here; the job is still owned by the broker store.
     assert service.store.status(submitted["job_id"])["state"] in {"queued", "running", "completed"}
-    settled = wait_for(BrokerClient(service.root), submitted["job_id"], {"completed", "failed"})
+    client = BrokerClient(service.root)
+    settled = wait_for(client, submitted["job_id"], {"completed", "failed"})
     assert settled["state"] == "completed"
-    assert settled["result"]["broker_pid"] == service.descriptor["pid"]
+    assert read_result(client, settled["result_ref"])["broker_pid"] == service.descriptor["pid"]
 
 
 def test_cli_reports_and_stops_a_live_broker(service, capsys):

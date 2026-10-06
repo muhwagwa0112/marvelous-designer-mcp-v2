@@ -1,14 +1,35 @@
 """F06 candidate inspection plumbing: real MCP/JobStore/JobWorker, scripted native seam."""
 
 import asyncio
+import base64
+import json
 from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
 
-from marvd_mcp.broker.store import JobStore
+from marvd_mcp.broker.store import MAX_SUBMIT_WAIT_MS, JobStore
 from marvd_mcp.broker.worker import JobWorker, read_runner
 from marvd_mcp.runtime_context import RuntimeContext
+
+
+async def broker_result(client, reference):
+    """md_broker_status is a bounded summary; read the durable result explicitly, in chunks
+    pinned to the summary's result reference."""
+    data, offset = b"", 0
+    while True:
+        response = await client.call_tool(
+            "md_broker_result",
+            {"job_id": reference["job_id"], "offset": offset, "sha256": reference["sha256"]},
+        )
+        assert not response.isError
+        chunk = response.structuredContent
+        assert chunk["status"] == "ok" and chunk["field"] == "result", chunk
+        data += base64.b64decode(chunk["data"])
+        offset = chunk["next_offset"]
+        if chunk["eof"]:
+            assert len(data) == reference["byte_length"]
+            return json.loads(data)
 
 
 @pytest.mark.parametrize("version", [3, 4])
@@ -82,22 +103,24 @@ def test_mcp_inspection_binds_real_broker_job_and_preserves_v3(
         lambda *a, **k: RuntimeContext(state_root=tmp_path / "worker", bridge=bridge),
     )
 
-    def submit(*, kind, request):
+    def submit(*, kind, request, wait_ms=0):
         assert kind == "domain.read"
         assert request == {
             "deployment": str(bridge.deployment_path),
             "pid": 123,
             "payload": {"inspection": inspection, **parameters},
         }
+        # The tool forwards a bounded submit wait. No worker runs during it here, so the
+        # durable job is still queued when the acknowledgement returns.
+        assert type(wait_ms) is int and 0 <= wait_ms <= MAX_SUBMIT_WAIT_MS
         value = store.submit(kind, request)
         submitted.append(value["job_id"])
         return {"status": "submitted", "job_id": value["job_id"], "job": value}
 
     monkeypatch.setattr("marvd_mcp.domain_services.submit_domain_job", submit)
-    monkeypatch.setattr(
-        "marvd_mcp.broker.client.BrokerClient.control",
-        lambda self, op, **kwargs: store.status(kwargs["job_id"]),
-    )
+    # Status and result reads go through the real MD-free control plane: with no resident
+    # broker for this root, BrokerClient answers from the test store's durable rows.
+    monkeypatch.setenv("MARVD_BROKER_ROOT", str(store.root))
     context = RuntimeContext(state_root=tmp_path / "server", bridge=bridge)
     server = create_server(context)
 
@@ -114,7 +137,10 @@ def test_mcp_inspection_binds_real_broker_job_and_preserves_v3(
                 assert entered[0]["job_id"] == value["job_id"]
                 assert entered[0]["broker_instance_id"] and entered[0]["broker_epoch"] >= 0
                 response = await client.call_tool("md_broker_status", {"job_id": value["job_id"]})
-                value = response.structuredContent["result"]
+                status = response.structuredContent
+                assert status["state"] == "completed", status
+                assert status["result_summary"]["status"] == "ok", status
+                value = await broker_result(client, status["result_ref"])
             else:
                 assert submitted == [] and entered == []
             assert value["snapshot"] == snapshot

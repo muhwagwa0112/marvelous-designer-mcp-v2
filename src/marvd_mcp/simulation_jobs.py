@@ -1,4 +1,10 @@
-"""Explicit multi-call draping jobs; raw Simulate calls are never silently split."""
+"""Explicit multi-call draping jobs; raw Simulate calls are never silently split.
+
+Each dispatch runs a time-budgeted slice inside MD (`simulate_for`: Simulate calls of at most
+10 steps until ~1.5 s), so a 200-step drape is a handful of round trips instead of 20, while
+every native call stays as short as before and cancellation is checked between slices. A
+dispatcher that predates `simulate_for` is driven one chunk per dispatch as before.
+"""
 
 from __future__ import annotations
 
@@ -6,9 +12,19 @@ import math
 
 from .shared.simulation_limits import MAX_NATIVE_SIMULATION_STEPS
 
+SLICE_BUDGET_MS = 1500
+
 
 def submit_simulation(
-    engine, executor, *, steps, chunk_steps=5, pid=None, timeout_per_chunk=120.0, create_job=None
+    engine,
+    executor,
+    *,
+    steps,
+    chunk_steps=MAX_NATIVE_SIMULATION_STEPS,
+    pid=None,
+    timeout_per_chunk=120.0,
+    create_job=None,
+    checkpoint=False,
 ):
     if engine.context.bridge is not None or engine.context.mode != "windows_legacy":
         return {
@@ -40,6 +56,7 @@ def submit_simulation(
         "chunk_steps": chunk_steps,
         "pid": target,
         "process_start_time": started,
+        "checkpoint": bool(checkpoint),
         "scope": "separate native solver calls; continuous solver history is not asserted",
     }
     engine.jobs.put(job)
@@ -53,6 +70,30 @@ def submit_simulation(
     return {"status": "working", "job": job.model_dump(mode="json")}
 
 
+def _slice(engine, pid, progress, timeout, sliced):
+    """One dispatch. Returns (result, steps_done, ok, sliced_still_supported)."""
+    remaining = progress["requested_steps"] - progress["completed_steps"]
+    if sliced:
+        result = engine.workflow(
+            "simulate_for",
+            {"steps": remaining, "chunk": progress["chunk_steps"], "budget_ms": SLICE_BUDGET_MS},
+            pid=pid,
+            timeout=timeout,
+            checkpoint=False,
+        )
+        if result.get("status") != "ok" and "Unknown workflow" in str(result.get("error", "")):
+            return result, 0, None, False  # old dispatcher: nothing ran; use single chunks
+        value = result.get("result") if isinstance(result.get("result"), dict) else {}
+        done = int(value.get("steps_done") or 0) if result.get("status") == "ok" else 0
+        return result, done, result.get("status") == "ok" and value.get("ok") is True, True
+    pending = min(progress["chunk_steps"], remaining)
+    result = engine.api_invoke(
+        "utility_api", "Simulate", [pending], pid=pid, timeout=timeout, checkpoint=False
+    )
+    ok = result.get("status") == "ok" and result.get("result") is True
+    return result, pending if ok else 0, ok, False
+
+
 def _run(engine, job_id, pid, started, timeout):
     from .shared.pump_protocol import process_start_time
 
@@ -60,7 +101,18 @@ def _run(engine, job_id, pid, started, timeout):
         return
     progress = dict(engine.jobs.get(job_id).result)
     pending = 0
+    sliced = callable(getattr(engine, "workflow", None))
     try:
+        if progress.get("checkpoint"):
+            checkpoint = engine._automatic_checkpoint(pid, timeout)
+            if checkpoint.get("status") != "ok":
+                engine.jobs.complete(
+                    job_id,
+                    {**progress, "status": "error", "effect_state": "none",
+                     "reason_code": "SIMULATION_CHECKPOINT_FAILED",
+                     "error": checkpoint.get("error")},
+                )
+                return
         while progress["completed_steps"] < progress["requested_steps"]:
             if engine.jobs.get(job_id).cancel_requested:
                 engine.jobs.complete(
@@ -78,36 +130,37 @@ def _run(engine, job_id, pid, started, timeout):
                     {**progress, "status": "error", "reason_code": "SIMULATION_PROCESS_CHANGED"},
                 )
                 return
-            pending = min(
-                progress["chunk_steps"], progress["requested_steps"] - progress["completed_steps"]
-            )
+            remaining = progress["requested_steps"] - progress["completed_steps"]
+            # Steps this dispatch may run: a slice may run all that remain, a single native
+            # call at most one chunk. A late response can never credit more than this.
+            pending = remaining if sliced else min(progress["chunk_steps"], remaining)
             # A previous chunk's receipt must never be correlated with this uncertain chunk.
             progress.pop("native_result", None)
-            result = engine.api_invoke(
-                "utility_api",
-                "Simulate",
-                [pending],
-                pid=pid,
-                timeout=timeout,
-                checkpoint=progress["completed_steps"] == 0,
-            )
+            result, done, ok, sliced = _slice(engine, pid, progress, timeout, sliced)
+            if ok is None:
+                pending = 0
+                continue  # retry the same steps through single chunks
             progress["native_result"] = result
-            if "viewport_refresh" in result:
-                progress["viewport_refresh"] = result["viewport_refresh"]
+            value = result.get("result") if isinstance(result.get("result"), dict) else {}
+            if "viewport_refresh" in result or "viewport_refresh" in value:
+                progress["viewport_refresh"] = result.get("viewport_refresh") or value.get(
+                    "viewport_refresh"
+                )
+            progress["completed_steps"] += done
             job = engine.jobs.get(job_id)
             job.request_id = result.get("request_id")
             job.result = dict(progress)
             engine.jobs.put(job)
-            if result.get("status") != "ok" or result.get("result") is not True:
+            if not ok:
                 effect = result.get("effect_state", "unknown")
                 if effect == "none" and progress["completed_steps"]:
-                    effect = "partial"  # Earlier confirmed chunks remain applied.
+                    effect = "partial"  # Earlier confirmed slices remain applied.
                 engine.jobs.complete(
                     job_id,
                     {
                         **progress,
                         "status": result.get("status") if result.get("status") != "ok" else "error",
-                        "pending_chunk_steps": pending
+                        "pending_chunk_steps": pending - done
                         if result.get("status") == "unknown_outcome"
                         else 0,
                         "effect_state": effect,
@@ -115,11 +168,7 @@ def _run(engine, job_id, pid, started, timeout):
                     },
                 )
                 return
-            progress["completed_steps"] += pending
             pending = 0
-            job = engine.jobs.get(job_id)
-            job.result = dict(progress)
-            engine.jobs.put(job)
         engine.jobs.complete(job_id, {**progress, "status": "ok", "effect_state": "applied"})
     except Exception as error:
         engine.jobs.complete(

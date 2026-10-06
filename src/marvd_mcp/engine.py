@@ -8,7 +8,7 @@ from typing import Any
 from .config import PLUGIN_TITLE, PUBLIC_PLUGIN_SETTINGS
 from .ipc import DispatcherClient
 from .jobs import JobStore
-from .manifest import AUTHORING_ONLY_WORKFLOWS, CapabilityRegistry
+from .manifest import AUTHORING_ONLY_WORKFLOWS, RISK_SEVERITY, CapabilityRegistry
 from .models import (
     Capability,
     CommonResult,
@@ -71,6 +71,28 @@ class Engine:
         self.transactions = context.transactions or TransactionStore(root / "transactions.json")
         self.jobs = context.jobs or JobStore(root / "jobs")
         self.pattern_drafts = PatternDraftStore(root / "pattern-drafts")
+        self._runtime_probe_attempted = False
+
+    def _ensure_runtime_manifest(self, pid: int | None) -> bool:
+        """Probe MD's runtime API once when this state root has no runtime manifest.
+
+        About 140 functions (button placement, topstitch placement, material properties ...)
+        exist only in the runtime dump, so a fresh or overridden state root refused them as
+        unknown until someone ran workflow.runtime_manifest by hand. Read-only; once per Engine.
+        """
+        if (
+            self._runtime_probe_attempted
+            or self.context.bridge is not None
+            or self.context.mode != "windows_legacy"
+            or self.registry.runtime_path.exists()
+        ):
+            return False
+        self._runtime_probe_attempted = True
+        try:
+            probed = self.workflow("runtime_manifest", pid=pid, timeout=120.0)
+        except Exception:  # noqa: BLE001 - the original lookup error is reported instead
+            return False
+        return probed.get("status") == "ok" and self.registry.runtime_path.exists()
 
     @property
     def confirmations(self):
@@ -162,6 +184,25 @@ class Engine:
             "pending_count": transport.get("pending_count", len(pending)),
             "active_transaction_id": transaction.id if transaction else None,
         }
+        dialogs = next(
+            (
+                (item.get("pump_observation") or {}).get("dialogs")
+                for item in pending
+                if (item.get("pump_observation") or {}).get("dialogs")
+            ),
+            None,
+        )
+        modal_pid = next(
+            (row.get("pid") for row in active if (row.get("pump") or {}).get("modal")), None
+        )
+        if modal_pid and not dialogs:
+            from .ipc import _dialogs_of
+
+            dialogs = _dialogs_of(modal_pid, detail=True) or [{"title": "(unreadable dialog)"}]
+        if dialogs:
+            # A modal dialog is why native work is stuck: say which one and how to clear it.
+            result["dialogs"] = dialogs
+            result["native_state"] = "modal_dialog"
         if details:
             result.update(
                 instances=instances,
@@ -403,9 +444,11 @@ class Engine:
         confirmation_token: str | None = None,
         timeout: float = 120.0,
         risk: Risk | None = None,
-        checkpoint: bool = True,
+        checkpoint: bool | None = None,
         skip_guard: bool = False,
     ) -> dict[str, Any]:
+        """checkpoint: None saves a safety .zprj only before scene-replacing or deleting
+        workflows; True also before import_obj_trim/arrange_pattern/place_graphic; False never."""
         arguments = arguments or {}
         if workflow in AUTHORING_ONLY_WORKFLOWS and (
             self.context.bridge is not None or self.context.mode != "windows_legacy"
@@ -465,7 +508,9 @@ class Engine:
         if workflow in SCENE_REPLACING_WORKFLOWS:
             capability = capability.model_copy(update={"risk": Risk.DESTRUCTIVE})
         if workflow in {"checkpoint", "save_project"} and arguments.get("path"):
-            path_decision = analyze_output_path("ExportZPrj", [arguments["path"]], {})
+            path_decision = analyze_output_path(
+                "ExportZPrj", [arguments["path"]], {}, roots=self._guarded_roots()
+            )
             if path_decision.error:
                 return self._result(
                     status=ResultStatus.PRECONDITION_FAILED,
@@ -490,11 +535,12 @@ class Engine:
             )
             if guarded:
                 return guarded
+        checkpointed = SCENE_REPLACING_WORKFLOWS | {"delete_patterns"}
+        if checkpoint:
+            checkpointed = checkpointed | {"import_obj_trim", "arrange_pattern", "place_graphic"}
         if (
-            workflow
-            in SCENE_REPLACING_WORKFLOWS
-            | {"import_obj_trim", "arrange_pattern", "place_graphic", "delete_patterns"}
-            and checkpoint
+            workflow in checkpointed
+            and checkpoint is not False
             and self._active_transaction_for(pid) is None
         ):
             checkpoint_result = self._automatic_checkpoint(pid, timeout)
@@ -597,11 +643,66 @@ class Engine:
             result.update(changed=None, automatic_retry_allowed=False)
             return result
 
+    def _module_hint(self, module: str, function: str) -> str:
+        """'X is in module Y' when the function exists under another module (a common slip,
+        e.g. ExportPatternJSON lives in pattern_api, not export_api)."""
+        others = sorted(
+            {
+                cap.id.split(".")[1]
+                for cap in self.registry.all()
+                if cap.id.startswith("api.") and cap.id.endswith(f".{function}")
+                and cap.id.count(".") == 2 and cap.id.split(".")[1] != module
+            }
+        )
+        return f"{function} exists in {', '.join(others)}; " if others else ""
+
+    def _guarded_roots(self) -> tuple[Path, ...]:
+        """This runtime's own state/output roots for the output-path policy."""
+        return (
+            Path(self.context.state_root),
+            *(Path(root) for root in (getattr(self.context, "output_roots", ()) or ())),
+        )
+
     def _automatic_checkpoint(self, pid: int | None, timeout: float) -> dict[str, Any]:
         directory = self.context.state_root / "checkpoints"
         directory.mkdir(parents=True, exist_ok=True)
         path = directory / f"auto-{self.context.new_id()}.zprj"
-        return self.workflow("checkpoint", {"path": str(path)}, pid=pid, timeout=timeout)
+        result = self.workflow("checkpoint", {"path": str(path)}, pid=pid, timeout=timeout)
+        if result.get("status") == "ok":
+            self._prune_automatic_checkpoints(directory, keep_path=path)
+        return result
+
+    def _prune_automatic_checkpoints(self, directory: Path, keep_path: Path) -> list[str]:
+        """Keep the newest MARVD_MCP_AUTO_CHECKPOINT_KEEP automatic checkpoints (default 20).
+
+        Each is a full project save (tens of MB); without retention they grew without bound
+        (282 files / 7.8 GB in one authoring session). 0 keeps everything. Checkpoints that a
+        transaction still references are never removed.
+        """
+        import os
+
+        try:
+            keep = int(os.environ.get("MARVD_MCP_AUTO_CHECKPOINT_KEEP", "20"))
+        except ValueError:
+            keep = 20
+        if keep <= 0:
+            return []
+        protected = {keep_path.resolve()}
+        active = self.transactions.active()
+        if active is not None and getattr(active, "checkpoint_path", None):
+            protected.add(Path(active.checkpoint_path).resolve())
+        files = sorted(
+            directory.glob("auto-*.zprj"), key=lambda item: item.stat().st_mtime, reverse=True
+        )
+        removed = []
+        for stale in files[keep:]:
+            if stale.resolve() in protected:
+                continue
+            with suppress(OSError):
+                for sibling in directory.glob(stale.stem + "*"):
+                    sibling.unlink()
+                removed.append(stale.name)
+        return removed
 
     def api_invoke(
         self,
@@ -613,8 +714,10 @@ class Engine:
         pid: int | None = None,
         confirmation_token: str | None = None,
         timeout: float = 120.0,
-        checkpoint: bool = True,
+        checkpoint: bool | None = None,
     ) -> dict[str, Any]:
+        """checkpoint: None saves a safety .zprj only before destructive calls (the per-call
+        save costs seconds and a full project file); True before any mutating call; False never."""
         cap_id = f"api.{module}.{function}"
         if self.context.bridge is not None:
             target_module, target_function = API_ALIASES.get((module, function), (module, function))
@@ -642,15 +745,32 @@ class Engine:
                     route=Route.PYTHON_API,
                     error=str(error),
                 )
-        try:
-            capability = self.registry.get(cap_id)
-        except LookupError as error:
+        from .modal_hazards import modal_hazard
+
+        hazard = modal_hazard(module, function, args or [], kwargs or {})
+        if hazard:
             return self._result(
                 status=ResultStatus.PRECONDITION_FAILED,
                 capability_id=cap_id,
                 route=Route.PYTHON_API,
-                error=f"{error}; run workflow.runtime_manifest or update the official manifest",
+                error=hazard,
             )
+        try:
+            capability = self.registry.get(cap_id)
+        except LookupError as error:
+            capability = None
+            # A function known under another module is a module slip, not a missing manifest.
+            if not self._module_hint(module, function) and self._ensure_runtime_manifest(pid):
+                with suppress(LookupError):
+                    capability = self.registry.get(cap_id)
+            if capability is None:
+                return self._result(
+                    status=ResultStatus.PRECONDITION_FAILED,
+                    capability_id=cap_id,
+                    route=Route.PYTHON_API,
+                    error=f"{error}; {self._module_hint(module, function)}"
+                    "run workflow.runtime_manifest or update the official manifest",
+                )
         if capability.state.value == "unavailable_dependency":
             return self._result(
                 status=ResultStatus.UNAVAILABLE_DEPENDENCY,
@@ -659,7 +779,9 @@ class Engine:
                 error=f"Capability is unavailable in the current runtime: {capability.title}",
             )
         arguments = {"args": args or [], "kwargs": kwargs or {}}
-        path_decision = analyze_output_path(function, args or [], kwargs or {})
+        path_decision = analyze_output_path(
+            function, args or [], kwargs or {}, roots=self._guarded_roots()
+        )
         if path_decision.error:
             return self._result(
                 status=ResultStatus.PRECONDITION_FAILED,
@@ -667,6 +789,7 @@ class Engine:
                 route=capability.route,
                 error=path_decision.error,
             )
+        scene_risk = capability.risk  # an output-path confirmation does not change the scene
         if path_decision.requires_confirmation:
             capability = capability.model_copy(update={"risk": Risk.DESTRUCTIVE})
             arguments["path_policy_reason"] = path_decision.reason
@@ -674,8 +797,11 @@ class Engine:
         if guarded:
             return guarded
         if (
-            capability.risk in {Risk.MUTATING, Risk.DESTRUCTIVE}
-            and checkpoint
+            (
+                scene_risk in {Risk.MUTATING, Risk.DESTRUCTIVE}
+                if checkpoint
+                else scene_risk == Risk.DESTRUCTIVE and checkpoint is None
+            )
             and self._active_transaction_for(pid) is None
         ):
             checkpoint_result = self._automatic_checkpoint(pid, timeout)
@@ -702,6 +828,301 @@ class Engine:
             timeout=timeout,
             skip_guard=True,
         )
+
+    def fabric_physics(
+        self,
+        source_path: str,
+        *,
+        output_path: str | None = None,
+        set_values: dict[str, float] | None = None,
+        scale: dict[str, float] | None = None,
+        load: str | None = None,
+        fabric_index: int | None = None,
+        pid: int | None = None,
+        confirmation_token: str | None = None,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Read or edit fabric physics in a .zfab, optionally loading the result into MD.
+
+        Without set_values/scale this only reads (local, no MD). With them it writes an edited
+        copy (default under the state root) and, for load='add' / 'replace', calls
+        fabric_api.AddFabric / ReplaceFabric(fabric_index, copy) through md_api_invoke.
+        """
+        import hashlib
+        import json as _json
+
+        from .fabric_physics import read_physics, write_physics
+
+        cap_id = "local.fabric_physics"
+
+        def fail(error: str) -> dict[str, Any]:
+            return self._result(status=ResultStatus.PRECONDITION_FAILED, capability_id=cap_id,
+                                route=Route.LOCAL, error=error)
+
+        source = Path(source_path).expanduser()
+        if not source.is_absolute() or not source.is_file():
+            return fail("source_path must be an existing absolute .zfab file")
+        if load not in {None, "add", "replace"}:
+            return fail("load must be add, replace or omitted")
+        if load == "replace" and (type(fabric_index) is not int or fabric_index < 0):
+            return fail("load='replace' needs the fabric_index to replace")
+        try:
+            if not set_values and not scale:
+                return self._result(status=ResultStatus.OK, capability_id=cap_id,
+                                    route=Route.LOCAL, result=read_physics(source))
+            if output_path is None:
+                digest = hashlib.sha256(
+                    _json.dumps([str(source), set_values, scale], sort_keys=True).encode()
+                ).hexdigest()[:10]
+                target = self.context.state_root / "fabrics" / f"{source.stem}-{digest}.zfab"
+            else:
+                target = Path(output_path).expanduser()
+            decision = analyze_output_path(
+                "ExportFabricPhysics", [str(target)], {}, roots=self._guarded_roots()
+            )
+            if decision.error:
+                return fail(decision.error)
+            if decision.requires_confirmation and output_path is not None:
+                capability = Capability(
+                    id=cap_id, title="Write an edited fabric file", domain="fabric",
+                    route=Route.LOCAL, risk=Risk.DESTRUCTIVE,
+                )
+                guarded = self._guard(
+                    capability,
+                    {"source": str(source), "target": str(target), "set": set_values,
+                     "scale": scale, "load": load, "fabric_index": fabric_index},
+                    confirmation_token,
+                )
+                if guarded:
+                    return guarded
+            written = write_physics(source, target, set_values, scale)
+        except (OSError, ValueError, KeyError) as error:
+            return fail(f"{type(error).__name__}: {error}")
+        result = self._result(status=ResultStatus.OK, capability_id=cap_id, route=Route.LOCAL,
+                              result=written)
+        if load:
+            function, args = (
+                ("AddFabric", [str(target)]) if load == "add"
+                else ("ReplaceFabric", [fabric_index, str(target)])
+            )
+            loaded = self.api_invoke("fabric_api", function, args, pid=pid,
+                                     confirmation_token=confirmation_token, timeout=timeout,
+                                     checkpoint=False)
+            result["load"] = loaded
+            if loaded.get("status") != "ok":
+                result["status"] = loaded.get("status", "error")
+                result["error"] = f"fabric file written but {function} did not complete"
+        return result
+
+    BATCH_API_MODULES = frozenset(
+        {"export_api", "import_api", "pattern_api", "fabric_api", "utility_api"}
+    )
+    # Native time per batch dispatch before MD hands the rest back for the next dispatch.
+    BATCH_SLICE_MS = 3000
+
+    def api_batch(
+        self,
+        calls: list[dict[str, Any]],
+        *,
+        pid: int | None = None,
+        confirmation_token: str | None = None,
+        timeout: float = 600.0,
+        checkpoint: bool = False,
+        stop_on_error: bool = True,
+        return_values: str = "all",
+    ) -> dict[str, Any]:
+        """Run many python_api calls inside MD in one dispatch.
+
+        Every call passes the same checks as md_api_invoke (allow-listed module, known
+        capability, modal hazards, output-path policy). The batch takes the highest call risk;
+        a destructive/external batch needs one confirmation for the exact call list.
+        utility_api.Simulate is excluded: draping stays an observable md_simulation_run job.
+        Long batches run as ~3 s native slices that continue automatically; timeout applies
+        to each slice dispatch.
+        """
+        from .modal_hazards import modal_hazard
+        from .path_policy import OUTPUT_PREFIXES
+        from .shared.authoring_batch import refs_in, validate
+
+        cap_id = "workflow.api_batch"
+
+        def refuse(error: str, reason: str = "BATCH_PRECONDITION_FAILED") -> dict[str, Any]:
+            result = self._result(
+                status=ResultStatus.PRECONDITION_FAILED, capability_id=cap_id,
+                route=Route.WORKFLOW, error=error,
+            )
+            result["reason_code"] = reason
+            return result
+
+        if self.context.bridge is not None or self.context.mode != "windows_legacy":
+            return refuse(
+                "api_batch needs the ordinary authoring runtime", "AUTHORING_RUNTIME_REQUIRED"
+            )
+        if return_values not in {"all", "refs", "errors"}:
+            return refuse("return_values must be all, refs or errors")
+        try:
+            validate(calls)
+        except ValueError as error:
+            return refuse(str(error))
+        order = {risk: rank for rank, risk in enumerate(RISK_SEVERITY)}
+        roots = self._guarded_roots()
+        overall = Risk.READ_ONLY
+        destructive: list[str] = []
+        for index, call in enumerate(calls):
+            module, function = call.get("module"), call.get("function")
+            args, kwargs = call.get("args", []), call.get("kwargs", {})
+            label = f"call {index} ({module}.{function})"
+            if module not in self.BATCH_API_MODULES or not isinstance(function, str):
+                return refuse(f"{label}: module is not allow-listed for batches")
+            if module == "utility_api" and function == "Simulate":
+                return refuse(f"{label}: use md_simulation_run for draping, not a batch")
+            hazard = modal_hazard(module, function, args, kwargs)
+            if hazard:
+                return refuse(f"{label}: {hazard}", "MODAL_HAZARD")
+            try:
+                capability = self.registry.get(f"api.{module}.{function}")
+            except LookupError as error:
+                capability = None
+                if not self._module_hint(module, function) and self._ensure_runtime_manifest(
+                    pid
+                ):
+                    with suppress(LookupError):
+                        capability = self.registry.get(f"api.{module}.{function}")
+                if capability is None:
+                    hint = self._module_hint(module, function)
+                    return refuse(f"{label}: {error}; {hint}".rstrip("; "))
+            if capability.state.value == "unavailable_dependency":
+                return refuse(f"{label}: unavailable in the current runtime")
+            if function.startswith(OUTPUT_PREFIXES) and (refs_in(args) or refs_in(kwargs)):
+                # The output-path policy can only judge literal paths before dispatch.
+                return refuse(
+                    f"{label}: output calls take literal arguments only ($ref would bypass the "
+                    "output-path policy); read the value first, then pass the path itself"
+                )
+            risk = capability.risk
+            decision = analyze_output_path(function, args, kwargs, roots=roots)
+            if decision.error:
+                return refuse(f"{label}: {decision.error}")
+            if decision.requires_confirmation:
+                risk = Risk.DESTRUCTIVE
+            if order[risk] >= order[Risk.DESTRUCTIVE]:
+                destructive.append(f"{index}:{module}.{function}")
+            if order[risk] > order[overall]:
+                overall = risk
+        arguments = {"calls": calls, "stop_on_error": stop_on_error, "return_values": return_values}
+        capability = self._workflow_capability("api_batch", Risk.MUTATING).model_copy(
+            update={
+                "risk": overall,
+                "title": f"API batch of {len(calls)} calls"
+                + (f" (needs confirmation: {', '.join(destructive[:8])})" if destructive else ""),
+            }
+        )
+        guarded = self._guard(capability, arguments, confirmation_token)
+        if guarded:
+            return guarded
+        if (
+            overall in {Risk.MUTATING, Risk.DESTRUCTIVE}
+            and checkpoint
+            and self._active_transaction_for(pid) is None
+        ):
+            checkpoint_result = self._automatic_checkpoint(pid, timeout)
+            if checkpoint_result.get("status") != "ok":
+                checkpoint_result.setdefault("warnings", []).append(
+                    "API batch was not dispatched because checkpointing failed"
+                )
+                return checkpoint_result
+        result, batch = self._run_batch_slices(
+            capability, arguments, pid=pid, confirmation_token=confirmation_token,
+            timeout=timeout,
+        )
+        if (
+            result.get("status") == "ok"
+            and isinstance(batch, dict)
+            and batch.get("status") == "failed"
+        ):
+            failed = next((r for r in batch.get("results", []) if not r.get("ok")), {})
+            result["status"] = ResultStatus.ERROR.value
+            result["reason_code"] = "BATCH_CALL_FAILED"
+            result["error"] = (
+                f"batch stopped at call {batch.get('failed_at')} ({failed.get('function')}): "
+                f"{failed.get('error')}; calls before it were applied (MD has no undo)"
+            )
+            result["automatic_retry_allowed"] = False
+        return result
+
+    def _run_batch_slices(
+        self,
+        capability: Any,
+        arguments: dict[str, Any],
+        *,
+        pid: int | None,
+        confirmation_token: str | None,
+        timeout: float,
+    ) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        """Dispatch the batch in native time slices, merging the per-slice reports."""
+        merged: dict[str, Any] | None = None
+        start, seed, slices = 0, {}, 0
+        while True:
+            kwargs = {**arguments, "budget_ms": self.BATCH_SLICE_MS}
+            if start:
+                kwargs.update(start=start, seed=seed)
+            operation = DispatchOperation(
+                kind="workflow", capability_id="workflow.api_batch",
+                workflow="api_batch", kwargs=kwargs,
+            )
+            result = self._dispatch_operation(
+                capability, operation, pid=pid, confirmation_token=confirmation_token,
+                timeout=timeout, skip_guard=True,
+            )
+            slices += 1
+            batch = result.get("result")
+            if result.get("status") != "ok" or not isinstance(batch, dict):
+                if merged is not None:
+                    # Earlier slices were applied; report them with this slice's outcome.
+                    result["result"] = {**merged, "status": "interrupted", "slices": slices,
+                                        "next_index": start}
+                    result["effect_state"] = (
+                        result.get("effect_state")
+                        if result.get("effect_state") not in (None, "none")
+                        else "partial"
+                    )
+                    result["changed"] = True
+                partial = result.get("result")
+                return result, partial if isinstance(partial, dict) else None
+            if merged is None:
+                merged = {**batch}
+                merged.pop("next_index", None)
+                merged.pop("carry", None)
+            else:
+                merged["results"] = merged.get("results", []) + batch.get("results", [])
+                merged["executed"] = merged.get("executed", 0) + batch.get("executed", 0)
+                merged["succeeded"] = merged.get("succeeded", 0) + batch.get("succeeded", 0)
+                merged["elapsed_ms"] = round(
+                    merged.get("elapsed_ms", 0) + batch.get("elapsed_ms", 0), 1
+                )
+                merged["native_started"] = bool(
+                    merged.get("native_started") or batch.get("native_started")
+                )
+                if merged.get("failed_at") is None:
+                    merged["failed_at"] = batch.get("failed_at")
+            merged["slices"] = slices
+            next_index = batch.get("next_index")
+            if (
+                batch.get("status") == "partial"
+                and isinstance(next_index, int)
+                and next_index > start
+            ):
+                start, seed = next_index, batch.get("carry") or {}
+                continue
+            merged["status"] = (
+                "failed" if merged.get("failed_at") is not None else batch.get("status", "ok")
+            )
+            merged["start"] = 0
+            result["result"] = merged
+            if not merged.get("native_started"):
+                result["changed"] = False
+                result["effect_state"] = "none"
+            return result, merged
 
     def batch_edit(
         self,

@@ -66,6 +66,13 @@ class ConfirmationStore:
         token = base64.urlsafe_b64encode(raw + mac).decode("ascii").rstrip("=")
         with InterProcessLock("confirmations", directory=self.path.parent / "locks"):
             registry = read_json(self.path, {}) or {}
+            # Expired tokens can never be consumed; keep an hour of them for diagnostics only,
+            # so the registry rewritten on every confirmation stays small.
+            registry = {
+                key: record
+                for key, record in registry.items()
+                if isinstance(record, dict) and int(record.get("expires_at", 0)) >= now - 3600
+            }
             registry[token] = {"state": "issued", "summary": summary, **payload}
             atomic_write_json(self.path, registry)
         return Confirmation(token=token, summary=summary, expires_at=payload["expires_at"])

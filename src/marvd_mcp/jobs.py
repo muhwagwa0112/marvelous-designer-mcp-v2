@@ -178,13 +178,23 @@ class JobStore:
                     raise ValueError("Invalid simulation step accounting")
                 if completed + pending > requested:
                     raise ValueError("Pending simulation chunk exceeds requested steps")
-                confirmed = (
-                    result.get("capability_id") == "api.utility_api.Simulate"
-                    and result.get("status") == "ok"
-                    and result.get("result") is True
-                )
-                if confirmed:
-                    completed += pending
+                value = result.get("result")
+                credited = 0
+                if result.get("capability_id") == "api.utility_api.Simulate":
+                    confirmed = result.get("status") == "ok" and value is True
+                    credited = pending if confirmed else 0
+                elif result.get("capability_id") == "workflow.simulate_for":
+                    # A time-budgeted slice reports how many of the pending steps it ran.
+                    done = value.get("steps_done") if isinstance(value, dict) else None
+                    if result.get("status") == "ok" and (
+                        type(done) is not int or not 0 <= done <= pending
+                    ):
+                        raise ValueError("Invalid late simulation slice step count")
+                    confirmed = result.get("status") == "ok" and value.get("ok") is True
+                    credited = done if result.get("status") == "ok" else 0
+                else:
+                    confirmed = False
+                completed += credited
                 progress["native_result"] = result
                 if "viewport_refresh" in result:
                     progress["viewport_refresh"] = result["viewport_refresh"]
@@ -196,7 +206,9 @@ class JobStore:
                 else:
                     progress["pending_chunk_steps"] = 0
                     job.status = (
-                        "completed" if confirmed and completed == requested else "interrupted"
+                        "completed"
+                        if (confirmed or credited) and completed == requested
+                        else "interrupted"
                     )
                 progress["status"] = "ok" if job.status == "completed" else job.status
                 effect = result.get("effect_state", "unknown")
@@ -204,7 +216,7 @@ class JobStore:
                     "applied"
                     if job.status == "completed"
                     else "partial"
-                    if confirmed or (completed and effect == "none")
+                    if confirmed or credited or (completed and effect == "none")
                     else effect
                 )
                 job.result = progress

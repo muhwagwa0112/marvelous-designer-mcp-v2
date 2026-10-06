@@ -19,14 +19,48 @@ version change breaks something, re-measure with a probe rather than guessing.
 ## 1. Session / transport
 
 - Run one MCP server process per script (`python -m marvd_mcp --runtime authoring`,
-  `MARVD_MCP_STATE` = `%LOCALAPPDATA%/MarvD/MCP/v2`). Plugin/shared-module changes are cached
-  inside MD — restart MD after editing `plugin/` or `src/marvd_mcp/shared/`.
+  `MARVD_MCP_STATE` = `%LOCALAPPDATA%/MarvD/MCP/v2`). Since the hot-reload dispatcher
+  (2026-10-06) the MD pump picks up edited `plugin/` / `src/marvd_mcp/shared/` code on its
+  next tick; an MD session started before that still needs one restart (or one run of the
+  plug-in from MD's Plugins menu).
+- **Batch everything.** One `md_api_invoke` = one request/response round trip. A garment
+  build is 300–1500 calls; `md_api_batch` runs them in one dispatch (`$ref` links later
+  calls to earlier results, `expect` asserts returns). `md_draft` does this for
+  `build_fabrics`, `place`, `sew_all`, `verify_seams`, `seam_coverage`, `refine`,
+  `apply_props`, and falls back to single calls against an old plugin.
 - Mutating/destructive calls answer `input_required` with a one-time `confirmation_token`;
   repeat the identical call with the token. Never auto-retry an `unknown_outcome` mutation:
-  check `md_request_status` first.
-- Simulation: `md_simulation_run(steps, chunk_steps=10)` (10 per native call is the server
-  max) and long-poll `md_job_get(job_id, wait_ms=20000, after_version=...)`. A job still
-  `queued` after ~2 min means the dispatcher is wedged — investigate, don't loop.
+  check `md_request_status` first. `MARVD_MCP_TRUSTED_ROOTS` (the `md_draft` client sets it to
+  `MD_WORK_DIR`) removes the round trip for saves/exports inside the project folder.
+- Automatic safety checkpoints (a full `.zprj` save, ~4 s and 30–46 MB each) precede only
+  destructive or scene-replacing operations (`checkpoint=None`, the default of
+  `md_api_invoke` and `md_workflow_execute`); `checkpoint=True` restores the old behaviour
+  (also before arrange/trim/graphic workflows and every mutating api call), `False` skips it.
+  `md_draft` passes `False` because the skill keeps explicit stage checkpoints. Measured
+  before the change: 48 automatic saves were 17 % of all native time in one session, and
+  `md_simulation_run` saved silently before every drape (now opt-in: `checkpoint=True`).
+  The server keeps the newest 20 automatic checkpoints (`MARVD_MCP_AUTO_CHECKPOINT_KEEP`;
+  282 files / 7.8 GB had accumulated) and prunes transport records older than 3 days at start.
+- Per-call cost (5,163 calls measured): ~91 ms fixed transport per dispatch, of which the
+  flat 50 ms poll wasted ~30 ms. The client now polls 1, 2, 4 … 50 ms after the wake message,
+  caches the MD target per process (no process scan per call) and refuses at once while a
+  modal dialog is open (`MD_MODAL_DIALOG_OPEN`, nothing sent) instead of waiting 120 s.
+- `md_api_batch` runs long call lists in ~3 s native slices and continues automatically
+  (`slices` in the result); `$ref` values cross slices as JSON. A `$ref` may not feed an
+  Export/Save path (refused), and self-sewing is re-checked after `$ref` resolution.
+- **Modal dialogs block MD's main thread** until a person clicks them; every later request
+  queues behind with `unknown_outcome`. `md_status` / unsettled responses now name the dialog
+  (title, text, buttons) — relay it to the user, do not click it yourself. Known triggers are
+  refused before dispatch: sewing a line to itself, `ExportOBJ/FBX` without an
+  `ImportExportOption`. `fabric_api.ExportFabric(... .jfab)` on a library (CLO-SET) fabric opens
+  "cannot export as Json Fabric" — use `md_fabric_physics` on the `.zfab` instead.
+- Simulation: `md_simulation_run(steps)`: each dispatch runs ≤10-step native calls for
+  ~1.5 s inside MD (`simulate_for`) with one viewport refresh, so 200 steps take a handful of
+  round trips instead of 20; cancellation is checked between slices. Long-poll
+  `md_job_get(job_id, wait_ms=20000, after_version=...)`. A job still `queued` after ~2 min
+  means the dispatcher is wedged — investigate, don't loop.
+- Enum-typed arguments (`CloApiAnchorPoint` for `PlaceTopstitchOnInternalLine`, material
+  option fields of `SetMaterialProperties`) are passed as `{"$enum": "Name", "name": member}`.
 - Raw `utility_api.Simulate(n)` with n>10 is refused (SIMULATION_BATCH_REQUIRED).
 - MD's UI automation only responds after its main window has been activated once; the
   server does this (`activate_process_window`). Never send synthetic ALT.
@@ -150,8 +184,12 @@ version change breaks something, re-measure with a probe rather than guessing.
   `C:/Users/Public/Documents/MarvelousDesigner/New Assets/Fabric` (`V2_*.zfab`).
 - Colour: `SetBaseTextureMapImageGivenFilePathW(png, i)` with a solid-colour PNG plus
   `SetFabricPBRMaterialBaseColor(i, 0, 1,1,1,1)` and `SetUseSameMaterialAsFront(i, 1, True)`.
-- There is no API setter for physical properties in this build. Make custom `.zfab` files
-  with `scripts/make_zfab.py` (`info` / `scale` / `blend`). Format: the `.fab` inside the zip
+- There is no API setter for physical properties in this build. Use the MCP tool
+  `md_fabric_physics` (read a `.zfab`; write an edited copy with `set={field: value}` /
+  `scale={'bending'|'stretch'|field: factor}`; `load='add'` or `load='replace'` +
+  `fabric_index` swaps physics of an assigned fabric in place) or the offline
+  `scripts/make_zfab.py` (`info` / `scale` / `blend`). `references/fabric-presets.md` lists the
+  physics of every installed preset. Format: the `.fab` inside the zip
   is a flat run of `name` + float32 with **no separator** — the byte after a name is often
   an ASCII letter, so never match keys with a "next byte is not a letter" regex (an older
   version of the tool missed `fHK`/`fRightShearK_v2` that way). MD prepends bytes before
@@ -180,6 +218,15 @@ version change breaks something, re-measure with a probe rather than guessing.
 - `pattern_bounds_3d` (read-only): per-pattern 3D AABB from a temporary garment OBJ export
   — the cheapest way to check where a piece actually landed.
 - `md_batch_edit` takes pattern switches (`SetPatternFreeze/Hide3D/Strengthen`, bool only).
+- **Saved-project readback (`md_project_state`).** A `.zprj` is a header + ZIP holding
+  `<name>.zpac`, itself a header + ZIP holding a binary `.pac` of `name + value` records
+  (float32/int32 LE, bool 1 byte). Each pattern has one block `fPressure, fLu, fLv, iLayer,
+  bActive, bSolidified, bFreeze, fAdditionalCollisionThickness` (fLu/fLv = shrinkage factor,
+  1.0 = 100 %); its name is the nearest `qsName…qsTrimTypeUTF8` record before the block.
+  Validated 53/53 against a scene with known settings. Frozen patterns read `bActive 0`.
+  Also present (unvalidated): `fAdditionalRenderingThickness`, `iThickExtrusionDirection`,
+  `listPin`, `listTackLine`, `listSteamStroke`, `listFoldGuideLine`, `fRubberBandRatio`
+  (elastic). Writing these by patching is untested — do not.
 - **Pattern JSON** (`pattern_api.ExportPatternJSON(path)` / `ImportPatternJSON(path)`, both
   confirmed): round-trips pattern count, seams and fabrics. It exposes what the call API
   cannot set: `SeamLinePairGroupList[].FoldData{iAngle,iStrength}` (default 180/5),

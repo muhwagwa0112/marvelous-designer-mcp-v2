@@ -109,6 +109,77 @@ def process_windows(pid: int) -> list[int]:
     return [hwnd for _area, hwnd in sorted(found, reverse=True)]
 
 
+def window_text(hwnd: int) -> str:
+    if os.name != "nt" or not hwnd:
+        return ""
+    import ctypes
+
+    user32, _ = _user32()
+    length = user32.GetWindowTextLengthW(hwnd)
+    buffer = ctypes.create_unicode_buffer(length + 1)
+    user32.GetWindowTextW(hwnd, buffer, length + 1)
+    return buffer.value
+
+
+_DETAIL_READER = None
+
+
+def _dialog_detail(hwnd: int, timeout: float) -> dict | None:
+    """Static texts and button labels of one window through UIA, bounded by `timeout`.
+
+    Reads only this window's subtree (no desktop-wide enumeration) and never sends input,
+    so it neither needs the foreground nor changes MD's state.
+    """
+    import threading
+
+    global _DETAIL_READER
+    if _DETAIL_READER is not None and _DETAIL_READER.is_alive():
+        # MD's UIA provider can hang; never stack a second stuck COM reader on the first.
+        return {"error": "an earlier UIA read of MD is still pending"}
+    found: dict = {}
+
+    def read() -> None:
+        try:
+            from pywinauto.controls.uiawrapper import UIAWrapper
+            from pywinauto.uia_element_info import UIAElementInfo
+
+            window = UIAWrapper(UIAElementInfo(hwnd))
+            found["texts"] = [
+                text for text in (c.window_text() for c in window.descendants(control_type="Text"))
+                if text and text.strip()
+            ][:12]
+            found["buttons"] = [
+                text
+                for text in (c.window_text() for c in window.descendants(control_type="Button"))
+                if text and text.strip()
+            ][:8]
+        except Exception as error:  # noqa: BLE001 - diagnostics must never raise
+            found["error"] = f"{type(error).__name__}: {error}"[:200]
+
+    worker = threading.Thread(target=read, name="md-dialog-describe", daemon=True)
+    _DETAIL_READER = worker
+    worker.start()
+    worker.join(timeout)
+    return found if not worker.is_alive() else {"error": "UIA did not answer in time"}
+
+
+def describe_dialogs(pid: int, timeout: float = 3.0, *, detail: bool = True) -> list[dict]:
+    """Secondary visible top-level windows of pid (modal dialogs), with their text and buttons.
+
+    Read-only: used to turn "native call blocked by a dialog" into an actionable message
+    (which dialog, what it says, which button resolves it). detail=False returns titles only
+    (plain Win32, no UIA).
+    """
+    windows = process_windows(pid)
+    dialogs = []
+    for hwnd in windows[1:]:  # the largest window is MD's main window
+        info = {"hwnd": hwnd, "title": window_text(hwnd)}
+        if detail:
+            info.update(_dialog_detail(hwnd, timeout) or {})
+        dialogs.append(info)
+    return dialogs
+
+
 def activate_process_window(pid: int, timeout: float = 2.0) -> int:
     """Activate the main window of pid via Win32 and return its handle.
 

@@ -23,7 +23,8 @@ DESTRUCTIVE_WORDS = ("delete", "remove", "clear", "reset", "newproject")
 # Workflows served by the ordinary authoring dispatcher only (no qualified binding).
 AUTHORING_ONLY_WORKFLOWS = frozenset({
     "import_obj_trim", "arrangement_context", "arrange_pattern", "list_graphic_styles",
-    "place_graphic", "morph_patterns", "delete_patterns", "pattern_bounds_3d",
+    "place_graphic", "morph_patterns", "delete_patterns", "pattern_bounds_3d", "api_batch",
+    "simulate_for",
 })
 EXTERNAL_WORDS = ("rest", "connect", "publish", "upload", "download", "goz", "ai")
 RISK_SEVERITY = (Risk.READ_ONLY, Risk.MUTATING, Risk.DESTRUCTIVE, Risk.EXTERNAL)
@@ -108,7 +109,28 @@ def infer_domain(name: str, module: str = "") -> str:
     return "settings"
 
 
+# Name-based inference misses these. They change MD's persistent configuration (registered
+# scripts, base/asset/library folders) beyond the open document, so they need a confirmation;
+# the read-only pair below only inspects a path and must not trigger safety checkpoints.
+RISK_OVERRIDES = {
+    "RegisterPythonScript": Risk.DESTRUCTIVE,
+    "RegisterPythonScriptW": Risk.DESTRUCTIVE,
+    "SetBasePath": Risk.DESTRUCTIVE,
+    "SetAssetShareRoot": Risk.DESTRUCTIVE,
+    "AddUserCustomLibraryFolder": Risk.DESTRUCTIVE,
+    "AddUserCustomLibraryFolderW": Risk.DESTRUCTIVE,
+    "CreateUserCustomLibrary": Risk.DESTRUCTIVE,
+    "CleanFilePath": Risk.READ_ONLY,
+    "ValidateCLOFile": Risk.READ_ONLY,
+    "ValidateCLOFileW": Risk.READ_ONLY,
+}
+
+
 def infer_risk(name: str, module: str = "") -> Risk:
+    if module != "rest_api" and name in RISK_OVERRIDES:
+        return RISK_OVERRIDES[name]
+    if module != "rest_api" and name.startswith("RegisterPythonScript"):
+        return Risk.DESTRUCTIVE
     tokens = {
         token.lower() for token in re.findall(r"[A-Z]+(?=[A-Z][a-z]|\b)|[A-Z]?[a-z]+|\d+", name)
     }
@@ -345,6 +367,32 @@ class CapabilityRegistry:
                 ),
             ),
             Capability(
+                id="workflow.api_batch",
+                title="Batch of native API calls in one dispatch",
+                domain="pattern",
+                route=Route.WORKFLOW,
+                risk=Risk.MUTATING,
+                state=CapabilityState.ADAPTED,
+                description=(
+                    "Run many allow-listed python_api calls inside MD in one request "
+                    "(md_api_batch). Each call is validated like md_api_invoke; later calls may "
+                    "reference earlier "
+                    "results with {'$ref': id}; the batch risk is the highest call risk."
+                ),
+            ),
+            Capability(
+                id="workflow.simulate_for",
+                title="Time-budgeted simulation slice",
+                domain="simulation",
+                route=Route.WORKFLOW,
+                risk=Risk.MUTATING,
+                state=CapabilityState.ADAPTED,
+                description=(
+                    "Run Simulate in <=10-step native calls inside MD until the requested steps "
+                    "or a time budget (default 1.5 s); used by md_simulation_run."
+                ),
+            ),
+            Capability(
                 id="workflow.scene_info",
                 title="Scene information",
                 domain="scene",
@@ -554,6 +602,8 @@ class CapabilityRegistry:
             "workflow.morph_patterns": ["edits=[{pattern_name, points=[[x, y], ...]}]"],
             "workflow.delete_patterns": ["names"],
             "workflow.pattern_bounds_3d": [],
+            "workflow.api_batch": ["calls=[{id, module, function, args, kwargs, expect}]"],
+            "workflow.simulate_for": ["steps", "chunk", "budget_ms"],
             "workflow.arrange_pattern": ["pattern_index", "pattern_name", "arrangement_name", "position", "orientation", "shape"],
             "workflow.place_graphic": ["pattern_index", "expected_pattern_name", "x", "y", "width", "height", "rotation", "z_offset", "image_path OR (style_index + expected_style_name)", "face_raw OR (face + face_mapping)"],
         }

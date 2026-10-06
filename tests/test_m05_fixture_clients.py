@@ -419,12 +419,15 @@ def test_rw_041_a_generated_obj_is_never_a_native_pattern_success(fixture_set, t
     assert published["provenance"]["md_pattern_created"] is False
     assert set(published["required_files"]) == set(receipt["files"])
     assert published["files"] == receipt["files"]
-    assert published["parser_receipts"]["usda"]["state"] == "validated"
     assert published["parser_receipts"]["bvh"]["state"] == "validated"
     second = publish_fixture_set(tmp_path / "published", probe_consumers=False)
     assert second["status"] == "reused" and second["written"] == []
     assert sorted(second["reused"]) == sorted(receipt["files"])
     assert second["content_id"] == receipt["content_id"]
+    # Only the USD receipt needs the optional OpenUSD parser (usd-core); without it the
+    # receipt is honestly "unavailable", so skip just this last check.
+    pytest.importorskip("pxr")
+    assert published["parser_receipts"]["usda"]["state"] == "validated"
 
 
 def test_m05_fixture_publication_reuses_only_matching_bytes(tmp_path):

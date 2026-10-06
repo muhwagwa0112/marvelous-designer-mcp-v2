@@ -318,7 +318,16 @@ def test_actual_stdio_sdk_initialize_list_call_disconnect(tmp_path, monkeypatch)
     parameters = mcp.StdioServerParameters
 
     def offline_parameters(**kwargs):
-        kwargs["args"] = ["-m", "marvd_mcp", "--offline", "--state-root", str(tmp_path)]
+        # md_broker_submit is on the compat surface; the default core mode hides it offline.
+        kwargs["args"] = [
+            "-m",
+            "marvd_mcp",
+            "--offline",
+            "--tool-mode",
+            "compat",
+            "--state-root",
+            str(tmp_path),
+        ]
         return parameters(**kwargs)
 
     monkeypatch.setattr(mcp, "StdioServerParameters", offline_parameters)

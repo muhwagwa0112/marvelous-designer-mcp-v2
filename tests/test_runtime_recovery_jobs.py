@@ -115,7 +115,8 @@ def test_chunks_run_to_completion_in_bounded_calls(tmp_path):
     job = _job(engine)
     simulation_jobs._run(engine, job.id, 4242, 9, 30.0)
     assert [call[2] for call in calls] == [[5], [5], [2]]
-    assert [call[3]["checkpoint"] for call in calls] == [True, False, False]
+    # Draping no longer saves a hidden project checkpoint first (opt-in: checkpoint=True).
+    assert [call[3]["checkpoint"] for call in calls] == [False, False, False]
     done = engine.jobs.get(job.id)
     assert done.status == "completed"
     assert done.result["completed_steps"] == 12 and done.result["effect_state"] == "applied"

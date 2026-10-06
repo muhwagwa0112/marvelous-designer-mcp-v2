@@ -59,7 +59,16 @@ def _heartbeat(state: dict) -> dict:
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         temporary.write_bytes(canonical_bytes(body))
-        os.replace(temporary, path)
+        for attempt in range(5):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                # A client reading the pump file at this instant makes Windows refuse the
+                # replace (sharing violation); losing the heartbeat would skip this tick.
+                if attempt == 4:
+                    raise
+                time.sleep(0.002)
     finally:
         temporary.unlink(missing_ok=True)
     state["last_heartbeat"] = now

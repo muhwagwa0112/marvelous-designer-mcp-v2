@@ -47,7 +47,8 @@ def test_control_plane_needs_no_md_and_starts_no_native_work(tmp_path, monkeypat
     job = control.submit("domain.recipe", {"profile_id": "outline_recipe"}, root=tmp_path)
     status = control.status(job["job_id"], root=tmp_path)
     assert status["state"] == "queued"
-    assert control.events(job["job_id"], root=tmp_path)[0]["kind"] == "submitted"
+    # Public events are one bounded page; the event rows are under "events".
+    assert control.events(job["job_id"], root=tmp_path)["events"][0]["kind"] == "submitted"
     assert control.cancel(job["job_id"], root=tmp_path)["cancel_requested"] is True
     assert "marvd_mcp.broker.control" in sys.modules
     import ast

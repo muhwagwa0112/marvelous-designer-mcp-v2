@@ -123,11 +123,52 @@ def _serialize(value: Any, depth: int = 0) -> Any:
     return _shared_module("native_dto").serialize(value, depth)
 
 
+def _decode_enum(value: dict) -> Any:
+    """{"$enum": "CloApiAnchorPoint", "name": "..."} (or "value": int) -> that ApiTypes member.
+
+    Dotted names reach nested enums ("MaterialPropertyOptions.Type"). Only members listed
+    in the enum's __members__ are accepted, so no arbitrary attribute is ever reached.
+    """
+    enum_name = value.get("$enum")
+    if (
+        not isinstance(enum_name, str)
+        or set(value) - {"$enum", "name", "value"}
+        or ("name" in value) == ("value" in value)
+    ):
+        raise ValueError('Enum reference needs "$enum" and exactly one of "name" or "value"')
+    target: Any = importlib.import_module(OPTION_MODULE)
+    for part in enum_name.split("."):
+        if not part.isidentifier() or part.startswith("_"):
+            raise ValueError(f"Invalid enum type: {enum_name}")
+        target = getattr(target, part, None)
+        if target is None:
+            raise ValueError(f"Unknown ApiTypes enum: {enum_name}")
+    members = getattr(target, "__members__", None)
+    if not hasattr(members, "items"):
+        raise ValueError(f"{enum_name} is not an enum")
+    members = dict(members.items())
+    if "name" in value:
+        if value["name"] not in members:
+            raise ValueError(
+                f"{enum_name} has no member {value['name']!r}; one of {sorted(members)}"
+            )
+        return members[value["name"]]
+    for member in members.values():
+        try:
+            if int(member) == value["value"]:
+                return member
+        except (TypeError, ValueError):
+            continue
+    raise ValueError(f"{enum_name} has no member with value {value['value']!r}")
+
+
 def _decode(value: Any) -> Any:
     if isinstance(value, list):
         return [_decode(item) for item in value]
     if not isinstance(value, dict):
         return value
+    if "$enum" in value:
+        return _decode_enum(value)
     type_name = value.get("$type")
     if type_name:
         if not isinstance(type_name, str) or type_name.startswith("_"):
@@ -444,6 +485,43 @@ def _commit_pattern_draft(draft: dict[str, Any]) -> dict[str, Any]:
         raise
 
 
+def _simulate_for(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """Run Simulate in <=10-step native calls until `steps` or a ~1.5 s time budget is reached.
+
+    The per-call step cap is unchanged (each native call stays short and observable); only the
+    request/response round trip and the viewport refresh are shared by the calls of one slice,
+    and the caller re-dispatches the remainder, checking for cancellation in between.
+    """
+    limits = _shared_module("simulation_limits")
+    steps, chunk = kwargs.get("steps"), kwargs.get("chunk", limits.MAX_NATIVE_SIMULATION_STEPS)
+    budget = kwargs.get("budget_ms", 1500)
+    if type(steps) is not int or not 1 <= steps <= 100000:
+        raise NativeInputError("simulate_for needs 1..100000 steps")
+    if type(chunk) is not int or not 1 <= chunk <= limits.MAX_NATIVE_SIMULATION_STEPS:
+        raise NativeInputError("simulate_for chunk must be 1..10 steps")
+    if type(budget) not in (int, float) or not 50 <= budget <= 10000:
+        raise NativeInputError("simulate_for budget_ms must be 50..10000")
+    utility_api = importlib.import_module("utility_api")
+    started, done, ok, calls = perf_counter(), 0, True, 0
+    while done < steps:
+        count = min(chunk, steps - done)
+        calls += 1
+        if utility_api.Simulate(count) is not True:
+            ok = False
+            break
+        done += count
+        if (perf_counter() - started) * 1000 >= budget:
+            break
+    refresh = _refresh_view()
+    return {
+        "ok": ok,
+        "steps_done": done,
+        "native_calls": calls,
+        "elapsed_ms": int((perf_counter() - started) * 1000),
+        "viewport_refresh": refresh.get("status"),
+    }
+
+
 def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
     if name in {"list_graphic_styles", "place_graphic"}:
         return _shared_module("authoring_graphics").execute(name, kwargs, importlib.import_module)
@@ -451,6 +529,12 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
         return _shared_module("authoring_operations").execute(name, kwargs, importlib.import_module)
     if name in {"morph_patterns", "delete_patterns", "pattern_bounds_3d"}:
         return _shared_module("authoring_edits").execute(name, kwargs, importlib.import_module)
+    if name == "api_batch":
+        # Every call goes through the same allow-list, decoding and native preflights as a
+        # single md_api_invoke; only the request/response round trip is shared.
+        return _shared_module("authoring_batch").execute(kwargs, _invoke_api, _serialize)
+    if name == "simulate_for":
+        return _simulate_for(kwargs)
     if name == "ping":
         return {"pong": True, "protocol_version": PROTOCOL_VERSION}
     if name == "scene_info":
@@ -984,7 +1068,7 @@ def _running_in_md() -> bool:
     }
 
 
-def _shared_module(module_name: str) -> Any:
+def _shared_root() -> Path:
     # Both the source checkout and wheel register this standalone script directly;
     # load only stdlib shared helpers, without requiring a host site-packages path.
     script_root = Path(__file__).resolve().parent
@@ -995,10 +1079,36 @@ def _shared_module(module_name: str) -> Any:
     ):
         shared = package_root / "shared"
         if (shared / "ui_pump.py").is_file():
-            break
-    else:
-        raise ImportError("MarvD shared UI pump is missing from the dispatcher installation")
-    name = "_marvd_mcp_v2_shared_" + hashlib.sha256(str(shared).encode("utf-8")).hexdigest()[:16]
+            return shared
+    raise ImportError("MarvD shared UI pump is missing from the dispatcher installation")
+
+
+def _source_stamp() -> tuple:
+    """(name, mtime_ns, size) of this dispatcher and every shared helper: the code generation."""
+    files = [Path(__file__).resolve(), *sorted(_shared_root().glob("*.py"))]
+    return tuple((path.name, path.stat().st_mtime_ns, path.stat().st_size) for path in files)
+
+
+_GENERATION: dict[str, Any] = {}
+
+
+def _shared_generation() -> str:
+    """Fixed for the life of this resident module: a reloaded module gets fresh helpers."""
+    if "shared" not in _GENERATION:
+        try:
+            stamp = _source_stamp()
+        except OSError:
+            stamp = ()
+        _GENERATION["shared"] = hashlib.sha256(repr(stamp[1:]).encode("utf-8")).hexdigest()[:12]
+    return _GENERATION["shared"]
+
+
+def _shared_module(module_name: str) -> Any:
+    shared = _shared_root()
+    name = (
+        "_marvd_mcp_v2_shared_"
+        + hashlib.sha256(f"{shared}|{_shared_generation()}".encode()).hexdigest()[:16]
+    )
     if name not in sys.modules:
         spec = importlib.util.spec_from_file_location(
             name, shared / "__init__.py", submodule_search_locations=[str(shared)]
@@ -1019,28 +1129,86 @@ def _pump_module() -> Any:
     return _shared_module("ui_pump")
 
 
+RESIDENT_CHECK_SECONDS = 1.0
+_RESIDENT: dict[str, Any] = {"stamp": None, "checked": 0.0, "pending": None}
+
+
+def _resident_name() -> str:
+    path = Path(__file__).resolve()
+    try:
+        shared = repr(_source_stamp()[1:])
+    except OSError:
+        shared = ""
+    return (
+        "_marvd_mcp_v2_dispatcher_"
+        + hashlib.sha256(
+            str(path).encode("utf-8") + path.read_bytes() + shared.encode("utf-8")
+        ).hexdigest()
+    )
+
+
+def _load_resident() -> Any:
+    """Load (or reuse) the resident module for the code currently on disk and run its main().
+
+    Its main() re-registers the pump callbacks (ensure_pump updates the existing pump in
+    place) and serves one request, so the swap needs no MD restart.
+    """
+    name = _resident_name()
+    if name in sys.modules:
+        sys.modules[name].main()
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve())
+    if spec is None or spec.loader is None:
+        raise ImportError("Unable to load resident MD dispatcher")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        sys.modules.pop(name, None)
+        raise
+    return module
+
+
+def _drain_latest() -> dict[str, Any] | None:
+    """Pump callback: serve with the newest dispatcher code on disk.
+
+    Updating the MCP checkout used to require restarting MD because the pump kept calling
+    the module loaded at plug-in start. At most once per RESIDENT_CHECK_SECONDS this compares
+    the dispatcher/shared files with the ones this module was loaded from; once a change has
+    been stable for one more check it hands over to a module built from the new files. A new
+    version that fails to load is reported in the pump error and the current code keeps
+    serving.
+    """
+    now = perf_counter()
+    if now - _RESIDENT["checked"] >= RESIDENT_CHECK_SECONDS:
+        _RESIDENT["checked"] = now
+        try:
+            stamp = _source_stamp()
+        except OSError:
+            stamp = _RESIDENT["stamp"]
+        if _RESIDENT["stamp"] is None:
+            _RESIDENT["stamp"] = stamp
+        elif stamp != _RESIDENT["stamp"] and stamp != _RESIDENT.get("pending"):
+            # Wait for one more check: a checkout writing several files must not be loaded
+            # as a mix of old and new modules.
+            _RESIDENT["pending"] = stamp
+        elif stamp != _RESIDENT["stamp"]:
+            _RESIDENT["stamp"] = stamp  # one attempt per change, never a reload loop
+            _RESIDENT["pending"] = None
+            try:
+                _load_resident()
+                return None
+            except Exception:
+                _dispatch_state()["last_reload_error"] = traceback.format_exc(limit=6)[-4000:]
+    return _dispatch_one(allow_legacy=False)
+
+
 def main() -> None:
     if _running_in_md() and not __name__.startswith("_marvd_mcp_v2_dispatcher_"):
         # MD's script globals may be reused by another menu entry. Give the
         # resident handlers their own retained module before the script returns.
-        path = Path(__file__).resolve()
-        name = (
-            "_marvd_mcp_v2_dispatcher_"
-            + hashlib.sha256(str(path).encode("utf-8") + path.read_bytes()).hexdigest()
-        )
-        if name in sys.modules:
-            sys.modules[name].main()
-            return
-        spec = importlib.util.spec_from_file_location(name, path)
-        if spec is None or spec.loader is None:
-            raise ImportError("Unable to load resident MD dispatcher")
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        try:
-            spec.loader.exec_module(module)
-        except BaseException:
-            sys.modules.pop(name, None)
-            raise
+        _load_resident()
         return
     if _running_in_md() and SECRET_PATH.is_file():
         secret = SECRET_PATH.read_bytes()
@@ -1058,13 +1226,15 @@ def main() -> None:
                 "process_start_time": protocol.process_start_time(pid),
                 "plugin_session_nonce": str(uuid.uuid4()),
             }
+        with suppress(OSError):
+            _RESIDENT["stamp"] = _source_stamp()
         pump_module.ensure_pump(
             f"v2:{STATE_ROOT.resolve()}:{pid}",
             state_path=PUMPS_DIR / f"{pid}.json",
             secret=secret,
             identity=state["instance"],
             bundle_id="v2",
-            drain=lambda: _dispatch_one(allow_legacy=False),
+            drain=_drain_latest,
             pending=_pending,
         )
     _dispatch_one()

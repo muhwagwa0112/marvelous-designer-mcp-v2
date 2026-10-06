@@ -261,6 +261,12 @@ All of these return None unless noted.
   - Proven values: boot leather = jersey ×40 bending, ×2 stretch, 1.5 mm and buckling 1. Rigid sole = ×60 bending, ×4 stretch and 3 mm.
 - The .jfab JSON format would be the cleaner route, but no schema or example was found [UNVERIFIED]. Try `ExportFabric(path.jfab, idx)` to obtain one.
 - [RT] `utility_api.GetMaterialProperties/SetMaterialProperties(int,int,ObjectBrowserContextOptions,MaterialPropertyOptions[,...])` and `GetMaterialPropertiesAsJson`. These look like render-material properties, not physics [UNVERIFIED].
+- **Enum arguments through MarvD:** `ApiTypes` enums (e.g. `CloApiAnchorPoint` for
+  `PlaceTopstitchOnInternalLine`, enum-typed fields of `ObjectBrowserContextOptions` /
+  `MaterialPropertyOptions`) are passed as `{"$enum": "CloApiAnchorPoint", "name": "<member>"}`
+  or `{"$enum": ..., "value": n}`; dotted names reach nested enums. A wrong name is refused with
+  the list of valid members, which is also the cheapest way to discover them. Option objects
+  stay `{"$type": "MaterialPropertyOptions", "fields": {...}}` and may contain `$enum` values.
 
 ### Render material
 - `SetFabricPBRMaterialBaseColor(fab, face, r,g,b,a) -> bool` takes floats 0..1. Overload: `(fab, face, colorName)`. Face: 0 Front, 1 Back, 2 Side.

@@ -246,6 +246,8 @@ Confidence labels:
   apart). Select lines -> Extend/Trim & Add Point - to Pattern Outline. Pleats Fold tool: knife = 2 folds of 180 deg
   in reverse; **box = each fold bent 90 deg in various directions, 3 lines per pleat**; accordion = 2x90 opposite.
   Pleats Sewing tool: click bottom of waistband left->right, then top of skirt left->right. Don't use it for accordion.
+  *Note:* these are bend amounts ("folded 180 deg back"), not MD Fold Angle values. In MD's
+  Fold Angle, 180° = flat; a full fold back is 0° (outside, yellow) or 360° (inside, light blue).
 - **[PRACTITIONER]** soup-sammich (DeviantArt): manual method. Waist guide 220 mm in 10 segments of 22 mm; skirt top
   3x length = 660 mm in 30 segments; alternate fold angles 0 and 360 on adjacent internal lines; sew segment-by-segment.
   Fabric for a knife pleat needs 3x the finished width; box pleats also ~3x.

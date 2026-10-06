@@ -18,8 +18,14 @@ async def _call(client, name, arguments):
     return json.loads(response.content[0].text)
 
 
+def _broker_tool_server():
+    # The broker tools are on the compat surface of an offline server; the default core mode
+    # hides them there (advanced shows them only with a qualified bridge).
+    return create_server(tool_mode="compat")
+
+
 async def _control_round_trip(job_id):
-    server = create_server()
+    server = _broker_tool_server()
     async with create_connected_server_and_client_session(
         server, read_timeout_seconds=timedelta(seconds=60)
     ) as client:
@@ -30,7 +36,7 @@ async def _control_round_trip(job_id):
 
 
 async def _submit_without_broker():
-    server = create_server()
+    server = _broker_tool_server()
     async with create_connected_server_and_client_session(
         server, read_timeout_seconds=timedelta(seconds=60)
     ) as client:

@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-
 COMMON_TOOLS = frozenset({
     "md_status", "md_capability_search", "md_capability_describe", "md_coverage_report",
     "md_edit_plan", "md_plan_intent", "md_recipe_compile", "md_pattern_from_image",
-    "md_usd_normalize_normals",
+    "md_usd_normalize_normals", "md_project_state",
 })
 LIVE_TOOLS = frozenset({
     "md_app", "md_api_invoke", "md_read", "md_workflow_execute", "md_ui_invoke",
     "md_job_get", "md_job_cancel",
 })
 AUTHORING_TOOLS = frozenset({
-    "md_batch_edit", "md_batch_get", "md_simulation_run", "md_request_status",
+    "md_api_batch", "md_fabric_physics", "md_batch_edit", "md_batch_get", "md_simulation_run",
+    "md_request_status",
     "md_transaction_begin", "md_transaction_commit", "md_transaction_rollback",
     "md_transaction_recover",
 })
@@ -34,7 +34,8 @@ def tool_visible(name: str, *, mode: str, runtime: str, qualified: bool) -> bool
         return True
     if mode == "advanced" and name in DIAGNOSTIC_TOOLS:
         return True
-    if runtime == "offline":
+    if runtime == "offline" and not qualified:
+        # A context that carries a qualified bridge is never an offline planner.
         return False
     if name in LIVE_TOOLS:
         return True

@@ -174,3 +174,122 @@ def test_body_plate_conventions():
         'Arm_Outside_1_R',
         [22, 55, 55],
     )
+
+
+class _FakeResult:
+    def __init__(self, value, error=False):
+        self.structuredContent = value
+        self.isError = error
+        self.content = []
+
+
+class _FakeSession:
+    """md_api_batch 'unsupported' (old plugin) unless batch_error=False."""
+
+    def __init__(self, batch_error=True):
+        self.batch_error = batch_error
+        self.calls = []
+
+    async def call_tool(self, tool, args):
+        self.calls.append((tool, args))
+        if tool == 'md_api_batch':
+            if self.batch_error:
+                return _FakeResult(
+                    {'status': 'error', 'error': 'ValueError: Unknown workflow: api_batch'}
+                )
+            results = [{'id': c['id'], 'ok': True, 'value': i} for i, c in enumerate(args['calls'])]
+            return _FakeResult({'status': 'ok', 'result': {'status': 'ok', 'results': results}})
+        if args['function'] == 'CreatePatternWithPoints':
+            return _FakeResult({'status': 'ok', 'result': 7})
+        if args['function'] == 'AddSeamlinePairGroup':
+            return _FakeResult({'status': 'ok', 'result': args['args'][0] != args['args'][2]})
+        return _FakeResult({'status': 'ok', 'result': args['args']})
+
+
+def test_client_batch_falls_back_to_single_calls_and_resolves_refs():
+    import asyncio
+
+    from md_draft import MD, Batch
+
+    session = _FakeSession()
+    md = MD(session, 1)
+    b = Batch()
+    ref = b.add(
+        'pattern_api', 'CreatePatternWithPoints', [[0, 0, 0]], id='p', expect={'type': 'int'}
+    )
+    b.add('pattern_api', 'SetPatternPieceName', ref, 'A', id='n')
+    values = asyncio.run(md.batch(b))
+    assert values == {'p': 7, 'n': [7, 'A']} and md.batch_supported is False
+    assert [t for t, _ in session.calls] == ['md_api_batch', 'md_api_invoke', 'md_api_invoke']
+    bad = Batch()
+    bad.add('pattern_api', 'AddSeamlinePairGroup', 1, 0, 1, 0, True, False, expect=True)
+    with pytest.raises(RuntimeError, match='expected True'):
+        asyncio.run(md.batch(bad))
+
+
+def test_client_batch_uses_one_dispatch_when_supported():
+    import asyncio
+
+    from md_draft import MD, Batch
+
+    session = _FakeSession(batch_error=False)
+    md = MD(session, 1)
+    b = Batch()
+    for i in range(50):
+        b.add('pattern_api', 'SetPatternPieceName', i, f'P{i}')
+    values = asyncio.run(md.batch(b))
+    assert len(values) == 50 and len(session.calls) == 1 and md.batch_supported is True
+
+
+def test_prop_calls_cover_elastic_strengthen_and_one_arrange_toggle():
+    from md_draft import Batch, _prop_calls
+
+    p = Panel(
+        'cuff',
+        'rib',
+        RECT,
+        arrange=('Arm_Wrist_L', [None, 10, None], 'Curved'),
+        extra={'elastic': {'top': 100, '*': (80, 10)}, 'strengthen': True},
+    )
+    catalog = {
+        'Arm_Wrist_L': {
+            'ArrangementIndex': 3,
+            'ArrangementOffsetX': 1,
+            'ArrangementOffsetY': 2,
+            'ArrangementOffsetZ': 3,
+        }
+    }
+    b = Batch()
+    _prop_calls(b, p, 5, {'rib': 0}, catalog)
+    calls = [(c['function'], c['args']) for c in b.calls]
+    assert ('SetPatternPieceElastic', [5, 2, True]) in calls  # 'top' is outline line 2
+    assert ('SetPatternPieceElasticStrengthRatio', [5, 2, 100]) in calls
+    assert ('SetPatternPieceElasticStrengthRatio', [5, -1, 80]) in calls
+    assert ('SetPatternPieceElasticStrength', [5, -1, 10.0]) in calls
+    assert ('SetPatternStrengthen', [5, True]) in calls
+    styles = [args[1] for name, args in calls if name == 'SetArrangementShapeStyle']
+    assert styles == ['Flat', 'Curved']  # toggle realises the position and ends on the style
+    assert ('SetArrangementPosition', [5, 1, 10, 3]) in calls
+
+
+def test_layer_clone_reads_the_new_index_from_the_count():
+    import asyncio
+
+    from md_draft import MD
+
+    class Session(_FakeSession):
+        def __init__(self):
+            super().__init__(batch_error=False)
+
+        async def call_tool(self, tool, args):
+            self.calls.append((tool, args))
+            values = {'n0': 7, 'n1': 8, 'name': 'Front'}
+            results = [
+                {'id': c['id'], 'ok': True, 'value': values.get(c['id'])} for c in args['calls']
+            ]
+            return _FakeResult({'status': 'ok', 'result': {'status': 'ok', 'results': results}})
+
+    p = Panel('Front', 'f', RECT)
+    p.index = 3
+    out = asyncio.run(__import__('md_draft').layer_clone(MD(Session(), 1), p, under=True))
+    assert out == {'index': 7, 'name': 'Front'}

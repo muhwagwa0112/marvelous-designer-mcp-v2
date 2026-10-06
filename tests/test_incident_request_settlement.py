@@ -165,10 +165,14 @@ def test_revoke_preserves_job_and_trust_and_projection_is_idempotent(tmp_path):
     events = h.store.events(h.job_id)
     assert settle(h, rid) == result and h.store.events(h.job_id) == events
     after = h.store.status(h.job_id)
-    assert {k: v for k, v in after.items() if k != 'events'} == {
-        k: v for k, v in before.items() if k != 'events'
+    # Event count and version are per-event counters; everything else is unchanged.
+    counters = {'events', 'version'}
+    assert {k: v for k, v in after.items() if k not in counters} == {
+        k: v for k, v in before.items() if k not in counters
     }
     assert after['events'] == before['events'] + 1 and h.ownership.state(h.identity.key) == owner
+    # The version follows the newest event, which the single projection event advanced.
+    assert after['version'] == events[-1]['seq'] > before['version']
 
 
 def test_projection_crash_resumes_only_projection(tmp_path, monkeypatch):

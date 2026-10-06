@@ -122,33 +122,58 @@ def _digest(path: Path) -> str:
 
 
 def static_closure(
-    entry: Path, *, root: Path, max_files: int = MAX_FILES, max_depth: int = MAX_DEPTH
+    entry: Path,
+    *,
+    root: Path,
+    max_files: int = MAX_FILES,
+    max_depth: int = MAX_DEPTH,
+    memo: dict | None = None,
 ) -> ImportClosure:
-    """Bounded import closure of one file, with current digests for every repository file."""
+    """Bounded import closure of one file, with current digests for every repository file.
+
+    ``memo`` lets many closures over the same tree share per-file work (path resolution, digest,
+    import parse). Entries are keyed by path + mtime + size, so a file rewritten between closures
+    is read again; ClosureCache keeps one memo for its own lifetime. Without it, selecting tests
+    for a change re-hashed every source file once per test file (minutes on Windows).
+    """
     resolved_entry = Path(entry).resolve()
+    resolved_root = Path(root).resolve()
+    memo = {} if memo is None else memo
     files: dict[str, str] = {}
     modules: set[str] = set()
     dynamic: list[str] = []
     errors: list[str] = []
     truncated = False
 
+    def facts(path: Path, module: str) -> tuple[str, str, tuple]:
+        stat = path.stat()
+        key = (str(path), module, stat.st_mtime_ns, stat.st_size)
+        cached = memo.get(key)
+        if cached is None:
+            relative = str(path.resolve().relative_to(resolved_root)).replace("\\", "/")
+            cached = memo[key] = (relative, _digest(path), _imports(path, module))
+        return cached
+
     def walk(path: Path, module: str, depth: int) -> None:
         nonlocal truncated
-        relative = _relative(path, root)
+        relative, digest, parsed = facts(path, module)
         if relative in files:
             return
         if len(files) >= max_files or depth > max_depth:
             truncated = True
             return
-        files[relative] = _digest(path)
+        files[relative] = digest
         if module:
             modules.add(module)
-        imported, unresolved, error = _imports(path, module)
+        imported, unresolved, error = parsed
         dynamic.extend(unresolved)
         if error:
             errors.append(f"{relative}:{error.split(':', 1)[-1]}")
         for name in sorted(imported):
-            target = module_file(name, root)
+            lookup = ("module_file", name)
+            if lookup not in memo:
+                memo[lookup] = module_file(name, root)
+            target = memo[lookup]
             if target is not None:
                 walk(target, name, depth + 1)
 
@@ -183,6 +208,7 @@ class ClosureCache:
         self.dependency_manifest_hash = dependency_manifest_hash
         self.manifest_provider = manifest_provider
         self._entries: dict[tuple[str, str, str, int], ImportClosure] = {}
+        self._memo: dict = {}  # per-file facts shared by every closure this cache computes
         self.hits = 0
         self.misses = 0
 
@@ -198,7 +224,7 @@ class ClosureCache:
             self.hits += 1
             return cached
         self.misses += 1
-        closure = static_closure(path, root=root)
+        closure = static_closure(path, root=root, memo=self._memo)
         self._entries[key] = closure
         return closure
 

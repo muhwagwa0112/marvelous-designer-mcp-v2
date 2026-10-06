@@ -124,7 +124,8 @@ def submit_domain_job(
             "reason_code": "broker_unavailable",
             "detail": str(error),
         }
-    except (TypeError, ValueError) as error:
+    except ValueError as error:
+        # Invalid requests only; a TypeError is a programming error and must surface.
         return {"status": "precondition_failed", "reason_code": str(error)}
     state = job.get("state")
     return {

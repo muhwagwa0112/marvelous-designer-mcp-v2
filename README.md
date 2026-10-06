@@ -19,8 +19,66 @@ verification) agents should load the `skills/md-garment-authoring` skill; link
 it into `~/.claude/skills/` or `~/.codex/skills/` (a directory junction keeps it
 current with this checkout).
 
-Restart existing MCP connections and MD after updating this source; resident
-modules already loaded in those processes retain their previous code.
+### Fast authoring (batches, physics, fewer round trips)
+
+- **`md_api_batch`** runs up to 5000 MD API calls inside MD in one dispatch (a garment
+  build is hundreds of calls; one round trip each made it the slowest part of authoring).
+  Every call is checked like `md_api_invoke`; arguments may reference earlier results with
+  `{"$ref": "<id>"}`; `expect` asserts returns (e.g. `true` for `AddSeamlinePairGroup`);
+  the batch carries its highest call risk and a destructive batch needs one confirmation.
+  Long batches run as ~3 s native slices that the server continues automatically (`slices`
+  in the result), so MD stays responsive and no dispatch nears its timeout. `$ref` may not
+  feed an Export/Save path (the output-path policy only judges literal paths), and
+  self-sewing is re-checked after `$ref` resolution. `utility_api.Simulate` stays with
+  `md_simulation_run`.
+  ```python
+  md_api_batch(calls=[
+      {"id": "p", "module": "pattern_api", "function": "CreatePatternWithPoints",
+       "args": [[[0, 0, 0], [200, 0, 0], [200, 300, 0], [0, 300, 0]]], "expect": {"type": "int"}},
+      {"module": "pattern_api", "function": "SetPatternPieceName", "args": [{"$ref": "p"}, "Front"]},
+  ])
+  ```
+- **`md_fabric_physics`** reads or edits a `.zfab`'s physical properties (bending, stretch,
+  shear, buckling ratio/stiffness, thickness, density, friction, damping — the API has no
+  setters) and can `AddFabric` the result or `ReplaceFabric` an existing fabric in place.
+- **`MARVD_MCP_TRUSTED_ROOTS`** (os.pathsep-separated absolute folders): saves and exports
+  inside them need no confirmation round trip, overwrites included.
+- **`md_simulation_run`** runs ≤10-step native `Simulate` calls for ~1.5 s per dispatch
+  inside MD (`simulate_for`, one viewport refresh per slice); a 200-step drape takes a
+  handful of round trips instead of 20, and cancellation is still checked between slices.
+  It no longer saves a checkpoint first unless `checkpoint=True`.
+- **Automatic checkpoints** (a full `.zprj` save, ~4 s) precede only destructive or
+  scene-replacing operations by default (`checkpoint=None` on `md_api_invoke` and
+  `md_workflow_execute`, including `as_job`); `True` also checkpoints mutating calls and
+  arrange/trim/graphic workflows, `False` skips it. The newest
+  `MARVD_MCP_AUTO_CHECKPOINT_KEEP` (default 20; `0` keeps all) are kept.
+- **Retention**: an authoring server prunes `responses/` and `transport_requests/` records
+  older than `MARVD_MCP_RETENTION_DAYS` (default 3) at start, moves queue files of exited MD
+  processes to `failed/stale/`, removes their pump files and trims automatic checkpoints to
+  the newest `MARVD_MCP_AUTO_CHECKPOINT_KEEP`; expired confirmation tokens are dropped from
+  `confirmations.json`.
+- **Blocking dialogs**: a call made while MD shows a modal dialog is refused at once with
+  `MD_MODAL_DIALOG_OPEN` and the dialog title (nothing is sent), instead of waiting out its
+  timeout. `md_status` and `md_request_status` add the dialog's text and buttons. Calls known
+  to open one (sewing a line to itself, OBJ/FBX export without options, `ExportFabric`) are
+  refused before dispatch, and a function used with the wrong module name gets the right
+  module in the error. An old heartbeat is refreshed once before a call is refused as
+  `NATIVE_BUSY`.
+- **Enum arguments**: `{"$enum": "CloApiAnchorPoint", "name": "<member>"}` (or `"value"`,
+  dotted names for nested enums) passes an `ApiTypes` enum member, e.g. to
+  `PlaceTopstitchOnInternalLine` or the option fields of `SetMaterialProperties`.
+- **Transport**: the client caches the MD target per process (no process scan per call),
+  polls 1, 2, 4 … 50 ms after the wake message, and waits up to 0.5 s for a stale busy flag
+  to clear. Script registration and MD base/asset/library folder changes need confirmation;
+  `CleanFilePath`/`ValidateCLOFile*` are read-only.
+
+Restart existing MCP connections after updating this source. The resident MD
+dispatcher reloads itself: at most once a second the pump compares the dispatcher and
+`shared/` files with the ones it was loaded from and, once a change has been stable for one
+more check, hands over to the new code (a version that fails to load is recorded and the
+current code keeps serving). An MD session
+started with a dispatcher older than this mechanism needs one restart (or one run of the
+plug-in from MD's Plugins menu).
 An MCP-only `--state-root` cannot change the environment of an already running
 MD process; a mismatch is reported before dispatch. Bootstrap UI work runs in
 a bounded subprocess, so an unresponsive accessibility provider does not hold

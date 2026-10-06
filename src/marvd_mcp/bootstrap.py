@@ -23,6 +23,11 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
     from .security import load_or_create_secret
 
     root = Path(state_root or STATE_ROOT)
+    # Selecting MD scans every process and reads MD's environment; doing that once per call
+    # cost more than the call itself. A client is reused while its exact process (PID and
+    # start time) lives; an automatic selection (pid=None) is re-checked every 30 s so a
+    # second MD instance is still noticed.
+    clients: dict[int | None, tuple[float, int, int, DispatcherClient]] = {}
 
     def ui_factory(pid):
         from .ui import UIAutomation
@@ -30,8 +35,22 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
         return UIAutomation(pid)
 
     def dispatcher_factory(pid):
+        import contextlib
+        import time
+
+        from .shared.pump_protocol import process_start_time
         from .ui_bootstrap import require_matching_state_root
 
+        cached = clients.get(pid)
+        if cached is not None:
+            created, target_pid, started, client = cached
+            try:
+                same = process_start_time(target_pid) == started
+            except (OSError, RuntimeError, ValueError):
+                same = False
+            if same and (pid is not None or time.monotonic() - created < 30.0):
+                return client
+            clients.pop(pid, None)
         target_pid = int(select_instance(pid)["pid"])
         require_matching_state_root(target_pid, root)
 
@@ -40,13 +59,17 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
 
             invoke_dispatcher(target_pid, request_id, timeout=timeout)
 
-        return DispatcherClient(
+        client = DispatcherClient(
             pid=target_pid,
             bootstrap=bootstrap,
             requests_dir=root / "requests",
             responses_dir=root / "responses",
             secret=load_or_create_secret(root / "secret.bin"),
         )
+        # An unidentifiable process is simply not cached.
+        with contextlib.suppress(OSError, RuntimeError, ValueError):
+            clients[pid] = (time.monotonic(), target_pid, process_start_time(target_pid), client)
+        return client
 
     return RuntimeContext(
         state_root=root,

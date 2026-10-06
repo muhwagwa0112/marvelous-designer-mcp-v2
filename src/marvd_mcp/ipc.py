@@ -20,6 +20,51 @@ from .security import load_or_create_secret, sign_mapping, verify_mapping
 
 Trigger = Callable[[str], None]
 
+_DIALOG_CACHE: dict[tuple[int, bool], tuple[float, list[dict[str, Any]]]] = {}
+_DIALOG_CACHE_SECONDS = 5.0
+
+
+def _dialogs_of(pid: int | None, *, detail: bool = False) -> list[dict[str, Any]]:
+    """Read-only description of MD's open dialogs, cached briefly per process.
+
+    Titles come from plain Win32 calls and are cheap; detail=True adds the dialog's text and
+    button labels through UIA (bounded, at most one reader at a time) and is used only by
+    explicit observations (md_request_status, md_status, a timed-out call), never by the
+    queue scan that runs before every dispatch. Failures yield no description, never an error.
+    """
+    if not pid:
+        return []
+    now = time.monotonic()
+    key = (pid, detail)
+    cached = _DIALOG_CACHE.get(key)
+    if cached and now - cached[0] < _DIALOG_CACHE_SECONDS:
+        return cached[1]
+    try:
+        from .foreground import describe_dialogs
+
+        dialogs = describe_dialogs(pid, detail=detail)
+    except Exception:  # noqa: BLE001 - diagnostics only
+        dialogs = []
+    _DIALOG_CACHE[key] = (now, dialogs)
+    return dialogs
+
+
+def _dialog_action(dialogs: list[dict[str, Any]]) -> str:
+    parts = []
+    for dialog in dialogs:
+        text = " ".join(dialog.get("texts") or [])[:300]
+        buttons = ", ".join(dialog.get("buttons") or [])
+        parts.append(
+            repr(dialog.get("title", ""))
+            + (f": {text}" if text else "")
+            + (f" [buttons: {buttons}]" if buttons else "")
+        )
+    return (
+        "MD is blocked by a dialog: " + " | ".join(parts) + ". Ask the user to resolve it in MD "
+        "(the dialog text usually says whether the call failed), then use md_request_status with "
+        "this request_id; do not repeat the operation."
+    )
+
 
 class DispatcherClient:
     def __init__(
@@ -255,9 +300,11 @@ class DispatcherClient:
         A final response settles transport only; its native effect semantics are preserved.
         """
         request = self._read_request(request_id)
-        return self._observe_request(request)
+        return self._observe_request(request, describe=True)
 
-    def _observe_request(self, request: dict[str, Any]) -> dict[str, Any]:
+    def _observe_request(
+        self, request: dict[str, Any], *, describe: bool = False
+    ) -> dict[str, Any]:
         rejection = None
         try:
             response = self._read_response(request)
@@ -299,6 +346,11 @@ class DispatcherClient:
                 "modal_at_heartbeat": bool(pump.get("modal")),
                 "current_modal_state_verified": False,
             }
+            if diagnostic["modal_at_heartbeat"]:
+                dialogs = _dialogs_of(request["target_pid"], detail=describe)
+                if dialogs:
+                    diagnostic["dialogs"] = dialogs
+                    diagnostic["current_modal_state_verified"] = True
         return {
             "status": "precondition_failed" if not_submitted else "unknown_outcome",
             "request_id": request["request_id"],
@@ -330,8 +382,10 @@ class DispatcherClient:
             "pump_observation": diagnostic,
             "automatic_retry_allowed": False,
             "next_action": (
-                "Inspect MD for a dialog and resolve it explicitly, then use md_request_status "
-                "with this request_id; do not repeat the operation."
+                _dialog_action(diagnostic["dialogs"])
+                if diagnostic and diagnostic.get("dialogs")
+                else "Inspect MD for a dialog and resolve it explicitly, then use "
+                "md_request_status with this request_id; do not repeat the operation."
                 if diagnostic and diagnostic["modal_at_heartbeat"]
                 else "Use md_request_status with this request_id. A native call may be running or "
                 "waiting for a dialog; no dialog was confirmed by this observation."
@@ -397,14 +451,22 @@ class DispatcherClient:
             bundle_id="v2",
         )
 
+    def _wait_not_busy(self, pump: dict[str, Any], budget: float) -> dict[str, Any]:
+        end = time.monotonic() + max(0.0, budget)
+        while pump.get("busy") and time.monotonic() < end:
+            time.sleep(0.01)
+            pump = self._read_pump() or pump
+        return pump
+
     def _ensure_pump(self, request_id: str, deadline: float) -> dict[str, Any]:
         info = self._read_pump()
         if info is not None:
             return info
-        from .shared.pump_protocol import process_start_time, pump_path
+        from .shared.pump_protocol import process_start_time, pump_path, refresh_pump
 
+        path = pump_path(self.requests_dir.parent, self.pid)
         try:
-            previous = read_json(pump_path(self.requests_dir.parent, self.pid))
+            previous = read_json(path)
         except (OSError, ValueError, TypeError):
             previous = None
         if (
@@ -413,7 +475,26 @@ class DispatcherClient:
             and previous.get("instance", {}).get("process_start_time")
             == process_start_time(self.pid)
         ):
-            raise RuntimeError("BACKGROUND_PUMP_UNAVAILABLE; reconnect the bridge explicitly")
+            # The resident pump exists but its heartbeat is old: MD's UI thread is usually just
+            # busy (loading, its own simulation). Ask for a fresh heartbeat before giving up.
+            budget = min(2.0, deadline - time.monotonic())
+            if budget > 0.05:
+                with contextlib.suppress(OSError, ValueError, TypeError, KeyError):
+                    info = refresh_pump(
+                        path,
+                        secret=self.secret,
+                        identity=previous["instance"],
+                        bundle_id="v2",
+                        timeout=budget,
+                    )
+                if info is not None:
+                    return info
+            age = time.time() - float(previous.get("heartbeat") or 0)
+            raise RuntimeError(
+                f"NATIVE_BUSY: MD's UI thread has not serviced the resident pump for {age:.0f} s "
+                "(a long MD operation, loading or simulation is running); nothing was sent. "
+                "Retry when MD responds again; restart MD only if it stays frozen."
+            )
         if self.bootstrap is None:
             raise RuntimeError("Resident dispatcher pump is absent and no bootstrap is configured")
         # Select the calling convention before entering the callable. A TypeError
@@ -567,10 +648,32 @@ class DispatcherClient:
                     if time.monotonic() >= deadline:
                         return outcome("Deadline expired before submission", False)
                     if pump.get("busy"):
+                        # The pump writes its response before its busy=False heartbeat, so a
+                        # fast follow-up call can see a stale busy flag: give it a moment.
+                        pump = self._wait_not_busy(pump, min(0.5, deadline - time.monotonic()))
+                    if pump.get("busy"):
                         result = outcome(
                             "NATIVE_BUSY: the authenticated dispatcher is executing", False
                         )
                         result["transport_state"] = "native_busy"
+                        return result
+                    if pump.get("modal"):
+                        # MD drains nothing while a modal dialog is open; publishing now would
+                        # only wait out the whole timeout and leave an unsettled request.
+                        dialogs = _dialogs_of(self.pid)
+                        titles = ", ".join(
+                            repr(d.get("title", "")) for d in dialogs if d.get("title")
+                        )
+                        result = outcome(
+                            "MD_MODAL_DIALOG_OPEN: Marvelous Designer is showing a modal dialog"
+                            + (f" ({titles})" if titles else "")
+                            + "; nothing was sent. Ask the user to close it in MD, then retry.",
+                            False,
+                        )
+                        result["transport_state"] = "modal_dialog"
+                        result["reason_code"] = "MD_MODAL_DIALOG_OPEN"
+                        if dialogs:
+                            result["dialogs"] = dialogs
                         return result
                     payload["target_instance"] = pump["instance"]
                     payload["signature"] = sign_mapping(payload, self.secret)
@@ -611,6 +714,7 @@ class DispatcherClient:
                         wake_pump(pump)  # The resident timer also services this same request.
                 except Exception as error:
                     return outcome(f"Trigger delivery uncertain: {type(error).__name__}", True)
+                poll = 0.001
                 while time.monotonic() < deadline:
                     try:
                         response = self._read_response(payload)
@@ -625,12 +729,15 @@ class DispatcherClient:
                         result = self._observe_request(payload)
                         result["duration_ms"] = int((time.monotonic() - started) * 1000)
                         return result
-                    time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
+                    # Most calls answer within a few ms of the wake message: back off
+                    # 1, 2, 4 ... 50 ms instead of a flat 50 ms that always missed the first one.
+                    time.sleep(min(poll, max(0.0, deadline - time.monotonic())))
+                    poll = min(0.05, poll * 2)
         except TimeoutError:
             result = outcome("DISPATCH_PENDING: another client owns the dispatch lock", submitted)
             result["transport_state"] = "pending"
             return result
-        result = self._observe_request(payload)
+        result = self._observe_request(payload, describe=True)
         result["duration_ms"] = int((time.monotonic() - started) * 1000)
         if not result["authenticated_response"]:
             result["error"] = "Dispatcher response timed out; observe this request before mutation"

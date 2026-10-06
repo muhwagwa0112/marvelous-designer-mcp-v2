@@ -25,12 +25,15 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from md_geom import Panel, cut_x, mirror_assembly, solve, split_edge  # noqa: E402
 
-ROOT = Path.cwd()   # custom fabrics are looked up in ./fabrics (make them with make_zfab.py)
 
-FABRICS = {'charcoal': (ROOT / 'fabrics' / 'Jacket_Shell_Twill.zfab', '#1d1d21'),
-           'ivory': (ROOT / 'fabrics' / 'Jacket_Ivory_Poplin.zfab', '#e8e1d2'),
-           'band': (ROOT / 'fabrics' / 'Jacket_Band_Rib.zfab', '#e8e1d2'),
-           'leather': ('V2_Animal_Alternatives_VeganLeather_1.zfab', '#151417')}
+PREFIXES = ('Jacket /', 'Sleeve /', 'Cuff /')   # pattern-name prefixes owned by this garment (stage.py)
+ORIGIN = (0, -2200)   # 2D window position of the layout
+
+FABRICS = {'charcoal': ('V2_Woven_Twill_1.zfab', '#1d1d21', {'scale': {'bending': 3}}),
+           'ivory': ('V2_Woven_Poplin_1.zfab', '#e8e1d2', {'scale': {'bending': 2.5}}),
+           'band': ('V2_Cut_Sew_Knit_Rib_1.zfab', '#e8e1d2', {'scale': {'bending': 2}}),
+           'leather': ('V2_Animal_Alternatives_VeganLeather_1.zfab', '#151417',
+                       {'set': {'thickness_mm': 1.0}})}
 
 # ---- measurements (mm, pattern space; y = 0 at the body hem, z ~ 1.03 m)
 W = 275            # front / back half width (chest 847 / 4 = 212 + 63 ease)

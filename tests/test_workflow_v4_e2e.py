@@ -70,7 +70,7 @@ def test_cd057_public_mutation_tools_submit_one_broker_job(tmp_path, monkeypatch
         def __init__(self, root=None):
             self.root = root
 
-        def submit(self, kind, request):
+        def submit(self, kind, request, wait_ms=None):
             submitted.append((kind, dict(request)))
             return {"job_id": str(uuid4()), "state": "queued", "kind": kind}
 

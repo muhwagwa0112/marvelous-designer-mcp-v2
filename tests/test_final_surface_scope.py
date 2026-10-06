@@ -61,13 +61,21 @@ def arguments():
     )
 
 
-def test_real_create_server_inventory_and_f09_api(driver, tmp_path):
+def test_real_create_server_inventory_and_f09_api(driver, tmp_path, monkeypatch):
+    # The locked inventory is the full public registration. The default core mode intentionally
+    # hides runtime tools on the offline inventory runtime, so inventory the compat surface.
+    monkeypatch.setenv("MARVD_TOOL_MODE", "compat")
     result = driver.inventory_surface(REPO, LOCK, tmp_path / "inventory")
     matrix = result["matrix"]
     assert matrix["scope_delta"]["accepted"], matrix["scope_delta"]
     rows = matrix["rows"]
     locked = json.loads(LOCK.read_text(encoding="utf-8"))
     assert set(locked["tools"]) <= {r["tool"] for r in rows if r["kind"] == "tool"}
+    # Tools added after the lock are inventoried as present rows; additions never violate scope.
+    present = {
+        r["tool"] for r in rows if r["kind"] == "tool" and r["runtime_presence"] == "present"
+    }
+    assert {"md_api_batch", "md_fabric_physics", "md_project_state"} <= present
     assert set(locked["profiles"]) <= {r["profile"] for r in rows if r["kind"] == "profile"}
     assert all(r["implemented"] is None for r in rows)
     assert all(r["verification"] == "NOT_RUN" for r in rows)

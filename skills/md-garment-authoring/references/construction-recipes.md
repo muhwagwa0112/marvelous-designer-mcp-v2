@@ -119,7 +119,11 @@ free, drape in A-pose (plates must then be re-measured).
   same material (`SetUseSameMaterialAsFront(fab, 1, True)`, front face colour only;
   writing face 1 colour has crashed MD).
 - Collars and fold-down cuffs: a fold line as an internal line with fold angle (pattern JSON
-  `FoldData` only via API) or build them as two layers sewn at the fold edge.
+  `FoldData` only via API) or build them as two layers sewn at the fold edge. Draft stand and
+  fall as curved ("banana") pieces, never straight rectangles; Strengthen the stand while
+  draping; put the fold line where the collar folds by itself, angle 0° or 360° (180° = flat).
+- Two layers sewn together (collar/cuff pairs, facings, linings) balloon at the seam from the
+  default seam fold values: set the seam fold strength to 0 or make it a Turned seam.
 
 ## 5. Bands, cuffs, hems
 
@@ -131,11 +135,16 @@ free, drape in A-pose (plates must then be re-measured).
 
 ## 6. Skirts: pleats, waistbands, belts
 
-- Pleated fabric needs ~3× the finished width (box or knife). Use 3n+2 internal lines
-  for a pleat tool layout; box pleats = 3 lines per pleat with 90° folds; knife = 180°.
-- Fold angle semantic: 180° flat; toward 0° folds forward, toward 360° folds backward;
-  fold strength 0–20 (crisp pleats 15–20). Through the API, fold data is only reachable
-  via `ExportPatternJSON` → edit → `ImportPatternJSON` (replaces the scene — checkpoint).
+- Pleated fabric needs ~3× the finished width (box or knife): the pleated top edge ÷ 3 ≈ the
+  band length. Three internal lines per pleat; the sharpest pleat has the outer fold near 0°
+  (mountain, toward the pattern front) and the inner fold near 360° (valley). **180° is flat,
+  not a fold.** MD's Pleats Sewing works only after the internal-line ends are segment points
+  on the outline (Extend/Trim & Add Point); sew the band first, then the pleated edge in the
+  same direction (garment-techniques §2).
+- Fold strength: the docs give 0–20, CLO staff a default of 5, practitioners type 20–100;
+  read the stored value back (`ExportPatternJSON`) before relying on a number. Through the
+  API, fold data is only reachable via `ExportPatternJSON` → edit → `ImportPatternJSON`
+  (`set_folds`; replaces 3D placement — before draping, checkpoint first).
 - Without fold data: draw pleats geometrically (separate face, underlay and return panels
   sewn at the fold edges) — robust and scriptable, at the cost of more seams.
 - Strengthen while settling, then Solidify the skirt once the pleats look right.

@@ -216,7 +216,9 @@ if want_render:
         else:
             o.data.materials.clear(); o.data.materials.append(skin)
     scene.world = bpy.data.worlds.new('w'); scene.world.use_nodes = True
-    scene.world.node_tree.nodes['Background'].inputs['Strength'].default_value = 1.0
+    background = scene.world.node_tree.nodes['Background']
+    background.inputs['Color'].default_value = (0.8, 0.8, 0.8, 1)  # default is near black
+    background.inputs['Strength'].default_value = 1.0
     center = (lo + hi) / 2
     cam = bpy.data.cameras.new('cam'); cam.type = 'ORTHO'; cam.ortho_scale = max(hi.z - lo.z, hi.x - lo.x) * 1.05
     co = bpy.data.objects.new('cam', cam); scene.collection.objects.link(co); scene.camera = co
