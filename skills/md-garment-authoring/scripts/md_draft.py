@@ -277,7 +277,8 @@ async def fabric_physics(md, source, set=None, scale=None, load=None, fabric_ind
     """Read (no set/scale) or edit a .zfab's physics through md_fabric_physics (local file edit).
 
     Returns the tool result: fields before/after and the written target path. load='add' adds
-    the edited copy to MD, load='replace' swaps it into fabric_index in place.
+    the edited copy to MD, load='replace' swaps it into fabric_index in place — which also
+    resets that fabric's name and look to the file's; use replace_fabric to keep them.
     """
     args = {'source_path': str(source)}
     for k, v in (('set', set), ('scale', scale), ('load', load), ('fabric_index', fabric_index)):
@@ -318,12 +319,40 @@ async def build_fabrics(md, specs, tag):
             image = tex / f'{tag}_{key}.png'
             Image.new('RGB', (16, 16), color).save(image)
         ref = b.add('fabric_api', 'AddFabric', str(path), id=f'fab:{key}', expect={'type': 'int'})
-        b.add('fabric_api', 'SetFabricNameW', ref, f'{tag} {key}')
-        b.add('fabric_api', 'SetBaseTextureMapImageGivenFilePathW', str(image), ref)
-        b.add('fabric_api', 'SetFabricPBRMaterialBaseColor', ref, 0, 1.0, 1.0, 1.0, 1.0)
-        b.add('fabric_api', 'SetUseSameMaterialAsFront', ref, 1, True)
+        _appearance_calls(b, ref, f'{tag} {key}', image)
     values = await md.batch(b)
     return {key: values[f'fab:{key}'] for key in specs}
+
+
+def _appearance_calls(b, ref, name, image):
+    b.add('fabric_api', 'SetFabricNameW', ref, name)
+    b.add('fabric_api', 'SetBaseTextureMapImageGivenFilePathW', str(image), ref)
+    b.add('fabric_api', 'SetFabricPBRMaterialBaseColor', ref, 0, 1.0, 1.0, 1.0, 1.0)
+    b.add('fabric_api', 'SetUseSameMaterialAsFront', ref, 1, True)
+
+
+async def replace_fabric(md, index, spec, tag, key):
+    """Swap new physics into fabric `index` in place (patterns keep their assignment) and
+    re-apply the colour/name. ReplaceFabric loads the whole file, so on its own it resets the
+    look to the preset's (measured: a charcoal shell turned the preset's yellow)."""
+    from PIL import Image
+
+    preset, color, *extra = spec
+    path = preset if Path(preset).is_absolute() else FAB / preset
+    physics = next((x for x in extra if isinstance(x, dict)), None)
+    rest = [x for x in extra if not isinstance(x, dict)]
+    if physics:
+        path = (await fabric_physics(md, path, set=physics.get('set'),
+                                     scale=physics.get('scale')))['target']
+    image = rest[0] if rest else None
+    if image is None:
+        image = WORK / 'textures' / f'{tag}_{key}.png'
+        image.parent.mkdir(exist_ok=True)
+        Image.new('RGB', (16, 16), color).save(image)
+    b = Batch()
+    b.add('fabric_api', 'ReplaceFabric', int(index), str(path), expect=True)
+    _appearance_calls(b, int(index), f'{tag} {key}', image)
+    await md.batch(b)
 
 
 def layout(panels, origin=(0, 0), row_width=2600):
@@ -421,6 +450,105 @@ async def arrange(md, p, catalog):
     await md.batch(b)
 
 
+BUTTON_OPTION_FIELDS = (  # ButtonPairPlacementOption (MD 2026.1.219)
+    'buttonHeadStyleIndex', 'buttonholeStyleIndex', 'buttonAngleDegree', 'buttonholeAngleDegree',
+    'buttonholeWidth', 'buttonholeHeight', 'edgeOrigin',
+)
+
+
+async def button_pairs(md, a, ea, b, eb, offset=12.0, at=None, count=None, margins=(60.0, 60.0),
+                       fasten=True, max_distance=80.0, **option):
+    """Buttons on edge ea of a, matching buttonholes on edge eb of b (MD 2026.1.219+), one batch.
+
+    at: distances in mm along the edge from its start point; or count evenly between
+    margins (mm from both ends). offset: mm inward from the edge. Existing pairs at the same
+    spots are skipped, so a rerun does not duplicate. Option fields (BUTTON_OPTION_FIELDS):
+    style indices, angles, buttonhole width+height (mm, both or neither), edgeOrigin=
+    {'$enum': 'ButtonPairEdgeOrigin', 'name': 'BUTTON_PAIR_EDGE_ORIGIN_TOP'}.
+    fasten=True buttons them right away: FastenButtons only joins pairs whose head and hole
+    are within max_distance mm, so do it before draping (an open front falls apart). Measured
+    on the jacket: 5 pairs 46 mm apart fastened, 2-4 mm apart after the drape. Raises with
+    MD's reason (SAME_PATTERN, DISTANCE_OUT_OF_RANGE, POSITION_OFF_PATTERN, ...).
+    """
+    unknown = set(option) - set(BUTTON_OPTION_FIELDS)
+    if unknown:
+        raise ValueError(f'unknown button option fields {sorted(unknown)}')
+    if ('buttonholeWidth' in option) != ('buttonholeHeight' in option) or (
+        (option.get('buttonholeWidth', 0) > 0) != (option.get('buttonholeHeight', 0) > 0)
+    ):  # MD: INVALID_BUTTONHOLE_SIZE otherwise
+        raise ValueError('give buttonholeWidth and buttonholeHeight together (both > 0, or 0 '
+                         'for the style size)')
+    opt = {'$type': 'ButtonPairPlacementOption', 'fields': option}
+    if (at is None) == (count is None):
+        raise ValueError('give either at=[mm, ...] or count=n')
+    bt = Batch()
+    if at is not None:
+        bt.add('pattern_api', 'PlaceButtonPairsOnEdge', a.index, a.line(ea), b.index, b.line(eb),
+               float(offset), [float(x) for x in at], opt, id='place')
+    else:
+        bt.add('pattern_api', 'DistributeButtonPairsOnEdge', a.index, a.line(ea), b.index,
+               b.line(eb), float(offset), int(count), float(margins[0]), float(margins[1]), opt,
+               id='place')
+    if fasten:
+        bt.add('utility_api', 'FastenButtons', float(max_distance), id='fastened')
+    bt.add('utility_api', 'GetButtonPairInfoAsJson', float(max_distance), 10.0, id='info')
+    v = await md.batch(bt)
+    placed = json.loads(v['place'])
+    if placed.get('status') == 'failed':
+        raise RuntimeError(f"buttons {a.name}:{ea} -> {b.name}:{eb}: {placed.get('reason')}: "
+                           f"{placed.get('message')}")
+    info = json.loads(v['info'])
+    return {'created': placed.get('createdCount'), 'skipped': placed.get('skippedCount'),
+            'fastened': v.get('fastened'),
+            'pairs': [(p['headName'], p['holeName'], p['fastened'], p['reason'],
+                       round(p['separation'], 1)) for p in info.get('pairs', [])]}
+
+
+async def flip_normals(md, panels):
+    """Flip the face normal of panels (MD 2026.1.219+): a panel showing its back face (dark /
+    inside-out, high back% in QA) without re-drafting or mirroring it."""
+    ok = await md.api('pattern_api', 'FlipPatternNormal', [p.index for p in panels])
+    if ok is not True:
+        raise RuntimeError(f'FlipPatternNormal failed for {[p.name for p in panels]}')
+
+
+# ExportStdViewImage view numbers (measured on MD 2026.1.219; 9+ fall back to front). The
+# camera frames the garment; 'scene' frames everything. side_a/side_b and the two
+# three-quarter views were not told apart left/right.
+STD_VIEWS = {'top': 0, 'three_quarter_a': 1, 'front': 2, 'three_quarter_b': 3, 'side_a': 4,
+             'bottom': 5, 'side_b': 6, 'scene': 7, 'back': 8}
+
+
+async def view_images(md, out_dir, views=('front', 'back', 'side_a', 'three_quarter_a'),
+                      width=800, height=1000, tag='review'):
+    """MD's own viewport renders (no Blender) in one batch -> {view: path}.
+
+    ExportStdViewImage(view, path, 100, width, height, False): the third argument is not the
+    size (100 observed working; effect unverified) and a 0 there fails to save."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    bt = Batch()
+    paths = {}
+    for name in views:
+        path = (out_dir / f'{tag}_{name}.png').resolve()
+        paths[name] = path
+        bt.add('export_api', 'ExportStdViewImage', STD_VIEWS[name], str(path), 100, int(width),
+               int(height), False, id=name)
+    await md.batch(bt)
+    return paths
+
+
+async def hi_res_tolerance(md):
+    """GetHiResTolerance per type (MD 2026.1.219+): two floats each; observed defaults
+    type 0 [5, 20], type 1 [1, 100], type 2 [0, 100] (the Hi-Res targets PD 5 / collision 1 /
+    skin offset 0 with a tolerance). Meaning of the pair is unverified; setters exist."""
+    bt = Batch()
+    for t in (0, 1, 2):
+        bt.add('pattern_api', 'GetHiResTolerance', t, id=f't{t}')
+    v = await md.batch(bt)
+    return {t: v[f't{t}'] for t in (0, 1, 2)}
+
+
 async def layer_clone(md, p, dx=0.0, dy=0.0, under=False):
     """Layer Clone one panel (lining, puffer inner shell, double-layer collars) in one batch.
 
@@ -478,16 +606,27 @@ def _ref(p, e):
     return (p.child[e[1]], e[2]) if isinstance(e, tuple) else (None, p.line(e))
 
 
-def seam_args(a, ea, b, eb, reverse=True):
+def seam_args(a, ea, b, eb, reverse=True, ranges=None):
     """AddSeamlinePairGroup arguments for edge ea of a and edge eb of b (internal: ('int', id, seg)).
 
     Directions are about ENDPOINTS: reverse=True pairs a.start with b.end (the usual case for
     two CCW pieces lying side by side), reverse=False pairs a.start with b.start (e.g. a sleeve
     cap and an armhole both drafted from the underarm upward). Mirroring a piece reverses its
     edges, so flip `reverse` when exactly one side is a mirrored copy.
+
+    ranges=((sa, ta), (sb, tb)) gives AddSeamlinePairGroupPartial arguments instead (MD
+    2026.1.219+): fractions of each line from its own start point; the endpoint rule applies
+    to the sub-ranges (reverse=True pairs a's sa-end with b's tb-end). Start must be < end.
     """
     ca, la = _ref(a, ea)
     cb, lb = _ref(b, eb)
+    if ranges is not None:
+        (sa, ta), (sb, tb) = ranges
+        side_a = [a.index, la] if ca is None else [a.index, ca, la]
+        side_b = [b.index, lb] if cb is None else [b.index, cb, lb]
+        if ca is not None and cb is None:  # MD's overloads take the outline side first
+            return [*side_b, float(sb), float(tb), not reverse, *side_a, float(sa), float(ta), True]
+        return [*side_a, float(sa), float(ta), True, *side_b, float(sb), float(tb), not reverse]
     if ca is None and cb is None:
         return [a.index, la, b.index, lb, True, not reverse]
     if ca is None:
@@ -503,12 +642,24 @@ async def sew(md, a, ea, b, eb, reverse=True):
         raise RuntimeError(f'sew failed {a.name}:{ea} -> {b.name}:{eb}')
 
 
+PARTIAL_SEAM_RESULTS = {0: 'success', -5: 'ratio out of range', -6: 'start >= end'}
+
+
 async def sew_all(md, seams):
-    """Sew every (a, ea, b, eb[, reverse]) seam in one batch; each must return True."""
+    """Sew every (a, ea, b, eb[, reverse[, ranges]]) seam in one batch.
+
+    Full seams must return True; partial seams (ranges, MD 2026.1.219+) return 0 on success
+    (-5 ratio out of range, -6 start >= end; see PARTIAL_SEAM_RESULTS)."""
     b = Batch()
     for k, (a, ea, pb, eb, *rest) in enumerate(seams):
-        b.add('pattern_api', 'AddSeamlinePairGroup',
-              *seam_args(a, ea, pb, eb, rest[0] if rest else True), id=f's{k}', expect=True)
+        reverse = rest[0] if rest else True
+        ranges = rest[1] if len(rest) > 1 else None
+        if ranges is None:
+            b.add('pattern_api', 'AddSeamlinePairGroup',
+                  *seam_args(a, ea, pb, eb, reverse), id=f's{k}', expect=True)
+        else:
+            b.add('pattern_api', 'AddSeamlinePairGroupPartial',
+                  *seam_args(a, ea, pb, eb, reverse, ranges), id=f's{k}', expect=0)
     try:
         await md.batch(b)
     except RuntimeError as error:
@@ -534,16 +685,19 @@ async def verify_seams(md, seams, tol=0.02, allow=(), quiet=False):
     allowed = {(n, str(e)) for n, e in allow}
     b = Batch()
     pairs = []
-    for k, (a, ea, pb, eb, *_) in enumerate(seams):
+    for k, (a, ea, pb, eb, *rest) in enumerate(seams):
         if isinstance(ea, list) or isinstance(eb, list):
             continue
         _length_call(b, a, ea, f'a{k}')
         _length_call(b, pb, eb, f'b{k}')
-        pairs.append((k, a, ea, pb, eb))
+        pairs.append((k, a, ea, pb, eb, rest[1] if len(rest) > 1 else None))
     values = await md.batch(b)
     bad = []
-    for k, a, ea, pb, eb in pairs:
+    for k, a, ea, pb, eb, ranges in pairs:
         la, lb = values[f'a{k}'], values[f'b{k}']
+        if ranges:  # partial seams compare the sewn portions
+            (sa, ta), (sb, tb) = ranges
+            la, lb = la * (ta - sa), lb * (tb - sb)
         if {(a.name, str(ea)), (pb.name, str(eb))} & allowed:
             continue
         if abs(la - lb) / max(la, lb) > tol:
@@ -552,6 +706,21 @@ async def verify_seams(md, seams, tol=0.02, allow=(), quiet=False):
         print('SEAMS VERIFIED', len(pairs), 'mismatched', len(bad), flush=True)
     if bad:
         raise RuntimeError('MD seam length mismatch:\n  ' + '\n  '.join(bad))
+
+
+async def garment_groups(md, panels=None):
+    """Pieces grouped by seam connectivity (MD 2026.1.219+): [[name, ...], ...].
+
+    With panels, only groups containing them; a garment split into several groups usually
+    has a missing seam (a sleeve or collar that will fall off), unless the split is meant
+    (a separate belt or bow)."""
+    data = json.loads(await md.api('pattern_api', 'GetPatternGroupsBySeamlineConnectivity'))
+    groups = [g['patternNames'] for g in data.get('groups', [])]
+    if panels is not None:
+        names = {p.name for p in panels}
+        groups = [[n for n in g if n in names] for g in groups]
+        groups = [g for g in groups if g]
+    return groups
 
 
 async def seam_coverage(md, panels):

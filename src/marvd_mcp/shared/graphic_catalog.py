@@ -2,9 +2,22 @@
 
 from .codec import loads
 
-# Observed in MD 2026.1.149; older documentation uses a different enum order.
+# Observed in MD 2026.1.149 and re-verified on 2026.1.219 (graphics placed with raw 0/1/2,
+# rendered from the front and back standard views); older documentation uses a different
+# enum order. Each key names the build it was verified on and is only honoured there.
 # Raw native integers are never translated through this table.
-GRAPHIC_FACE_MAPPINGS = {"MD2026.1.149": {"both": 0, "front": 1, "back": 2}}
+GRAPHIC_FACE_MAPPINGS = {
+    "MD2026.1.149": {"both": 0, "front": 1, "back": 2},
+    "MD2026.1.219": {"both": 0, "front": 1, "back": 2},
+}
+
+
+def mapping_build(mapping):
+    """(major, minor, patch) named by a mapping key such as "MD2026.1.219"."""
+    parts = mapping[2:].split(".") if type(mapping) is str and mapping.startswith("MD") else []
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        raise ValueError("GRAPHIC_FACE_REQUIRES_RAW_ENUM_OR_EXPLICIT_VERSIONED_MAPPING")
+    return tuple(int(part) for part in parts)
 
 
 def graphic_face(value, mapping=None):

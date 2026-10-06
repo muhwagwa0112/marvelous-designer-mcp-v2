@@ -30,7 +30,7 @@ Silent traps that caused most failures in the first Necoha outfit (each now has 
 | File | Use it for |
 |---|---|
 | `scripts/md_geom.py` | Offline geometry: `Panel` (CCW, type-3 Bezier), `cut_x/cut_y` (block → style panels), `split_edge`, `solve`, `mirrored`, `mirror_assembly`, `check_seams`, `check_openings`, `draw_panels` |
-| `scripts/md_draft.py` | MD client: `run`, `MD.api/batch/workflow/drape/save/open/bounds/export_obj`, `Batch`, `build_fabrics` (with physics), `place`, `sew_all`, `verify_seams`, `seam_coverage`, `scene_report`, `fabric_physics`, `layer_clone`, `mirror_arrange`, `body_x`, `avatar_settings`, `simulation_quality`, `refine`, `set_folds`, `qa` |
+| `scripts/md_draft.py` | MD client: `run`, `MD.api/batch/workflow/drape/save/open/bounds/export_obj`, `Batch`, `build_fabrics` (with physics), `place`, `sew_all` (full + partial seams), `verify_seams`, `seam_coverage`, `garment_groups`, `scene_report`, `fabric_physics`, `replace_fabric`, `layer_clone`, `button_pairs`, `flip_normals`, `view_images`, `hi_res_tolerance`, `mirror_arrange`, `body_x`, `avatar_settings`, `simulation_quality`, `refine`, `set_folds`, `qa` |
 | `scripts/stage.py` | Generic staged build runner (open/build/drape/freeze/strengthen/solidify/quality/skin/refine/report/qa/saveas) for a project `garments/` package |
 | `scripts/qa_mesh.py` | Blender QA of an OBJ export + heat maps |
 | `scripts/make_zfab.py`, `scripts/fabric_table.py` | Offline fabric physics edit / preset table |
@@ -83,7 +83,11 @@ uppers: leather ×4, ratio 0.05. Rigid parts: hardware preset, thickness 3, rati
 ### 4. Build in MD (a few dispatches)
 `stage.py ... <garment>` or by hand: `build_fabrics` → `place` (outline, names, internal
 lines, fabric, particle distance, layer, collision, shrinkage, arrangement) → `sew_all` →
-`verify_seams` (MD's own lengths) → `seam_coverage`. Per-panel options go in
+`verify_seams` (MD's own lengths) → `seam_coverage` → `garment_groups` (one connected group
+per garment unless a part is meant to be separate). Partial seams (MD 2026.1.219+: slits,
+vents, a collar sewn only along part of a neckline, a sleeve opening): add
+`ranges=((sa, ta), (sb, tb))` as the 6th seam element — fractions of each line from its own
+start, start < end; checks compare the sewn portions. Per-panel options go in
 `Panel(extra=...)`: `collision` (mm), `shrink` (w%, h%), `elastic` ({edge or `'*'`: ratio% or
 (ratio%, strength)}: 100 = non-stretch tape on armholes/necklines, 80 = MD's default
 gather, 60–75 shirring),
@@ -106,7 +110,11 @@ Fitting quality for the final settle.
 ### 7. Details
 Ribbons, bows, belts, buckles, chains, bells, prints, stitches: `details-trims.md` — most are
 patterns or internal lines sewn to a host piece, graphics placed with `place_graphic`, and
-small rigid metal parts imported as trims.
+small rigid metal parts imported as trims. **Buttons (MD 2026.1.219+)**: `button_pairs(md, a,
+edge, b, edge, count=n | at=[mm...], offset=12)` places buttons on one edge and matching holes
+on the other and fastens them in one batch — call it before the drape that closes the front
+(fastening only joins pairs within `max_distance`, 80 mm; an open front falls apart); measured
+46 mm → 2–4 mm after the drape. Buttonhole width and height go together or not at all.
 
 ### 8. QA every stage — `qa:<tag>` (or `await qa(md, tag, prefixes=...)`)
 
@@ -120,8 +128,9 @@ small rigid metal parts imported as trims.
 | `back%` | ≈ 0 on pieces lying on the body | high: inside-out (mirror the draft / flip); hoods down and open fronts show their inside legitimately |
 | `open` chains | intended openings only | unexpected chain = hole; `nearest other` 8–40 mm next to a seam = gap |
 
-Then render (`review_render.py` crops: armpit, shoulders, torso, feet) and compare with the
-reference. `report:<prefix>` lists particle distance / layer / collision / shrinkage /
+Then render and compare with the reference: `view_images(md, out_dir)` gives MD's own
+front/back/side/three-quarter viewport images in one batch (no Blender; MD 2026.1.219+), and
+`review_render.py` crops armpit, shoulders, torso and feet from an OBJ export. `report:<prefix>` lists particle distance / layer / collision / shrinkage /
 solidify / fabric / seam groups per pattern. Report honestly what still looks wrong.
 
 ### 9. Export / rigging (when the outfit goes to an avatar)
@@ -155,17 +164,19 @@ transfer, shape keys for penetration, polycount budgets.
 | Boxy, standing off the body | Too much ease (1280 mm chest on an 847 mm body), flat shoulder, no darts | Ease table, 8–12° slope (T-pose), darts/curved seams |
 | Crumpled cloth | Seam mismatch; soft fabric; type-2 curves | Exact Bezier, `check_seams`, bending ×2–4, refine |
 | Shoes/hard parts like cloth | Soft first, stiff later; buckling ratio 0.3 | Hard material before frame 1, ratio 0.01, Strengthen → Solidify |
-| Dark / inside-out panel | Back face out | Mirror the draft or flip; share front material to back |
+| Dark / inside-out panel | Back face out | `flip_normals(md, [panel])` (MD 2026.1.219+), or mirror the draft; share front material to back |
+| Fabric lost its colour/name after a physics swap | `ReplaceFabric` loads the whole file | `replace_fabric` (re-applies the look in the same batch) |
 | Explodes / twists | Same-direction seam flags; edge sewn to itself | Endpoint rule (`reverse=True` = A.start↔B.end) |
 | Pleats splay | No fold data | `set_folds` before draping, or geometric pleats; Strengthen → Solidify |
 | MD stops answering | Modal dialog or long native call | `md_status` (names the dialog) → `mcp-troubleshooting.md` |
 
 ## Not reachable from the API (and what to do instead)
 UI-only: pressure, tacks, adding pins, fold arrangement, pleats tools, superimpose, steam,
-bond/skive, puckering, piping/binding, zipper/button creation on a seam, glue, lacing, 3D pen
-/ flatten, auto fitting, avatar size editor. Physics setters do not exist; fold angle, turned
-seams, seam allowance and notches exist only in pattern JSON (MD 2026.1.219 added API calls for
-partial sewing and button pairs: see marvd-measured "2026.1.219 update");
+bond/skive, puckering, piping/binding, zipper creation on a seam, glue, lacing, 3D pen /
+flatten, auto fitting, avatar size editor. Physics setters do not exist; fold angle, turned
+seams, seam allowance and notches exist only in pattern JSON. Since MD 2026.1.219 the API also
+does partial sewing, button pairs + fastening, normal flips, seam-connectivity groups, standard
+view images and Hi-Res tolerances (`api-reference.md` "MD 2026.1.219 additions");
 freeze/strengthen/pressure/elastic have no getters. Setters that DO exist: elastic and
 shirring per line, strengthen/solidify/freeze, shrinkage, collision thickness, layer,
 topstitch styles. Enum-typed arguments (`PlaceTopstitchOnInternalLine`'s

@@ -456,17 +456,33 @@ def seam_length(p, e):
     return p.edge_length(e)
 
 
+def seam_ranges(seam):
+    """((start, end) of a, (start, end) of b) for a partial seam, else None.
+
+    A seam is (a, edge_a, b, edge_b[, reverse[, ranges]]); ranges are fractions of each line
+    measured from that line's own start point (MD 2026.1.219+ partial sewing)."""
+    return seam[5] if len(seam) > 5 and seam[5] is not None else None
+
+
 def check_seams(seams, tol=0.02, allow=()):
     """Raise if a seam pairs edges whose lengths differ by more than tol (fraction).
 
     Deliberate gathers/eases go in `allow` as (panel_name, edge) of either side.
-    Mismatch is the main cause of puckers, strain rings and holes.
+    Mismatch is the main cause of puckers, strain rings and holes. Partial seams compare
+    the sewn portions only.
     """
     bad = []
-    for a, ea, b, eb, *_ in seams:
+    for seam in seams:
+        a, ea, b, eb = seam[:4]
         la, lb = seam_length(a, ea), seam_length(b, eb)
         if la is None or lb is None:
             continue
+        ranges = seam_ranges(seam)
+        if ranges:
+            (sa, ta), (sb, tb) = ranges
+            if not (0 <= sa < ta <= 1 and 0 <= sb < tb <= 1):
+                raise ValueError(f'{a.name}:{ea} / {b.name}:{eb}: ranges must be 0 <= start < end <= 1')
+            la, lb = la * (ta - sa), lb * (tb - sb)
         key = {(a.name, str(ea)), (b.name, str(eb))}
         if key & {(n, str(e)) for n, e in allow}:
             continue

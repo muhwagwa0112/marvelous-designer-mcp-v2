@@ -261,6 +261,26 @@ All of these return None unless noted.
   - Proven values: boot leather = jersey ×40 bending, ×2 stretch, 1.5 mm and buckling 1. Rigid sole = ×60 bending, ×4 stretch and 3 mm.
 - The .jfab JSON format would be the cleaner route, but no schema or example was found [UNVERIFIED]. Try `ExportFabric(path.jfab, idx)` to obtain one.
 - [RT] `utility_api.GetMaterialProperties/SetMaterialProperties(int,int,ObjectBrowserContextOptions,MaterialPropertyOptions[,...])` and `GetMaterialPropertiesAsJson`. These look like render-material properties, not physics [UNVERIFIED].
+## MD 2026.1.219 additions (measured live 2026-10-06; not in the official docs yet)
+
+| Function | Semantics as measured | Skill helper |
+|---|---|---|
+| `pattern_api.AddSeamlinePairGroupPartial(pA, lA, sA, eA, dirA, pB, lB, sB, eB, dirB) -> int` (+ overloads with an internal shape on B, or on both, like `AddSeamlinePairGroup`) | s/e = fractions of each line from its own start point; returns 0 ok, -5 ratio out of range (e.g. 1.5), -6 start >= end. Stored in pattern JSON as `LengthParam` fractions of the whole outline (a 300 mm right edge of a 200x300 rectangle = 0.2..0.5). Direction flags as in full sewing. | `sew_all` with `ranges` |
+| `pattern_api.PlaceButtonPairsOnEdge(btnPat, btnLine, holePat, holeLine, edgeOffset, [mm...], ButtonPairPlacementOption) -> json` / `DistributeButtonPairsOnEdge(..., edgeOffset, count, startMargin, endMargin, option)` | Distances in mm from the line start, offset inward; JSON `status, createdCount, skippedCount, placements[{button, buttonhole, distanceAlongEdge, status}]`, reasons `SAME_PATTERN, DISTANCE_OUT_OF_RANGE, POSITION_OFF_PATTERN, MARGINS_EXCEED_EDGE, EMPTY_DISTANCE_LIST, INVALID_PATTERN, NOT_FINITE_ARGUMENT, INVALID_BUTTONHOLE_SIZE` (width+height both 0 or both > 0), `CURVED_PATTERN_NOT_SUPPORTED` (not triggered by a draped curved-arranged placket). Existing pairs at the same spot are skipped. Option fields: `buttonHeadStyleIndex, buttonholeStyleIndex, buttonAngleDegree, buttonholeAngleDegree, buttonholeWidth, buttonholeHeight, edgeOrigin` (`ButtonPairEdgeOrigin` TOP/BOTTOM). | `button_pairs` |
+| `utility_api.FastenButtons(maxDistance) -> int`, `UnfastenAllButtons() -> int`, `GetButtonPairInfoAsJson(maxDistance, misalignmentTolerance) -> json`, `CreateButtonholesForButtonHeads() -> int`, `ConvertTrimsToButtons(trimIndex, bool) -> int` | Fastens head/hole pairs within maxDistance mm (pairing by proximity); info JSON per pair: `fastened, fastenable, reason (OK, TOO_FAR, ALREADY_FASTENED, MISALIGNED ...), separation, deviation`. `CreateButtonholes...` returned 0 when every head already had a hole; `ConvertTrimsToButtons` unprobed. | `button_pairs(fasten=True)` |
+| `pattern_api.FlipPatternNormal([indices]) -> bool` | Flips the face normal (True); flipping twice restores. | `flip_normals` |
+| `pattern_api.GetPatternGroupsBySeamlineConnectivity(includeAttachments=False, includeComponents=False) -> json` | `{groupCount, groups[{patternIndices, patternNames, components?}]}` | `garment_groups` |
+| `pattern_api.GetPatternComponents(patternIndex=-1, types=[]) -> json` | Buttons/buttonholes/graphics/prints/zippers/trims per pattern with uid, name, styleIndex, position, angle (graphics: width/height; their position read back as 0,0 after `place_graphic` — do not rely on it). Types: button, buttonhole, graphic, print, zipper, trim. | — |
+| `export_api.ExportStdViewImage(view, path, 100, width, height, allColorways) -> json` | Image of a standard view: 0 top, 1 and 3 three-quarter, 2 front, 4 and 6 sides, 5 bottom, 7 whole scene, 8 back, 9+ front. The third argument is NOT the size (0 fails with "Failed to Save Image"; 100 works). | `view_images` |
+| `pattern_api.GetHiResTolerance(type) -> [a, b]`, `SetHiResTolerance(type, a, b) -> bool` | Defaults: type 0 [5, 20], 1 [1, 100], 2 [0, 100] (Hi-Res targets PD 5 / collision 1 / skin 0 with a tolerance; meaning of the pair unverified). Possibly app-wide: restore after experiments. | `hi_res_tolerance` |
+| `pattern_api.SetPatternEdgeToAvatarMeasure(pat, line, measureName, bool)`, `Get*AvatarMeasure*` | Attach a pattern line to an avatar measure (grading/fit); FV2.1 Mia ships no measures (lists are empty) — create measures in MD first. | — |
+| `pattern_api.MoveNonFabricObjectsToUVSpace([indices], tileX, tileY, ...)` | Moves button/zipper/trim UV islands to a UV tile; failed with "No non-fabric object UV islands" on 2D-only buttons. | — |
+| `export_api.ExportRenderingImageForCustomView`, `ExportRenderingImageForZcmrFile` | Render-engine images (unprobed; slow). | — |
+| `utility_api.GetActiveWorkspaceFileName(W)` | Active workspace file (NULL without one). | — |
+
+Removed in 2026.1.219: `pattern_api.RemovePatternFromAvatarMeasure`. `MaterialFaceOptions` /
+`MaterialPropertyOptions` lost their `Get*` methods.
+
 - **Enum arguments through MarvD:** `ApiTypes` enums (e.g. `CloApiAnchorPoint` for
   `PlaceTopstitchOnInternalLine`, enum-typed fields of `ObjectBrowserContextOptions` /
   `MaterialPropertyOptions`) are passed as `{"$enum": "CloApiAnchorPoint", "name": "<member>"}`

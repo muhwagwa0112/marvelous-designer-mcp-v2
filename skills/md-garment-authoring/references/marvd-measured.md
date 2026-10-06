@@ -89,6 +89,10 @@ version change breaks something, re-measure with a probe rather than guessing.
   single `Simulate(10)` calls 4.25–4.3 s (solver-bound).
 - `LayerClonePatternPieceMove` appends the clone as the last pattern, named `<source>_1`
   (`layer_clone` relies on this and checks the count).
+- New-API semantics (partial sewing, buttons, normals, view images, Hi-Res tolerance) are in
+  api-reference.md "MD 2026.1.219 additions". Graphic faces re-verified on 219 (same 0 both /
+  1 front / 2 back; `face_mapping="MD2026.1.219"`). `ReplaceFabric` loads the whole file and
+  resets the fabric's name and look to the preset's (use `replace_fabric`).
 
 ## 2. Pattern creation
 

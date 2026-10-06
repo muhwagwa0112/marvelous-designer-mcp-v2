@@ -43,6 +43,16 @@ def modal_hazard(module: str, function: str, args: list[Any], kwargs: dict[str, 
                 "MODAL_HAZARD: sewing a line to itself opens MD's modal 'abnormal seamlines' "
                 "dialog and blocks MD until someone clicks it; sew two different lines"
             )
+    if module == "pattern_api" and function == "AddSeamlinePairGroupPartial":
+        a = list(args)
+        same = (len(a) == 10 and a[0] == a[5] and a[1] == a[6]) or (
+            len(a) == 12 and a[0] == a[6] and a[1] == a[7] and a[2] == a[8]
+        )
+        if same:
+            return (
+                "MODAL_HAZARD: partial sewing of a line to itself is refused (sewing a line to "
+                "itself opens MD's blocking 'abnormal seamlines' dialog); sew two different lines"
+            )
     if (module, function) in _BLOCKING_CALLS:
         return (
             f"MODAL_HAZARD: {function} can open a blocking dialog in MD (library fabrics cannot "

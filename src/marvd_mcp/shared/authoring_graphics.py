@@ -5,7 +5,8 @@ execute("place_graphic", kwargs, load_module)
 
 Placement requires pattern_index, expected_pattern_name, x, y, width, height,
 rotation, z_offset; absolute image_path OR (style_index, expected_style_name); and
-face_raw OR (face, face_mapping="MD2026.1.149"). No retry or reassignment.
+face_raw OR (face, face_mapping="MD<running build>", e.g. "MD2026.1.219"). No retry or
+reassignment.
 """
 
 import math
@@ -16,6 +17,7 @@ from .graphic_catalog import (
     catalog_addition,
     graphic_face,
     graphic_json_status,
+    mapping_build,
     parse_style_catalog,
 )
 
@@ -192,7 +194,9 @@ def execute(name, kwargs, load_module):
                 call(required(utility, function))
                 for function in ("GetMajorVersion", "GetMinorVersion", "GetPatchVersion")
             )
-            if any(type(part) is not int for part in version) or version != (2026, 1, 149):
+            if any(type(part) is not int for part in version) or version != mapping_build(
+                kwargs.get("face_mapping")
+            ):
                 raise ValueError("GRAPHIC_FACE_MAPPING_BUILD_MISMATCH_USE_FACE_RAW")
         target = kwargs["pattern_index"]
 

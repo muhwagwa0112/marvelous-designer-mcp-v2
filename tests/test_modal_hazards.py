@@ -58,3 +58,16 @@ def test_dialog_action_quotes_the_dialog():
         [{"title": "MD", "texts": ["정보", "cannot export"], "buttons": ["확인"]}]
     )
     assert "cannot export" in text and "확인" in text and "md_request_status" in text
+
+
+def test_partial_sewing_of_a_line_to_itself_is_refused():
+    from marvd_mcp.modal_hazards import modal_hazard
+    from marvd_mcp.shared.authoring_batch import _hazard
+
+    same = [0, 1, 0.0, 0.5, True, 0, 1, 0.5, 1.0, False]
+    other = [0, 1, 0.0, 0.5, True, 1, 3, 0.5, 1.0, False]
+    assert "MODAL_HAZARD" in modal_hazard("pattern_api", "AddSeamlinePairGroupPartial", same, {})
+    assert modal_hazard("pattern_api", "AddSeamlinePairGroupPartial", other, {}) is None
+    inner = [0, 2, 1, 0.0, 1.0, True, 0, 2, 1, 0.0, 1.0, False]
+    assert _hazard("pattern_api", "AddSeamlinePairGroupPartial", inner)
+    assert _hazard("pattern_api", "AddSeamlinePairGroupPartial", other) is None

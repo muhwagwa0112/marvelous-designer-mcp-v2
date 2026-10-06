@@ -103,7 +103,16 @@ def _scene_snapshot() -> dict[str, Any]:
     }
     for key, (module, names) in calls.items():
         try:
-            if key == "fabric_count":
+            if key == "version":
+                try:
+                    snapshot[key] = _safe_call(module, names)
+                except AttributeError:
+                    # MD 2026 has no GetCLOVersion; it exposes the build as three integers.
+                    snapshot[key] = ".".join(
+                        str(_safe_call(module, (name,)))
+                        for name in ("GetMajorVersion", "GetMinorVersion", "GetPatchVersion")
+                    )
+            elif key == "fabric_count":
                 try:
                     snapshot[key] = _safe_call(module, names, False)
                 except TypeError:

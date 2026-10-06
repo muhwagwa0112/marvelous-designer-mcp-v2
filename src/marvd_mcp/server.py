@@ -450,7 +450,8 @@ def create_server(
         thickness_mm, density_gsm, friction, internal_damping (+ raw native keys per block).
         Write: set={field: value} and/or scale={field|'bending'|'stretch': factor} writes an
         edited copy (default under the state root); load='add' adds it as a new fabric,
-        load='replace' swaps it into fabric_index in place (patterns keep their assignment).
+        load='replace' swaps it into fabric_index in place (patterns keep their assignment;
+        the fabric's name and look become the file's, so re-apply colour afterwards).
         """
         return engine.fabric_physics(
             source_path, output_path=output_path, set_values=set, scale=scale, load=load,
@@ -741,7 +742,8 @@ def create_server(
         Ordinary authoring: list_graphic_styles reads the full indexed browser;
         place_graphic requires pattern_index, expected_pattern_name, x, y, width,
         height, rotation, z_offset; image_path OR style_index+expected_style_name;
-        face_raw OR face+face_mapping=MD2026.1.149 (never reassigns an existing item).
+        face_raw OR face+face_mapping=MD<running build> (MD2026.1.149, MD2026.1.219; never
+        reassigns an existing item).
         import_obj_trim takes an absolute path and positive scale (1 = native mm).
         arrangement_context reads the API catalog, which may belong to the last
         loaded avatar. arrange_pattern takes pattern_index, pattern_name,

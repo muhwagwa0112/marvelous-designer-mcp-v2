@@ -210,6 +210,19 @@ def test_place_graphic_semantic_face_requires_observed_build():
     assert not state["calls"] and result["mutation_started"] is False
 
 
+def test_place_graphic_face_mapping_is_honoured_only_on_its_own_build():
+    later = placement(face_raw=..., face="back", face_mapping="MD2026.1.219")
+    state, load = make_native(version=(2026, 1, 219))
+    result = graphics.execute("place_graphic", later, load)
+    assert result["status"] == "ok" and state["calls"][0][1][6] == 2
+    # A mapping verified on another build is refused, even if the table looks the same.
+    state, load = make_native(version=(2026, 1, 219))
+    old = placement(face_raw=..., face="back", face_mapping="MD2026.1.149")
+    result = graphics.execute("place_graphic", old, load)
+    assert result["reason_code"] == "GRAPHIC_FACE_MAPPING_BUILD_MISMATCH_USE_FACE_RAW"
+    assert not state["calls"]
+
+
 def test_place_graphic_identity_checks_prevent_mutation():
     state, load = make_native()
     result = graphics.execute("place_graphic", placement(expected_pattern_name="Front"), load)

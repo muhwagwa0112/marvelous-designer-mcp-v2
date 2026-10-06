@@ -155,6 +155,13 @@ piping/binding/puckering, quilting, graphics/embroidery/patches, metal charms, a
 
 ## 2. Buttons, buttonholes, snaps, plackets
 
+> **MD 2026.1.219+: buttons are scriptable.** `button_pairs(md, a, edge, b, edge, count=n |
+> at=[mm...], offset=12)` (md_draft) places buttons on one edge and holes on the other and
+> fastens them in one batch (`PlaceButtonPairsOnEdge` / `DistributeButtonPairsOnEdge` +
+> `FastenButtons`). Fasten before the drape that closes the garment; buttonhole width and
+> height together or not at all. Semantics and error codes: api-reference.md "MD 2026.1.219
+> additions". The UI recipes below still apply to styling (head models, thread, sizes).
+
 ### Placing and fastening [OFFICIAL]
 - **Button:** Materials > Button > Button, or the 3D toolbar. Click the 3D garment or a 2D pattern. Right-click in 2D opens "Moving Distance" for
   exact placement [MD:47358185011225].

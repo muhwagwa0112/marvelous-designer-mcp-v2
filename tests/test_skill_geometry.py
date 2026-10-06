@@ -293,3 +293,127 @@ def test_layer_clone_reads_the_new_index_from_the_count():
     p.index = 3
     out = asyncio.run(__import__('md_draft').layer_clone(MD(Session(), 1), p, under=True))
     assert out == {'index': 7, 'name': 'Front'}
+
+
+def test_partial_seam_arguments_follow_md_overloads():
+    from md_draft import seam_args
+
+    a, b = Panel('A', 'f', RECT), Panel('B', 'f', RECT)
+    a.index, b.index = 0, 1
+    assert seam_args(a, 'right', b, 'left', True, ((0.0, 0.5), (0.5, 1.0))) == [
+        0, 1, 0.0, 0.5, True, 1, 3, 0.5, 1.0, False
+    ]
+    b.child['p'] = 7  # internal shape on b: outline side stays first
+    args = seam_args(a, 'right', b, ('int', 'p', 0), False, ((0.0, 1.0), (0.2, 0.8)))
+    assert args == [0, 1, 0.0, 1.0, True, 1, 7, 0, 0.2, 0.8, True]
+    args = seam_args(b, ('int', 'p', 0), a, 'right', True, ((0.2, 0.8), (0.0, 1.0)))
+    assert args == [0, 1, 0.0, 1.0, False, 1, 7, 0, 0.2, 0.8, True]
+
+
+def test_check_seams_compares_partial_portions():
+    tall = Panel('Tall', 'f', RECT)  # 'right' is 300 mm
+    short = Panel('Short', 'f', [
+        ('bottom', 'line', [(0, 0)]), ('right', 'line', [(200, 0)]),
+        ('top', 'line', [(200, 150)]), ('left', 'line', [(0, 150)]),
+    ])
+    check_seams([(tall, 'right', short, 'left', True, ((0.0, 0.5), (0.0, 1.0)))])
+    with pytest.raises(ValueError, match='mismatch'):
+        check_seams([(tall, 'right', short, 'left', True, ((0.0, 0.8), (0.0, 1.0)))])
+    with pytest.raises(ValueError, match='start < end'):
+        check_seams([(tall, 'right', short, 'left', True, ((0.6, 0.2), (0.0, 1.0)))])
+
+
+def _batch_session(values_by_function):
+    import asyncio  # noqa: F401
+
+    class Session(_FakeSession):
+        def __init__(self):
+            super().__init__(batch_error=False)
+
+        async def call_tool(self, tool, args):
+            self.calls.append((tool, args))
+            results = [
+                {'id': c['id'], 'ok': True, 'value': values_by_function.get(c['function'])}
+                for c in args['calls']
+            ]
+            return _FakeResult({'status': 'ok', 'result': {'status': 'ok', 'results': results}})
+
+    return Session()
+
+
+def test_sew_all_uses_partial_sewing_for_ranged_seams():
+    import asyncio
+
+    from md_draft import MD, sew_all
+
+    a, b = Panel('A', 'f', RECT), Panel('B', 'f', RECT)
+    a.index, b.index = 0, 1
+    session = _batch_session({'AddSeamlinePairGroup': True, 'AddSeamlinePairGroupPartial': 0})
+    asyncio.run(sew_all(MD(session, 1), [
+        (a, 'right', b, 'left'),
+        (a, 'top', b, 'top', True, ((0.25, 0.75), (0.25, 0.75))),
+    ]))
+    calls = session.calls[0][1]['calls']
+    assert [c['function'] for c in calls] == ['AddSeamlinePairGroup', 'AddSeamlinePairGroupPartial']
+    assert calls[0]['expect'] is True and calls[1]['expect'] == 0
+
+
+def test_button_pairs_place_fasten_and_report():
+    import asyncio
+    import json as _json
+
+    from md_draft import MD, button_pairs
+
+    a, b = Panel('L', 'f', RECT), Panel('R', 'f', RECT)
+    a.index, b.index = 0, 10
+    placed = _json.dumps({'status': 'success', 'createdCount': 2, 'skippedCount': 0})
+    info = _json.dumps({'pairs': [{'headName': 'B1', 'holeName': 'H1', 'fastened': True,
+                                   'reason': 'ALREADY_FASTENED', 'separation': 46.47}]})
+    session = _batch_session({'DistributeButtonPairsOnEdge': placed, 'FastenButtons': 2,
+                              'GetButtonPairInfoAsJson': info})
+    out = asyncio.run(button_pairs(MD(session, 1), a, 'right', b, 'left', count=2,
+                                   buttonholeWidth=18.0, buttonholeHeight=4.0))
+    assert out['created'] == 2 and out['fastened'] == 2 and out['pairs'][0][-1] == 46.5
+    call = session.calls[0][1]['calls'][0]
+    assert call['args'][:8] == [0, 1, 10, 3, 12.0, 2, 60.0, 60.0]
+    assert call['args'][8]['fields'] == {'buttonholeWidth': 18.0, 'buttonholeHeight': 4.0}
+    with pytest.raises(ValueError, match='together'):
+        asyncio.run(button_pairs(MD(session, 1), a, 'right', b, 'left', count=2,
+                                 buttonholeWidth=18.0))
+    failed = _json.dumps({'status': 'failed', 'reason': 'SAME_PATTERN', 'message': 'x'})
+    session = _batch_session({'PlaceButtonPairsOnEdge': failed, 'GetButtonPairInfoAsJson': info})
+    with pytest.raises(RuntimeError, match='SAME_PATTERN'):
+        asyncio.run(button_pairs(MD(session, 1), a, 'right', a, 'left', at=[50], fasten=False))
+    with pytest.raises(ValueError):
+        asyncio.run(button_pairs(MD(session, 1), a, 'right', b, 'left', count=2, bogus=1))
+
+
+def test_view_images_use_measured_argument_order(tmp_path):
+    import asyncio
+
+    from md_draft import MD, STD_VIEWS, view_images
+
+    session = _batch_session({'ExportStdViewImage': '{}'})
+    paths = asyncio.run(view_images(MD(session, 1), tmp_path, views=('front', 'back'),
+                                    width=640, height=900))
+    calls = session.calls[0][1]['calls']
+    assert [c['args'][0] for c in calls] == [STD_VIEWS['front'], STD_VIEWS['back']] == [2, 8]
+    assert calls[0]['args'][2:] == [100, 640, 900, False]
+    assert paths['front'].name == 'review_front.png'
+
+
+def test_replace_fabric_reapplies_the_look(tmp_path, monkeypatch):
+    import asyncio
+
+    import md_draft
+    from md_draft import MD, replace_fabric
+
+    monkeypatch.setattr(md_draft, 'WORK', tmp_path)
+    preset = tmp_path / 'shell.zfab'
+    preset.write_bytes(b'x')
+    session = _batch_session({'ReplaceFabric': True})
+    asyncio.run(replace_fabric(MD(session, 1), 3, (str(preset), '#202024'), 'Jacket', 'shell'))
+    calls = session.calls[0][1]['calls']
+    assert [c['function'] for c in calls][:2] == ['ReplaceFabric', 'SetFabricNameW']
+    assert calls[0]['args'] == [3, str(preset)]
+    assert any(c['function'] == 'SetBaseTextureMapImageGivenFilePathW' for c in calls)

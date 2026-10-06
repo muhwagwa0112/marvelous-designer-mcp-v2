@@ -89,6 +89,12 @@ def _hazard(module, function, args):
             len(a) == 8 and a[0] == a[3] and a[1] == a[4] and a[2] == a[5]
         ):
             return "MODAL_HAZARD: refusing to sew a line to itself (MD opens a blocking dialog)"
+    if module == "pattern_api" and function == "AddSeamlinePairGroupPartial":
+        a = list(args)
+        if (len(a) == 10 and a[0] == a[5] and a[1] == a[6]) or (
+            len(a) == 12 and a[0] == a[6] and a[1] == a[7] and a[2] == a[8]
+        ):
+            return "MODAL_HAZARD: refusing to sew a line to itself (MD opens a blocking dialog)"
     return None
 
 
