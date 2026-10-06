@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -93,6 +94,24 @@ class JobStore:
             job.status = "running"
             self._write(job)
             return True
+
+    def begin(self, job_id: str) -> bool:
+        """start() for executor workers: a failure to record the start must not leave the
+        job queued forever, because exceptions raised in executor workers go unobserved."""
+        try:
+            return self.start(job_id)
+        except Exception as error:
+            with suppress(Exception):  # nothing else can observe a worker-side failure
+                self.complete(
+                    job_id,
+                    {
+                        "status": "error",
+                        "effect_state": "none",
+                        "reason_code": "JOB_START_NOT_RECORDED",
+                        "error": f"{type(error).__name__}: {error}",
+                    },
+                )
+            return False
 
     def complete(self, job_id: str, result: dict[str, Any]) -> JobRecord:
         with self._lock(job_id):

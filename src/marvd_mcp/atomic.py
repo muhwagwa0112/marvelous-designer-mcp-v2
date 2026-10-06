@@ -4,8 +4,28 @@ import hashlib
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
+
+# Windows refuses to replace or open a file while another handle has it open (a
+# sharing violation, surfaced as PermissionError). Job and state files are read by
+# pollers in other threads and processes, so both sides retry briefly instead of
+# failing; otherwise a worker's status write is lost and its job stays queued.
+SHARING_RETRY_SECONDS = 5.0
+
+
+def _retry_sharing(operation):
+    deadline = time.monotonic() + SHARING_RETRY_SECONDS
+    delay = 0.002
+    while True:
+        try:
+            return operation()
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.05)
 
 
 def canonical_json_bytes(value: Any) -> bytes:
@@ -28,7 +48,7 @@ def atomic_write_bytes(path: Path, data: bytes, mode: int = 0o600) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(temp_path, mode)
-        os.replace(temp_path, path)
+        _retry_sharing(lambda: os.replace(temp_path, path))
     finally:
         temp_path.unlink(missing_ok=True)
 
@@ -40,7 +60,11 @@ def atomic_write_json(path: Path, value: Any) -> None:
 def read_json(path: Path, default: Any = None) -> Any:
     if not path.exists():
         return default
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        text = _retry_sharing(lambda: path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return default
+    return json.loads(text)
 
 
 def sha256_file(path: Path) -> str:

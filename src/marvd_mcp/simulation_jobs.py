@@ -56,7 +56,7 @@ def submit_simulation(
 def _run(engine, job_id, pid, started, timeout):
     from .shared.pump_protocol import process_start_time
 
-    if not engine.jobs.start(job_id):
+    if not engine.jobs.begin(job_id):
         return
     progress = dict(engine.jobs.get(job_id).result)
     pending = 0

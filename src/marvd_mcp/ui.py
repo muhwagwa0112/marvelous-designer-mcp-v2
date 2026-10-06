@@ -14,6 +14,7 @@ from pywinauto.base_wrapper import BaseWrapper
 
 from .atomic import sha256_file
 from .config import EVIDENCE_DIR, PLUGIN_TITLE, ensure_state_dirs
+from .foreground import focus_window
 from .process import select_instance
 
 PLUGIN_MENU_TITLES = {"플러그인", "Plugin", "Plugins"}
@@ -175,7 +176,7 @@ class UIAutomation:
 
     def _locate_dispatcher(self) -> BaseWrapper | None:
         window = self._main_window()
-        window.set_focus()
+        focus_window(window)
         top_items = self._menu_items(window)
         top = next(
             (item for item in top_items if self._safe_text(item) in PLUGIN_MENU_TITLES),
@@ -215,7 +216,7 @@ class UIAutomation:
 
     def _refresh_plugin_registry(self) -> None:
         window = self._main_window()
-        window.set_focus()
+        focus_window(window)
         top = next(
             (
                 item
@@ -370,7 +371,7 @@ class UIAutomation:
         self, action: str, selector: dict[str, Any], arguments: dict[str, Any]
     ) -> dict[str, Any]:
         window = self._main_window()
-        window.set_focus()
+        focus_window(window)
         before = self.capture(f"ui-{action}-before")
         if action == "snapshot":
             return {"before": before.as_dict(), "after": before.as_dict(), "pixel_changed": False}

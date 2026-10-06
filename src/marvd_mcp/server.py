@@ -400,7 +400,7 @@ def create_server(
     def _run_api_job(
         job_id, module, function, args, kwargs, pid, confirmation_token, timeout, checkpoint
     ) -> None:
-        if not engine.jobs.start(job_id):
+        if not engine.jobs.begin(job_id):
             return
         try:
             result = engine.api_invoke(
@@ -506,7 +506,7 @@ def create_server(
         confirmation_token: str | None,
         timeout: float,
     ) -> None:
-        if not engine.jobs.start(job_id):
+        if not engine.jobs.begin(job_id):
             return
         try:
             result = engine.workflow(
