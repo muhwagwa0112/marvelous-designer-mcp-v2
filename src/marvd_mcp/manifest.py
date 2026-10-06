@@ -20,6 +20,11 @@ from .process import dependency_status
 
 READ_PREFIXES = ("Get", "Is", "Has", "Find", "List", "Count", "Query")
 DESTRUCTIVE_WORDS = ("delete", "remove", "clear", "reset", "newproject")
+# Workflows served by the ordinary authoring dispatcher only (no qualified binding).
+AUTHORING_ONLY_WORKFLOWS = frozenset({
+    "import_obj_trim", "arrangement_context", "arrange_pattern", "list_graphic_styles",
+    "place_graphic", "morph_patterns", "delete_patterns", "pattern_bounds_3d",
+})
 EXTERNAL_WORDS = ("rest", "connect", "publish", "upload", "download", "goz", "ai")
 RISK_SEVERITY = (Risk.READ_ONLY, Risk.MUTATING, Risk.DESTRUCTIVE, Risk.EXTERNAL)
 
@@ -303,6 +308,43 @@ class CapabilityRegistry:
                 state=CapabilityState.ADAPTED,
             ),
             Capability(
+                id="workflow.morph_patterns",
+                title="Move pattern outline points in place",
+                domain="pattern",
+                route=Route.WORKFLOW,
+                risk=Risk.MUTATING,
+                state=CapabilityState.ADAPTED,
+                description=(
+                    "Move all outline points of named patterns to new positions in one dispatch, "
+                    "keeping topology and seams; refuses self-intersecting substeps and verifies "
+                    "by point readback. Bezier controls are not outline points."
+                ),
+            ),
+            Capability(
+                id="workflow.delete_patterns",
+                title="Delete patterns by name",
+                domain="pattern",
+                route=Route.WORKFLOW,
+                risk=Risk.DESTRUCTIVE,
+                state=CapabilityState.ADAPTED,
+                description=(
+                    "Delete uniquely named patterns, re-verifying each name immediately before its "
+                    "delete and confirming the surviving catalog afterwards."
+                ),
+            ),
+            Capability(
+                id="workflow.pattern_bounds_3d",
+                title="Per-pattern 3D bounds",
+                domain="pattern",
+                route=Route.WORKFLOW,
+                risk=Risk.READ_ONLY,
+                state=CapabilityState.ADAPTED,
+                description=(
+                    "Bounds in mm (MD axes, +Y up) of each garment pattern from a temporary "
+                    "garment-only OBJ export; optional name_prefix filter."
+                ),
+            ),
+            Capability(
                 id="workflow.scene_info",
                 title="Scene information",
                 domain="scene",
@@ -481,10 +523,7 @@ class CapabilityRegistry:
     def _execution_availability(self, capability: Capability, runtime: str) -> dict[str, Any]:
         """Describe routing readiness, never claim a connected or verified native session."""
         status, reason = "available", "Runtime route available; normal guards still apply."
-        authoring_only = {
-            "workflow.import_obj_trim", "workflow.arrangement_context",
-            "workflow.arrange_pattern", "workflow.list_graphic_styles", "workflow.place_graphic",
-        }
+        authoring_only = {f"workflow.{name}" for name in AUTHORING_ONLY_WORKFLOWS}
         if capability.state == CapabilityState.UNAVAILABLE or capability.support == SupportState.UNAVAILABLE:
             status, reason = "unavailable", "Capability or dependency unavailable in the catalog."
         elif runtime not in {"windows_legacy", "authoring", "windows_v3", "candidate_v4"} and capability.route != Route.LOCAL:
@@ -512,6 +551,9 @@ class CapabilityRegistry:
             "workflow.list_graphic_styles": [], "workflow.arrangement_context": [],
             "workflow.checkpoint": ["path"],
             "workflow.import_obj_trim": ["path"],
+            "workflow.morph_patterns": ["edits=[{pattern_name, points=[[x, y], ...]}]"],
+            "workflow.delete_patterns": ["names"],
+            "workflow.pattern_bounds_3d": [],
             "workflow.arrange_pattern": ["pattern_index", "pattern_name", "arrangement_name", "position", "orientation", "shape"],
             "workflow.place_graphic": ["pattern_index", "expected_pattern_name", "x", "y", "width", "height", "rotation", "z_offset", "image_path OR (style_index + expected_style_name)", "face_raw OR (face + face_mapping)"],
         }

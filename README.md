@@ -50,14 +50,36 @@ md_batch_edit(batch_id="front-properties-001", steps=[
 ])
 ```
 
-The 1–64 step batch supports pattern names, layers and particle distance, plus
-fabric names. It validates input and target identities, saves one checkpoint,
+The 1–64 step batch supports pattern names, layers, particle distance and the
+per-pattern simulation switches `SetPatternFreeze`, `SetPatternHide3D` and
+`SetPatternStrengthen` (boolean values), plus fabric names. It validates input and target identities, saves one checkpoint,
 then executes in order. Repeated targets use their initial `expected_name`, even
 after a rename. Applied, failed, uncertain and unrun steps remain stored; reusing
 the batch ID observes the same intent and never resumes or replays it. Use
 `md_batch_get(batch_id)` for compact observation and `md://batches/{batch_id}`
 for the stored record. Successful setters mean authenticated native returns,
 not a visual inspection of the garment.
+
+### Editing existing garments in place
+
+Rebuilding a garment from a fresh project for every tweak is unnecessary:
+
+- `morph_patterns` (`md_workflow_execute`) moves every outline point of named
+  patterns in one dispatch: `edits=[{"pattern_name": ..., "points": [[x, y], ...]}]`
+  in native point order. The point count must match (topology changes need a
+  rebuild), substeps that would self-intersect are refused before any write, and
+  each pattern is verified by point readback. Seams on unchanged lines survive.
+  Bezier control points are not outline points and keep their positions.
+- `delete_patterns` (destructive, checkpointed) deletes uniquely named patterns,
+  re-verifying each name right before its delete and confirming the surviving
+  catalog afterwards, so one garment can be removed and rebuilt in place.
+- `pattern_bounds_3d` (`md_read`) returns per-pattern 3D bounds in mm (MD axes,
+  +Y up) from a temporary garment-only OBJ export; `name_prefix` filters. Use it
+  for placement checks instead of exporting and parsing whole scenes.
+
+An active transaction whose MD process has exited or been replaced is settled
+as `interrupted` (its checkpoint file is kept) by status, batch and transaction
+calls, so it no longer blocks later edits.
 
 Job status is a summary by default, with original requests/results/receipts
 retained separately. `md_job_get` and `md_broker_status` accept `wait_ms`,

@@ -22,6 +22,10 @@ BATCH_EDIT_APIS = {
     ("pattern_api", "SetPatternPieceName"): "name",
     ("pattern_api", "SetPatternLayer"): "layer",
     ("pattern_api", "SetParticleDistanceOfPattern"): "distance",
+    # Per-pattern simulation switches used when staging drapes garment by garment.
+    ("pattern_api", "SetPatternFreeze"): "flag",
+    ("pattern_api", "SetPatternHide3D"): "flag",
+    ("pattern_api", "SetPatternStrengthen"): "flag",
     ("fabric_api", "SetFabricName"): "name",
     ("fabric_api", "SetFabricNameW"): "name",
 }
@@ -66,6 +70,9 @@ def _steps(value: Any) -> list[dict[str, Any]]:
         elif kind == "layer":
             if type(new_value) is not int or not -50 <= new_value <= 50:
                 raise ValueError(f"{step_id}: layer must be an integer between -50 and 50")
+        elif kind == "flag":
+            if type(new_value) is not bool:
+                raise ValueError(f"{step_id}: value must be true or false")
         elif type(new_value) not in (int, float) or not 1 <= new_value <= 100 or not math.isfinite(new_value):
             raise ValueError(f"{step_id}: particle distance must be finite and between 1 and 100 mm")
         expected = _text(step["expected_name"], f"{step_id} expected_name")
@@ -163,7 +170,7 @@ class _Batch:
         self.started = process_start_time(self.pid)
         self.record["target_pid"] = self.pid
         self.record["process_start_time"] = self.started
-        transaction = self.engine.transactions.active()
+        transaction = self.engine.active_transaction()
         if transaction and (transaction.target_pid != self.pid or transaction.process_start_time != self.started):
             raise _Precondition("Active transaction belongs to a different or unidentified instance")
         self.record["transaction_id"] = transaction.id if transaction else None
@@ -231,7 +238,7 @@ class _Batch:
         self.record["state"] = "running"
         self.save()
         self.identity()
-        active = self.engine.transactions.active()
+        active = self.engine.active_transaction()
         if (active.id if active else None) != self.record["transaction_id"]:
             return self.finish("failed", "Active transaction changed while checkpointing")
         if active is None:
@@ -249,7 +256,7 @@ class _Batch:
                 for module, expected in self.catalogs.items():
                     if self.catalog(module) != expected:
                         raise _Precondition("Target catalog changed after prevalidation")
-                active = self.engine.transactions.active()
+                active = self.engine.active_transaction()
                 if active is None or active.id != self.record["transaction_id"]:
                     raise _Precondition("Active transaction changed during batch")
                 self.identity()

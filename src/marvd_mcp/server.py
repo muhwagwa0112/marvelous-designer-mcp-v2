@@ -19,7 +19,7 @@ from .atomic import read_json
 from .callbacks import CallbackSubmissionStore, submit_callback
 from .config import SERVER_NAME
 from .engine import DOMAIN_ALIASES, Engine
-from .manifest import infer_domain, infer_ui_risk
+from .manifest import AUTHORING_ONLY_WORKFLOWS, infer_domain, infer_ui_risk
 from .marshalling import audit_marshalling_contract
 from .models import Capability, CapabilityState, Risk, Route
 from .planning import compile_edit_plan
@@ -94,6 +94,7 @@ class BatchEditStep(BaseModel):
     module: Literal["pattern_api", "fabric_api"]
     function: Literal[
         "SetPatternPieceName", "SetPatternLayer", "SetParticleDistanceOfPattern",
+        "SetPatternFreeze", "SetPatternHide3D", "SetPatternStrengthen",
         "SetFabricName", "SetFabricNameW",
     ]
     args: list[Any] = Field(min_length=2, max_length=2)
@@ -163,10 +164,7 @@ def create_server(
                 "md_read", "md_workflow_execute"
             }:
                 workflow_type = get_type_hints(function)["workflow"]
-                authoring_only = {
-                    "import_obj_trim", "arrangement_context", "arrange_pattern",
-                    "list_graphic_styles", "place_graphic",
-                }
+                authoring_only = AUTHORING_ONLY_WORKFLOWS
                 function.__annotations__["workflow"] = Literal[
                     tuple(item for item in get_args(workflow_type) if item not in authoring_only)
                 ]
@@ -283,8 +281,8 @@ def create_server(
     def md_read(
         workflow: Literal[
             "ping", "scene_info", "list_patterns", "list_fabrics", "arrangement_context",
-            "list_graphic_styles", "qt_snapshot", "qt_animation_state", "qt_action_state",
-            "qt_object_meta",
+            "list_graphic_styles", "pattern_bounds_3d", "qt_snapshot", "qt_animation_state",
+            "qt_action_state", "qt_object_meta",
         ],
         arguments: dict[str, Any] | None = None,
         pid: int | None = None,
@@ -293,8 +291,8 @@ def create_server(
         """Read the scene or catalog without offering mutation or external actions."""
         allowed = {
             "ping", "scene_info", "list_patterns", "list_fabrics", "arrangement_context",
-            "list_graphic_styles", "qt_snapshot", "qt_animation_state", "qt_action_state",
-            "qt_object_meta",
+            "list_graphic_styles", "pattern_bounds_3d", "qt_snapshot", "qt_animation_state",
+            "qt_action_state", "qt_object_meta",
         }
         if workflow not in allowed:
             return {"status": "precondition_failed", "reason_code": "READ_WORKFLOW_REQUIRED"}
@@ -353,7 +351,8 @@ def create_server(
 
         Each step has step_id, module, function, args=[index,value], expected_name.
         Supported: pattern_api.SetPatternPieceName, SetPatternLayer,
-        SetParticleDistanceOfPattern; fabric_api.SetFabricName and SetFabricNameW.
+        SetParticleDistanceOfPattern, SetPatternFreeze, SetPatternHide3D,
+        SetPatternStrengthen (bool value); fabric_api.SetFabricName and SetFabricNameW.
         expected_name always identifies the initial catalog, including after a rename.
         Reuse batch_id only to observe identical saved intent; never replay uncertain edits.
         timeout covers all native calls. Poll md_batch_get after a disconnected call.
@@ -589,6 +588,9 @@ def create_server(
             "arrange_pattern",
             "list_graphic_styles",
             "place_graphic",
+            "morph_patterns",
+            "delete_patterns",
+            "pattern_bounds_3d",
             "qt_snapshot",
             "qt_animation_state",
             "qt_action_state",
@@ -615,6 +617,10 @@ def create_server(
         loaded avatar. arrange_pattern takes pattern_index, pattern_name,
         arrangement_name, position=[int,int,int], orientation=int, shape=Flat|Curved,
         and optional expected_catalog_fingerprint from arrangement_context.
+        morph_patterns takes edits=[{pattern_name, points=[[x, y], ...]}] listing every
+        outline point in native order (same count; topology changes need a rebuild).
+        delete_patterns takes unique names (destructive; checkpointed). pattern_bounds_3d
+        returns per-pattern 3D bounds in mm with an optional name_prefix.
         No workflow reorders avatars or retries uncertain native operations.
         """
         arguments = arguments or {}

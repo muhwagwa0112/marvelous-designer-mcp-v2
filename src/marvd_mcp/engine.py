@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 from .config import PLUGIN_TITLE, PUBLIC_PLUGIN_SETTINGS
 from .ipc import DispatcherClient
 from .jobs import JobStore
-from .manifest import CapabilityRegistry
+from .manifest import AUTHORING_ONLY_WORKFLOWS, CapabilityRegistry
 from .models import (
     Capability,
     CommonResult,
@@ -135,7 +136,7 @@ class Engine:
         instances = self.context.instances()
         background = self.background_status()
         transport = self.transport_status()
-        transaction = self.transactions.active()
+        transaction = self.active_transaction()
         pending = transport.get("pending", [])
         active = [row for row in background if row.get("active")]
         busy = any(
@@ -263,8 +264,26 @@ class Engine:
                 "automatic_retry_allowed": False,
             }
 
+    def active_transaction(self):
+        """The active transaction, after settling one whose target MD process is gone.
+
+        A transaction bound to an exited or replaced process can never be committed or
+        rolled back against that process; left active it would block every later batch
+        edit and transaction. It is marked interrupted; its checkpoint file is kept.
+        """
+        active = self.transactions.active()
+        if active and active.target_pid is not None and active.process_start_time is not None:
+            state = DispatcherClient._process_state(
+                active.target_pid, {"process_start_time": active.process_start_time}
+            )
+            if state in {"exited", "replaced"}:
+                with suppress(ValueError):  # already settled concurrently
+                    self.transactions.set_status(active.id, "interrupted")
+                return self.transactions.active()
+        return active
+
     def _active_transaction_for(self, pid):
-        transaction = self.transactions.active()
+        transaction = self.active_transaction()
         if (
             transaction is None
             or transaction.target_pid is None
@@ -388,13 +407,9 @@ class Engine:
         skip_guard: bool = False,
     ) -> dict[str, Any]:
         arguments = arguments or {}
-        if workflow in {
-            "import_obj_trim",
-            "arrangement_context",
-            "arrange_pattern",
-            "list_graphic_styles",
-            "place_graphic",
-        } and (self.context.bridge is not None or self.context.mode != "windows_legacy"):
+        if workflow in AUTHORING_ONLY_WORKFLOWS and (
+            self.context.bridge is not None or self.context.mode != "windows_legacy"
+        ):
             return {
                 "status": "precondition_failed",
                 "reason_code": "AUTHORING_RUNTIME_REQUIRED",
@@ -438,6 +453,7 @@ class Engine:
                 "list_fabrics",
                 "arrangement_context",
                 "list_graphic_styles",
+                "pattern_bounds_3d",
                 "qt_snapshot",
                 "qt_animation_state",
                 "qt_action_state",
@@ -476,7 +492,8 @@ class Engine:
                 return guarded
         if (
             workflow
-            in SCENE_REPLACING_WORKFLOWS | {"import_obj_trim", "arrange_pattern", "place_graphic"}
+            in SCENE_REPLACING_WORKFLOWS
+            | {"import_obj_trim", "arrange_pattern", "place_graphic", "delete_patterns"}
             and checkpoint
             and self._active_transaction_for(pid) is None
         ):
@@ -1075,14 +1092,7 @@ class Engine:
     def transaction_begin(self, pid: int | None = None) -> dict[str, Any]:
         if self.context.bridge is not None:
             return self.context.bridge.transactions.begin(pid)
-        active = self.transactions.active()
-        if active and active.target_pid is not None and active.process_start_time is not None:
-            state = DispatcherClient._process_state(
-                active.target_pid, {"process_start_time": active.process_start_time}
-            )
-            if state in {"exited", "replaced"}:
-                self.transactions.set_status(active.id, "interrupted")
-                active = None
+        active = self.active_transaction()
         if active:
             return self._result(
                 status=ResultStatus.PRECONDITION_FAILED,

@@ -449,6 +449,8 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
         return _shared_module("authoring_graphics").execute(name, kwargs, importlib.import_module)
     if name in {"import_obj_trim", "arrangement_context", "arrange_pattern"}:
         return _shared_module("authoring_operations").execute(name, kwargs, importlib.import_module)
+    if name in {"morph_patterns", "delete_patterns", "pattern_bounds_3d"}:
+        return _shared_module("authoring_edits").execute(name, kwargs, importlib.import_module)
     if name == "ping":
         return {"pong": True, "protocol_version": PROTOCOL_VERSION}
     if name == "scene_info":

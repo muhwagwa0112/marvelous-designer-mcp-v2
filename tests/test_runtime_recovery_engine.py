@@ -117,6 +117,7 @@ def test_transaction_from_exited_process_is_interrupted_not_reused(engine, monke
     assert engine.transactions.get(old.id).checkpoint_path == "C:/checkpoint-1.zprj"
     current = engine.transactions.active()
     assert current.id != old.id and current.process_start_time == 200
+    state["value"] = "alive"  # the new transaction's own process is running
     assert engine._active_transaction_for(None).id == current.id
     assert checkpoints == [4242, 4242]
 
@@ -125,3 +126,19 @@ def test_transaction_store_rejects_non_terminal_status(engine):
     transaction = engine.transactions.begin(None, None)
     with pytest.raises(ValueError):
         engine.transactions.set_status(transaction.id, "active")
+
+
+def test_orphaned_transaction_is_settled_by_every_reader_not_only_begin(engine, monkeypatch):
+    """A transaction of an exited MD process must not block batch edits or status forever."""
+    old = engine.transactions.begin(
+        "C:/orphan.zprj", "f" * 64, target_pid=26652, process_start_time=134356455571466780
+    )
+    state = {"value": "alive"}
+    monkeypatch.setattr(
+        DispatcherClient, "_process_state", staticmethod(lambda pid, instance: state["value"])
+    )
+    assert engine.active_transaction().id == old.id  # a live owner keeps its transaction
+    state["value"] = "exited"
+    assert engine.active_transaction() is None
+    assert engine.transactions.get(old.id).status == "interrupted"
+    assert engine.transactions.get(old.id).checkpoint_path == "C:/orphan.zprj"
