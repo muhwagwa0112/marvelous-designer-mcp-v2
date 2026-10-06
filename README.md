@@ -67,6 +67,11 @@ current with this checkout).
 - **Enum arguments**: `{"$enum": "CloApiAnchorPoint", "name": "<member>"}` (or `"value"`,
   dotted names for nested enums) passes an `ApiTypes` enum member, e.g. to
   `PlaceTopstitchOnInternalLine` or the option fields of `SetMaterialProperties`.
+- **Non-blocking server**: `md_api_invoke`, `md_api_batch`, `md_workflow_execute`, `md_read`,
+  `md_fabric_physics` and `md_job_get` run off the event loop, so `md_status`, `md_job_get`
+  and `md_job_cancel` answer during a long call; native dispatches from one server queue on
+  an engine lock instead of failing with `DISPATCH_PENDING` (`DISPATCH_QUEUE_TIMEOUT` if a
+  call cannot get MD within its timeout; nothing is sent then).
 - **Transport**: the client caches the MD target per process (no process scan per call),
   polls 1, 2, 4 … 50 ms after the wake message, and waits up to 0.5 s for a stale busy flag
   to clear. Script registration and MD base/asset/library folder changes need confirmation;
@@ -494,6 +499,10 @@ uv run python scripts/live_smoke.py
 uv run marvd-mcp-doctor
 uv run marvd-mcp-doctor --strict
 ```
+
+Tests run against a throwaway state root seeded with the recorded MD 2026.1.149 runtime
+manifest (`tests/conftest.py`), never the live `%LOCALAPPDATA%\MarvD\MCP2`; set
+`MARVD_TEST_LIVE_STATE=1` to use the real root on purpose.
 
 ## Install beside the legacy server
 

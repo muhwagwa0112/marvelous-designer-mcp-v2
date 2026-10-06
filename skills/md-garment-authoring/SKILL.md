@@ -30,7 +30,7 @@ Silent traps that caused most failures in the first Necoha outfit (each now has 
 | File | Use it for |
 |---|---|
 | `scripts/md_geom.py` | Offline geometry: `Panel` (CCW, type-3 Bezier), `cut_x/cut_y` (block → style panels), `split_edge`, `solve`, `mirrored`, `mirror_assembly`, `check_seams`, `check_openings`, `draw_panels` |
-| `scripts/md_draft.py` | MD client: `run`, `MD.api/batch/workflow/drape/save/open/bounds/export_obj`, `Batch`, `build_fabrics` (with physics), `place`, `sew_all` (full + partial seams), `verify_seams`, `seam_coverage`, `garment_groups`, `scene_report`, `fabric_physics`, `replace_fabric`, `layer_clone`, `button_pairs`, `flip_normals`, `view_images`, `hi_res_tolerance`, `mirror_arrange`, `body_x`, `avatar_settings`, `simulation_quality`, `refine`, `set_folds`, `qa` |
+| `scripts/md_draft.py` | MD client: `run`, `MD.api/batch/workflow/drape/save/open/bounds/export_obj`, `Batch`, `build_fabrics` (with physics), `place`, `sew_all` (full + partial seams), `sew_json` (whole garment in one pattern-JSON import), `restore_fabrics`, `verify_seams`, `seam_coverage`, `garment_groups`, `scene_report`, `fabric_physics`, `replace_fabric`, `layer_clone`, `button_pairs`, `flip_normals`, `view_images`, `hi_res_tolerance`, `mirror_arrange`, `body_x`, `avatar_settings`, `simulation_quality`, `refine`, `set_folds`, `qa` |
 | `scripts/stage.py` | Generic staged build runner (open/build/drape/freeze/strengthen/solidify/quality/skin/refine/report/qa/saveas) for a project `garments/` package |
 | `scripts/qa_mesh.py` | Blender QA of an OBJ export + heat maps |
 | `scripts/make_zfab.py`, `scripts/fabric_table.py` | Offline fabric physics edit / preset table |
@@ -82,7 +82,9 @@ uppers: leather ×4, ratio 0.05. Rigid parts: hardware preset, thickness 3, rati
 
 ### 4. Build in MD (a few dispatches)
 `stage.py ... <garment>` or by hand: `build_fabrics` → `place` (outline, names, internal
-lines, fabric, particle distance, layer, collision, shrinkage, arrangement) → `sew_all` →
+lines, fabric, particle distance, layer, collision, shrinkage, arrangement) → `sew_json` when
+the scene holds only this garment (one import: 56 seams 16.6 s → ~5 s, identical seams; the
+stage runner does this automatically and passes a garment's `folds()`), else `sew_all` →
 `verify_seams` (MD's own lengths) → `seam_coverage` → `garment_groups` (one connected group
 per garment unless a part is meant to be separate). Partial seams (MD 2026.1.219+: slits,
 vents, a collar sewn only along part of a neckline, a sleeve opening): add
@@ -200,6 +202,13 @@ Details per feature (UI paths, shortcuts, file fields): `md-features-automation.
 - Validate offline first (milliseconds) — a failed drape costs minutes.
 - Batch: one dispatch per build/sew/verify/report; never loop single `md_api_invoke` calls
   over pieces. Long batches run as ~3 s slices automatically (MD stays responsive).
+- Sewing is a flat ~280 ms of MD time per `AddSeamlinePairGroup` call (avatar or not,
+  arranged or not); build each garment in its own stage so `sew_json` can sew it in one
+  import. A pattern-JSON import resets the fabrics' physics/texture: `sew_json`/`set_folds`
+  reload fabrics made by `build_fabrics` in the same session (`restore_fabrics`) — fabrics
+  from elsewhere print a warning.
+- Short drapes of loose, open garments differ run to run (same build, same steps): compare
+  QA numbers or settled drapes, not single 100-step snapshots.
 - Automatic safety checkpoints (~4 s full saves) now run only before destructive or
   scene-replacing calls; keep your own stage checkpoints and pass `checkpoint=False`
   (`md_draft` does). Draping never checkpoints unless `md_simulation_run(checkpoint=True)`.

@@ -302,6 +302,7 @@ async def build_fabrics(md, specs, tag):
     tex = WORK / 'textures'
     tex.mkdir(exist_ok=True)
     b = Batch()
+    sources = {}
     for key, (preset, color, *extra) in specs.items():
         path = preset if Path(preset).is_absolute() else FAB / preset
         if not Path(path).exists():
@@ -320,7 +321,11 @@ async def build_fabrics(md, specs, tag):
             Image.new('RGB', (16, 16), color).save(image)
         ref = b.add('fabric_api', 'AddFabric', str(path), id=f'fab:{key}', expect={'type': 'int'})
         _appearance_calls(b, ref, f'{tag} {key}', image)
+        sources[key] = (str(path), str(image), f'{tag} {key}')
     values = await md.batch(b)
+    md.fabric_sources = getattr(md, 'fabric_sources', {})
+    for key in specs:
+        md.fabric_sources[values[f'fab:{key}']] = sources[key]
     return {key: values[f'fab:{key}'] for key in specs}
 
 
@@ -353,6 +358,8 @@ async def replace_fabric(md, index, spec, tag, key):
     b.add('fabric_api', 'ReplaceFabric', int(index), str(path), expect=True)
     _appearance_calls(b, int(index), f'{tag} {key}', image)
     await md.batch(b)
+    md.fabric_sources = getattr(md, 'fabric_sources', {})
+    md.fabric_sources[int(index)] = (str(path), str(image), f'{tag} {key}')
 
 
 def layout(panels, origin=(0, 0), row_width=2600):
@@ -878,9 +885,53 @@ async def set_folds(md, panels, folds, fabrics, path=None):
     drape; it re-applies fabric, particle distance and arrangement for `panels` afterwards.
     """
     path = Path(path or WORK / 'pattern_folds.json').resolve()
+    doc = await _export_json(md, path)
+    _apply_folds(doc, folds)
+    await _import_json(md, doc, path, panels, fabrics)
+    print('FOLDS SET', len(folds), flush=True)
+
+
+async def _export_json(md, path):
     if await md.api('pattern_api', 'ExportPatternJSON', str(path), confirm=True) is not True:
         raise RuntimeError('ExportPatternJSON failed')
-    doc = json.loads(path.read_text(encoding='utf-8'))
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+async def _import_json(md, doc, path, panels, fabrics):
+    """Write the edited document, import it and re-apply what the import resets.
+
+    The export's FabricList holds only name/type/colour, and importing it rebuilds the
+    scene's fabrics from that: their physics and textures are lost (measured: a
+    physics-edited, textured jacket came back white and soft). Fabrics made by
+    build_fabrics/replace_fabric in this session are reloaded from their files in place."""
+    edited = path.with_name(path.stem + '_edited.json')
+    edited.write_text(json.dumps(doc), encoding='utf-8')
+    if await md.api('pattern_api', 'ImportPatternJSON', str(edited), confirm=True) is not True:
+        raise RuntimeError('ImportPatternJSON failed')
+    names = await md.patterns()
+    for p in panels:
+        p.index = names[p.name]
+    await restore_fabrics(md, {fabrics[p.fabric] for p in panels})
+    await apply_props(md, panels, fabrics)
+
+
+async def restore_fabrics(md, indices):
+    """Reload fabrics (physics + look) from the files build_fabrics/replace_fabric used."""
+    sources = getattr(md, 'fabric_sources', {})
+    missing = sorted(i for i in indices if i not in sources)
+    if missing:
+        print(f'WARNING fabrics {missing} were not made by build_fabrics in this session: '
+              'their physics/texture may have been reset by the pattern-JSON import', flush=True)
+    b = Batch()
+    for i in sorted(set(indices) - set(missing)):
+        path, image, name = sources[i]
+        b.add('fabric_api', 'ReplaceFabric', int(i), path, expect=True)
+        _appearance_calls(b, int(i), name, image)
+    if b.calls:
+        await md.batch(b)
+
+
+def _apply_folds(doc, folds):
     by_name = {p['Name']: p for p in doc['PatternList']}
     for panel, target, angle, strength in folds:
         pj = by_name[panel.name]
@@ -908,15 +959,76 @@ async def set_folds(md, panels, folds, fabrics, path=None):
                 raise ValueError(f'no seam on {panel.name}:{target}')
             for g in hits:
                 g['FoldData'].update(iAngle=int(angle), iStrength=int(strength))
-    edited = path.with_name(path.stem + '_edited.json')
-    edited.write_text(json.dumps(doc), encoding='utf-8')
-    if await md.api('pattern_api', 'ImportPatternJSON', str(edited), confirm=True) is not True:
-        raise RuntimeError('ImportPatternJSON failed')
+
+
+def _plain_edge(e):
+    return isinstance(e, str)
+
+
+async def sew_json(md, panels, seams, fabrics, folds=(), path=None):
+    """Sew a whole garment through ONE pattern-JSON round trip instead of a call per seam.
+
+    Measured on MD 2026.1.219 (jacket, 56 seams): AddSeamlinePairGroup costs a flat ~280 ms
+    per seam (with or without avatar/arrangement) = 16 s, while ImportPatternJSON created 23
+    pieces and 56 seams in 0.7 s. Outline-to-outline seams, full or partial (`ranges`), are
+    written into SeamLinePairGroupList: LengthParam is the share of the whole outline
+    perimeter taken from MD's own GetLineLength (verified identical to MD's export); seams
+    touching internal lines are sewn through the API afterwards. `folds` (set_folds format)
+    go into the same import.
+
+    ImportPatternJSON recreates EVERY pattern in the scene and resets its 3D state, so this
+    refuses unless the scene holds only `panels`: build each garment in its own scene/stage
+    before draping, or use sew_all. Fabric, particle distance, layer, collision, shrinkage,
+    elastic and arrangement are re-applied for `panels` afterwards.
+    """
     names = await md.patterns()
+    others = sorted(set(names) - {p.name for p in panels})
+    if others:
+        raise RuntimeError(f'sew_json needs a scene holding only these panels; also present: '
+                           f'{others[:5]}{" ..." if len(others) > 5 else ""} - use sew_all')
+    by_panel = {p.name: p for p in panels}
+    direct, api_seams = [], []
+    for seam in seams:
+        (direct if _plain_edge(seam[1]) and _plain_edge(seam[3]) else api_seams).append(seam)
+    b = Batch()
     for p in panels:
-        p.index = names[p.name]
-    await apply_props(md, panels, fabrics)
-    print('FOLDS SET', len(folds), flush=True)
+        for k in range(len(p.edges)):
+            b.add('pattern_api', 'GetLineLength', p.index, k, id=f'{p.name}|{k}')
+    lengths = await md.batch(b)
+    path = Path(path or WORK / 'pattern_sew.json').resolve()
+    doc = await _export_json(md, path)
+    by_name = {pj['Name']: pj for pj in doc['PatternList']}
+
+    def side(p, edge, rng, direction):
+        pj = by_name[p.name]
+        lines = pj['ShapeInfo']['LineList']
+        if len(lines) != len(p.edges):
+            raise RuntimeError(f'{p.name}: MD has {len(lines)} outline lines, the draft '
+                               f'{len(p.edges)} edges - use sew_all')
+        ls = [lengths[f'{p.name}|{i}'] for i in range(len(p.edges))]
+        k, total = p.line(edge), sum(ls)
+        f0, f1 = sum(ls[:k]) / total, sum(ls[:k + 1]) / total
+        s, e = rng or (0.0, 1.0)
+        a0, a1 = f0 + s * (f1 - f0), f0 + e * (f1 - f0)
+        start, end = (a0, a1) if direction else (a1, a0)
+        return {'ShapeID': pj['ID'], 'LengthParam': {'fStart': start, 'fEnd': end},
+                'Direction': direction, 'LineID': lines[k]['ID']}
+
+    groups = doc.setdefault('SeamLinePairGroupList', [])
+    for k, (a, ea, pb, eb, *rest) in enumerate(direct):
+        reverse = rest[0] if rest else True
+        ranges = rest[1] if len(rest) > 1 and rest[1] is not None else (None, None)
+        groups.append({
+            'Name': f'Sewing_json_{k}', 'bIsTurned': False,
+            'FoldData': {'iAngle': 180, 'iStrength': 5},
+            'PairList': [{'First': side(by_panel[a.name], ea, ranges[0], True),
+                          'Second': side(by_panel[pb.name], eb, ranges[1], not reverse)}],
+        })
+    _apply_folds(doc, folds)
+    await _import_json(md, doc, path, panels, fabrics)
+    if api_seams:
+        await sew_all(md, api_seams)
+    print(f'SEWN via pattern JSON {len(direct)}, via API {len(api_seams)}', flush=True)
 
 
 def _geom_distance(entry, want):

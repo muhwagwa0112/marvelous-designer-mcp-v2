@@ -34,7 +34,7 @@
       "route": "ui_automation",
       "risk": "mutating",
       "state": "adapted",
-      "selector": {"title": "시뮬레이션", "control_type": "CheckBox"}
+      "selector": {"automation_id": "ToolBar_MD_3D.CloUICommon::DelegateIconButton", "control_type": "CheckBox"}
     },
     {
       "id": "ui.toolbar.move_pattern_3d",
@@ -196,7 +196,7 @@
       "route": "ui_automation",
       "risk": "mutating",
       "state": "adapted",
-      "selector": {"title": "패턴 이동/변환", "control_type": "CheckBox"}
+      "selector": {"automation_id": "action_TransformShape", "control_type": "CheckBox"}
     },
     {
       "id": "ui.toolbar.edit_sewing_2d",

@@ -89,6 +89,26 @@ version change breaks something, re-measure with a probe rather than guessing.
   single `Simulate(10)` calls 4.25–4.3 s (solver-bound).
 - `LayerClonePatternPieceMove` appends the clone as the last pattern, named `<source>_1`
   (`layer_clone` relies on this and checks the count).
+- Sewing cost: `AddSeamlinePairGroup` and `...Partial` each take a flat ~281 ms of MD time
+  per seam whether or not an avatar is loaded or pieces are arranged (jacket: 56 seams =
+  15.7 s native). `ImportPatternJSON` created all 23 pieces + 56 seams in 0.7 s; seams written
+  into SeamLinePairGroupList with `LengthParam` = cumulative `GetLineLength` share of the
+  outline perimeter match MD's own export exactly (max error 0.000000), and JSON `LineList`
+  order equals the API line index. `sew_json`: 16.6 s → 4.2–5.5 s including re-arrangement,
+  identical seam sets. The import rebuilds fabrics from the export's thin `FabricList`
+  (name/type/colour only): physics and textures are lost until reloaded (`restore_fabrics`);
+  dropping `FabricList` is refused by MarvD's JSON validator (patterns reference it).
+- Drape determinism: two identical API builds of the open jacket differed after 100 steps as
+  much as an API vs JSON build (≈25k changed pixels front) — compare settled states.
+- `MoveNonFabricObjectsToUVSpace([placket], 1, 0)` moved the 2 button UV islands of the
+  draped jacket into tile (1,0) (`['button']` filter works). `ConvertTrimsToButtons` converts
+  trim *instances* on patterns; an OBJ imported with `import_obj_trim` is only a catalog
+  style (0 converted), and placing trim instances has no API. Avatar measures: FV2.1 Mia has
+  none (`GetAvatarMeasurements` = []); create them in MD or `ImportAvatarMeasurement` before
+  `SetPatternEdgeToAvatarMeasure`/`AttachPatternToAvatarMeasure`.
+- 2026.1.219 renamed the toolbar containers (`2D Toolbar` → `ToolBar_MD_2D`, 3D:
+  `ToolBar_MD_3D`); UI selectors use action ids (`action_TransformShape`) or the unique
+  `ToolBar_MD_3D.CloUICommon::DelegateIconButton` (simulation toggle), not localized titles.
 - New-API semantics (partial sewing, buttons, normals, view images, Hi-Res tolerance) are in
   api-reference.md "MD 2026.1.219 additions". Graphic faces re-verified on 219 (same 0 both /
   1 front / 2 back; `face_mapping="MD2026.1.219"`). `ReplaceFabric` loads the whole file and

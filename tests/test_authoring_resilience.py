@@ -157,3 +157,60 @@ def test_authoring_server_start_trims_an_old_checkpoint_backlog(tmp_path, monkey
         assert left == [f"auto-{i:02d}.zprj" for i in range(5, 25)]
     finally:
         server.close()
+
+
+class SlowDispatcher:
+    pid = 4242
+
+    def __init__(self):
+        import threading
+
+        self.active = 0
+        self.overlap = False
+        self.lock = threading.Lock()
+
+    def submit(self, operation, risk, **kwargs):
+        import time
+
+        with self.lock:
+            self.active += 1
+            self.overlap = self.overlap or self.active > 1
+        time.sleep(0.2)
+        with self.lock:
+            self.active -= 1
+        return {"status": "ok", "result": 1}
+
+
+def test_concurrent_calls_from_one_server_queue_instead_of_colliding(engine, monkeypatch):
+    import threading
+
+    slow = SlowDispatcher()
+    monkeypatch.setattr(engine, "_dispatcher", lambda pid: slow)
+    results = []
+
+    def call():
+        results.append(engine.api_invoke("pattern_api", "GetPatternCount", []))
+
+    threads = [threading.Thread(target=call) for _ in range(3)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(5)
+    assert [r["status"] for r in results] == ["ok"] * 3 and slow.overlap is False
+
+
+def test_a_call_that_cannot_get_md_in_time_sends_nothing(engine):
+    engine._native_lock.acquire()
+    try:
+        import threading
+
+        out = {}
+        worker = threading.Thread(
+            target=lambda: out.update(engine.api_invoke("pattern_api", "GetPatternCount", [],
+                                                        timeout=0.1))
+        )
+        worker.start()
+        worker.join(5)
+    finally:
+        engine._native_lock.release()
+    assert out["reason_code"] == "DISPATCH_QUEUE_TIMEOUT" and engine.fake.operations == []

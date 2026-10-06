@@ -17,6 +17,33 @@ if _REPO not in sys.path:
     sys.path.insert(0, _REPO)
 
 
+def _hermetic_state_root():
+    """Point the default state root at a throwaway folder BEFORE marvd_mcp.config is imported.
+
+    Without this, tests that use the default root wrote into the developer's live
+    %LOCALAPPDATA%/MarvD/MCP/v2 and read whatever runtime manifest a real MD had probed there.
+    The seeded manifest is the recorded MD 2026.1.149 runtime dump from the fixtures.
+    Set MARVD_TEST_LIVE_STATE=1 to run against the real root on purpose."""
+    import os
+    import shutil
+    import tempfile
+
+    if os.environ.get("MARVD_TEST_LIVE_STATE") == "1":
+        return
+    # LOCALAPPDATA, not MARVD_MCP_STATE: the qualified runtime refuses state overrides
+    # without an explicit development opt-in, and tests of that refusal must keep seeing it.
+    local = Path(tempfile.mkdtemp(prefix="marvd-test-localappdata-"))
+    manifests = local / "MarvD" / "MCP" / "v2" / "manifests"
+    manifests.mkdir(parents=True)
+    fixture = Path(_REPO) / "tests/fixtures/host-evidence/policy-preparation-probe-runtime.json"
+    shutil.copyfile(fixture, manifests / "runtime_api_manifest.json")
+    os.environ["LOCALAPPDATA"] = str(local)
+    os.environ.pop("MARVD_MCP_STATE", None)
+
+
+_hermetic_state_root()
+
+
 @pytest.fixture(autouse=True)
 def _no_broker_autostart(monkeypatch):
     monkeypatch.setenv("MARVD_BROKER_AUTOSTART", "0")

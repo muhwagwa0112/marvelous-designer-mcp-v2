@@ -43,7 +43,9 @@ from md_draft import (  # noqa: E402
     run,
     scene_report,
     seam_coverage,
+    garment_groups,
     sew_all,
+    sew_json,
     simulation_quality,
     verify_seams,
 )
@@ -86,9 +88,20 @@ async def build_garment(md, name):
         raise RuntimeError(f'{name}: already in the scene: {clash[:5]}')
     fabrics = await build_fabrics(md, mod.FABRICS, name)
     await place(md, pieces, fabrics, getattr(mod, 'ORIGIN', (0, 0)))
-    await sew_all(md, seams)
+    if existing:
+        await sew_all(md, seams)  # other garments are in the scene: never re-import them
+    else:
+        # Only this garment in the scene: one pattern-JSON import sews everything (measured
+        # 16.6 s -> ~5 s for 56 seams, identical seams); folds can join the same import.
+        folds = mod.folds({p.name: p for p in pieces}) if hasattr(mod, 'folds') else ()
+        await sew_json(md, pieces, seams, fabrics, folds)
     await verify_seams(md, seams, allow=gathers)
     await seam_coverage(md, pieces)
+    groups = await garment_groups(md, pieces)
+    if len(groups) > 1:
+        print(f'WARNING {name}: pieces form {len(groups)} unconnected groups '
+              f'{[g[:3] for g in groups]} - a missing seam, unless a part is meant to be loose',
+              flush=True)
     if hasattr(mod, 'finish'):
         await mod.finish(md, pieces)
     layout = {p.name: {'index': p.index, 'offset': p.offset, 'edges': [e[0] for e in p.edges]}

@@ -53,6 +53,14 @@ def build():
 
 
 GATHERS = []                                        # (piece name, edge) with deliberate ease
+
+
+def folds(by_name):
+    """Optional fold data applied in the same pattern-JSON import that sews the garment:
+    [(panel, edge_name | ('int', id), angle_deg, strength)], 180 = flat (set_folds format)."""
+    return []
+
+
 OPENINGS = {'Skirt / front': ['hem', 'waist'],      # every other unsewn edge is a hole
             'Skirt / back': ['hem', 'waist']}
 

@@ -312,7 +312,7 @@ def create_server(
             "marshalling": audit_marshalling_contract(),
         }
 
-    @register_tool(annotations=READ_ONLY, structured_output=True)
+    @register_tool(annotations=READ_ONLY, structured_output=True, offload=True)
     def md_read(
         workflow: Literal[
             "ping", "scene_info", "list_patterns", "list_fabrics", "arrangement_context",
@@ -333,7 +333,7 @@ def create_server(
             return {"status": "precondition_failed", "reason_code": "READ_WORKFLOW_REQUIRED"}
         return engine.workflow(workflow, arguments, pid=pid, timeout=timeout)
 
-    @register_tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True, offload=True)
     def md_api_invoke(
         module: Literal[
             "export_api", "import_api", "pattern_api", "fabric_api", "utility_api", "rest_api"
@@ -378,7 +378,7 @@ def create_server(
             checkpoint=checkpoint,
         )
 
-    @register_tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True, offload=True)
     def md_api_batch(
         calls: list[dict[str, Any]],
         pid: int | None = None,
@@ -431,7 +431,7 @@ def create_server(
         except (OSError, ValueError, KeyError) as error:
             return {"status": "precondition_failed", "error": f"{type(error).__name__}: {error}"}
 
-    @register_tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True, offload=True)
     def md_fabric_physics(
         source_path: str,
         output_path: str | None = None,
@@ -468,6 +468,9 @@ def create_server(
         confirmation_token: str | None = None,
     ) -> dict[str, Any]:
         """Apply 1–64 authoring setters with one checkpoint and durable per-step outcomes.
+
+        Strict and deliberately slow (live API check, checkpoint, identity re-read between
+        steps: about 2N+3 dispatches). For building or bulk edits use md_api_batch.
 
         Each step has step_id, module, function, args=[index,value], expected_name.
         Supported: pattern_api.SetPatternPieceName, SetPatternLayer,
@@ -697,7 +700,7 @@ def create_server(
                 },
             )
 
-    @register_tool(annotations=GUARDED, structured_output=True)
+    @register_tool(annotations=GUARDED, structured_output=True, offload=True)
     def md_workflow_execute(
         workflow: Literal[
             "ping",

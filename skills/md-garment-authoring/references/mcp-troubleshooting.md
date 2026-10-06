@@ -29,6 +29,9 @@ duplicates work silently.
 | Partial seam returns -5 / -6 | ratio outside 0..1 / start >= end | Fractions from each line's start; reverse the pairing with `reverse`, never with start > end |
 | `ExportStdViewImage` "Failed to Save Image" | third argument 0 | Use `view_images` (passes 100, width, height in that order) |
 | `place_graphic` face → `GRAPHIC_FACE_MAPPING_BUILD_MISMATCH_USE_FACE_RAW` | face_mapping names another MD build | `face_mapping="MD2026.1.219"` on 219 (verified), or `face_raw` |
+| `DISPATCH_QUEUE_TIMEOUT` | another call from the same server held MD for this call's whole timeout; nothing was sent | Wait for the long call (batch, drape slice) and retry; give long calls their own timeout |
+| `WARNING fabrics [...] were not made by build_fabrics in this session` after `sew_json`/`set_folds` | the pattern-JSON import reset those fabrics to name/colour only | Re-add or `replace_fabric` them with their physics and look |
+| `sew_json needs a scene holding only these panels` | other garments are in the scene; the import would reset their drape | Use `sew_all`, or build the garment in its own stage first |
 | `AddFabric` returns 0 | bad path (MD does not raise) | Check the file exists first (`build_fabrics` does). |
 | `MODAL_HAZARD: ExportFabric ...` | `ExportFabric/ExportFabricW` opened a blocking "cannot export" dialog on library fabrics, so they are refused | Edit physics with `md_fabric_physics` on the `.zfab` (`build_fabrics` writes them). |
 | An argument must be an `ApiTypes` enum member | e.g. `CloApiAnchorPoint` for `PlaceTopstitchOnInternalLine`, material-type fields | Pass `{"$enum": "CloApiAnchorPoint", "name": "<member>"}` (or `"value": n`; nested `"Outer.Inner"`). A wrong name lists the valid members. Needs the current dispatcher (one MD restart). |

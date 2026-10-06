@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import uuid
 from contextlib import suppress
 from pathlib import Path
@@ -72,6 +73,9 @@ class Engine:
         self.jobs = context.jobs or JobStore(root / "jobs")
         self.pattern_drafts = PatternDraftStore(root / "pattern-drafts")
         self._runtime_probe_attempted = False
+        # One native dispatch at a time per server: concurrent tool calls (they run in worker
+        # threads) and job threads queue here instead of failing with DISPATCH_PENDING.
+        self._native_lock = threading.RLock()
 
     def _ensure_runtime_manifest(self, pid: int | None) -> bool:
         """Probe MD's runtime API once when this state root has no runtime manifest.
@@ -386,6 +390,16 @@ class Engine:
             guarded = self._guard(capability, arguments, confirmation_token)
             if guarded:
                 return guarded
+        if not self._native_lock.acquire(timeout=max(0.0, float(timeout))):
+            result = self._result(
+                status=ResultStatus.PRECONDITION_FAILED,
+                capability_id=capability.id,
+                route=capability.route,
+                error="DISPATCH_QUEUE_TIMEOUT: another call from this server kept MD busy for "
+                "the whole timeout; nothing was sent",
+            )
+            result["reason_code"] = "DISPATCH_QUEUE_TIMEOUT"
+            return result
         try:
             return self._dispatcher(pid).submit(
                 operation,
@@ -419,6 +433,8 @@ class Engine:
                 route=capability.route,
                 error=f"{type(error).__name__}: {error}",
             )
+        finally:
+            self._native_lock.release()
 
     def _workflow_capability(self, workflow: str, risk: Risk) -> Capability:
         cap_id = f"workflow.{workflow}"
