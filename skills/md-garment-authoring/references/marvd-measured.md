@@ -35,10 +35,20 @@ version change breaks something, re-measure with a probe rather than guessing.
 ## 2. Pattern creation
 
 - `pattern_api.CreatePatternWithPoints([[x, y, type], ...])`, millimetres, 2D window space,
-  **counter-clockwise** outline. type 0 = corner vertex, type 2 = Bezier control point.
-  Encode each logical edge as `start vertex (0)` + its control points (2): MD then makes
-  exactly **one outline line per logical edge**, so line indices are predictable for
-  sewing (line i starts at the i-th type-0 vertex).
+  **counter-clockwise** outline. Encode each logical edge as `start vertex (type 0)` + its
+  curve points: MD then makes exactly **one outline line per logical edge** (line i starts
+  at the i-th type-0 vertex), so sewing can address edges by index.
+- **Curve point types (measured with `GetLineLength`, 2026-10-06):**
+
+  | type | meaning | length vs our math |
+  |---|---|---|
+  | 3 | true Bezier control point. 2 controls = cubic (MD 259.99 vs cubic 259.96 mm); 1 control ≈ quadratic (209.6 vs 211.6) | exact for 2 controls |
+  | 2 | interpolating spline **through** the points | up to +28 % longer than the Bezier of the same points |
+
+  Use type 3 with exactly two controls per curved edge (`md_geom` emits this, and turns a
+  single control into the exact cubic of the quadratic). Drafting with type 2 while
+  computing Bezier lengths was the cause of mismatched seams (puckers, holes) in the
+  first Necoha rebuild — every curved seam was 5–25 % off.
 - `GetPatternInputInformation(i)` → JSON; its `PointList` (after the count row) lists only
   the corner vertices, not Bezier controls.
 - `SetPatternPieceName`, `SetParticleDistanceOfPattern(i, mm)`, `AssignFabricToPattern(fab, i, 2)`
@@ -56,12 +66,20 @@ version change breaks something, re-measure with a probe rather than guessing.
   - outline↔internal: `(patA, lineA, patB, childB, segB, dirA, dirB)`
   - internal↔internal: `(patA, childA, segA, patB, childB, segB, dirA, dirB)`
   Returns `True` on success — check it; a silent False means no seam.
-- For two CCW pieces sewn along adjacent edges (the normal case) use opposite directions:
-  `dirA=True, dirB=False` ("reverse"). Same directions give a twisted (crossed) seam.
-- When a seam joins a mirrored piece to an unmirrored one, flip `reverse`.
-- Seam lengths must match within a few % (except deliberate gathering). Measure with the
-  Bezier length, not the chord. A long side sewn to a short side gathers (good for balloon
-  sleeves at the cuff), the reverse puckers and can open holes.
+- Direction flags are about **endpoints**: `(True, False)` pairs A.start with B.end,
+  `(True, True)` pairs A.start with B.start. Two CCW pieces lying side by side need
+  `(True, False)` ("reverse"); a wrong pair gives a twisted seam that bunches or explodes.
+  Decide by asking "which corner of A must meet which corner of B", not by folklore.
+- Mirroring reverses a piece's edges. `md_geom.mirror_assembly` derives the other side's
+  seams: two mirrored pieces keep the flag; a mirrored piece to a *symmetric shared* piece
+  (one-piece back, centre hood strip, back band) also keeps it, because the shared
+  counterpart edge (`arm_L` → `arm_R`) runs the opposite way too; only a seam to the same
+  edge of an asymmetric shared piece flips.
+- Seam lengths must match within 2 % unless a gather is intended (`check_seams` offline,
+  `verify_seams` reads MD's own `GetLineLength` after sewing). A long side sewn to a short
+  side gathers (balloon sleeve into cuff, hem into band); the reverse puckers or opens holes.
+- `GetLineLength(pattern, line)` / `(pattern, child, line)` and
+  `GetSeamlinePairGroupListInPattern(i)` (empty = unsewn piece) are the authoritative checks.
 - An armhole/sleeve-cap seam must be sewn as segments that together cover the **whole**
   armhole loop on the body side (front armhole + back armhole + any underarm piece). Any
   unsewn stretch along that loop shows as a hole at the shoulder/underarm.
@@ -74,14 +92,27 @@ version change breaks something, re-measure with a probe rather than guessing.
 
 | Plate | X | Y | Z |
 |---|---|---|---|
-| `Body_*` (one shared cylinder) | 50 centre front, increases toward wearer's **left**, 0/100 centre back | 0→z0.96 m, 100→z1.54 m (~5.8 mm/unit) | radial mm |
+| `Body_*` (one shared cylinder) | azimuth = ±3.6°·(X−50) from centre front; see the sign rule below | 0→z0.96 m, 100→z1.54 m (~5.8 mm/unit) | radial mm |
 | `Leg_Skirt_*` | 0 front, increases toward wearer's **right** (25 R, 50 back, 75 L) | 80→z0.90 m | radial |
 | `Arm_*_L/R` | wraps around arm: 50 top, 25 front, 75 back, 0/100 under | 0 wrist → 100 shoulder | radial |
 | `Leg_Front/Back_*` | angle ≈ −15° + 3.6°·X (left leg: 85 front, 25 back, 50 inner, 0 outer) | 0→z0.156, 100→z1.006 | radius ≈ 7.5 + 1.9·Z mm |
 | `Neck_Collar` | 50 = **back** of neck | | |
 | `Wrist_Front_*` | works for cuffs | | |
 
-- `Body_Back_Center_*` at X=50 lands on the **front** — the name only seeds the default X.
+- **Body sign rule (probe 2026-10-06, 23 placements):** on `_L` points and the front points
+  X runs toward the wearer's **left** (`Body_Front_2_L`: 60 → +36°, 75 → +90°, 90 → +143°,
+  0/100 → back); on `Body_Back_Center_*` and every `_R` point the same X runs toward the
+  wearer's **right** (`Body_Back_Center_2`: 10 → +144° i.e. back-LEFT, 90 → back-right;
+  X=50 → front). `_L`/`_R` points are not separate plates. `md_draft.body_azimuth/body_x`
+  encode this; `mirror_arrange` mirrors an arrangement correctly (explicit X → 100−X on the
+  same point; default X → swap `_L`/`_R`).
+- Getting this wrong is silent: the first new jacket placed its hood halves on swapped
+  sides; the seams then dragged the left front across to the right (fronts crossed in an
+  X, hem rode 150 mm up). Always `pattern_bounds_3d` right after `place()` and check that
+  every piece is on its own side before draping.
+- Pattern +x direction after wrapping: front-body pieces +x → wearer's left; back pieces
+  (`Body_Back_Center_*`) +x → wearer's right; `Arm_*_L` pattern +x → the **back** of the
+  arm (pattern y → shoulder). The R plates wrap the mirrored draft.
 - On `Arm_*` plates with `Curved`, the pattern's x wraps around the arm and y runs along
   it: draft sleeves with length on y. Do not rotate them.
 - `Ankle_*` plates are degenerate (zero radius) — a curved piece collapses to a line. Use
@@ -119,12 +150,19 @@ version change breaks something, re-measure with a probe rather than guessing.
   `C:/Users/Public/Documents/MarvelousDesigner/New Assets/Fabric` (`V2_*.zfab`).
 - Colour: `SetBaseTextureMapImageGivenFilePathW(png, i)` with a solid-colour PNG plus
   `SetFabricPBRMaterialBaseColor(i, 0, 1,1,1,1)` and `SetUseSameMaterialAsFront(i, 1, True)`.
-- There is no API setter for physical properties in this build. Make custom `.zfab` files:
-  the `.fab` inside the zip stores `key + float32` (`fBuK/fBvK/fBhK(_v2)` bending,
-  `fSuK/fSvK/fHK` stretch/shear, `fThickness` mm, `fBucklingStiffness*`); MD prepends
-  bytes before `PK\x03\x04` that must be preserved. `scripts/make_zfab.py` does this.
-  Proven values: boot leather = jersey ×40 bending, ×2 stretch, 1.5 mm, buckling 1;
-  rigid sole = ×60 bending, ×4 stretch, 3 mm.
+- There is no API setter for physical properties in this build. Make custom `.zfab` files
+  with `scripts/make_zfab.py` (`info` / `scale` / `blend`). Format: the `.fab` inside the zip
+  is a flat run of `name` + float32 with **no separator** — the byte after a name is often
+  an ASCII letter, so never match keys with a "next byte is not a letter" regex (an older
+  version of the tool missed `fHK`/`fRightShearK_v2` that way). MD prepends bytes before
+  `PK\x03\x04`; keep them. V2 presets carry v1 and `_v2` key sets — edit both.
+- Reference values (preset → bending `fBuK_v2`/`fBvK_v2`, stretch `fSuK`, density):
+  jersey 95 / 6 448, 19 336, 0.0002 · denim (v1) 1 983 / 15 481, —, 0.000248 · full-grain
+  leather 23 702 / 96 244, 64 835, 0.00038. Buckling ratio keys `fBuLR/fBvLR/fBhLR/
+  fBLeftShearLR` are 0.3 in every preset; `fBucklingStiffness*` 1.0 (denim 0.31).
+- **Material first.** Assign the final (stiff) fabric before the first drape of a hard
+  part. Draping soft and stiffening later freezes the cloth wrinkles into the "hard" part —
+  that is why the first pattern boots looked like crumpled sacks.
 
 ## 7. Avatar handling
 
@@ -142,6 +180,14 @@ version change breaks something, re-measure with a probe rather than guessing.
 - `pattern_bounds_3d` (read-only): per-pattern 3D AABB from a temporary garment OBJ export
   — the cheapest way to check where a piece actually landed.
 - `md_batch_edit` takes pattern switches (`SetPatternFreeze/Hide3D/Strengthen`, bool only).
+- **Pattern JSON** (`pattern_api.ExportPatternJSON(path)` / `ImportPatternJSON(path)`, both
+  confirmed): round-trips pattern count, seams and fabrics. It exposes what the call API
+  cannot set: `SeamLinePairGroupList[].FoldData{iAngle,iStrength}` (default 180/5),
+  `InternalLineList[].FoldData{iAngle,iStrength,bRenderFolded}`, `bIsTurned`, `LengthParam`
+  (partial sewing as perimeter fractions), seam allowance, notches, buttons. Seams reference
+  `PatternList[].ID` + `ShapeInfo.LineList[i].ID` (i = our line index). Import **resets the
+  3D state** (pieces pile up at their arrangement points), so use it right after place+sew
+  and before draping, then re-apply fabric/particle/arrangement (`md_draft.set_folds`).
 
 ## 9. Review & verification
 
@@ -150,12 +196,26 @@ version change breaks something, re-measure with a probe rather than guessing.
   close crops of joins (armpit, shoulder, waist, ankle). Look for: holes at seams, pieces
   floating off the body, inside-out pieces (dark/backface colour), crumpling, penetration.
 - The MD window can be captured with PrintWindow for a quick look at the live viewport.
+- OBJ export (`ExportOBJW(path, ImportExportOption)`, scale 0.001 → metres): one `g` group
+  per pattern; **UVs are the 2D pattern, centred per piece, at 25.4/4.5 mm per unit**
+  (measured), so 3D edge length / UV length = stretch. `qa_mesh.py` uses this.
+- In exports, two sewn edges sit 4–7 mm apart (collision thickness on both sides); the QA
+  hole test treats boundaries closer than 8 mm to another piece as sewn.
+- QA calibration on the first Necoha outfit: knit/rib pieces under negative ease show
+  40–60 % of edges stretched > 8 % (expected); woven pieces should stay < 5 %. Wrinkle index
+  (mean dihedral) ≈ 1–3° for smooth skirts, 5–8° acceptable on jackets, > 15° = crumpled.
+  `backface_pct` is reliable on pieces lying against the body (skirt/top ≈ 0 %); a hood
+  lying down or an open front shows its inner face legitimately.
 
 ## 10. Known dead ends
 
 - Rotating sleeves 90° on arm plates (wrong; draft along y).
 - Ankle plates for anything.
 - Whole 3D shoe assets imported in place of garment patterns (user rejected: build as patterns).
-- Soft knit boots without custom stiff fabric (crumple like cloth).
+- Soft knit boots without custom stiff fabric (crumple like cloth); also soft-drape-then-
+  stiffen (locks the crumples in).
+- Drafting with type-2 curve points while computing Bezier lengths.
+- Assuming body X always runs toward the wearer's left (`_R`/back-centre points run mirrored).
+- Sleeves drafted with front at +x (on `Arm_*_L` +x is the back of the arm).
 - Layers on all jacket pieces (collapse).
 - Rebuild-everything-each-iteration loops — stage, checkpoint, edit in place instead.

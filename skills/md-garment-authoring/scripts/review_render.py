@@ -1,5 +1,5 @@
 """Quick review renders of an MD OBJ export: blender -b -P review_render.py -- <obj> <prefix>"""
-import bpy, math, sys
+import bpy, sys
 from pathlib import Path
 from mathutils import Vector
 

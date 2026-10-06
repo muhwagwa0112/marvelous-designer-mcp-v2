@@ -1,7 +1,6 @@
 """Slice an avatar OBJ (meters, Y-up export) and write a body-measurement profile JSON.
 blender -b -P measure_avatar.py -- <avatar.obj> <out.json>"""
 import bpy, bmesh, json, math, sys
-from mathutils import Vector
 
 args = sys.argv[sys.argv.index('--') + 1:]
 for o in list(bpy.context.scene.objects):
@@ -70,5 +69,6 @@ for k in range(15, 90):
     if pts:
         prof['arm_L'].append({'x': x, 'circ': hull_len(pts), 'zmin': min(p[1] for p in pts), 'zmax': max(p[1] for p in pts),
                               'ymin': min(p[0] for p in pts), 'ymax': max(p[0] for p in pts)})
-json.dump(prof, open(args[1], 'w'), indent=1)
+with open(args[1], 'w') as fh:
+    json.dump(prof, fh, indent=1)
 print('MEASURED', H, names)

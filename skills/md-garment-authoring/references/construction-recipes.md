@@ -91,6 +91,11 @@ and a stiffer fabric or layer clone with small pressure (UI-only) if volume coll
 The cap end must sit at Y≈90–100 (shoulder) — a cap arranged short of the armhole has to
 travel during the drape and drags the body with it.
 
+**Worked example:** `examples/jacket_drop_shoulder.py` — measured bodice blocks cut into colour
+panels, drop-shoulder cap solved separately to the front and back armholes, balloon
+sleeve cut into stripe + front + back, split partner edges, three-panel hood, mirrored
+right side; 56 seams length-matched in MD, no holes at the armpit.
+
 A-pose avatars give better cap height and armpit than T-pose; if the avatar choice is
 free, drape in A-pose (plates must then be re-measured).
 
@@ -103,8 +108,10 @@ free, drape in A-pose (plates must then be re-measured).
   shallow.
 - Sew both centre-back/crown seams in the same direction (bottom→top on both sides);
   opposite directions twist the hood.
-- Place a hood that hangs down on the upper back plate behind the body (Body plate at X≈0/100
-  with a large Z), *not* over the head, unless modelling hood-up.
+- Place each hood half behind its own shoulder blade (`Body_Back_1_L` / `_R` at their default
+  X) and the centre strip on `Body_Back_Center_1` — *not* over the head unless hood-up.
+  Hood halves placed on the wrong side (or stacked) drag the front necklines backwards:
+  the first new jacket's fronts crossed in an X and the hem rode 150 mm up.
 - Face edge facing: offset internal line ~30 mm (fold back) or a separate facing piece.
 - **Dark / black hood interior** = you see the back face. Either the piece landed
   inside-out (flip the draft: mirror it, or `FlipPatternPiece`, or change arrangement
@@ -150,17 +157,40 @@ free, drape in A-pose (plates must then be re-measured).
 
 ## 8. Footwear
 
-Consensus: MD is a cloth solver; rigid shoe parts (sole, platform, heel, toe box) are
-modelled, not simulated. Options in order of quality:
-1. Model the hard parts (Blender script/ZBrush), import as trim (`ImportObjectType` 1) or
-   as an avatar collider, and simulate only soft parts in MD (shaft, cuff, tongue, laces,
-   bows) over it.
-2. If the user insists on patterns: custom stiff `.zfab` (leather ×40 bending, sole ×60,
-   3 mm), drape over a shoe "last" (barefoot avatar + last), Solidify the sole walls,
-   Strengthen uppers, particle distance 5. Expect lumps; correct by pattern shape, not by
-   more simulation.
-3. Fold-down cuffs: two layers (outer layer 1) or fold line; use thin/low collision
-   thickness to avoid an "air cushion" fold.
+Shoes, boots, heels and other hard-surface parts **are** built in MD: MD's own staff build a
+heel, an oxford, a boot, an ice skate and a sandal entirely in MD (official "Design Stream:
+Basic Shoes" / "Design Stream: Footwear"), and CLO has a shoe-last/outsole pipeline. An
+early version of this skill said "model shoes outside MD"; that was wrong. Details and
+sources: `footwear-sources.md`, `hardsurface-sources.md`.
+
+**Order (every source agrees; the first pattern boots failed by doing it the other way):**
+1. Collider: the foot/last as the avatar (for Mia: the barefoot OBJ, see marvd-measured §7);
+   skin offset ~1 mm (`avatar_settings(md, skin_offset=1)`).
+2. Final **stiff materials before the first simulation** — never drape soft and stiffen
+   later (that locks cloth crumples into the "hard" part).
+   - sole / platform / heel walls: MD's `V2_Non-Fabric_Trim_Hardware` (bending ~50–150 k,
+     stretch 320–570 k, density ~900 g/m²) + `make_zfab.py scale … thickness=3 ratio=0.01`.
+   - leather upper: `V2_Leather_Full_Grain` `bend=4 stretch=2 thickness=1.2 ratio=0.05`.
+   - fold-down cuff / soft collar: leather `bend=1.5 thickness=0.8 ratio=0.1`.
+   - buckling ratio (`ratio=`) is the hard-surface knob: presets ship 0.3; rigid ≈ 0.01.
+3. Particle distance 3–5 on all shoe parts; Fitting quality (`simulation_quality(md,
+   'fitting')`, 5 substeps) while shaping; Strengthen every shoe piece during the drape.
+4. Sole first: drape/strengthen the sole (walls + outsole/insole, a closed box) and freeze it,
+   then the upper; frozen pieces still collide and can be sewn to.
+5. Seams sole↔upper: turned seam with fold angle 90 (pattern JSON `FoldData`, `bIsTurned` —
+   `md_draft.set_folds`, before the first drape).
+6. Unstrengthen and settle; **Solidify** the rigid parts last (`SetPatternPieceSolidify`).
+7. Padding (padded collar, tongue, toe box volume): Layer Clone + pressure (MD ±10, CLO −70
+   to pull an upper onto a last) — UI only, not in the API; with the API use a closed
+   two-layer pocket and a slightly longer outer layer instead.
+8. Eyelets = Button tool; laces sewn into internal lines on the piece underneath, then
+   strengthened and frozen ("permanent lacing").
+9. Measured result on the Necoha boots (same patterns, materials-first + Strengthen +
+   Fitting + Solidify vs soft-then-stiffen): wrinkle index sole walls 4–9.5° → 2.5–3°,
+   vamps 7° → 3–5°, quarters 8–11° → 6°; the platform holds its shape.
+
+Fold-down cuffs: two layers (outer layer 1) or a fold line; thin, low collision thickness
+avoids an "air cushion" fold.
 
 ## 9. Ribbons, bows, straps
 
@@ -173,9 +203,10 @@ modelled, not simulated. Options in order of quality:
 
 ## 10. Hardware, prints, topstitch
 
-- Bells, chains, buckles, rings, charms, gems: model externally (procedural Blender script),
-  import as trim (`ImportObjectType` 1) or avatar-type collider (buckles you thread fabric
-  through: buckle skin offset 0.5–1 mm, fabric collision 0.5–1 mm).
+- Buckles, rings, plates, rigid straps: patterns with the hardware fabric (§8 materials,
+  buckling ratio ~0.01, Strengthen, then Solidify/Freeze) — or, for tiny solid metal parts
+  (bells, chain links, gems), an OBJ imported as trim (`ImportObjectType` 1). Buckles you
+  thread fabric through: buckle skin offset 0.5–1 mm, fabric collision 0.5–1 mm.
 - Prints/logos: `ImportAsGraphic` + `AddGraphicStyleToPattern` (pattern-local coordinates,
   y downward from top-left) or a texture on the fabric. Pattern UVs come from the 2D
   pieces, so prints follow folds correctly.

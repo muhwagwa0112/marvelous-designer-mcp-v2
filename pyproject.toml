@@ -56,6 +56,8 @@ extend-exclude = ["docs/full_completion_20260927/work-order", "scripts/recovery_
 # Not a module: bundle.py splices this source after the generated wrapper header, which defines
 # _s/_j/_p (sys/json/pathlib) and the builder-compiled BUNDLE_ID/SIDECAR_PATH constants.
 "src/marvd_mcp/_wrapper_diagnostic.py" = ["F821"]
+# Agent skill tooling: standalone scripts (several run inside Blender's bpy), not package code.
+"skills/**/*.py" = ["E401", "E501", "E701", "E702", "E741", "B007", "B023", "B905", "SIM108", "UP015", "I001"]
 
 [tool.ruff.format]
 quote-style = "preserve"
