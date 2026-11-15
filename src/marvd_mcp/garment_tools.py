@@ -14,6 +14,8 @@ from pydantic import ValidationError
 
 from .atomic import atomic_write_bytes
 from .garment_specs import GarmentSpecV1
+from .garment_prepare_actions import prepare_actions
+from .garment_prepare_input import input_handoff, normalize_prepare_input
 from .models import Risk
 from .lock import InterProcessLock
 from .security import load_or_create_secret, sign_mapping, verify_mapping
@@ -108,14 +110,15 @@ class GarmentPlanStore:
             raise ValueError("GARMENT_PLAN_ID_INVALID")
         return self.directory / (plan_id + ".json")
 
-    def save(self, plan, environment, lowered=None):
+    def save(self, plan, environment, lowered=None, *, prepare_provenance=None):
         value = {"kind": "garment_plan", "version": 1, "state_root": str(self.root),
                  "plan": plan.to_dict(), "spec": plan.spec.model_dump(mode="json"),
                  "capabilities": environment.capabilities,
                  "avatar_observation": environment.avatar_observation,
                  "diagnostics": list(environment.diagnostics),
                  "authoring_admitted": environment.authoring_admitted,
-                 "authoring": environment.authoring, "lowered": lowered}
+                 "authoring": environment.authoring, "lowered": lowered,
+                 "prepare_provenance": prepare_provenance}
         value["signature"] = sign_mapping(value, load_or_create_secret(self.root / "secret.bin"))
         path = self._path(plan.plan_id)
         # Atomically serialize the read-if-absent/write decision across servers.
@@ -127,7 +130,8 @@ class GarmentPlanStore:
                 # Observation errors may contain incidental text; semantic plan bytes are fixed.
                 if (canonical_bytes(existing["plan"]) != canonical_bytes(value["plan"])
                         or canonical_bytes(existing.get("authoring")) != canonical_bytes(value["authoring"])
-                        or canonical_bytes(existing.get("lowered")) != canonical_bytes(lowered)):
+                        or canonical_bytes(existing.get("lowered")) != canonical_bytes(lowered)
+                        or canonical_bytes(existing.get("prepare_provenance")) != canonical_bytes(prepare_provenance)):
                     raise ValueError("GARMENT_PLAN_IDENTITY_CONFLICT")
                 return path
             atomic_write_bytes(path, canonical_bytes(value))
@@ -147,30 +151,53 @@ class GarmentPlanStore:
 
 def prepare_garment(engine, spec, *, pid=None):
     try:
-        spec = GarmentSpecV1.model_validate(spec)
+        spec, provenance, unresolved = normalize_prepare_input(engine, spec)
+        if unresolved:
+            diagnostics = prepare_actions(unresolved)
+            needs_profile = any(row["resolution_owner"] == "profile_source" for row in diagnostics)
+            return {"status": "needs_profile" if needs_profile else "input_required",
+                    "reason_code": "GARMENT_PROFILE_REQUIRED" if needs_profile else "GARMENT_DESIGN_INPUT_REQUIRED",
+                    "execution_ready": False, "effect_state": "none", "native_started": False,
+                    "requested_operation_state": "not_submitted", "unsupported_features": diagnostics,
+                    "prepare_actions": diagnostics, "input_handoff": input_handoff()}
         environment, factory = observe_environment(engine, spec, pid)
         plan = compile_garment_spec(spec, environment.capabilities, environment.avatar_observation)
         lower = getattr(factory, "lower", None)
         lowered = lower(plan, environment).to_dict() if callable(lower) else None
         if lowered is not None:
             canonical_bytes(lowered)
-        path = GarmentPlanStore(engine.context.state_root).save(plan, environment, lowered)
+        path = GarmentPlanStore(engine.context.state_root).save(
+            plan, environment, lowered, prepare_provenance=provenance)
         diagnostics = [*plan.unsupported_features, *environment.diagnostics]
         if lowered is not None:
             diagnostics.extend(lowered.get("unsupported_features", []))
+        diagnostics = prepare_actions(diagnostics, target=spec.garment_id)
         return {**plan.to_dict(), "status": "prepared", "execution_ready": plan.ready
                 and environment.authoring_admitted and not environment.diagnostics
                 and (lowered is None or lowered.get("status") == "ready"),
                 "native_started": False, "effect_state": "none", "plan_path": str(path),
                 "authoring_plan": lowered,
+                "prepare_provenance": provenance, "prepare_actions": diagnostics,
                 "unsupported_features": diagnostics, "requested_operation_state": "not_submitted"}
     except ValidationError as error:
+        diagnostics = prepare_actions([{"feature": "design", "target": "spec",
+            "reason_code": "GARMENT_SPEC_INVALID", "next_action": "Correct the listed design fields; do not supply native authority or adapter receipts."}])
         return {"status": "precondition_failed", "reason_code": "GARMENT_SPEC_INVALID",
                 "effect_state": "none", "native_started": False,
+                "unsupported_features": diagnostics, "prepare_actions": diagnostics,
                 "errors": error.errors(include_url=False, include_context=False, include_input=False)}
     except (ValueError, OSError, RuntimeError, LookupError) as error:
+        detail = str(error)[:300]
+        reason = getattr(error, "reason_code", None) or detail.partition(":")[0]
+        if type(reason) is not str or not re.fullmatch(r"[A-Z][A-Z0-9_]+", reason):
+            reason = "GARMENT_PREPARATION_FAILED"
+        feature = ("authoring.preservation" if reason.startswith("OWNED_PROJECT_") else
+                   "authoring.native_source" if reason.startswith("BUILD_SOURCE_") else "prepare")
+        diagnostics = prepare_actions([{"feature": feature, "target": "garment",
+            "reason_code": reason, "detail": detail}])
         return {"status": "precondition_failed", "reason_code": "GARMENT_PREPARATION_FAILED",
-                "effect_state": "none", "native_started": False, "error": str(error)[:300]}
+                "effect_state": "none", "native_started": False, "error": str(error)[:300],
+                "unsupported_features": diagnostics, "prepare_actions": diagnostics}
 
 
 def execute_garment(job_context, plan: GarmentPlan):
@@ -194,8 +221,8 @@ def run_garment(engine, plan_id, intent_id, *, pid=None, confirmation_token=None
             return {"status": "precondition_failed", "reason_code": "GARMENT_EXECUTION_ROUTES_UNAVAILABLE",
                     "plan_id": plan_id, "intent_id": intent_id, "effect_state": "none",
                     "native_started": False, "requested_operation_state": "not_submitted",
-                    "unsupported_features": [*plan.unsupported_features, *record["diagnostics"],
-                        *(record.get("lowered") or {}).get("unsupported_features", [])]}
+                    "unsupported_features": prepare_actions([*plan.unsupported_features, *record["diagnostics"],
+                        *(record.get("lowered") or {}).get("unsupported_features", [])], target=plan.spec.garment_id)}
         installed_factory = engine.context.domain_factories.get("garment_authoring")
         from .native_garment import NativeGarmentAuthoringFactory
         native_factory = type(installed_factory) is NativeGarmentAuthoringFactory

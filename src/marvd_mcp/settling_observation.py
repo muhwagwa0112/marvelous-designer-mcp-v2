@@ -87,14 +87,27 @@ class ConvergenceTracker:
         metrics = {row.get('name'): row for row in observation.get('quality', {}).get('metrics', [])}
         try:
             positions = sample['positions_mm']
+            material_route = sample.get('temporal_identity_route') == 'qualified_material_coordinates_v1'
+            artifact_route = sample.get('observation_contract') == 'garment_artifact_convergence_v2'
+            if artifact_route:
+                from .garment_sample_identity import validate_artifact_sample
+                identity = validate_artifact_sample(sample.get('sample_identity'))
+                if (not material_route or sample.get('live_repair_authority') is not False
+                        or sample.get('claim_scope') != 'material_displacement_between_serialized_artifacts'
+                        or identity['document_instance'] != sample.get('document_instance')
+                        or identity['sample_id'] != sample.get('sample_id')):
+                    raise ValueError('CONVERGENCE_ARTIFACT_SCOPE_UNQUALIFIED')
             if (not sample.get('source_receipts') or not sample.get('topology_sha256')
                     or not sample.get('sample_id') or not sample.get('document_id')
-                    or type(sample.get('document_epoch')) is not int
+                    or not artifact_route and type(sample.get('document_epoch')) is not int
                     or type(sample.get('completed_steps')) is not int
                     or not positions or len(positions) > 1_000_000
                     or any(len(row) != 3 or any(type(v) not in (int, float)
                         or not math.isfinite(v) for v in row) for row in positions)):
                 raise ValueError('CONVERGENCE_GEOMETRY_UNQUALIFIED')
+            if material_route and (not sample.get('material_sample_domain_sha256')
+                    or sample.get('material_sample_domain_sha256') != sample.get('temporal_correspondence_sha256')):
+                raise ValueError('CONVERGENCE_MATERIAL_DOMAIN_UNQUALIFIED')
             timestamp = sample['observed_monotonic']
             if type(timestamp) not in (float, int) or not math.isfinite(timestamp):
                 raise ValueError('CONVERGENCE_TIME_UNOBSERVED')
@@ -109,7 +122,14 @@ class ConvergenceTracker:
                 self.before = (deepcopy(sample), deepcopy(metrics))
                 return {'converged': False, 'reason_code': 'CONVERGENCE_BASELINE_ONLY'}
             prior, prior_metrics = previous
-            if (any(sample[key] != prior[key] for key in ('document_id', 'document_epoch', 'topology_sha256'))
+            identity_keys = ('document_id', 'document_instance') if artifact_route else (
+                ('document_id', 'document_epoch') if material_route else (
+                'document_id', 'document_epoch', 'topology_sha256')
+            )
+            if (any(sample[key] != prior[key] for key in identity_keys)
+                    or artifact_route != (prior.get('observation_contract') == 'garment_artifact_convergence_v2')
+                    or material_route != (prior.get('temporal_identity_route') == 'qualified_material_coordinates_v1')
+                    or material_route and sample['material_sample_domain_sha256'] != prior.get('material_sample_domain_sha256')
                     or len(positions) != len(prior['positions_mm']) or sample['sample_id'] == prior['sample_id']
                     or sample['completed_steps'] <= prior['completed_steps']):
                 raise ValueError('CONVERGENCE_CORRESPONDENCE_CHANGED')
@@ -124,6 +144,8 @@ class ConvergenceTracker:
             self.consecutive = self.consecutive + 1 if stable else 0
             self.before = (deepcopy(sample), deepcopy(metrics))
             return {'converged': self.consecutive >= self.policy['consecutive'],
+                    'claim_scope': sample.get('claim_scope', 'legacy_epoch_bound_observation'),
+                    'live_repair_authority': sample.get('live_repair_authority') is True,
                     'displacement_mm': displacement, 'metric_changes': changes,
                     'elapsed_seconds': elapsed, 'consecutive': self.consecutive,
                     'reason_code': None if stable else 'CONVERGENCE_CHANGING'}

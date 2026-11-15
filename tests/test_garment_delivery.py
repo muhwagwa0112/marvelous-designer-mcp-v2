@@ -6,12 +6,15 @@ from types import SimpleNamespace
 from uuid import uuid4
 import json
 import zipfile
+import pytest
 
 from test_ipc_v4 import SECRET, scripted_result
 from test_simulation_export_geometry import Session
 
 from marvd_mcp.artifacts.mesh_observation import read_obj_geometry
 from marvd_mcp.garment_delivery import GarmentDelivery
+from marvd_mcp.garment_observation import GarmentMeasurementObserver, _canonical_provenance
+from marvd_mcp.garment_sample_identity import validate_artifact_sample
 from marvd_mcp.output_quality import CORE_METRICS, METRIC_UNITS, OutputQualityProfile
 from marvd_mcp.presets.export_profiles import ReviewedExportBinding, profile_from_mapping
 from marvd_mcp.scene.snapshots import ObservedSnapshot
@@ -148,3 +151,145 @@ def test_signed_delivery_uses_parent_owner_and_changed_files_never_reverify(tmp_
     assert len(calls) == 3 and len(consumers) == 1  # Stop before the consumer on untrusted origin.
     again = delivery.final_quality(job, plan, context)
     assert again["delivery_state"] == "unverified" and len(calls) == 3
+
+    # Artifact v2 uses managed document/correspondence identity, without claiming
+    # a physical mesh epoch. This is still a synthetic qualification, not MD proof.
+    boundary_origin = "md_native"
+    snapshot.pop("document_epoch")
+    snapshot.pop("mesh_epoch")
+    snapshot["topology_epoch"] = 0
+    snapshot["patterns"][0].update(ref="pattern:front:0", resolution="resolved")
+    measurement_configs = {}
+    for role in ("garment", "avatar"):
+        measurement_config = deepcopy(config)
+        measurement_config["profile"].update(required_level="dependency_closure",
+            consumer_id=None, consumer_expectation=None)
+        measurement_config["profile"]["options"].update(bExportGarment=role == "garment",
+            bExportAvatar=role == "avatar", bThin=True, bSingleObject=False,
+            bIncludeHiddenObject=True, bIncludeInnerShape=False, bUseInifinteSeams=False,
+            bUnifiedUVCoordinates=False, bCreateUnifiedTexture=False)
+        measurement_configs[role] = measurement_config
+    observer = GarmentMeasurementObserver(session, garment_config=measurement_configs["garment"],
+        avatar_config=measurement_configs["avatar"])
+    observer._active_measurement_contract = "thin_unwelded_measurement_v2"
+    delivery.final_garment_observer = observer
+    _, artifact_scope = observer.current_scope(context)
+    qualification = deepcopy(delivery.qualification.value)
+    qualification.update(contract="garment_delivery_v2", scope=artifact_scope,
+        claim_scope="serialized_artifact_geometry", live_repair_authority=False)
+    qualification["coordinates"]["basis"] = "right_handed_x_right_y_forward_z_up"
+    qualification["coordinates"]["axis_transform"] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    qualification["garment_partition"] = {"mapping_route": "whole_single_native_target",
+        "coverage": "entire_export_faces", "native_export_scope": "full_native_role_catalog",
+        "selection_validation_receipts": witness, "unwelded_validation_receipts": witness,
+        "targets": [{"target_id": "front", "selected": True, "native_index": 0,
+                     "native_ref": "pattern:front:0", "native_name": "front"}]}
+    # A consumer-bearing installed profile must not force a consumer when the
+    # request opts out, including when its installed consumer is unavailable.
+    qualification.pop("consumer")
+    delivery.qualification = ObservedSnapshot(qualification, session)
+    output.require_consumer = False
+    output.consumer_id = None
+    stale_sample = None
+    measured_samples = []
+    garment_profile = {"id": "actual-final-extent", "metrics": {"fit.front_width": {
+        "unit": "mm", "min": 1, "max": 1, "required": True,
+        "measurement": {"kind": "extent", "panel_ids": ["front"], "axis": 0}}}}
+    plan.spec.quality_profile = SimpleNamespace(model_dump=lambda **_: deepcopy(garment_profile))
+
+    def artifact_quality(mesh, metadata):
+        result = quality_observer(mesh, metadata)
+        sample = deepcopy(metadata["sample_identity"])
+        measured_samples.append(sample)
+        result.update(observation_contract="garment_artifact_observation_v2",
+            claim_scope="serialized_artifact_geometry", live_repair_authority=False,
+            native_atomic_capture_verified=False,
+            document_instance=metadata["scope"]["document_instance"],
+            correspondence_generation=metadata["scope"]["correspondence_generation"],
+            measurement_profiles=deepcopy(metadata["measurement_profiles"]),
+            artifacts=deepcopy(metadata["artifacts"]),
+            sample_identities={"garment": stale_sample or sample},
+            joint_role_capture={"verified": False, "reason_code": "SEPARATE_EXPORTS_ARE_NOT_ONE_ARTIFACT_SAMPLE"})
+        result.update(garments=GarmentMeasurementObserver._partition(mesh,
+            {"units": "mm", "axis_transform": [[1, 0, 0], [0, 1, 0], [0, 0, 1]]},
+            qualification["garment_partition"]),
+            coordinate_provenance=_canonical_provenance(qualification["coordinates"]),
+            expected_panels=["front"], identity_verified=True, avatar_required=False,
+            build_key=metadata["scope"]["runtime_fingerprint"],
+            source_receipts=[*witness, sample["export_request"]], rest_correspondence=None)
+        return result
+
+    delivery.quality_observer = artifact_quality
+    context = StageExecutionContext(session, SimpleNamespace(call=stage_call), object(), {"valid": True}, (),
+        {"operations": [], "effect_state": "none"}, (digest(snapshot["instance"]), session.document_id), indices={"front": 0})
+    plan.plan_id, plan.plan_sha256 = "artifact-delivery", "1" * 64
+    with pytest.raises(ValueError, match="GARMENT_DELIVERY_PROJECT_ROUNDTRIP_SOURCE_UNAVAILABLE"):
+        delivery.preflight(context, plan)
+    assert len(calls) == 3
+    rotated = deepcopy(qualification)
+    rotated["coordinates"]["axis_transform"] = [[0, -1, 0], [1, 0, 0], [0, 0, 1]]
+    delivery.qualification = ObservedSnapshot(rotated, session)
+    axis_refused = delivery.final_quality(job, plan, context)
+    assert axis_refused["reason_code"] == "GARMENT_DELIVERY_FINAL_AXIS_TRANSFORM_UNSUPPORTED"
+    assert axis_refused["effect_state"] == "none" and len(calls) == 3
+    delivery.qualification = ObservedSnapshot(qualification, session)
+    final_artifact = delivery.final_quality(job, plan, context)
+    assert final_artifact["quality_state"] == "pass", (
+        final_artifact.get("garment_quality"), final_artifact["exports"].get("obj", {}).get("exception_detail"))
+    sample = validate_artifact_sample(final_artifact["sample_identity"])
+    assert sample == measured_samples[-1]
+    assert any(row["path"] == sample["artifact"]["path"] and row["sha256"] == sample["artifact"]["sha256"]
+               for row in final_artifact["export"]["verification"]["files"])
+    assert sample["correspondence_generation"]["physical_mesh_epoch_verified"] is False
+    assert sample["target_binding"]["target_kind"] == "garment"
+    assert final_artifact["live_repair_authority"] is False
+    garment_quality = final_artifact["garment_quality"]
+    measured_width = next(metric for metric in garment_quality["metrics"] if metric["name"] == "fit.front_width")
+    assert measured_width["value"] == 1 and measured_width["verdict"] == "pass"
+    assert garment_quality["sample_identity"] == sample
+    manifest = json.loads(Path(final_artifact["export"]["completion_manifest"]).read_text())
+    assert manifest["verification"]["garment_quality"] == garment_quality
+    assert manifest["verification"]["quality"]["state"] == "pass"
+    assert len(calls) == 4 and len(consumers) == 1
+    # Later live state is unrelated to this serialized sample's quality. Reuse
+    # authenticates the same file and never reruns native export or the consumer.
+    original_inspect = session.inspect
+    monkeypatch.setattr(session, "inspect", lambda: (_ for _ in ()).throw(AssertionError("live state compared to artifact")))
+    assert delivery.final_quality(job, plan, context)["sample_identity"] == sample
+    project_refused = delivery.export(job, plan, context)
+    assert project_refused["reason_code"] == "GARMENT_DELIVERY_PROJECT_ROUNDTRIP_SOURCE_UNAVAILABLE"
+    assert len(calls) == 4 and len(consumers) == 1
+    monkeypatch.setattr(session, "inspect", original_inspect)
+    final_path = Path(sample["artifact"]["path"])
+    final_path.write_text(final_path.read_text() + "# replaced final artifact\n")
+    replaced = delivery.final_quality(job, plan, context)
+    assert replaced["quality_state"] == "unknown" and "ARTIFACT_CHANGED" in replaced["reason_code"]
+    assert len(calls) == 4 and len(consumers) == 1
+    # Even identical bytes from a fresh export cannot reuse the previous pass:
+    # the installed quality source must describe this acquisition's exact sample.
+    stale_sample = sample
+    context = StageExecutionContext(session, SimpleNamespace(call=stage_call), object(), {"valid": True}, (),
+        {"operations": [], "effect_state": "none"}, (digest(snapshot["instance"]), session.document_id), indices={"front": 0})
+    plan.plan_id, plan.plan_sha256 = "stale-artifact-delivery", "2" * 64
+    stale = delivery.final_quality(job, plan, context)
+    assert stale["quality_state"] != "pass", stale
+    assert measured_samples[-1]["acquisition_id"] != sample["acquisition_id"]
+    assert len(calls) == 5 and len(consumers) == 1
+    assert delivery.final_quality(job, plan, context)["quality_state"] != "pass"
+    assert len(calls) == 5 and len(consumers) == 1
+    # A prior final extent pass and current output mesh pass cannot satisfy a
+    # required rest-dependent strain metric. No completion manifest is published.
+    stale_sample = None
+    garment_profile = {"id": "requires-actual-rest", "metrics": {
+        "warp_strain_p95": {"unit": "ratio", "min": -.1, "max": .1, "required": True}}}
+    context = StageExecutionContext(session, SimpleNamespace(call=stage_call), object(), {"valid": True}, (),
+        {"operations": [], "effect_state": "none"}, (digest(snapshot["instance"]), session.document_id), indices={"front": 0})
+    plan.plan_id, plan.plan_sha256 = "missing-final-rest", "3" * 64
+    no_rest = delivery.final_quality(job, plan, context)
+    assert no_rest["quality_state"] == "unknown", no_rest
+    failed_export = no_rest["exports"]["obj"]
+    assert failed_export["quality"]["state"] == "pass"
+    assert failed_export["garment_quality"]["quality_state"] == "unknown"
+    assert failed_export["complete"] is False and failed_export["completion_manifest"] is None
+    assert failed_export["verification"]["garment_quality"] == failed_export["garment_quality"]
+    assert len(calls) == 6 and len(consumers) == 1

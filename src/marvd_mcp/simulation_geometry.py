@@ -15,6 +15,7 @@ from .artifacts.mesh_observation import read_obj_geometry
 from .artifacts.paths import InspectionLimits, checked_path, file_record
 from .ipc_v3 import QueuePaths
 from .ipc_v4 import CommandPaths
+from .garment_sample_identity import correspondence_identity, document_identity, new_artifact_sample
 from .presets.export_profiles import ExportError, ReviewedExportBinding, profile_from_mapping
 from .scene.snapshots import snapshot_hash
 from .shared.codec import digest
@@ -122,6 +123,9 @@ class NativeObjGeometryObserver:
             "instance": s.instance.to_dict(),
             "snapshot_sha256": snapshot_hash(observed.value),
             "runtime_fingerprint": observed.value["runtime_fingerprint"],
+            "document_instance": document_identity(s),
+            "correspondence_generation": correspondence_identity(
+                s, topology_epoch=observed.value.get("topology_epoch")),
         }
 
     def _authenticated(self, request_id, capability, scope):
@@ -395,6 +399,12 @@ class NativeObjGeometryObserver:
                 "SIMULATION_GEOMETRY_ARTIFACT_HASH_MISMATCH",
             )
             require(self._scope() == scope, "SIMULATION_GEOMETRY_DOCUMENT_CHANGED")
+            sample_identity = new_artifact_sample(document_instance=scope["document_instance"],
+                correspondence_generation=scope["correspondence_generation"], export_request=export_ref,
+                operation_sha256=digest(command.request_view["operation"]), artifact=mesh["artifact"],
+                profile_sha256=digest(self.config), target_binding={
+                    "scope": "signed_export_options", "target_kind": self.target_kind,
+                    "export_options_sha256": digest(self.options), "native_selection_verified": False})
             evidence = {
                 "scope": scope,
                 "simulation_request": simulation_ref,
@@ -409,6 +419,7 @@ class NativeObjGeometryObserver:
                 "physical_vertex_identity_verified": False,
                 "collisions_clear": None,
                 "settled": None,
+                "sample_identity": sample_identity,
             }
             evidence["evidence_id"] = _geometry_evidence_digest(evidence, self.limits)
             self.records[-1]["geometry"] = evidence

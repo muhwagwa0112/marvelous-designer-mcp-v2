@@ -12,6 +12,7 @@ import math
 from . import native_call_budget as call_budget
 from . import native_pattern_binding as binding
 from .codec import canonical_bytes, digest, loads
+from . import build_qualification as builds
 
 CONTRACT = "semantic_grainline_angle_v1"
 WORKFLOW = "set_semantic_grainline"
@@ -33,11 +34,22 @@ class NativeAngleBasis:
     evidence_id: str
     validation_receipts: tuple[str, ...]
     tolerance_degrees: float = 0.0001
+    build_qualification: dict | None = None
 
 
 def installed_angle_bases():
     """Installation source registry; current host has no independent angle proof."""
-    return ()
+    result = []
+    for record, calibration in builds.feature_calibrations("native_grainline_angle"):
+        selected = builds.select_build_contract("native_grainline_angle",
+            executable_sha256=record.executable_sha256, md_build=record.md_build, python_abi=record.python_abi,
+            source=builds.source_contract())
+        result.append(NativeAngleBasis(executable_sha256=record.executable_sha256, md_build=record.md_build,
+            python_abi=record.python_abi, evidence_id=record.evidence_id,
+            **{**calibration, "zero_axis": tuple(calibration["zero_axis"]),
+               "validation_receipts": tuple(calibration["validation_receipts"])},
+            build_qualification=selected["binding"]))
+    return tuple(result)
 
 
 def _vector(value):
@@ -64,6 +76,10 @@ def qualify(api, pattern_contract):
         if len(matches) != 1:
             raise ValueError("NATIVE_GRAINLINE_RUNTIME_UNQUALIFIED")
         basis = matches[0]
+        builds.validate_feature_binding("native_grainline_angle", basis.build_qualification, unit,
+            signatures={("pattern_api", name): docs for name, docs in {**binding.SIGNATURES, **SIGNATURES}.items()},
+            calibration={"zero_axis": list(basis.zero_axis), "positive_rotation": basis.positive_rotation,
+                         "period_degrees": basis.period_degrees, "validation_receipts": list(basis.validation_receipts)})
         zero = _vector(basis.zero_axis)
         if (abs(math.hypot(*basis.zero_axis) - 1) > 1e-12
                 or basis.positive_rotation not in {"clockwise", "counterclockwise"}

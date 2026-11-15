@@ -14,21 +14,15 @@ from .fabric_checkpoint import checked_catalog, returned
 from .reimport_preservation import PreservationUnavailable, semantic_rebind
 from .shared.codec import canonical_bytes, digest, loads
 from .shared.fabric_readback import material_properties
+from .shared import build_qualification as builds
 
 
-_SIGNATURES = {
-    ("fabric_api", "GetFabricCount"): "GetFabricCount(_bCurrentColorway: bool = True) -> int",
-    ("fabric_api", "GetFabricNameW"): "GetFabricNameW(arg0: int) -> str",
-    ("fabric_api", "GetFabricInfo"): "GetFabricInfo(arg0: int) -> str",
-    ("fabric_api", "GetFabricIndexForPattern"): "GetFabricIndexForPattern(arg0: int) -> int",
-    ("pattern_api", "GetPatternLayer"): "GetPatternLayer(arg0: int) -> int",
-    ("pattern_api", "SetPatternLayer"): "SetPatternLayer(arg0: int, arg1: int) -> None",
-}
+_SIGNATURES = builds.PRESERVATION_SIGNATURES
 _READS = tuple(key for key in _SIGNATURES if key[1] != "SetPatternLayer")
 _BLOCKERS = (
     "ZFAB_READD_STYLE_CHIP_LOSS_OBSERVED",
     "MATERIAL_HIDDEN_PHYSICS_AND_TEXTURE_IDENTITY_UNOBSERVED",
-    "CURRENT_COLORWAY_IDENTITY_UNOBSERVED",
+    "COLORWAY_APPLICABILITY_UNOBSERVED",
     "SELECTIVE_CURRENT_3D_RESTORE_AND_READBACK_UNAVAILABLE",
     "AVATAR_TRIM_GRAPHIC_INTERNAL_FOLD_SEAM_ARRANGEMENT_PRESERVATION_UNAVAILABLE",
 )
@@ -102,12 +96,17 @@ class NativePreservationStateAdapter:
     def _qualified(self, key):
         runtime = getattr(self.session, "_runtime_snapshot", None) or {}
         fingerprint = runtime_fingerprint(runtime)
-        if (runtime.get("md_build") != "2026.1.149.58486"
-                or runtime.get("python_abi") != "cpython-311" or not fingerprint):
+        if not fingerprint:
             return False
         try:
+            builds.select_build_contract("partial_preservation_projection",
+                executable_sha256=getattr(getattr(self.session, "instance", None), "executable_identity", None),
+                md_build=runtime.get("md_build"), python_abi=runtime.get("python_abi"),
+                signatures=builds.runtime_signatures(runtime, _SIGNATURES), source=runtime.get("build_source_contract"))
             binding = self.session.binding(_operation(*key, []))
-        except ValueError:
+            self._state.get("build_source_reasons", {}).pop(".".join(key), None)
+        except ValueError as error:
+            self._state.setdefault("build_source_reasons", {})[".".join(key)] = str(error)
             return False
         functions = runtime.get("modules", {}).get(key[0], {}).get("functions", [])
         if not any(row.get("name") == key[1] and _SIGNATURES[key] in row.get("signatures", [])
@@ -130,6 +129,7 @@ class NativePreservationStateAdapter:
                 "assignment_restore_available": False,
                 "catalog_asset_restore_available": False,
                 "effect_state": self._state.get("effect_state"),
+                "build_source_reasons": dict(self._state.get("build_source_reasons", {})),
                 "blockers": list(_BLOCKERS) + (["PRESERVATION_PRIOR_LAYER_EFFECT_UNKNOWN_NO_REPLAY"] if unknown else [])}
 
     def _call(self, module, function, args, *, _receipt_field=None, **options):

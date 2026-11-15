@@ -25,6 +25,7 @@ def adapter_boundary():
 
     class Session:
         _runtime_snapshot = runtime
+        instance = SimpleNamespace(executable_identity="97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de")
 
         def binding(self, op):
             key = op["module"], op["function"]

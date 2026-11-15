@@ -82,6 +82,7 @@ class ExportRunner:
         limits: InspectionLimits = _DEFAULT_LIMITS,
         normalize_identical_mtl: bool = False,
         quality_observer: Callable | None = None,
+        garment_quality_observer: Callable | None = None,
     ):
         self.session = session
         self.output_root = Path(os.path.abspath(output_root))
@@ -92,6 +93,7 @@ class ExportRunner:
         self.inspectors = dict(inspectors or {})
         self.consumer = consumer
         self.quality_observer = quality_observer
+        self.garment_quality_observer = garment_quality_observer
         self.limits = limits
         if type(normalize_identical_mtl) is not bool:
             raise ExportError('MTL_NORMALIZATION_POLICY_INVALID')
@@ -325,12 +327,17 @@ class ExportRunner:
                     consumer_context=metadata,
                     quality_profile=quality_profile,
                     quality_observer=self.quality_observer,
+                    garment_quality_observer=self.garment_quality_observer,
                     limits=self.limits,
                 )
                 record["verification"] = verification
                 record["artifact_complete"] = verification.get("artifact_complete", False)
                 record["quality"] = verification.get("quality")
                 record["quality_complete"] = (verification.get("quality") or {}).get("complete", False)
+                if self.garment_quality_observer is not None:
+                    record["garment_quality"] = verification.get("garment_quality")
+                    record["quality_complete"] = (record["quality_complete"]
+                        and (record["garment_quality"] or {}).get("quality_state") == "pass")
                 record["consumer_state"] = verification["levels"]["consumer"]
                 for original in originals:
                     checked_path(Path(original["path"]), (Path(original["path"]).parent,))

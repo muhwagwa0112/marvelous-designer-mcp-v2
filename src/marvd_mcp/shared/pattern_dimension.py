@@ -13,6 +13,15 @@ LIMIT = 1_000_000.0
 TOLERANCE = 0.001
 
 
+def point_move_readback_bound(pattern_count):
+    """Two geometry reads and inventory: count, n names/fabrics/memberships,
+    n-1 other geometries, and seam count. This bounds SDK entry, not solver work.
+    """
+    if type(pattern_count) is not int or not 1 <= pattern_count <= 32:
+        raise ValueError("DIMENSION_PATTERN_COUNT_INVALID")
+    return 4 * pattern_count + 3
+
+
 def index(value, maximum=31):
     if type(value) is not int or not 0 <= value <= maximum:
         raise ValueError("DIMENSION_INDEX_INVALID")
@@ -216,4 +225,5 @@ def prepare_point_move(operation, guard, load_module):
             "artifacts": [],
         }
 
+    readback.native_call_bound = point_move_readback_bound(count)
     return readback

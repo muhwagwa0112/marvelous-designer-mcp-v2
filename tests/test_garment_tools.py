@@ -10,6 +10,120 @@ from marvd_mcp.server import create_server
 from test_garment_compiler import observations, specimen
 
 
+def test_prepare_retains_source_failure_and_action_without_asking_for_sdk_material(tmp_path, monkeypatch):
+    import marvd_mcp.garment_tools as tools
+
+    engine = Engine(create_offline_runtime(tmp_path))
+    try:
+        for failure, owner, phase in (
+            ('BUILD_SOURCE_UNQUALIFIED:pattern_2d_linear', 'implementation', 'prepare'),
+            ('BUILD_SOURCE_IMPLEMENTATION_CHANGED:pattern_2d_linear', 'bootstrap', 'prepare'),
+            ('OWNED_PROJECT_FULL_SEMANTIC_SOURCE_UNAVAILABLE', 'implementation', 'preserve'),
+        ):
+            def unavailable(*args, **kwargs):
+                raise ValueError(failure)
+            monkeypatch.setattr(tools, 'observe_environment', unavailable)
+            result = prepare_garment(engine, specimen())
+            assert result['reason_code'] == 'GARMENT_PREPARATION_FAILED'  # Existing response contract.
+            action, = result['prepare_actions']
+            assert action['reason_code'] == failure.partition(':')[0]
+            assert (action['resolution_owner'], action['blocking_phase']) == (owner, phase)
+            assert action['detail'] == failure
+            assert result['native_started'] is False and 'confirmation_token' not in result
+    finally:
+        engine.close()
+
+
+def test_prepare_draft_profiles_freeze_grounded_limits_and_action_ownership(tmp_path):
+    from copy import deepcopy
+    from marvd_mcp.garment_tools import GarmentPlanStore
+    from marvd_mcp.garment_prepare_actions import prepare_actions
+
+    engine = Engine(create_offline_runtime(tmp_path))
+    design = specimen()
+    for field in ('quality_profile', 'output_profile', 'budget', 'template_assumptions'):
+        design.pop(field)
+    design['panels'] = [{'template': 'rectangle_mm_v1', 'id': 'front', 'name': 'Front',
+                         'width_mm': 10., 'height_mm': 10., 'grainline': {'x': 0., 'y': 1.}}]
+    request = {'prepare_version': 1, 'design': design, 'profile_id': 'editable_static_v1',
+               'goals': {'collision_free': True}}
+    prepared = prepare_garment(engine, request)
+    assert prepared['status'] == 'prepared'
+    assert prepare_garment(engine, deepcopy(request))['plan_id'] == prepared['plan_id']
+    plan, record = GarmentPlanStore(tmp_path).load(prepared['plan_id'])
+    assert plan.spec.quality_profile.metrics['self_collision'].max == 0.
+    assert plan.spec.budget.native_calls == 5000
+    assert record['prepare_provenance']['profile']['metric_grounds']['self_collision']['kind'] == 'design_goal'
+    assert all({'target', 'reason_code', 'resolution_owner', 'next_action', 'blocking_phase', 'action_id'} <= row.keys()
+               for row in prepared['unsupported_features'])
+    assert all(row['resolution_owner'] != 'user_semantic' for row in prepared['unsupported_features']
+               if 'ADAPTER_UNAVAILABLE' in row['reason_code'])
+    changed = deepcopy(request)
+    changed['budget'] = {'seconds': 90., 'native_calls': 900, 'repairs': 0}
+    assert prepare_garment(engine, changed)['plan_id'] != prepared['plan_id']
+    changed['goals']['fit'] = [{'id': 'width', 'target_mm': 10., 'tolerance_mm': .5,
+        'measurement': {'kind': 'extent', 'panel_ids': ['front'], 'axis': 0}}]
+    fit = prepare_garment(engine, changed)
+    assert fit['spec']['quality_profile']['metrics']['fit.width']['min'] == 9.5
+    assert fit['plan_id'] != prepared['plan_id']
+    changed['goals']['required_metrics'] = ['warp_strain_p95']
+    missing = prepare_garment(engine, changed)
+    assert missing['status'] == 'needs_profile' and 'plan_id' not in missing
+    assert missing['unsupported_features'][0]['resolution_owner'] == 'profile_source'
+    assert missing['unsupported_features'] == prepare_garment(engine, changed)['unsupported_features']
+    changed['profile_id'] = 'unreviewed_material_profile'
+    assert prepare_garment(engine, changed)['status'] == 'needs_profile'
+    actions = prepare_actions([{'reason_code': code, 'target': code} for code in
+        ('GARMENT_ASSET_MISSING', 'GARMENT_NATIVE_BUDGET_CONTROL_UNAVAILABLE', 'GARMENT_HOST_UNSUPPORTED',
+         'GARMENT_REST_CORRESPONDENCE_ADAPTER_UNAVAILABLE', 'GARMENT_AVATAR_UNIQUE_TARGET_UNAVAILABLE')])
+    assert [row['resolution_owner'] for row in actions] == ['user_asset', 'bootstrap', 'host', 'implementation', 'user_semantic']
+
+
+def test_prepare_reuses_stored_multimodal_draft_and_resolves_asset_hash_without_native_authority(tmp_path):
+    from copy import deepcopy
+    from test_pattern_drafts import make_analyzed_store, measurements
+    from marvd_mcp.pattern_drafts import scale_draft
+    from marvd_mcp.garment_tools import GarmentPlanStore
+
+    engine = Engine(create_offline_runtime(tmp_path))
+    store, draft_id = make_analyzed_store(tmp_path)
+    engine.pattern_drafts = store
+    design = {'garment_id': 'image-skirt', 'avatar_ref': 'avatar'}
+    request = {'prepare_version': 1, 'design': design, 'draft_id': draft_id,
+        'profile_id': 'editable_static_v1', 'goals': {'collision_free': True},
+        'panel_details': {panel: {'grainline': {'x': 0., 'y': 1.}} for panel in ('front', 'back')}}
+    unscaled = prepare_garment(engine, request)
+    assert unscaled['status'] == 'input_required'
+    assert unscaled['unsupported_features'][0]['reason_code'] == 'GARMENT_DRAFT_SCALE_REQUIRED'
+    store.save_scaled(draft_id, scale_draft(store.load(draft_id), measurements()))
+    prepared = prepare_garment(engine, request)
+    assert prepared['status'] == 'prepared'
+    assert prepared['spec']['panels'][0]['outline']['segments'][1]['start']['x'] == 371.
+    assert prepared['spec']['seams'][0]['second']['reverse'] is True
+    assert prepared['prepare_provenance']['source']['draft_id'] == draft_id
+    assert prepare_garment(engine, request)['plan_id'] == prepared['plan_id']
+    missing_grain = deepcopy(request)
+    missing_grain['panel_details'].pop('back')
+    assert prepare_garment(engine, missing_grain)['status'] == 'input_required'
+    override = deepcopy(request)
+    override['design']['panels'] = []
+    assert prepare_garment(engine, override)['status'] == 'precondition_failed'
+    asset = tmp_path/'fabric.zfab'
+    request['design']['materials'] = [{'id': 'cloth', 'asset_path': str(asset), 'panel_ids': ['front', 'back'],
+        'face': 'both', 'required_physics': [], 'required_appearance': [], 'textures': []}]
+    absent = prepare_garment(engine, request)
+    assert absent['unsupported_features'][0]['resolution_owner'] == 'user_asset'
+    asset.write_bytes(b'asset-1')
+    first = prepare_garment(engine, request)
+    _, retained = GarmentPlanStore(tmp_path).load(first['plan_id'])
+    assert len(retained['spec']['materials'][0]['asset_sha256']) == 64
+    asset.write_bytes(b'asset-2')
+    assert prepare_garment(engine, request)['plan_id'] != first['plan_id']
+    # The handoff remains design data; no source qualification or grant is accepted.
+    request['capabilities'] = {'effect_verified': True}
+    assert prepare_garment(engine, request)['reason_code'] == 'GARMENT_SPEC_INVALID'
+
+
 def test_prepare_persists_deterministic_signed_plan_and_run_refuses_missing_real_routes(tmp_path):
     engine = Engine(create_offline_runtime(tmp_path))
     prepared = prepare_garment(engine, specimen())
@@ -134,6 +248,10 @@ def test_default_ordinary_factory_signs_lowered_snapshot_without_promoting_prese
             {'name': 'GetAvatarCount', 'doc': 'GetAvatarCount() -> int'},
             {'name': 'GetAvatarNameList', 'doc': 'GetAvatarNameList() -> List[str]'},
         ]}}}
+    from marvd_mcp.shared.build_qualification import PATTERN_SIGNATURES
+    catalog['modules']['pattern_api']['functions'][:0] = [
+        {'name': name, 'doc': '\n'.join(sorted(signatures))}
+        for name, signatures in PATTERN_SIGNATURES.items()]
     atomic_write_json(engine.registry.runtime_path, catalog)
     monkeypatch.setattr(engine, '_ensure_runtime_manifest', lambda pid: True)
     calls = []

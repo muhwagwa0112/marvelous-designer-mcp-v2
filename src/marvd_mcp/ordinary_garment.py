@@ -10,7 +10,7 @@ from pathlib import Path
 from .atomic import atomic_write_bytes, read_json
 from .garment_tools import GarmentEnvironment
 from .garment_assets import observe_garment_assets
-from .geometry_probe import CALIBRATED_EXECUTABLE, UNIT_EVIDENCE_ID
+from .shared import build_qualification as builds
 from .lock import InterProcessLock
 from .models import Capability, Risk, Route
 from .security import authoring_confirmation_scope, load_or_create_secret, sign_mapping, verify_mapping
@@ -79,16 +79,17 @@ class OrdinaryGarmentAuthoringFactory:
         unit = source_contract.get("unit_binding") or {}
         if type(unit) is not dict:
             raise ValueError("GARMENT_PATTERN_UNIT_BINDING_INVALID")
-        unit_available = (source_contract.get("contract") == "straight_outer_edges_v1"
-                          and source_contract.get("available") is True
-                          and unit.get("unit") == "mm" and unit.get("evidence_id") == UNIT_EVIDENCE_ID
-                          and unit.get("executable_sha256") == CALIBRATED_EXECUTABLE
-                          and unit.get("md_build") == "2026.1.149.58486"
-                          and unit.get("python_abi") == "cpython-311"
-                          and type(unit.get("meters_per_native_unit")) in (int, float)
-                          and unit["meters_per_native_unit"] == 0.001)
+        unit_reason = None
+        try:
+            if source_contract.get("contract") != "straight_outer_edges_v1" or source_contract.get("available") is not True:
+                raise ValueError(source_contract.get("reason_code") or "GARMENT_PATTERN_UNIT_BINDING_UNAVAILABLE")
+            builds.validate_unit_binding(unit, signatures=builds.runtime_signatures(catalog,
+                [("pattern_api", name) for name in builds.PATTERN_SIGNATURES]))
+            unit_available = True
+        except (ValueError, TypeError) as error:
+            unit_available, unit_reason = False, str(error)
         if not unit_available:
-            missing("authoring.native_unit", source_contract.get("reason_code")
+            missing("authoring.native_unit", unit_reason or source_contract.get("reason_code")
                     or "GARMENT_PATTERN_UNIT_BINDING_UNAVAILABLE")
         binding = source_contract if unit_available else None
         creation_contract = observed.get("pattern_creation_contract") or {}

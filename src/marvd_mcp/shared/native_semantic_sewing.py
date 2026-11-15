@@ -15,6 +15,7 @@ from . import native_pattern_binding as binding
 from .codec import canonical_bytes, digest, loads
 from .native_dto import serialize
 from . import native_call_budget as call_budget
+from . import build_qualification as builds
 from .native_pattern_json import MAX_BYTES, validate_native_pattern_json
 from .seam_relations import EVIDENCE_ID, parse_seams
 
@@ -32,13 +33,53 @@ SIGNATURES = {
 }
 
 
+def inventory_backend(*, executable_sha256, md_build, python_abi, signatures, source=None):
+    """Select an installed observation source independently of its JSON grammar.
+
+    Count/name/membership and topstitch properties cannot establish seam ends,
+    intervals or traversal. No native relation getter or binary CPX decoder has
+    been qualified on the current build; only the exact historical exporter is
+    installed here. Signature presence alone never selects that old source.
+    """
+    try:
+        selected = builds.select_build_contract("seam_relation_pattern_json",
+            executable_sha256=executable_sha256, md_build=md_build, python_abi=python_abi,
+            signatures=signatures, source=source)
+    except ValueError as error:
+        raise ValueError("SEAM_RELATION_BACKEND_UNAVAILABLE:" + str(error)) from error
+    calibration = selected["calibration"]
+    if (calibration != {"backend": "pattern_json_md149_v1", "schema": "SeamLinePairGroupList_md149_v1",
+                        "endpoints": True, "intervals": True, "directions": True}
+            or selected["evidence_id"] != EVIDENCE_ID):
+        raise ValueError("SEAM_RELATION_BACKEND_UNSUPPORTED")
+    return {**calibration, "evidence_id": selected["evidence_id"],
+            "build_qualification": selected["binding"]}
+
+
+def _backend(api, pattern_contract):
+    unit = pattern_contract.get("unit_binding", {}) if type(pattern_contract) is dict else {}
+    # Reflection checks execute no SDK calls. The independent source selector
+    # must run even when another build has acquired a valid 2D unit calibration.
+    backend = inventory_backend(executable_sha256=unit.get("executable_sha256"),
+        md_build=unit.get("md_build"), python_abi=unit.get("python_abi"),
+        signatures={("pattern_api", name): docs for name, docs in builds.SEAM_JSON_SIGNATURES.items()},
+        source=(unit.get("build_qualification") or {}).get("source"))
+    binding._signatures(api, builds.SEAM_JSON_SIGNATURES)
+    binding._unit(pattern_contract)
+    return backend
+
+
 def qualify(api, pattern_contract):
     result = {"contract": CONTRACT, "available": False, "effect_verified": False,
               "partial_available": False, "partial_reason_code": "PARTIAL_SEWING_NATIVE_EFFECT_UNQUALIFIED",
               "evidence_id": EVIDENCE_ID,
               "max_patterns": MAX_PATTERNS, "max_seams": MAX_SEAMS, "max_edges": MAX_EDGES,
-              "required_methods": sorted({**binding.SIGNATURES, **SIGNATURES})}
+              "required_methods": sorted({**binding.SIGNATURES, **SIGNATURES}),
+              "relation_observation": {"available": False, "endpoints": False,
+                                       "intervals": False, "directions": False}}
     try:
+        backend = _backend(api, pattern_contract)
+        result["relation_observation"] = {**backend, "available": True}
         unit = binding._unit(pattern_contract)
         binding._signatures(api, {**binding.SIGNATURES, **SIGNATURES})
         result.update(available=True, reason_code=None, unit_binding=unit)
@@ -95,6 +136,12 @@ def _artifact_bytes(path):
 
 
 def _inventory(api, pattern_contract, source, artifact_root, *, expected_layout=None):
+    backend = _backend(api, pattern_contract)
+    return _pattern_json_inventory(api, pattern_contract, source, artifact_root,
+                                   backend=backend, expected_layout=expected_layout)
+
+
+def _pattern_json_inventory(api, pattern_contract, source, artifact_root, *, backend, expected_layout=None):
     before = binding._identity(source())
     catalog = binding._catalog(api, expected_count=(len(expected_layout["catalog"])
                               if expected_layout is not None else None))
@@ -168,7 +215,7 @@ def _inventory(api, pattern_contract, source, artifact_root, *, expected_layout=
             or binding._identity(source()) != before or hashlib.sha256(_artifact_bytes(path)).hexdigest() != checksum):
         raise ValueError("SEAM_INVENTORY_SOURCE_CHANGED_DURING_OBSERVATION")
     inventory = {"source": before, "seams": records, "complete": True,
-                 "evidence_id": EVIDENCE_ID, "native_readback_layout": layout,
+                 "evidence_id": EVIDENCE_ID, "backend": backend, "native_readback_layout": layout,
                  "artifact": {"path": str(path), "sha256": checksum, "bytes": len(raw)}}
     inventory["observation_sha256"] = digest(inventory)
     return inventory

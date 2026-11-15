@@ -220,6 +220,9 @@ class SeamInventory:
     topology_epoch: int
     seams: tuple[NativeSeamObservation, ...]
     complete: bool
+    # Observation source qualification is independent of the parser's grammar.
+    # Legacy in-process inventory producers may omit this optional projection.
+    backend: dict | None = None
 
     def require(self, source: object, instance_key: str, document_id: str, topology_epoch: int):
         if self.source is not source or self.complete is not True or not self.observation_id:

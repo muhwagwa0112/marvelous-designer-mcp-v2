@@ -73,8 +73,8 @@ class GarmentMeasurementObserver:
     """Use installed profiles and qualified observations under one parent owner.
 
     ``qualification`` is an ObservedSnapshot produced by a trusted native/export
-    observation adapter for this exact session. Its value has contract
-    ``thin_unwelded_measurement_v1``, exact ``scope`` and profile digests, qualified
+    observation adapter for this exact session. Its value has an explicit v1 or
+    v2 measurement contract, exact ``scope`` and profile digests, qualified
     ``coordinates``, and ``roles`` for garment/avatar. Each role records the full
     native target catalogue, explicit selected/unselected targets, an exact mapping route and independent selection /
     unwelded validation receipts. No public payload can supply this object.
@@ -82,13 +82,20 @@ class GarmentMeasurementObserver:
     Native exports cover the full per-role catalogue. Mapping routes are all faces of one observed native target, or independently
     qualified exact native OBJ object/group scopes. Role comes from the separate
     native export target options; OBJ labels never decide garment/avatar roles.
-    Rest and seam correspondence are deliberately not derived from these files.
+    An installed ``qualification_observer(context)`` can renew these current
+    native observations. V2 admits serialized geometry only, without fabricating
+    native epochs or merging separate role exports. UV rest uses a separately
+    qualified same-file face-corner source; seam relations stay independent.
     """
 
     def __init__(self, session, *, garment_config, avatar_config,
                  qualification: ObservedSnapshot | None = None,
+                 qualification_observer=None,
                  limits: InspectionLimits = InspectionLimits()):
         self.session, self.qualification, self.limits = session, qualification, limits
+        _require(qualification_observer is None or callable(qualification_observer),
+                 "MEASUREMENT_INSTALLED_QUALIFICATION_SOURCE_REQUIRED")
+        self.qualification_observer = qualification_observer
         self.configs = {"garment": deepcopy(garment_config), "avatar": deepcopy(avatar_config)}
         self.profiles, self.bindings = {}, {}
         self.records = []
@@ -113,9 +120,10 @@ class GarmentMeasurementObserver:
             self.profiles[role], self.bindings[role] = profile, binding
 
     def set_rest_source(self, source):
-        """Attach only the installed concrete same-session planar capture source."""
+        """Attach only a concrete same-session planar or face-corner UV source."""
         from .garment_rest import GarmentPlanarRestObserver
-        _require(isinstance(source, GarmentPlanarRestObserver) and source.session is self.session
+        from .garment_uv_rest import GarmentUVRestObserver
+        _require(type(source) in (GarmentPlanarRestObserver, GarmentUVRestObserver) and source.session is self.session
                  and source.measurement is self, "MEASUREMENT_TRUSTED_REST_SOURCE_REQUIRED")
         self.rest_source = source
         self._seam_source = None
@@ -124,7 +132,8 @@ class GarmentMeasurementObserver:
         if self.rest_source is None:
             return None
         from .garment_rest import GarmentPlanarRestObserver
-        _require(isinstance(self.rest_source, GarmentPlanarRestObserver)
+        from .garment_uv_rest import GarmentUVRestObserver
+        _require(type(self.rest_source) in (GarmentPlanarRestObserver, GarmentUVRestObserver)
                  and self.rest_source.session is self.session and self.rest_source.measurement is self,
                  "MEASUREMENT_TRUSTED_REST_SOURCE_REQUIRED")
         return self.rest_source
@@ -133,6 +142,10 @@ class GarmentMeasurementObserver:
         """Native relation acquisition requires the concrete same-session chain source."""
         rest = self.rest_observer()
         if rest is None:
+            return None
+        from .garment_rest import GarmentPlanarRestObserver
+        if type(rest) is not GarmentPlanarRestObserver:
+            # UV material coordinates alone do not observe native seam intervals.
             return None
         from .garment_seam_observation import GarmentSeamMeasurementObserver
         source = getattr(self, "_seam_source", None)
@@ -166,14 +179,14 @@ class GarmentMeasurementObserver:
                  "ADAPTIVE_OBSERVATION_SOURCE_CHANGED")
         return source
 
-    def _snapshot(self, context):
+    def _snapshot(self, context, *, artifact_scope=False):
         context.require(self.session)
         observed = self.session.inspect()
         _require(isinstance(observed, ObservedSnapshot) and observed.source is self.session
                  and observed.value.get("provenance") == "native_observation",
                  "MEASUREMENT_LIVE_SNAPSHOT_REQUIRED")
         value = observed.value
-        _require(type(value.get("document_epoch")) is int and value["document_epoch"] >= 0
+        _require(artifact_scope or type(value.get("document_epoch")) is int and value["document_epoch"] >= 0
                  and type(value.get("mesh_epoch")) is int and value["mesh_epoch"] >= 0,
                  "MEASUREMENT_NATIVE_EPOCH_OBSERVATION_REQUIRED")
         _require(value.get("document_id") == self.session.document_id
@@ -183,24 +196,45 @@ class GarmentMeasurementObserver:
         scope = {"session_id": self.session.bridge.session_id,
                  "document_id": value["document_id"], "document_generation": self.session.document_generation,
                  "instance": value["instance"], "runtime_fingerprint": value["runtime_fingerprint"],
-                 "snapshot_sha256": snapshot_hash(value), "document_epoch": value["document_epoch"],
-                 "mesh_epoch": value["mesh_epoch"],
+                 "snapshot_sha256": snapshot_hash(value), "document_epoch": value.get("document_epoch"),
+                 "mesh_epoch": value.get("mesh_epoch"),
                  "native_catalog_sha256": digest({"patterns": value.get("patterns"),
                                                   "avatars": value.get("avatars")})}
+        if artifact_scope:
+            from .garment_sample_identity import document_identity, correspondence_identity
+            scope.update(document_instance=document_identity(self.session),
+                correspondence_generation=correspondence_identity(
+                    self.session, topology_epoch=value.get("topology_epoch")))
         return value, scope
+
+    def _artifact_scope(self):
+        return getattr(self, "_active_measurement_contract", None) == "thin_unwelded_measurement_v2"
+
+    def current_scope(self, context):
+        return (self._snapshot(context, artifact_scope=True) if self._artifact_scope()
+                else self._snapshot(context))
 
     def _preflight(self, context, expected_panels, avatar_ref):
         _require(isinstance(context, StageExecutionContext), "PARENT_STAGE_CONTEXT_REQUIRED")
         context.require(self.session)
         _require(self.session.evidence_origin == "md_native", "MEASUREMENT_NATIVE_SESSION_REQUIRED")
         qualification = self.qualification
+        source = getattr(self, "qualification_observer", None)
+        if source is not None:
+            qualification = source(context)
         _require(isinstance(qualification, ObservedSnapshot) and qualification.source is self.session,
                  "MEASUREMENT_COORDINATE_AND_SELECTION_QUALIFICATION_REQUIRED")
         value = loads(canonical_bytes(qualification.value))
-        _require(value.get("contract") == "thin_unwelded_measurement_v1"
+        contract = value.get("contract")
+        _require(contract in {"thin_unwelded_measurement_v1", "thin_unwelded_measurement_v2"}
                  and _receipts(value.get("validation_receipts")) and value.get("evidence_id"),
                  "MEASUREMENT_QUALIFICATION_UNAVAILABLE")
-        snapshot, scope = self._snapshot(context)
+        if contract == "thin_unwelded_measurement_v2":
+            _require(value.get("claim_scope") == "serialized_artifact_geometry"
+                     and value.get("live_repair_authority") is False,
+                     "MEASUREMENT_ARTIFACT_CLAIM_REQUIRED")
+        self._active_measurement_contract = contract
+        snapshot, scope = self.current_scope(context)
         _require(canonical_bytes(value.get("scope")) == canonical_bytes(scope),
                  "MEASUREMENT_QUALIFICATION_STALE")
         _require(value.get("profiles") == {role: digest(config) for role, config in self.configs.items()},
@@ -308,6 +342,28 @@ class GarmentMeasurementObserver:
                     "source_vertex_indices": used, "source_face_indices": source_faces[target_id],
                     "index_scope": "single_export_indices_not_temporal_or_rest_correspondence",
                     "coordinate_provenance": _canonical_provenance(coordinates), "units": "mm"}
+            if "face_corners" in mesh:
+                # Preserve the source's independent v/vt/vn indices at corners.
+                # UV seams can have several vt values for a single v.
+                corners = [mesh["face_corners"][i] for i in source_faces[target_id]]
+                for field, values, source_key in ((1, "texture_coordinates", "source_texture_coordinate_indices"),
+                                                   (2, "normals", "source_normal_indices")):
+                    indices = sorted({corner[field] for face in corners for corner in face
+                                      if corner[field] is not None})
+                    lookup = {source: index for index, source in enumerate(indices)}
+                    part[values] = [deepcopy(mesh[values][i]) for i in indices]
+                    if field == 2:
+                        part["source_normals"] = deepcopy(part[values])
+                        part[values] = canonical_vertices(part[values], {
+                            "units": "mm", "axis_transform": coordinates["axis_transform"]})
+                    part[source_key] = indices
+                    part.setdefault("face_corners", [[[local[c[0]], None, None] for c in face] for face in corners])
+                    for output, original in zip(part["face_corners"], corners, strict=True):
+                        for mapped, corner in zip(output, original, strict=True):
+                            mapped[field] = None if corner[field] is None else lookup[corner[field]]
+                part["source_artifact"] = deepcopy(mesh["artifact"])
+                part["face_scopes"] = [deepcopy(mesh["face_scopes"][i]) for i in source_faces[target_id]]
+                part["uv_semantics_qualified"] = False
             part["topology_sha256"] = topology_digest(part)
             result[target_id] = part
         return result
@@ -332,7 +388,7 @@ class GarmentMeasurementObserver:
                 samples[role] = observer(None)
                 _require(samples[role].evidence.get("evidence_origin") == "md_native",
                          "MEASUREMENT_AUTHENTICATED_NATIVE_EVIDENCE_REQUIRED")
-                _require(canonical_bytes(self._snapshot(context)[1]) == canonical_bytes(scope),
+                _require(canonical_bytes(self.current_scope(context)[1]) == canonical_bytes(scope),
                          "MEASUREMENT_DOCUMENT_OR_MESH_CHANGED_DURING_EXPORT")
             # Reauthenticate the first acquisition after the second. Neither a
             # later file nor a successful second export can settle an unknown.
@@ -348,7 +404,7 @@ class GarmentMeasurementObserver:
                          "MEASUREMENT_EXPORT_GEOMETRY_CHANGED")
             garment = self._partition(samples["garment"].evidence["mesh"], coordinates, roles["garment"])
             avatar = self._partition(samples["avatar"].evidence["mesh"], coordinates, roles["avatar"])[avatar_ref]
-            _require(canonical_bytes(self._snapshot(context)[1]) == canonical_bytes(scope),
+            _require(canonical_bytes(self.current_scope(context)[1]) == canonical_bytes(scope),
                      "MEASUREMENT_DOCUMENT_OR_MESH_CHANGED_DURING_EXPORT")
             result = {"garments": garment, "avatar": avatar, "avatar_required": True,
                     "scope": deepcopy(scope),
@@ -372,6 +428,18 @@ class GarmentMeasurementObserver:
                     "rest_correspondence": None, "seam_correspondence": None,
                     "remaining": ["REST_CORRESPONDENCE_UNAVAILABLE", "SEAM_BOUNDARY_REST_MAPPING_UNAVAILABLE"],
                     "native_persistent_vertex_ids_verified": False}
+            if self._artifact_scope():
+                # Separate signed role exports remain separate acquisitions. A
+                # common managed scope is not a physical simultaneous sample.
+                result.update(observation_contract="garment_artifact_observation_v2",
+                    claim_scope="serialized_artifact_geometry", live_repair_authority=False,
+                    native_atomic_capture_verified=False,
+                    document_instance=deepcopy(scope["document_instance"]),
+                    correspondence_generation=deepcopy(scope["correspondence_generation"]),
+                    sample_identities={role: deepcopy(sample.evidence["sample_identity"])
+                                       for role, sample in samples.items()},
+                    joint_role_capture={"verified": False,
+                        "reason_code": "SEPARATE_EXPORTS_ARE_NOT_ONE_ARTIFACT_SAMPLE"})
             self._admitted_sha256 = _geometry_evidence_digest(result, self.limits)
             context.require(self.session)
             self._admitted_observation = result

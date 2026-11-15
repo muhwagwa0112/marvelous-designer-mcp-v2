@@ -30,7 +30,7 @@ from .shared.config_codec import absolute_path, compute_config_digest, validate_
 PLUGIN_TITLE = "MarvD MCP Dispatcher v3"
 CANDIDATE_TITLE = CANDIDATE_PROFILE_TITLE
 V4_ONLY_FILES = ("ipc_v4.py",)
-REQUIRED_SHARED = {"codec.py", "config_codec.py", "bootstrap.py", "protocol.py"}
+REQUIRED_SHARED = {"codec.py", "config_codec.py", "bootstrap.py", "protocol.py", "build_qualification.py"}
 
 
 def compute_server_bundle_digest(source_root: str | Path | None = None) -> str:
@@ -288,6 +288,8 @@ def install_plugin_bundle(
         "schema_version": 1,
         "protocol_version": 3,
         "server_bundle_sha256": server_hash,
+        "build_source_pair": {"registry_module_sha256": hashlib.sha256(files["shared/build_qualification.py"]).hexdigest(),
+                              "server_bundle_sha256": server_hash},
         "files": {name: hashlib.sha256(data).hexdigest() for name, data in files.items()},
     }
     if profile_version == CANDIDATE_PROFILE_VERSION:

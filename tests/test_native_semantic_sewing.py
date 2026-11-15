@@ -3,11 +3,14 @@ import hashlib
 import json
 import math
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+import pytest
 
 from marvd_mcp.shared import native_pattern_binding as binding
 from marvd_mcp.shared import native_semantic_sewing as sewing
+from marvd_mcp.shared import build_qualification as builds
 from marvd_mcp.shared.workflow_results import normalize_workflow_result
 
 
@@ -20,7 +23,14 @@ def test_semantic_sew_reads_real_fixture_relations_reuses_duplicate_and_retains_
               "plugin_generation": "generation"}
     image = tmp_path / "qualified-image.exe"
     image.write_bytes(b"synthetic qualified sewing image")
-    monkeypatch.setattr(binding, "CALIBRATED_EXECUTABLE", hashlib.sha256(image.read_bytes()).hexdigest())
+    # Install synthetic source-owned fixture records; production exact identity
+    # and signature qualification stays intact. A second 2D unit calibration
+    # deliberately does not install a seam observation backend for that build.
+    checksum = hashlib.sha256(image.read_bytes()).hexdigest()
+    records = tuple(replace(row, executable_sha256=checksum) for row in builds.installed_build_contracts())
+    current_pattern = replace(next(row for row in records if row.feature == "pattern_2d_linear"),
+                              md_build="2026.1.237.58920", legacy=False)
+    monkeypatch.setattr(builds, "installed_build_contracts", lambda: (*records, current_pattern))
     state = {"sewn": False, "mode": "ok", "adds": []}
 
     def information(index):
@@ -64,6 +74,30 @@ def test_semantic_sew_reads_real_fixture_relations_reuses_duplicate_and_retains_
     contract = sewing.qualify(api, pattern_contract)
     assert contract["available"] is True and contract["partial_available"] is False
     assert contract["effect_verified"] is False
+    assert contract["relation_observation"]["backend"] == "pattern_json_md149_v1"
+    current_contract = binding.qualify(api, image, md_build=current_pattern.md_build, python_abi="cpython-311")
+    assert current_contract["available"] is True
+    unavailable = sewing.qualify(api, current_contract)
+    assert unavailable["available"] is False
+    assert unavailable["reason_code"].startswith("SEAM_RELATION_BACKEND_UNAVAILABLE:")
+    assert unavailable["relation_observation"] == {"available": False, "endpoints": False,
+                                                  "intervals": False, "directions": False}
+    untouched = tmp_path / "must-not-export"
+    with pytest.raises(ValueError, match="SEAM_RELATION_BACKEND_UNAVAILABLE"):
+        sewing._inventory(api, current_contract, lambda: pytest.fail("source read entered"), untouched)
+    assert not untouched.exists() and state["adds"] == []
+    from marvd_mcp.geometry.seam_inventory import SeamInventoryObserver
+    from marvd_mcp.geometry.model import GeometryError
+    runtime = {"md_build": current_pattern.md_build, "python_abi": "cpython-311",
+        "build_source_contract": builds.source_contract(), "modules": {"pattern_api": {"functions": [
+            {"name": name, "signatures": sorted(docs)} for name, docs in builds.SEAM_JSON_SIGNATURES.items()]}}}
+    session = SimpleNamespace(instance={"executable_identity": checksum}, _runtime_snapshot=runtime,
+        topology_epoch=0, call=lambda *args, **kwargs: pytest.fail("SDK entered without relation source"))
+    snapshot = SimpleNamespace(value={"topology_epoch": 0, "document_id": "current", "patterns": []})
+    with pytest.raises(GeometryError, match="SEAM_RELATION_BACKEND_UNAVAILABLE"):
+        SeamInventoryObserver().observe_seams(session, snapshot)
+    session._runtime_snapshot = {**runtime, "md_build": builds.LEGACY_BUILD}
+    assert SeamInventoryObserver()._backend(session)["backend"] == "pattern_json_md149_v1"
     bindings = []
     for index, shape in enumerate(shapes):
         observed = binding.observe({"pattern_index": index, "panel_id": str(index), "name": shape["Name"],
@@ -89,6 +123,7 @@ def test_semantic_sew_reads_real_fixture_relations_reuses_duplicate_and_retains_
     assert result["status"] == "ok", result
     assert state["adds"] == [(0, 1, 1, 3, True, False)]
     assert result["postcondition_state"] == "passed" and result["reused"] is False
+    assert result["after_inventory"]["backend"]["schema"] == "SeamLinePairGroupList_md149_v1"
     normalized = normalize_workflow_result("semantic_sew", result, native_started=True)
     assert normalized["status"] == "ok" and normalized["effect_state"] == "applied"
     observed_second = result["after_inventory"]["seams"][0]["second"]

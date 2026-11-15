@@ -257,6 +257,19 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
         raise RuntimeError("Authoring installation requires the default MARVD_MCP_STATE root")
     if not DISPATCHER_PATH.is_file():
         raise FileNotFoundError(DISPATCHER_PATH)
+    # Pair the standalone dispatcher helper with this server before any config
+    # writes. This does not install the separate v3 deployment/profile.
+    from .shared.build_qualification import source_contract
+    server_registry = Path(__file__).parent / "shared" / "build_qualification.py"
+    script_root = DISPATCHER_PATH.resolve().parent
+    candidates = (script_root, script_root.parent, script_root.parent / "src" / "marvd_mcp")
+    shared = next((base / "shared" for base in candidates if (base / "shared" / "ui_pump.py").is_file()), None)
+    if (shared is None or not (shared / "build_qualification.py").is_file()
+            or (shared / "build_qualification.py").read_bytes() != server_registry.read_bytes()):
+        raise ValueError("INSTALL_BUILD_SOURCE_SERVER_DISPATCHER_MISMATCH")
+    build_source_pair = {"contract": source_contract(), "registry_module_sha256": sha256_file(server_registry),
+                         "dispatcher_sha256": sha256_file(DISPATCHER_PATH),
+                         "installed_runtime": "ordinary_authoring", "v3_deployment_configured": False}
     config_bytes = CODEX_CONFIG.read_bytes() if CODEX_CONFIG.exists() else None
     config = tomllib.loads(config_bytes.decode("utf-8-sig")) if config_bytes is not None else {}
     existing = config.get("mcp_servers", {}).get(name)
@@ -306,6 +319,7 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
         atomic_write_bytes(plugin_backup, plugin_bytes)
     manifest = {
         "mode": "authoring",
+        "build_source_pair": build_source_pair,
         "name": name,
         "codex_config_path": str(CODEX_CONFIG),
         "codex_config_backup": str(config_backup) if config_bytes is not None else None,
@@ -343,6 +357,7 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
     atomic_write_json(backup / "manifest.json", manifest)
     return {
         "authoring": True,
+        "build_source_pair": build_source_pair,
         "name": name,
         "backup": str(backup),
         "plugin": plugin,

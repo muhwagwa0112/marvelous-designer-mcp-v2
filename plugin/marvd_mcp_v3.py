@@ -35,8 +35,10 @@ from .shared.codec import NativeCodec, NativeField, NativeType, canonical_bytes,
 from .shared.config_codec import compute_config_digest, load_bridge_config, read_secret
 from .shared.protocol import InstanceIdentity, strict_uuid, validate_request
 from .shared import native_instrumentation as _native_instrumentation
+from .shared import build_qualification as _build_qualification
 from .shared.native_call_budget import CONTRACT as NATIVE_BUDGET_CONTRACT
 from .shared.pattern_exchange import is_scene_replacing_pattern_api
+from .shared.pattern_dimension import point_move_readback_bound
 from .state.coordinator import InstanceCoordinator
 from .state.db import StateDatabase
 
@@ -133,6 +135,8 @@ _NATIVE_READBACK_BOUNDS = {
     "fabric_assignment_matches_scope": 1,
     "artifact_presence": 0,
     "fresh_project_artifact": 1,
+    "internal_shape_geometry_delta": 2,
+    "pattern_point_absolute_moved": point_move_readback_bound(32),
 }
 
 
@@ -391,6 +395,7 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
         "native_call_budget_entry_scope": "python_to_sdk_calls_constructors_and_native_option_descriptors",
         "state_root": str(helpers["STATE_ROOT"]),
         "md_build": build_text,
+        "build_source_contract": _build_qualification.source_contract(),
         "md_build_source": observed_build["source"],
         "python_abi": str(sysconfig.get_config_var("SOABI") or sys.implementation.cache_tag or ""),
         "plugin_hash": helpers["V3_PLUGIN_CODE_HASH"],
@@ -1156,11 +1161,22 @@ def _prepare_postcondition(
                 )
                 observed['observation']['return_type_metadata'] = returned_type_metadata(types)
                 try:
-                    observed['observation']['internal_line_schema'] = approved_line_schema(types)
+                    # Geometry and the metadata getter were reserved before the
+                    # primary. DTO properties are optional: inspect their actual
+                    # returned count and reserve both reviewed fields per shape
+                    # before entering any native property descriptor.
+                    counter = _native_instrumentation._ACTIVE.get()
+                    if counter is not None:
+                        counter.ensure(2 * len(types))
+                    observed['observation']['internal_line_schema'] = approved_line_schema(
+                        types, field_get=_native_instrumentation.field_get)
                 except Exception as error:
                     observed['observation']['internal_line_schema'] = {
                         'available': False,
                         'error_type': type(error).__name__,
+                        'reason_code': ('OPTIONAL_INTERNAL_METADATA_BUDGET_UNAVAILABLE'
+                            if str(error) == 'NATIVE_CALL_BUDGET_INSUFFICIENT'
+                            else 'OPTIONAL_INTERNAL_METADATA_UNAVAILABLE'),
                         'line_geometry_verified': False,
                     }
             except Exception as error:
@@ -2281,7 +2297,7 @@ def _assert_accounted_routes(request, binding, helpers, counter):
     _native_mutation_reservation(operation, binding)
 
 
-def _native_mutation_reservation(operation, binding):
+def _native_mutation_reservation(operation, binding, readback=None):
     if not set(binding["effects"]) - {"scene_read"}:
         return 1 if operation["kind"] == "api" else 0
     if (operation["kind"] == "workflow" and operation["workflow"] == "qt_retopology"
@@ -2303,6 +2319,11 @@ def _native_mutation_reservation(operation, binding):
     if adapter not in _NATIVE_READBACK_BOUNDS:
         raise ValueError("NATIVE_CALL_ACCOUNTING_MUTATION_TAIL_UNSUPPORTED")
     tail = _NATIVE_READBACK_BOUNDS[adapter]
+    if adapter == "pattern_point_absolute_moved" and readback is not None:
+        observed_bound = getattr(readback, "native_call_bound", None)
+        if type(observed_bound) is not int or not 7 <= observed_bound <= tail:
+            raise ValueError("NATIVE_CALL_ACCOUNTING_MUTATION_TAIL_UNSUPPORTED")
+        tail = observed_bound
     if adapter == "artifact_presence" and operation["kind"] == "workflow":
         tail = 1  # The project workflow also reads its active native path.
     if adapter == "project_path_matches":
@@ -2312,9 +2333,9 @@ def _native_mutation_reservation(operation, binding):
     return 1 + tail
 
 
-def _reserve_native_mutation_tail(counter, operation, binding):
+def _reserve_native_mutation_tail(counter, operation, binding, readback=None):
     if counter is not None:
-        counter.ensure(_native_mutation_reservation(operation, binding))
+        counter.ensure(_native_mutation_reservation(operation, binding, readback))
 
 
 def _finish_native_accounting(counter, result):
@@ -2488,7 +2509,7 @@ def dispatch_one(
                 },
             }
             _assert_execution_guard(guard_request, binding, helpers)
-            _reserve_native_mutation_tail(counter, native_request["operation"], binding)
+            _reserve_native_mutation_tail(counter, native_request["operation"], binding, readback)
             with _command_fence_scope(request, instance=instance, config=config):
                 mark_native_entry()
                 started = True
@@ -2685,7 +2706,7 @@ def dispatch_one_v4(
                         helpers=helpers,
                     )
                     _assert_execution_guard(request, binding, helpers)
-                    _reserve_native_mutation_tail(counter, native_request["operation"], binding)
+                    _reserve_native_mutation_tail(counter, native_request["operation"], binding, readback)
                     started = True
                     result = _evaluate_call(native_request, binding, call, readback, codec)
                     if counter is not None and counter.blocked:

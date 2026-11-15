@@ -14,24 +14,13 @@ from pathlib import Path
 from .codec import canonical_bytes, digest, loads
 from .native_dto import serialize
 from . import native_call_budget as call_budget
+from . import build_qualification as builds
 
 CONTRACT = "straight_outer_edges_v1"
 MAX_EDGES = 512
 UNIT_EVIDENCE_ID = "md2026-pattern-length-mm-ui-cm-20260922"
-CALIBRATED_EXECUTABLE = "97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de"
-SIGNATURES = {
-    "GetPatternCount": {"GetPatternCount() -> int"},
-    "GetPatternPieceName": {"GetPatternPieceName(arg0: int) -> str"},
-    "GetPatternInputInformation": {
-        "GetPatternInputInformation(*args, **kwargs)",
-        "GetPatternInputInformation(arg0: int) -> str", "GetPatternInputInformation() -> str",
-    },
-    "GetLineLength": {
-        "GetLineLength(*args, **kwargs)",
-        "GetLineLength(arg0: int, arg1: int) -> float",
-        "GetLineLength(arg0: int, arg1: int, arg2: int) -> float",
-    },
-}
+CALIBRATED_EXECUTABLE = builds.LEGACY_EXECUTABLE  # Historical public constant, not a selector.
+SIGNATURES = builds.PATTERN_SIGNATURES
 CREATION_SIGNATURES = {
     "CreatePatternWithPoints": {"CreatePatternWithPoints(arg0: List[Tuple[float, float, int]]) -> int"},
     "SetPatternPieceName": {"SetPatternPieceName(arg0: int, arg1: str) -> None"},
@@ -55,10 +44,7 @@ def _unit(contract):
     if type(contract) is not dict or contract.get("contract") != CONTRACT or contract.get("available") is not True:
         raise ValueError((contract or {}).get("reason_code") or "PATTERN_UNIT_UNQUALIFIED")
     unit = contract.get("unit_binding", {})
-    if (unit.get("unit") != "mm" or unit.get("executable_sha256") != CALIBRATED_EXECUTABLE
-            or unit.get("evidence_id") != UNIT_EVIDENCE_ID
-            or unit.get("md_build") != "2026.1.149.58486" or unit.get("python_abi") != "cpython-311"):
-        raise ValueError("PATTERN_UNIT_UNQUALIFIED")
+    builds.validate_unit_binding(unit)
     return unit
 
 
@@ -116,22 +102,28 @@ def executable_build(executable_path):
 def qualify(api, executable_path, *, md_build, python_abi):
     """Actual process image and getter spellings qualify existing 2D unit evidence."""
     try:
-        if md_build != "2026.1.149.58486" or python_abi != "cpython-311":
-            raise ValueError("PATTERN_BINDING_RUNTIME_UNQUALIFIED")
         path = Path(executable_path)
         checksum = hashlib.sha256()
         with path.open("rb") as stream:
             for block in iter(lambda: stream.read(1024 * 1024), b""):
                 checksum.update(block)
-        if checksum.hexdigest() != CALIBRATED_EXECUTABLE:
-            raise ValueError("PATTERN_UNIT_EXECUTABLE_UNQUALIFIED")
-        _signatures(api, SIGNATURES)
-        return {"contract": CONTRACT, "available": True, "reason_code": None,
-                "unit_binding": {"unit": "mm", "meters_per_native_unit": 0.001,
-                    "evidence_id": UNIT_EVIDENCE_ID, "executable_sha256": checksum.hexdigest(),
+        observed = {}
+        for name in SIGNATURES:
+            function = getattr(api, name, None)
+            if not callable(function):
+                raise ValueError("PATTERN_BINDING_NATIVE_ROUTE_UNAVAILABLE:" + name)
+            observed["pattern_api", name] = {re.sub(r"^\d+\.\s*", "", line.strip())
+                for line in (getattr(function, "__doc__", "") or "").splitlines()
+                if re.match(r"^(?:\d+\.\s*)?" + re.escape(name) + r"\(", line.strip())}
+        selected = builds.select_build_contract("pattern_2d_linear", executable_sha256=checksum.hexdigest(),
+            md_build=md_build, python_abi=python_abi, signatures=observed, source=builds.source_contract())
+        result = {"contract": CONTRACT, "available": True, "reason_code": None,
+                "unit_binding": {**selected["calibration"],
+                    "evidence_id": selected["evidence_id"], "executable_sha256": checksum.hexdigest(),
                     "md_build": md_build, "python_abi": python_abi,
-                    "scope": "pattern linear-vertex coordinates and outer edge length",
-                    "native_3d_basis_verified": False}}
+                    "build_qualification": selected["binding"]}}
+        _unit(result)
+        return result
     except (ValueError, OSError, TypeError) as error:
         return {"contract": CONTRACT, "available": False,
                 "reason_code": str(error) if isinstance(error, ValueError)

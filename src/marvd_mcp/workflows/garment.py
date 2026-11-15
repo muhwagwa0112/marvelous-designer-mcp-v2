@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from ..adapters.pattern import InternalShape, PatternSpec
 from ..adapters.sewing import LengthPolicy
 from ..garment_specs import GarmentSpecV1
+from ..garment_execution_scope import (canonical_spec, compile_execution_scope, preserve_capability,
+    require_runtime_execution_scope, validate_owned_preserve_receipt)
 from ..geometry.model import Contour, GeometryError, Point, Segment
 from ..geometry.outline import arc_length, segment_bounds, validate_outline, validate_path
 from ..shared.codec import canonical_bytes, digest
@@ -26,6 +28,7 @@ class GarmentPlan:
     phases: tuple[str, ...]
     unsupported_features: tuple[dict, ...]
     measurement_residuals: tuple[dict, ...]
+    execution_scope_json: str | None = None
 
     @property
     def ready(self):
@@ -70,10 +73,13 @@ class GarmentPlan:
             "export": ("final_state_output_profile", "verified_bundle", "export.zprj"),
             "consumer_verify": ("verified_bundle_consumer_profile", "consumer_readback", "consumer"),
         }
-        return {
+        if self.spec.execution_scope.mode == "owned_project":
+            contracts["preserve"] = ("isolated_owned_document_and_original_protection",
+                                     "owned_project_checkpoint_roundtrip", preserve_capability(self.spec))
+        result = {
             "plan_id": self.plan_id, "plan_sha256": self.plan_sha256,
             "status": "ready" if self.ready else "precondition_failed",
-            "spec": self.spec.model_dump(mode="json"),
+            "spec": canonical_spec(self.spec),
             "capability_sha256": self.capability_sha256, "avatar_sha256": self.avatar_sha256,
             "phases": [{"id": phase, "depends_on": list(self.phases[index-1:index]),
                         "inputs": contracts[phase][0], "outputs": contracts[phase][1],
@@ -86,6 +92,10 @@ class GarmentPlan:
             "unsupported_features": list(self.unsupported_features),
             "measurement_residuals": list(self.measurement_residuals),
         }
+        if self.execution_scope_json is not None:
+            from ..shared.codec import loads
+            result["execution_scope"] = loads(self.execution_scope_json)
+        return result
 
 
 def _path(contour, transform=None):
@@ -110,7 +120,7 @@ def _bounds(contour):
 def compile_garment_spec(spec, capabilities: dict, avatar_observation: dict) -> GarmentPlan:
     """No IO or native mutation. Unavailable routes are returned before the first stage."""
     spec = spec if isinstance(spec, GarmentSpecV1) else GarmentSpecV1.model_validate(spec)
-    canonical = canonical_bytes(spec.model_dump(mode="json"))
+    canonical = canonical_bytes(canonical_spec(spec))
     if type(capabilities) is not dict or type(avatar_observation) is not dict:
         raise ValueError("GARMENT_CAPABILITY_AND_AVATAR_OBSERVATION_REQUIRED")
     blockers, residuals = [], []
@@ -118,6 +128,8 @@ def compile_garment_spec(spec, capabilities: dict, avatar_observation: dict) -> 
     atomic_selected = isinstance(atomic, dict) and atomic.get("selected") is True
     canonical_bytes(capabilities)
     canonical_bytes(avatar_observation)
+    execution_scope, scope_diagnostics = compile_execution_scope(spec, capabilities)
+    blockers.extend(scope_diagnostics)
 
     def unsupported(feature, target, reason):
         entry = {"feature": feature, "target": target, "reason_code": reason}
@@ -242,7 +254,7 @@ def compile_garment_spec(spec, capabilities: dict, avatar_observation: dict) -> 
             if abs(ends[0]-ends[1])/max(ends) > seam.policy.max_mismatch_ratio:
                 unsupported("seam_length", seam.id, "SEWING_LENGTH_RATIO_EXCEEDED")
 
-    required = {"authoring.patterns", "authoring.bind", "authoring.preserve", "authoring.arrange",
+    required = {"authoring.patterns", "authoring.bind", preserve_capability(spec), "authoring.arrange",
                 "authoring.grainline",
                 "authoring.simulation", "export.zprj"}
     phases = ["preserve", "create", "bind", "grainline"]
@@ -326,10 +338,11 @@ def compile_garment_spec(spec, capabilities: dict, avatar_observation: dict) -> 
     if any(entry.strengthen and not entry.release_strengthen_before_final for entry in spec.arrangement):
         unsupported("strengthen", spec.garment_id, "FINAL_STRENGTHEN_RELEASE_REQUIRED")
     capability_sha, avatar_sha = digest(capabilities), digest(avatar_observation)
-    plan_hash = digest({"spec": spec.model_dump(mode="json"), "capabilities": capability_sha,
+    plan_hash = digest({"spec": canonical_spec(spec), "capabilities": capability_sha,
                         "avatar": avatar_sha, "phases": phases, "residuals": residuals})
     return GarmentPlan("garment-"+plan_hash, plan_hash, canonical.decode(), capability_sha,
-                       avatar_sha, recipe, tuple(phases), tuple(blockers), tuple(residuals))
+                       avatar_sha, recipe, tuple(phases), tuple(blockers), tuple(residuals),
+                       canonical_bytes(execution_scope).decode() if execution_scope is not None else None)
 
 
 def run_garment_plan(job_context, plan: GarmentPlan) -> dict:
@@ -351,6 +364,11 @@ def run_garment_plan(job_context, plan: GarmentPlan) -> dict:
     if digest(job_context.avatar_observation) != plan.avatar_sha256:
         return {"status": "precondition_failed", "effect_state": prior_effect,
                 "reason_code": "GARMENT_AVATAR_OBSERVATION_CHANGED"}
+    try:
+        scope_binding = require_runtime_execution_scope(plan, job_context, runner.session)
+    except ValueError as error:
+        return {"status": "precondition_failed", "effect_state": prior_effect,
+                "reason_code": str(error)}
     try:
         reasons = runner.blockers(plan.recipe)
     except GeometryError as error:
@@ -436,6 +454,15 @@ def run_garment_plan(job_context, plan: GarmentPlan) -> dict:
                 receipt = phase_handlers[phase](job_context, plan, context)
             if type(receipt) is not dict:
                 raise GeometryError("GARMENT_PHASE_RECEIPT_INVALID")
+            if phase == "preserve":
+                # A save/reopen acknowledgement cannot stand in for physical restoration.
+                # Refusal receipts retain their original cause and known effect.
+                if receipt.get("status") in {"ok", "completed"}:
+                    try:
+                        validate_owned_preserve_receipt(receipt, scope_binding)
+                    except ValueError as error:
+                        receipt = {**receipt, "status": "unverified", "reason_code": str(error),
+                                   "postcondition_state": "not_checked"}
             NativeJobBudget.require_active(runner.session,
                 job_id=job_context.parent_job_id, limit=plan.spec.budget.native_calls)
             if phase not in native_phases and phase not in completed:

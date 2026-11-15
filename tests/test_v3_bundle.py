@@ -98,11 +98,16 @@ def test_bundle_is_self_contained_and_does_not_provision_state(deployment):
         "marvd_mcp_dispatcher.py",
         "marvd_mcp_v3.py",
         "shared/protocol.py",
+        "shared/build_qualification.py",
         "ipc_v3.py",
         "state/db.py",
         "state/coordinator.py",
     } <= set(manifest["files"])
     assert manifest["server_bundle_sha256"] == compute_server_bundle_digest(REPO)
+    assert manifest["build_source_pair"] == {
+        "registry_module_sha256": manifest["files"]["shared/build_qualification.py"],
+        "server_bundle_sha256": manifest["server_bundle_sha256"],
+    }
     assert deployment["registration_performed"] is False
 
 

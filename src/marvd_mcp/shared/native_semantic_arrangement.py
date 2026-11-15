@@ -11,6 +11,7 @@ import math
 
 from . import native_call_budget as budget_api
 from . import native_pattern_binding as binding
+from . import build_qualification as builds
 from .arrangement import arrangement_catalog, select_arrangement
 from .codec import canonical_bytes, digest, loads
 
@@ -54,6 +55,7 @@ class InstalledLandmarkFrame:
     orientation_period_degrees: int
     evidence_id: str
     validation_receipts: tuple[str, ...]
+    build_qualification: dict | None = None
 
 
 def installed_landmark_frames():
@@ -108,6 +110,13 @@ def _qualified(load_module, pattern_contract, source):
     if len(matches) != 1:
         raise ValueError("SEMANTIC_ARRANGEMENT_SOURCE_SCOPE_UNQUALIFIED")
     frame = matches[0]
+    builds.validate_feature_binding("arrangement_metadata_basis", frame.build_qualification, unit,
+        signatures={(module, name): docs for module, table in (
+            ("pattern_api", {**binding.SIGNATURES, **PATTERN_SIGNATURES}),
+            ("export_api", EXPORT_SIGNATURES), ("utility_api", UTILITY_SIGNATURES))
+            for name, docs in table.items()},
+        calibration={key: getattr(frame, key) for key in ("mm_per_native_offset", "orientation_zero_degrees",
+                                                         "orientation_sign", "orientation_period_degrees")})
     if (type(frame.avatar_ref) is not str or not frame.avatar_ref or type(frame.avatar_index) is not int
             or not 0 <= frame.avatar_index < 8 or type(frame.mm_per_native_offset) not in (int, float)
             or not math.isfinite(frame.mm_per_native_offset) or frame.mm_per_native_offset <= 0

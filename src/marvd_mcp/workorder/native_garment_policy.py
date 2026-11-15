@@ -77,6 +77,15 @@ def issue_policy(job, *, bridge, plan, record, capability_ids):
         "capability_ids": list(capability_ids), "native_limit": plan.spec.budget.native_calls,
         "expires_at": request["approval_receipt"]["expires_at"],
         "approval_sha256": digest(request["approval_receipt"])}
+    if plan.spec.execution_scope.mode == "owned_project":
+        from ..garment_execution_scope import compile_execution_scope
+        owned, diagnostics = compile_execution_scope(plan.spec, record.get("capabilities", {}))
+        if diagnostics or not owned or owned["observation"]["instance"] != scope["instance"]:
+            raise ValueError("NATIVE_GARMENT_OWNED_LIFECYCLE_UNQUALIFIED")
+        if owned["observation"]["document"] != {"document_id": scope["document_id"],
+                                               "generation": scope["document_generation"]}:
+            raise ValueError("NATIVE_GARMENT_OWNED_LIFECYCLE_SCOPE_CHANGED")
+        grant["owned_project"] = owned
     grant["signature"] = sign_mapping(grant, bridge.secret)
     return NativeGarmentPolicy(grant)
 
@@ -122,7 +131,9 @@ def authorize_native_garment_operation(session, operation, binding):
         if session.__dict__.get("_native_garment_admission") != (digest(grant), session.document_id, session.document_generation):
             raise ValueError("NATIVE_GARMENT_DOCUMENT_ADMISSION_REQUIRED")
         if effects & {"external", "destructive"}:
-            raise ValueError("NATIVE_GARMENT_DESTRUCTIVE_ROUTE_NOT_ADMITTED")
+            from ..owned_project_restore import admit_owned_restore_operation
+            if not admit_owned_restore_operation(session, operation, binding, grant):
+                raise ValueError("NATIVE_GARMENT_DESTRUCTIVE_ROUTE_NOT_ADMITTED")
     return True
 
 

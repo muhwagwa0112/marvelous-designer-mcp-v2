@@ -46,7 +46,7 @@ def returned_type_metadata(values):
     }
 
 
-def approved_line_schema(values):
+def approved_line_schema(values, *, field_get=getattr):
     """Read only the two properties actually observed on CloApiInternalShape.
 
     Nested CloApiLine instances remain opaque: only their class descriptors are
@@ -61,14 +61,14 @@ def approved_line_schema(values):
         record = {'shape_name': None, 'line_count': None, 'line_types': [], 'field_errors': {}}
         shapes.append(record)
         try:
-            name = shape.name
+            name = field_get(shape, 'name')
             if type(name) is not str or len(name) > 4096:
                 raise ValueError('INTERNAL_SHAPE_NAME_INVALID')
             record['shape_name'] = name
         except Exception as error:
             record['field_errors']['name'] = type(error).__name__
         try:
-            lines = shape.lines
+            lines = field_get(shape, 'lines')
             if type(lines) is not list or len(lines) > 4096:
                 raise ValueError('INTERNAL_LINE_COLLECTION_UNSUPPORTED')
             record['line_count'] = len(lines)

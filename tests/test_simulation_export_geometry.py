@@ -172,6 +172,11 @@ def setup(tmp_path, monkeypatch):
 
 
 def test_real_export_queue_parser_complete_geometry_and_no_physical_promotion(setup):
+    from copy import deepcopy
+    from marvd_mcp.garment_sample_identity import (
+        require_same_artifact_sample, same_artifact_sample, validate_artifact_sample,
+    )
+
     session, observer = setup
     sample = observer(None)
     mesh = sample.evidence['mesh']
@@ -187,6 +192,29 @@ def test_real_export_queue_parser_complete_geometry_and_no_physical_promotion(se
     assert len(session.calls) == 1
     with pytest.raises(ExportError, match='PHYSICAL_UNITS_AXES_UNQUALIFIED'):
         sample.physical_geometry()
+    identity = validate_artifact_sample(sample.evidence['sample_identity'])
+    assert identity['export_request']['request_id'] == ref['request_id']
+    assert identity['artifact']['sha256'] == mesh['artifact']['sha256']
+    assert identity['document_instance'] == sample.evidence['scope']['document_instance']
+    assert identity['document_instance']['native_document_lifetime_verified'] is False
+    generation = identity['correspondence_generation']
+    assert generation['generation'] == 0 and generation['scope'] == 'managed_correspondence_invalidation'
+    assert generation['physical_mesh_epoch_verified'] is False and generation['complete_remesh_detection'] is False
+    assert identity['claim_scope'] == 'serialized_artifact_geometry'
+    assert identity['capture_consistency'] == 'unqualified'
+    assert identity['native_atomic_capture_verified'] is False and identity['native_revision'] is None
+    assert identity['live_repair_authority'] is False
+    assert same_artifact_sample(identity, deepcopy(identity))
+    second = observer(None)
+    other = second.evidence['sample_identity']
+    assert len(session.calls) == 2
+    assert other['artifact']['sha256'] == identity['artifact']['sha256']
+    assert other['acquisition_id'] != identity['acquisition_id'] and other['sample_id'] != identity['sample_id']
+    assert not same_artifact_sample(identity, other)
+    with pytest.raises(ValueError, match='SEPARATE_EXPORTS_ARE_NOT_ONE_ARTIFACT_SAMPLE'):
+        require_same_artifact_sample(identity, other)
+    with pytest.raises(ValueError, match='ARTIFACT_SAMPLE_V2_REQUIRED'):
+        validate_artifact_sample({'schema_version': 1, 'sample_id': identity['sample_id']})
 
 
 def test_parent_measurement_stage_refuses_missing_qualification_and_scripted_native_spoof(tmp_path, monkeypatch):

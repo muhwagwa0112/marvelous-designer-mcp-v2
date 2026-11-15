@@ -3,9 +3,11 @@ import ast
 import hashlib
 import json
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+from marvd_mcp.shared import build_qualification as builds
 from marvd_mcp.shared import native_grainline as grain
 from marvd_mcp.shared import native_pattern_binding as binding
 from marvd_mcp.shared.workflow_results import normalize_workflow_result
@@ -15,7 +17,10 @@ def test_semantic_grainline_requires_source_basis_and_verifies_once_under_budget
     image = tmp_path / "synthetic.exe"
     image.write_bytes(b"offline grainline image")
     checksum = hashlib.sha256(image.read_bytes()).hexdigest()
-    monkeypatch.setattr(binding, "CALIBRATED_EXECUTABLE", checksum)
+    records = builds.installed_build_contracts()
+    monkeypatch.setattr(builds, "installed_build_contracts", lambda: tuple(
+        replace(row, executable_sha256=checksum) if row.feature == "pattern_2d_linear" else row
+        for row in records))
     points, lengths = [(0, 0), (10, 0), (10, 20), (0, 20)], [10, 20, 10, 20]
     names, calls, state = ["Front"], [], {"angle": 0., "bad_readback": False}
     identity = {"instance": {"pid": 7}, "document_id": "doc", "document_epoch": 2,

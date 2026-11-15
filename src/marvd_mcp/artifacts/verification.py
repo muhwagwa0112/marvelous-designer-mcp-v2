@@ -44,6 +44,7 @@ def verify_bundle(
     consumer_context: dict | None = None,
     quality_profile=None,
     quality_observer: Callable | None = None,
+    garment_quality_observer: Callable | None = None,
     limits: InspectionLimits = _DEFAULT_LIMITS,
 ) -> dict:
     """Inspect actual files only. expected_files[0] is the returned primary artifact.
@@ -360,6 +361,17 @@ def verify_bundle(
             if mesh.get("artifact", {}).get("sha256") != records[expected[0]]["sha256"]:
                 raise ExportError("OUTPUT_QUALITY_ARTIFACT_CHANGED")
         report["quality"] = evaluate_output(mesh, quality_profile, observation=observation, verification=report)
+        if garment_quality_observer is not None:
+            # Installed delivery code evaluates the same decoded primary file;
+            # this report is part of verification before a manifest can exist.
+            garment_quality = garment_quality_observer(mesh, observation, consumer_context or {})
+            if type(garment_quality) is not dict or garment_quality.get("quality_state") not in {"pass", "fail", "unknown"}:
+                raise ExportError("GARMENT_FINAL_QUALITY_OBSERVER_INVALID")
+            report["garment_quality"] = garment_quality
+            if garment_quality["quality_state"] != "pass":
+                report["complete"] = False
+                report["issues"].append({"level": "quality", "reason_code": "GARMENT_FINAL_QUALITY_FAILED"
+                    if garment_quality["quality_state"] == "fail" else "GARMENT_FINAL_QUALITY_UNAVAILABLE"})
         if quality_profile is not None and not report["quality"]["complete"]:
             report["complete"] = False
             report["issues"].append({"level": "quality", "reason_code": "OUTPUT_QUALITY_UNVERIFIED"

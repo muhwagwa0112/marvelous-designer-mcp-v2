@@ -3,9 +3,11 @@ import ast
 import hashlib
 import json
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+from marvd_mcp.shared import build_qualification as builds
 from marvd_mcp.shared import native_pattern_binding as binding
 from marvd_mcp.shared import native_semantic_arrangement as arrangement
 from marvd_mcp.shared.codec import canonical_bytes, digest
@@ -16,7 +18,10 @@ def test_arrangement_metadata_uses_installed_frame_and_reserved_readback(tmp_pat
     image = tmp_path / "synthetic.exe"
     image.write_bytes(b"offline arrangement image")
     checksum = hashlib.sha256(image.read_bytes()).hexdigest()
-    monkeypatch.setattr(binding, "CALIBRATED_EXECUTABLE", checksum)
+    records = builds.installed_build_contracts()
+    monkeypatch.setattr(builds, "installed_build_contracts", lambda: tuple(
+        replace(row, executable_sha256=checksum) if row.feature == "pattern_2d_linear" else row
+        for row in records))
     identity = {"instance": {"pid": 7}, "document_id": "doc", "document_epoch": 2,
                 "plugin_generation": "offline"}
     points, lengths = [(0, 0), (10, 0), (10, 20), (0, 20)], [10, 20, 10, 20]

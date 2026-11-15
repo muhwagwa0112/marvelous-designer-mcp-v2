@@ -307,6 +307,20 @@ class GarmentBudget(SpecModel):
     repairs: int = Field(ge=0)
 
 
+class GarmentExecutionScope(SpecModel):
+    """Requested lifecycle only. Native ownership evidence is never public input."""
+    mode: Literal["existing_document", "owned_project"] = "existing_document"
+    output_root: str | None = None
+
+    @model_validator(mode="after")
+    def absolute_root(self):
+        if self.output_root is not None:
+            from pathlib import Path
+            if not self.output_root or not Path(self.output_root).is_absolute():
+                raise ValueError("GARMENT_EXECUTION_OUTPUT_ROOT_MUST_BE_ABSOLUTE")
+        return self
+
+
 class GarmentSpecV1(SpecModel):
     spec_version: Literal[1]
     garment_id: Identifier
@@ -324,6 +338,7 @@ class GarmentSpecV1(SpecModel):
     repair_parameters: list[RepairParameter]
     budget: GarmentBudget
     template_assumptions: list[str]
+    execution_scope: GarmentExecutionScope = Field(default_factory=GarmentExecutionScope)
 
     @model_validator(mode="after")
     def references(self):

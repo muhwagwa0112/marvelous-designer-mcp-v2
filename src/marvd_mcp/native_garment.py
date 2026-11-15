@@ -27,6 +27,7 @@ class InstalledNativeGarmentRoute:
     quality_profile_ids: tuple[str, ...] = ()
     measurement_factory: object = None
     delivery_factory: object = None
+    owned_project_source_factory: object = None
 
     def __post_init__(self):
         for value in (self.profile_id, self.recipe_profile_id):
@@ -39,7 +40,7 @@ class InstalledNativeGarmentRoute:
         if not self.capability_ids or not callable(self.environment_observer) or not callable(self.phase_factory):
             raise ValueError("NATIVE_GARMENT_INSTALLED_SOURCE_REQUIRED")
         if any(value is not None and not callable(value)
-               for value in (self.measurement_factory, self.delivery_factory)):
+               for value in (self.measurement_factory, self.delivery_factory, self.owned_project_source_factory)):
             raise ValueError("NATIVE_GARMENT_INSTALLED_FACTORY_INVALID")
 
     def matches(self, spec):
@@ -177,6 +178,8 @@ class NativeGarmentAuthoringFactory:
             phases |= {"rest_capture", "simulation_quality"}
         if route.delivery_factory is not None:
             phases |= {"final_quality", "export", "consumer_verify"}
+        if route.owned_project_source_factory is not None and plan.spec.execution_scope.mode == "owned_project":
+            phases.add("preserve")
         if set(plan.phases) - phases:
             raise ValueError("NATIVE_GARMENT_SOURCE_PHASES_UNAVAILABLE")
         if set(route.capability_ids) - set(self.bridge.bindings):
@@ -233,6 +236,22 @@ class NativeGarmentAuthoringFactory:
                     raise ValueError("NATIVE_GARMENT_RECIPE_PREREQUISITES:" + ",".join(reasons))
                 if cancel():
                     raise ValueError("NATIVE_GARMENT_CANCELLED_AT_BOUNDARY")
+                parent = SimpleNamespace(backend="broker", parent_job_id=job["job_id"],
+                    recipe_runner=recipe_runner, capabilities=environment.capabilities,
+                    avatar_observation=environment.avatar_observation)
+                scope_row = environment.capabilities.get("authoring.execution_scope", {})
+                if type(scope_row) is dict and type(scope_row.get("observation")) is dict:
+                    # This is the just-authenticated installed environment's
+                    # current source projection, not an input ownership flag.
+                    parent.execution_scope_observation = ObservedSnapshot(scope_row["observation"], session)
+                if plan.spec.execution_scope.mode == "owned_project":
+                    from .owned_project_restore import OwnedProjectCheckpointAdapter
+                    if route.owned_project_source_factory is None:
+                        raise ValueError("OWNED_PROJECT_FULL_SEMANTIC_SOURCE_UNAVAILABLE")
+                    parent.owned_project_state_source = route.owned_project_source_factory(session, plan, parent)
+                    # Refuse missing lifecycle/readback authority before even
+                    # the initial project save can enter native code.
+                    OwnedProjectCheckpointAdapter.preflight_parent(session, plan, parent)
                 execution["effect_state"] = "unknown"
                 journal.save(execution)
                 checkpoint = session.checkpoint(execution)
@@ -246,9 +265,11 @@ class NativeGarmentAuthoringFactory:
                 context = StageExecutionContext(session, stages, lease, checkpoint,
                     recipe_runner.compile(plan.recipe), execution,
                     (digest(snapshot.value["instance"]), snapshot.value["document_id"]), cancel)
-                parent = SimpleNamespace(backend="broker", parent_job_id=job["job_id"],
-                    stage_context=context, recipe_runner=recipe_runner,
-                    capabilities=environment.capabilities, avatar_observation=environment.avatar_observation)
+                parent.stage_context = context
+                if plan.spec.execution_scope.mode == "owned_project":
+                    # Phase construction can bind its adaptive callbacks to this
+                    # concrete adapter before closing over a runtime object.
+                    parent.owned_project_checkpoint = OwnedProjectCheckpointAdapter(context, plan, parent)
                 def record_phase(phase, receipt, compiled):
                     execution.setdefault("phase_receipts", []).append({"phase": phase, "receipt": receipt})
                     journal.save(execution)
@@ -256,6 +277,11 @@ class NativeGarmentAuthoringFactory:
                 parent.phase_handlers = route.phase_factory(parent, plan, context)
                 if type(parent.phase_handlers) is not dict:
                     raise ValueError("NATIVE_GARMENT_PHASE_FACTORY_INVALID")
+                if plan.spec.execution_scope.mode == "owned_project":
+                    parent.phase_handlers.setdefault("preserve", parent.owned_project_checkpoint.phase_handler)
+                    adaptive = getattr(parent, "adaptive_runtime", None)
+                    if adaptive is not None:
+                        parent.adaptive_runtime = parent.owned_project_checkpoint.bind_runtime(adaptive)
                 if route.measurement_factory is not None:
                     parent.garment_observer = route.measurement_factory(context, plan)
                     if (type(parent.garment_observer) is not GarmentMeasurementObserver

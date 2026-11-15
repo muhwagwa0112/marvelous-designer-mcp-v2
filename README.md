@@ -75,6 +75,35 @@ the full plan is refused before submission when any requested route is absent.
 `md_garment_status` observes an accepted broker job. Planning a garment does not
 certify that the current host can execute it.
 
+Prepare also accepts an explicit `prepare_version: 1` envelope containing
+`design`, `profile_id`, `goals`, and optional `draft_id`, `panel_details`,
+`seam_details`, and `budget`. The original strict `GarmentSpecV1` input remains
+supported. A stored physical-mm pattern draft can supply panel geometry; an
+unscaled draft still needs actual dimensions. Local assets are hashed by the
+resolver. The source-owned `editable_static_v1` profile derives fit limits from
+the supplied target dimensions and tolerances, and zero-intersection limits from
+an explicit collision-free goal. It supplies no guessed material/strain limits.
+Required metrics without grounded limits return `needs_profile`. Resource ceilings
+are policy limits, not duration estimates. Resolved quality, outputs, and budgets
+are frozen in the signed plan. Blockers include `target`, `reason_code`,
+`resolution_owner`, `next_action`, and `blocking_phase`, distinguishing missing
+implementation from missing user design decisions or assets.
+Preparation exceptions retain their specific source reason in these actions while
+keeping the existing top-level failure response. Missing build calibration belongs
+to implementation; a mismatched source/server pair belongs to supported bootstrap.
+
+`execution_scope` defaults to `{"mode": "existing_document"}` and retains selective
+preservation requirements. Explicit `{"mode": "owned_project"}` requires observed
+ownership of a separate MD process/document and output roots that do not overlap
+the protected original. An optional absolute `output_root` must match those
+observations. Input fields cannot assert ownership. Full owned-project restoration
+and selective preservation have separate capabilities. A save/reopen acknowledgement
+does not verify either: owned restoration requires actual semantic/3D roundtrip
+readback, fresh target/rest bindings, and a journaled one-use same-lifecycle reopen.
+Unknown restoration stays observe-only. No complete full-scene source or dedicated
+process supplier is installed by default. Product-supported absence, observed
+absence, and unobserved material/physics state remain distinct.
+
 The installed `create_semantic_pattern` workflow accepts one named straight outer
 contour, proves a fresh native index before naming it, and reads back its actual
 geometry and edge addresses. `observe_pattern_binding` can refresh those semantic
@@ -82,6 +111,18 @@ addresses after other creation stages. Both require the exact measured executabl
 build, Python ABI and native getter contracts. The creator result is consumed with
 `path=["pattern_index"]`; a missing or uncertain receipt cannot supply an index.
 These routes do not qualify curved/internal geometry, sewing or a complete garment.
+
+Installed build qualifications are selected by exact executable hash, MD build,
+Python ABI, API signatures, and paired dispatcher/source versions in
+`shared/build_qualification.py`. Historical `.149` records do not qualify `.237`.
+Unit, angle, arrangement and seam-inventory qualifications are independent;
+build calibration never substitutes for current target/landmark observations.
+The installer checks server/dispatcher helper bytes before writing, and immutable
+v3 bundles include the source registry. This pairing does not deploy or qualify a
+complete ordinary garment route by itself.
+Recipe unit discovery uses this registry too; newly qualified builds require the
+actual manifest's matching API signatures and source pair. Historical v1 geometry
+evidence retains its original projection.
 
 `arrange_semantic_pattern` applies only source-qualified landmark-local metadata
 that the native integer position/orientation controls can represent. It checks
@@ -135,6 +176,11 @@ contracts, mutating workflows other than save/checkpoint, and mutations without
 a concrete readback bound are refused before SDK work. Read-only Qt retopology
 inspection is supported; its apply/convert routes remain unavailable with this
 budget contract. These are SDK-entry counts, not physical effect qualification.
+Internal-shape creation reserves its existing geometry readback and metadata
+getter before mutation; optional native DTO properties are counted only when
+their complete observed-size allowance fits. Absolute point moves reserve their
+existing full readback according to the observed pattern count. Neither bound
+qualifies a new build, native child addressing, or complete garment preservation.
 The v3 runtime registers `NativeGarmentAuthoringFactory` and connects prepare,
 the signed plan and approval, broker admission, and one parent-owned execution.
 Installed Python routes supply qualified environment, phase, measurement and
@@ -153,6 +199,25 @@ be forcibly interrupted by this budget, and an uncertain timeout is not a known
 zero-effect failure. Native confirmation binds the observed document generation
 using `native_document_generation_v1`; this does not establish a physical mesh
 epoch or detect every same-path external edit.
+Authenticated OBJ acquisitions additionally carry `garment_artifact_sample_v2`:
+managed document instance, managed correspondence generation, a fresh acquisition
+UUID, signed export references, profile and artifact hashes. Separate exports
+remain separate samples even when their bytes match. These identities explicitly
+leave native atomic capture, physical revision and live repair unqualified.
+The measurement v2 route can evaluate qualified serialized garment geometry
+without inventing native document/mesh epochs; separately exported garment/avatar
+collision remains unknown. Its quality results state
+`claim_scope: serialized_artifact_geometry` and `live_repair_authority: false`.
+
+The installed UV-rest adapter preserves the OBJ's independent `v/vt/vn` face-corner
+indices. It requires a qualified UV-to-native-mm transform, fresh native contours,
+full nonoverlapping coverage, and independently observed grainline. UV axes do not
+supply grainline. Fixed material-space points are mapped barycentrically into each
+fresh mesh, so remeshing can preserve a material comparison only after renewed
+source qualification. Every material sample is retained; bounded spatial lookup
+refuses excessive or ambiguous work. This route does not supply seam relations,
+atomic garment/avatar capture, or live repair authority. No current-host UV/3D
+calibration is installed by this implementation.
 If the source-owned stage hook refuses a request before transport entry, its
 explicit signed unpublished record releases only that pending reservation. A
 failed stage still cannot replay. Confirmed no-effect reads and unpublished
@@ -205,6 +270,12 @@ coordinates to canonical mm. Delivery evaluates the requested output profile,
 keeps formats in one fresh bundle directory, and rechecks file identity before
 consumer verification. These adapters require source-installed, current-document
 qualifications; their existence does not qualify the connected MD build.
+V2 final OBJ verification evaluates both the output mesh profile and the locked
+garment quality profile on that same authenticated file. It rechecks actual panel
+partitions and binds both reports to the acquisition/hash before writing the
+completion manifest. A prior simulation pass cannot replace missing final-file
+rest or fit observations. V2 editable ZPRJ delivery remains unavailable without
+an installed semantic reopen/readback source.
 `ExportRunner.observe_ordinary_obj` separately authenticates a completed ordinary
 export against its persisted approval, journal, signed response and artifact hash.
 It submits no new operation. Its historical OBJ observation does not establish

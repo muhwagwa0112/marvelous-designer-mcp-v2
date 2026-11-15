@@ -232,6 +232,11 @@ def create_server(
     def md_garment_prepare(spec: dict[str, Any], pid: int | None = None) -> dict[str, Any]:
         """Validate a garment spec and retain its signed plan with unavailable-route diagnostics.
 
+        The existing strict spec is accepted unchanged. An explicit prepare_version=1
+        envelope accepts design, profile_id, goals, optional budget and a stored
+        draft_id from md_pattern_from_image; panel_details supplies grain/design
+        semantics. Grounded values are frozen in the signed plan. Missing purpose
+        or metric grounds return needs_profile with actionable source diagnostics.
         Avatar, preservation and capability observations come from installed host adapters.
         Preparation never creates patterns, grants execution or runs simulation.
         """

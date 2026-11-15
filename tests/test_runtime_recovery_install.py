@@ -86,6 +86,11 @@ def layout(tmp_path, monkeypatch):
     dispatcher = tmp_path / "plugin" / "marvd_mcp_dispatcher.py"
     dispatcher.parent.mkdir()
     dispatcher.write_text("# dispatcher\n", encoding="utf-8")
+    from marvd_mcp.shared import build_qualification
+    shared = dispatcher.parent / "shared"
+    shared.mkdir()
+    (shared / "ui_pump.py").write_text("# fixture helper root\n", encoding="utf-8")
+    (shared / "build_qualification.py").write_bytes(install.Path(build_qualification.__file__).read_bytes())
     paths = {
         "CODEX_CONFIG": tmp_path / "codex" / "config.toml",
         "PUBLIC_PLUGIN_SETTINGS": tmp_path / "md" / "pluginSettings.json",
@@ -136,6 +141,9 @@ def test_install_authoring_registers_and_rolls_back(layout):
         layout["DISPATCHER_PATH"].as_posix()
     ]
     assert result["secret_length"] == 32
+    assert result["build_source_pair"]["v3_deployment_configured"] is False
+    assert result["build_source_pair"]["registry_module_sha256"] == install.sha256_file(
+        layout["DISPATCHER_PATH"].parent / "shared" / "build_qualification.py")
 
     # Idempotent re-run does not rewrite matching configuration.
     before = config.read_bytes()
@@ -145,6 +153,15 @@ def test_install_authoring_registers_and_rolls_back(layout):
     restored = install.rollback(install.Path(result["backup"]))
     assert restored["mode"] == "authoring"
     assert config.read_bytes() == original
+    assert not layout["PUBLIC_PLUGIN_SETTINGS"].exists()
+
+
+def test_install_authoring_refuses_mismatched_source_before_configuration_writes(layout):
+    registry = layout["DISPATCHER_PATH"].parent / "shared" / "build_qualification.py"
+    registry.write_bytes(registry.read_bytes() + b"\n# changed implementation\n")
+    with pytest.raises(ValueError, match="INSTALL_BUILD_SOURCE_SERVER_DISPATCHER_MISMATCH"):
+        install.install_authoring("marvd")
+    assert not layout["CODEX_CONFIG"].exists()
     assert not layout["PUBLIC_PLUGIN_SETTINGS"].exists()
 
 

@@ -2075,6 +2075,10 @@ class NativeSession:
             "manual_reopen_detected": False,
             "guard_scope": "path+dirty-unobserved",
         }
+        from .garment_sample_identity import document_identity, correspondence_identity
+
+        observed.value["document_instance"] = document_identity(self)
+        observed.value["correspondence_generation"] = correspondence_identity(self)
         # Fabric epochs and refs settle before the seal is taken (M01 D-M01.3): a digest taken
         # before the refs were final would describe a scene that never existed.
         catalog = {row["index"]: row.get("name") for row in observed.value["fabrics"]}
@@ -2218,10 +2222,22 @@ class NativeSession:
 
         before = self.inspect().value
         path = self.bridge.root / "checkpoints" / (self.new_id() + ".zprj")
+        internal_checkpoint = True
+        from .workorder.native_garment_policy import _validated_session_grant
+        grant = _validated_session_grant(self)
+        if grant is not None and grant.get("owned_project") is not None:
+            # This is the signed dedicated lifecycle's output scope; the normal
+            # output-root validator remains active, rather than an internal path
+            # escape. The full-state supplier was checked by parent admission.
+            from .owned_project_restore import owned_restore_preflight
+            owned_restore_preflight(self)
+            path = Path(grant["owned_project"]["observation"]["project_root"]) / "checkpoints" / path.name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            internal_checkpoint = False
         catalog = FabricCatalogCheckpoint(self).capture(before, path.stem)
         result = self.call(
             self.operation("checkpoint", {"path": str(path)}),
-            internal_checkpoint=True,
+            internal_checkpoint=internal_checkpoint,
             timeout=timeout,
         )
         artifact_error = None

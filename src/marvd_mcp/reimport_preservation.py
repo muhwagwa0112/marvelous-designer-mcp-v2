@@ -41,7 +41,7 @@ def capture_diagnostics(md):
             "blockers": ["PARENT_NATIVE_PRESERVATION_CONTEXT_UNAVAILABLE",
                          "ZFAB_READD_STYLE_CHIP_LOSS_OBSERVED",
                          "MATERIAL_HIDDEN_PHYSICS_AND_TEXTURE_IDENTITY_UNOBSERVED",
-                         "CURRENT_COLORWAY_IDENTITY_UNOBSERVED",
+                         "COLORWAY_APPLICABILITY_UNOBSERVED",
                          "SELECTIVE_CURRENT_3D_RESTORE_AND_READBACK_UNAVAILABLE"]}
 
 

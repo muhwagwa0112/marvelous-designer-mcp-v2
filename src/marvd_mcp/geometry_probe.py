@@ -1,6 +1,7 @@
 """Version-pinned read-only geometry probes, without claiming topology or units."""
 
 from .contracts import runtime_fingerprint
+from .shared import build_qualification as builds
 from .shared.codec import digest
 
 UNIT_EVIDENCE_ID = 'md2026-pattern-length-mm-ui-cm-20260922'
@@ -15,18 +16,31 @@ def observed_pattern_unit(runtime: dict, instance) -> dict:
     internal-child addressing or sewing connectivity. Do not call with tool JSON
     in place of the backend's observed runtime and InstanceIdentity.
     """
-    geometry_probe_bindings(runtime, profile_id='unit-observation')
-    if getattr(instance, 'executable_identity', None) != CALIBRATED_EXECUTABLE:
-        raise ValueError('PATTERN_UNIT_EXECUTABLE_UNQUALIFIED')
-    return {
-        'unit': 'mm',
-        'meters_per_native_unit': 0.001,
-        'evidence_id': UNIT_EVIDENCE_ID,
-        'evidence_path': 'artifacts/host-fixtures/ui-unit-calibration/length-calibration.json',
-        'scope': 'pattern linear-vertex coordinates and outer edge length',
-        'display_settings_observed': ['mm', 'cm'],
-        'native_3d_basis_verified': False,
-    }
+    identity = {'executable_sha256': getattr(instance, 'executable_identity', None),
+                'md_build': runtime.get('md_build'), 'python_abi': runtime.get('python_abi')}
+    selected = builds.select_build_contract('pattern_2d_linear', **identity,
+        source=runtime.get('build_source_contract'))
+    if selected['legacy']:
+        # Historical geometry profiles advertised only these two raw getters.
+        # Keep their exact signature gate within the exact historical image key.
+        geometry_probe_bindings(runtime, profile_id='unit-observation')
+    else:
+        # The recipe factory uses this same unit entry point. A newly installed
+        # build must use the actual manifest/source pair, never the old probe's
+        # hard-coded build or a caller-provided unit flag.
+        selected = builds.select_build_contract('pattern_2d_linear', **identity,
+            source=runtime.get('build_source_contract'), signatures=builds.runtime_signatures(runtime,
+                [('pattern_api', name) for name in builds.PATTERN_SIGNATURES]))
+    unit = {**selected['calibration'], **identity, 'evidence_id': selected['evidence_id'],
+            'build_qualification': selected['binding']}
+    builds.validate_unit_binding(unit)
+    if selected['legacy']:
+        # Preserve the signed historical observation projection. Revalidating
+        # its exact image key does not rewrite existing v1 artifact evidence.
+        unit = {**selected['calibration'], 'evidence_id': selected['evidence_id'],
+                'evidence_path': 'artifacts/host-fixtures/ui-unit-calibration/length-calibration.json',
+                'display_settings_observed': ['mm', 'cm']}
+    return unit
 
 
 def geometry_probe_bindings(runtime: dict, *, profile_id: str) -> dict:

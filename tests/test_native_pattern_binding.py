@@ -2,10 +2,12 @@ import ast
 import hashlib
 import json
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+from marvd_mcp.shared import build_qualification as builds
 from marvd_mcp.shared import authoring_refs, native_pattern_binding as helper
 
 
@@ -13,7 +15,10 @@ def test_owned_binding_qualifies_real_image_and_readbacks_before_emitting_stage_
     image = tmp_path / "native-image.exe"
     image.write_bytes(b"synthetic reviewed process image")
     image_hash = hashlib.sha256(image.read_bytes()).hexdigest()
-    monkeypatch.setattr(helper, "CALIBRATED_EXECUTABLE", image_hash)
+    records = builds.installed_build_contracts()
+    monkeypatch.setattr(builds, "installed_build_contracts", lambda: tuple(
+        replace(row, executable_sha256=image_hash) if row.feature == "pattern_2d_linear" else row
+        for row in records))
     vertices = [(10, 0), (10, 20), (0, 20), (0, 0)]  # Rotated native start.
     lengths = [20, 10, 20, 10]
     row = {"Pattern InputInformation": [{"Pattern name": "Front", "Children Information": [
@@ -55,16 +60,16 @@ def test_owned_binding_qualifies_real_image_and_readbacks_before_emitting_stage_
     assert contract["available"] is True
     assert contract["unit_binding"]["md_build"] == "2026.1.149.58486"
     assert contract["unit_binding"]["python_abi"] == "cpython-311"
-    assert qualify(md_build="2026.1.237.0")["reason_code"] == "PATTERN_BINDING_RUNTIME_UNQUALIFIED"
-    assert qualify(python_abi="cpython-312")["reason_code"] == "PATTERN_BINDING_RUNTIME_UNQUALIFIED"
+    assert qualify(md_build="2026.1.237.0")["reason_code"] == "BUILD_SOURCE_UNQUALIFIED:pattern_2d_linear"
+    assert qualify(python_abi="cpython-312")["reason_code"] == "BUILD_SOURCE_UNQUALIFIED:pattern_2d_linear"
     wrong_image = tmp_path / "other.exe"
     wrong_image.write_bytes(b"other")
     assert qualify(wrong_image)["available"] is False and reads == []
     old_doc = length.__doc__
     length.__doc__ = "GetLineLength(arg0: int) -> float"
-    assert qualify()["reason_code"] == "PATTERN_BINDING_SIGNATURE_CHANGED:GetLineLength"
+    assert qualify()["reason_code"] == "BUILD_SOURCE_SIGNATURE_CHANGED:pattern_2d_linear"
     length.__doc__ = old_doc + "\n4. GetLineLength(arg0: str) -> float"
-    assert qualify()["reason_code"] == "PATTERN_BINDING_SIGNATURE_CHANGED:GetLineLength"
+    assert qualify()["reason_code"] == "BUILD_SOURCE_SIGNATURE_CHANGED:pattern_2d_linear"
     length.__doc__ = old_doc
 
     design_vertices = [(0, 0), (10, 0), (10, 20), (0, 20)]
@@ -117,7 +122,10 @@ def test_owned_binding_qualifies_real_image_and_readbacks_before_emitting_stage_
 def test_semantic_creator_never_renames_stale_index_and_proves_real_new_zero(tmp_path, monkeypatch):
     image = tmp_path / "creator-image.exe"
     image.write_bytes(b"synthetic qualified creator image")
-    monkeypatch.setattr(helper, "CALIBRATED_EXECUTABLE", hashlib.sha256(image.read_bytes()).hexdigest())
+    records = builds.installed_build_contracts()
+    monkeypatch.setattr(builds, "installed_build_contracts", lambda: tuple(
+        replace(row, executable_sha256=hashlib.sha256(image.read_bytes()).hexdigest()) if row.feature == "pattern_2d_linear" else row
+        for row in records))
     points = [(0, 0), (10, 0), (10, 20), (0, 20)]
     kwargs = {"panel_id": "front", "name": "Front", "paths": [{"id": "outline", "closed": True,
         "edges": [{"id": str(i), "start_mm": list(point), "end_mm": list(points[(i + 1) % 4])}

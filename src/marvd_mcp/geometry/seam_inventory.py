@@ -3,8 +3,10 @@
 Observed live on MD 2026.1.149.58486 (probe journey
 ``sewing-probe-7e042c5e-4c0e-40c2-a10a-f16be7128b49``): ``ExportPatternJSON`` carries
 ``SeamLinePairGroupList`` with, per side, the pattern ``ShapeID``, the ``LineID`` and the
-``Direction`` boolean that was requested. The seamline getters expose only count, membership
-and group name, so this export is the only public route to seam endpoints and direction.
+``Direction`` boolean that was requested. The source is qualified independently of
+the JSON grammar for that exact historical build. The current public seamline
+getters expose only count, membership and group name; they do not replace the
+deprecated exporter as proof of endpoints, intervals or direction.
 
 The observer exports to a fresh artifact path, parses it with the strict schema in
 ``seam_json``, and resolves every exported pattern and line to the native
@@ -26,6 +28,8 @@ from uuid import uuid4
 from ..adapters.md2026_geometry import _index, _object, _rows
 from ..adapters.sewing import NativeSeamEnd, NativeSeamObservation, SeamInventory
 from ..shared.codec import NativeCodec, digest
+from ..shared import build_qualification as builds
+from ..shared.native_semantic_sewing import inventory_backend
 from .model import GeometryError, Point, finite
 from .outline import distance
 from .seam_json import (
@@ -112,6 +116,24 @@ class SeamInventoryObserver:
             raise GeometryError("SEAM_INVENTORY_PATH_COLLISION")
         return path
 
+    def _backend(self, session):
+        # NativeSession caches its authenticated runtime manifest. Do not invoke
+        # a deprecated exporter (or read addressing first) just to discover that
+        # a different executable has no qualified relation observation source.
+        runtime = getattr(session, "_runtime_snapshot", None) or {}
+        identity = session.instance.to_dict() if hasattr(session.instance, "to_dict") else session.instance
+        try:
+            return inventory_backend(executable_sha256=identity.get("executable_identity"),
+                md_build=runtime.get("md_build"), python_abi=runtime.get("python_abi"),
+                signatures=builds.runtime_signatures(runtime,
+                    {("pattern_api", name) for name in builds.SEAM_JSON_SIGNATURES}),
+                source=runtime.get("build_source_contract"))
+        except (ValueError, TypeError, AttributeError) as error:
+            reason = str(error)
+            if not reason.startswith("SEAM_RELATION_BACKEND_"):
+                reason = "SEAM_RELATION_BACKEND_UNAVAILABLE:" + reason
+            raise GeometryError(reason) from error
+
     def _export(self, session, path: Path) -> dict:
         receipt = session.call(
             {
@@ -133,12 +155,16 @@ class SeamInventoryObserver:
             or receipt.get("postcondition_state") not in {"passed", "not_applicable"}
         ):
             raise GeometryError("SEAM_INVENTORY_EXPORT_FAILED")
+        if NativeCodec().decode(receipt.get("result")) is not True:
+            raise GeometryError("SEAM_INVENTORY_EXPORT_UNCONFIRMED")
         if not path.is_file() or path.stat().st_size <= 0:
             raise GeometryError("SEAM_INVENTORY_EXPORT_MISSING")
         try:
             payload = json.loads(path.read_text(encoding="utf-8-sig"))
         except (ValueError, UnicodeError, OSError) as error:
             raise GeometryError("SEAM_INVENTORY_EXPORT_UNREADABLE") from error
+        if type(payload) is not dict or payload.get("Unit") != "mm":
+            raise GeometryError("SEAM_INVENTORY_EXPORT_UNIT_UNQUALIFIED")
         return {"receipt": receipt, "payload": payload}
 
     def _count(self, session) -> int:
@@ -365,6 +391,7 @@ class SeamInventoryObserver:
             or not document_id
         ):
             raise GeometryError("SEAM_INVENTORY_IDENTITY_STALE")
+        backend = self._backend(session)
         rows = [row for row in value.get("patterns", []) if row.get("resolution") == "resolved"]
         if any(type(row.get("index")) is not int for row in rows):
             raise GeometryError("SEAM_INVENTORY_PATTERN_UNRESOLVED")
@@ -412,4 +439,5 @@ class SeamInventoryObserver:
             epoch,
             tuple(records),
             True,
+            backend,
         )

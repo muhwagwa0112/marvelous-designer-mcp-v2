@@ -1,4 +1,4 @@
-"""Physical samples from authenticated parent-owned exports and rest lineage.
+"""Qualified samples from authenticated parent-owned exports and rest lineage.
 
 Acquisition is concrete. The budgeted adaptive port additionally requires the
 real NativeSession's accepted-parent cumulative native budget. An estimated
@@ -16,6 +16,7 @@ from .garment_observation import GarmentMeasurementObserver
 from .garment_quality import evaluate, topology_digest, validate_profile
 from .garment_repair import AdaptiveObservation
 from .garment_rest import GarmentPlanarRestObserver
+from .garment_uv_rest import GarmentUVRestObserver
 from .garment_simulation import OwnedSimulationSource
 from .shared.protocol import ProtocolError
 from .shared.codec import digest
@@ -45,6 +46,8 @@ class GarmentAdaptiveObservationSource:
     observation. It never derives physical identity from matching OBJ topology.
     ``observe`` is the AdaptiveRuntime-shaped port and requires actual accounting
     across the concrete parent's entire call path before any native entry.
+    V2 observations describe serialized artifacts only; the budgeted adaptive
+    port refuses them before export because atomic live capture is unqualified.
     Neither method supplies best-checkpoint restoration or repair authority.
     """
 
@@ -56,7 +59,7 @@ class GarmentAdaptiveObservationSource:
         _require(isinstance(measurement, GarmentMeasurementObserver) and measurement.session is session,
                  "ADAPTIVE_MEASUREMENT_SOURCE_REQUIRED")
         rest = measurement.rest_observer()
-        _require(isinstance(rest, GarmentPlanarRestObserver) and rest.session is session
+        _require(type(rest) in (GarmentPlanarRestObserver, GarmentUVRestObserver) and rest.session is session
                  and rest.measurement is measurement, "ADAPTIVE_PLANAR_REST_SOURCE_REQUIRED")
         _require(isinstance(simulation, OwnedSimulationSource) and simulation.context is context
                  and simulation.session is session, "ADAPTIVE_OWNED_SIMULATION_SOURCE_REQUIRED")
@@ -111,7 +114,7 @@ class GarmentAdaptiveObservationSource:
         self._require_owner(locked_profile)
         before = budget.used
         try:
-            taken = self.acquire(locked_profile=locked_profile)
+            taken = self.acquire(locked_profile=locked_profile, require_live_authority=True)
             _require(NativeJobBudget.require_active(self.session, job_id=self.parent_job_id,
                 limit=self.plan.spec.budget.native_calls) is budget, "ADAPTIVE_NATIVE_BUDGET_SOURCE_CHANGED")
         except Exception as error:
@@ -127,8 +130,8 @@ class GarmentAdaptiveObservationSource:
             "parent_job_id": self.parent_job_id}
         return taken
 
-    def acquire(self, *, locked_profile):
-        """Acquire an unbudgeted physical sample under the existing parent owner.
+    def acquire(self, *, locked_profile, require_live_authority=False):
+        """Acquire a qualified sample under the existing parent owner.
 
         This is not a substitute for AdaptiveRuntime.observe. Installed code may
         use it for observation under its existing session policy. The budgeted
@@ -138,6 +141,8 @@ class GarmentAdaptiveObservationSource:
         # Independent order/units/selection proofs must exist before any export.
         _, scope, _, _, _ = self.measurement._preflight(
             self.context, self.panels, self.plan.spec.avatar_ref)
+        _require(not require_live_authority or not self.measurement._artifact_scope(),
+                 "ADAPTIVE_LIVE_REPAIR_CAPTURE_UNQUALIFIED")
         _require(scope["runtime_fingerprint"] == self.simulation.fingerprint,
                  "ADAPTIVE_SIMULATION_MEASUREMENT_BUILD_CHANGED")
         self.rest._qualify(self.context, capture=False)
@@ -152,8 +157,8 @@ class GarmentAdaptiveObservationSource:
             raw = self.measurement.observe(self.context, expected_panels=self.panels,
                 avatar_ref=self.plan.spec.avatar_ref, phase_key=(self.plan.plan_id, "adaptive_sample", ordinal))
             _require(self.measurement.admits(raw), "ADAPTIVE_MEASUREMENT_NOT_ADMITTED")
-            # current revalidates source-bound *independent* through-simulation
-            # order proof, full target/index/connectivity lineage and epochs.
+            # Renew the route's independent source proof: vertex order on the
+            # planar path, or same-file UV/native geometry on the material path.
             rest = self.rest.current(raw, context=self.context)
             observation = self.measurement.attach_correspondence(raw, context=self.context, plan=self.plan)
             _require(observation.get("rest_correspondence") == rest, "ADAPTIVE_REST_ATTACHMENT_CHANGED")
@@ -179,7 +184,8 @@ class GarmentAdaptiveObservationSource:
                     for i in face) for face in mesh["faces"]), "ADAPTIVE_TRIANGLE_CONNECTIVITY_REQUIRED")
                 positions.extend(deepcopy(mesh["vertices"]))
                 faces.extend([[start + index for index in face] for face in mesh["faces"]])
-                lineage[panel_id] = self.rest._lineage(mesh)
+                lineage[panel_id] = (rest["panels"][panel_id]["source_paths_sha256"]
+                                    if type(self.rest) is GarmentUVRestObserver else self.rest._lineage(mesh))
                 partitions.append({"panel_id": panel_id, "vertex_offset": start,
                                    "vertex_count": len(mesh["vertices"]), "face_count": len(mesh["faces"])})
             _require(len(positions) <= 1_000_000, "ADAPTIVE_GEOMETRY_BUDGET_EXCEEDED")
@@ -188,6 +194,10 @@ class GarmentAdaptiveObservationSource:
                             "session_id", "document_id", "document_generation", "instance",
                             "runtime_fingerprint", "document_epoch", "mesh_epoch", "native_catalog_sha256")}}
             temporal_identity = _geometry_evidence_digest(identity, self.measurement.limits)
+            material_route = type(self.rest) is GarmentUVRestObserver
+            mesh_topology = topology_digest({"vertices": positions, "faces": faces})
+            if material_route:
+                positions, temporal_identity = self.rest.temporal_positions(raw, rest)
             timestamp = time.monotonic()
             _require(math.isfinite(timestamp) and (self._last is None or
                 timestamp > self._last["observed_monotonic"]), "ADAPTIVE_MONOTONIC_TIME_UNOBSERVED")
@@ -202,7 +212,7 @@ class GarmentAdaptiveObservationSource:
             observation["source_receipts"] = deepcopy(receipts)
             quality = evaluate(observation, deepcopy(self.profile))
             sample = {"positions_mm": positions, "faces": faces, "panels": partitions,
-                "topology_sha256": topology_digest({"vertices": positions, "faces": faces}),
+                "topology_sha256": mesh_topology,
                 "temporal_correspondence_sha256": temporal_identity,
                 "temporal_identity_route": "independently_verified_export_vertex_order_v1",
                 "sample_id": str(uuid4()), "observed_monotonic": timestamp,
@@ -210,6 +220,19 @@ class GarmentAdaptiveObservationSource:
                 **{key: raw[key] for key in ("document_id", "document_epoch", "mesh_epoch", "build_key")},
                 "plan_id": self.plan.plan_id, "plan_sha256": self.plan_sha256,
                 "quality_profile_sha256": digest(self.profile)}
+            if material_route:
+                sample.update(temporal_identity_route="qualified_material_coordinates_v1",
+                    material_sample_domain_sha256=temporal_identity, faces=[],
+                    mesh_partitions=partitions, panels=[{"panel_id": name,
+                        "material_sample_count": len(points)} for name, points in sorted(self.rest._points.items())],
+                    persistent_native_vertex_ids_verified=False)
+                if self.measurement._artifact_scope():
+                    sample.update(observation_contract="garment_artifact_convergence_v2",
+                        claim_scope="material_displacement_between_serialized_artifacts",
+                        document_instance=deepcopy(raw["document_instance"]),
+                        sample_identity=deepcopy(raw["sample_identities"]["garment"]),
+                        sample_id=raw["sample_identities"]["garment"]["sample_id"],
+                        live_repair_authority=False)
             self._last = {key: sample[key] for key in (
                 "observed_monotonic", "temporal_correspondence_sha256", "completed_steps")}
             attempt.update(state="observed", sample_id=sample["sample_id"],

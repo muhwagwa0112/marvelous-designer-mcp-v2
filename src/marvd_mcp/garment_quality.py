@@ -122,6 +122,28 @@ def validate_profile(profile):
     return rules
 
 
+def _artifact_provenance(observation):
+    """Validate serialized garment geometry scope, without asserting native time."""
+    from .garment_sample_identity import validate_artifact_sample
+    if observation.get("observation_contract") != "garment_artifact_observation_v2":
+        return False
+    try:
+        sample = validate_artifact_sample(observation["sample_identities"]["garment"])
+        return (observation.get("claim_scope") == "serialized_artifact_geometry"
+            and observation.get("live_repair_authority") is False
+            and observation.get("native_atomic_capture_verified") is False
+            and sample["document_instance"] == observation["document_instance"]
+            and sample["document_instance"]["document_id"] == observation.get("document_id")
+            and sample["artifact"] == observation["artifacts"]["garment"]
+            and sample["export_profile_sha256"] == observation["measurement_profiles"]["garment"]
+            and sample["target_binding"].get("target_kind") == "garment"
+            and bool(observation.get("garments"))
+            and all(mesh.get("source_artifact") == sample["artifact"]
+                    for mesh in observation["garments"].values()))
+    except (ValueError, TypeError, KeyError):
+        return False
+
+
 def _metric(name, value, unit, observation, rule=None, *, sample_count=0, coverage=0,
             method="unavailable", reason=None, availability=None, region=None):
     rule = rule or {}
@@ -131,8 +153,10 @@ def _metric(name, value, unit, observation, rule=None, *, sample_count=0, covera
         value = None
     valid = (available and sample_count > 0 and coverage >= rule.get("minimum_coverage", 1)
              and bool(observation.get("source_receipts"))
-             and type(observation.get("document_epoch")) is int
-             and type(observation.get("mesh_epoch")) is int
+             and (_artifact_provenance(observation) if observation.get("observation_contract")
+                  == "garment_artifact_observation_v2" else
+                  type(observation.get("document_epoch")) is int
+                  and type(observation.get("mesh_epoch")) is int)
              and observation.get("identity_verified") is True
              and (rule.get("region") is None or rule["region"] == region))
     verdict = "unknown"
@@ -148,7 +172,9 @@ def _metric(name, value, unit, observation, rule=None, *, sample_count=0, covera
             "source_receipts": observation.get("source_receipts", []),
             "document_epoch": observation.get("document_epoch"),
             "mesh_epoch": observation.get("mesh_epoch"), "region": region,
-            "threshold": rule or None, "verdict": verdict, "reason_code": reason}
+            "threshold": rule or None, "verdict": verdict, "reason_code": reason,
+            "claim_scope": observation.get("claim_scope", "legacy_epoch_bound_observation"),
+            "live_repair_authority": observation.get("live_repair_authority") is True}
 
 
 def acquire_rest_correspondence(observation):
@@ -161,7 +187,14 @@ def acquire_rest_correspondence(observation):
             or not rest.get("build_key") or rest.get("build_key") != observation.get("build_key")
             or rest.get("source_semantics_verified") is not True):
         return None, "REST_ROUTE_UNQUALIFIED"
-    for key in ("document_epoch", "mesh_epoch", "document_id"):
+    artifact_scope = observation.get("observation_contract") == "garment_artifact_observation_v2"
+    if artifact_scope and (not _artifact_provenance(observation)
+            or rest.get("observation_contract") != "garment_artifact_rest_v2"
+            or rest.get("sample_id") != observation["sample_identities"]["garment"]["sample_id"]
+            or rest.get("document_instance") != observation.get("document_instance")
+            or rest.get("claim_scope") != "serialized_artifact_geometry"):
+        return None, "REST_ACQUISITION_BINDING_REQUIRED"
+    for key in (("document_id",) if artifact_scope else ("document_epoch", "mesh_epoch", "document_id")):
         if rest.get(key) is None or rest[key] != observation.get(key):
             return None, "REST_CORRESPONDENCE_STALE"
     panels = rest.get("panels")
@@ -172,12 +205,20 @@ def acquire_rest_correspondence(observation):
         return None, "VERTEX_ORDER_RETENTION_UNVERIFIED"
     if rest["route"] == "qualified_unpacked_uv" and not rest.get("transform_validation_receipts"):
         return None, "UV_REST_TRANSFORM_UNVERIFIED"
+    if rest.get("claim_scope") == "serialized_artifact_geometry" and (
+            not rest.get("source_artifact_sha256") or rest.get("source_artifact_sha256")
+            != observation.get("artifacts", {}).get("garment", {}).get("sha256")):
+        return None, "REST_SOURCE_ARTIFACT_CHANGED"
     for name, mesh in garments.items():
         bound = panels[name]
         if not isinstance(bound, dict):
             return None, "REST_PANEL_CORRESPONDENCE_INVALID"
         if bound.get("topology_sha256") != topology_digest(mesh):
             return None, "REST_TOPOLOGY_CHANGED"
+        if rest.get("claim_scope") == "serialized_artifact_geometry" and (
+                bound.get("source_artifact_sha256") != rest["source_artifact_sha256"]
+                or mesh.get("source_artifact", {}).get("sha256") != rest["source_artifact_sha256"]):
+            return None, "REST_SOURCE_ARTIFACT_CHANGED"
         corners = bound.get("face_rest2d")
         if not isinstance(corners, list) or len(corners) != len(mesh["faces"]):
             return None, "REST_FACE_CORNER_COUNT_MISMATCH"
@@ -301,6 +342,10 @@ def evaluate(observation, profile=None):
         rule = rules.get("thin_surface_collision")
         region = rule.get("region") if rule else None
         try:
+            if observation.get("observation_contract") == "garment_artifact_observation_v2":
+                # This acquisition path exports roles separately. Neither an
+                # unchanged counter nor byte equality establishes one capture.
+                raise ValueError("SEPARATE_EXPORTS_ARE_NOT_ONE_ARTIFACT_SAMPLE")
             focused = _region_faces(observation, region) if region is not None else None
             clearance = measure_surface_clearance(garments, avatar, focused_faces=focused)
             count = sum(map(len, focused.values())) if focused is not None else total_faces
@@ -363,6 +408,8 @@ def evaluate(observation, profile=None):
         "pass" if required and all(metric["verdict"] == "pass" for metric in required) else "unknown")
     return {"schema_version": 1, "quality_state": state, "metrics": metrics, "errors": errors,
             "observations": details, "quality_profile": profile,
+            "claim_scope": observation.get("claim_scope", "legacy_epoch_bound_observation"),
+            "live_repair_authority": observation.get("live_repair_authority") is True,
             "reason_code": None if state == "pass" else "QUALITY_REQUIREMENTS_UNSATISFIED"}
 
 
