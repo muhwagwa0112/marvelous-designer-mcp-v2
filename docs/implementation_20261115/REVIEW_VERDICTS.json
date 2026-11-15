@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "reviewed_spec_sha256": "70373fe9c307f698ea22a0e7f8d0fd8f90358059ca6f7bcf1280b3e696ee04be",
+  "reviewed_candidate": "v3",
+  "scope": "구현 준비 명세의 완결성",
+  "software_perfection_claim": false,
+  "reviewers": [
+    {
+      "role": "모델링 품질",
+      "verdict": "ACCEPT",
+      "open_blockers": 0,
+      "closed_ids": [
+        "QV1",
+        "QV2",
+        "QV3"
+      ],
+      "final_notes": [
+        "역방향 partial seam의 interval과 traversal 분리",
+        "seam fold 선행조건",
+        "현재 3D drape 보존 조건",
+        "atomic import 이후 rest mapping 재획득"
+      ]
+    },
+    {
+      "role": "완전자동화",
+      "verdict": "ACCEPT",
+      "open_blockers": 0,
+      "closed_ids": [
+        "A1",
+        "A2",
+        "A3",
+        "A4"
+      ],
+      "final_notes": [
+        "ordinary grant부터 native claim까지 연결",
+        "비동기 ack와 client wrapper",
+        "RecipeRunner primitive와 부모 stage",
+        "broker reconciliation과 continuation scheduler"
+      ]
+    },
+    {
+      "role": "안정성",
+      "verdict": "ACCEPT",
+      "open_blockers": 0,
+      "closed_ids": [
+        "S1",
+        "S2",
+        "S3"
+      ],
+      "final_notes": [
+        "정상 simulation slice 진척과 중단 구분",
+        "취소 요청과 terminal cancelled 분리",
+        "prepared request와 signed transport journal 연결"
+      ]
+    }
+  ],
+  "review_rounds": [
+    {
+      "candidate": "v1",
+      "quality": "CHANGES_REQUIRED",
+      "automation": "CHANGES_REQUIRED",
+      "stability": "CHANGES_REQUIRED",
+      "blocker_count": 10
+    },
+    {
+      "candidate": "v2",
+      "spec_sha256": "b435217cf48fdda82dd8cb9ace2114ff8bd9f01583b4b97639d7f70429145126",
+      "quality": "CHANGES_REQUIRED",
+      "remaining_quality_connections": 2,
+      "automation": "ACCEPT",
+      "stability": "ACCEPT"
+    },
+    {
+      "candidate": "v3",
+      "spec_sha256": "70373fe9c307f698ea22a0e7f8d0fd8f90358059ca6f7bcf1280b3e696ee04be",
+      "quality": "ACCEPT",
+      "automation": "ACCEPT",
+      "stability": "ACCEPT",
+      "verification_scope": "직전 미해결 항목과 변경된 두 연결만 확인"
+    }
+  ],
+  "host_conditions": [
+    "MD build별 API 및 plugin 초기화",
+    "rest2D와 3D mesh 대응 및 vertex-order retention",
+    "native partial seam와 fold 의미",
+    "재수입 후 material 및 현재3D 보존",
+    "ordinary writer fencing와 crash recovery",
+    "선택한 consumer에서의 최종 모델 출력"
+  ],
+  "implementation_or_host_tests_executed": false
+}
