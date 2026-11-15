@@ -260,6 +260,8 @@ def test_pid_scoped_observer_rejects_other_targets(tmp_path, alive, monkeypatch)
     client = _client(tmp_path, None, pid=4242)
     pump = {"instance": {"pid": 4242, "process_start_time": 1}, "busy": False}
     client._ensure_pump = lambda request_id, deadline: pump
+    # The frozen request's exact instance is rechecked immediately before publication.
+    client._read_pump = lambda: pump
     monkeypatch.setattr(pump_protocol, "wake_pump", lambda info: True)
     monkeypatch.setattr(pump_protocol, "read_pump", lambda *args, **kwargs: None)
     first = client.submit(PING, Risk.READ_ONLY, timeout=0.1)

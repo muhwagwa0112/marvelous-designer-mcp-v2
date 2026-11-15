@@ -35,6 +35,7 @@ CONTROL_OPS = {
     "events",
     "cancel",
     "shutdown",
+    "authoring_submit", "find_intent", "native_garment_submit",
 }
 
 
@@ -189,6 +190,7 @@ class BrokerService:
     def _worker_loop(self) -> None:
         while not self._stop.is_set():
             try:
+                self.worker.reconcile_pending(max_requests=8, deadline=time.monotonic()+.5)
                 settled = self.worker.run_once()
             except Exception as error:  # noqa: BLE001 - the worker must outlive any job failure
                 self.log("worker_error", {"error": type(error).__name__})
@@ -206,7 +208,7 @@ class BrokerService:
         return None
 
     def handle(self, request: dict, peer=None) -> dict[str, Any]:
-        """Answer one control request. Never touches MD, bootstrap or a writer claim."""
+        """Route broker control; authoring admission observes MD and claims its writer."""
         op = request.get("op")
         if op not in CONTROL_OPS:
             return {"status": "rejected", "reason_code": "op_unknown"}
@@ -223,6 +225,37 @@ class BrokerService:
             if type(response_limit) is not int or response_limit <= 0:
                 raise ValueError("PUBLIC_RESPONSE_LIMIT_INVALID")
             response_limit = min(response_limit, self.max_frame_bytes, MAX_FRAME_BYTES)
+            if op == "native_garment_submit":
+                from .garment import admit_native_garment_request
+                from .store import public_job_status
+                return public_job_status(admit_native_garment_request(args["request"], store=self.store),
+                                         max_bytes=response_limit)
+            if op == "authoring_submit":
+                from .authoring import register_authoring_session, revoke_unsubmitted_grant, validate_request
+                from .store import public_job_status
+                kind, intent = args["kind"], args["request"]
+                validate_request(kind, intent)
+                existing = self.store.find_intent(intent["intent_id"], args.get("payload_sha256"))
+                if existing is not None:
+                    return public_job_status(existing, max_bytes=response_limit)
+                grant = register_authoring_session(intent, intent["approval_receipt"],
+                    intent["approval_receipt"]["scope"]["instance"], store=self.store)
+                try:
+                    if grant["grant_id"] != intent["grant_id"]:
+                        raise ValueError("AUTHORING_GRANT_ID_MISMATCH")
+                    value = self.store.submit_intent(kind, intent, intent_id=intent["intent_id"],
+                                                     payload_sha256=args.get("payload_sha256"))
+                except Exception:
+                    # A transaction can have committed before status projection failed.
+                    # Existing intent publication wins over a lost submit acknowledgement.
+                    existing = self.store.find_intent(intent["intent_id"])
+                    if existing is not None:
+                        return public_job_status(existing, max_bytes=response_limit)
+                    revoke_unsubmitted_grant(self.store, grant)
+                    raise
+                return public_job_status(value, max_bytes=response_limit)
+            if op == "find_intent":
+                return control.find_intent(root=self.root, **args)
             if op == "submit":
                 # Waiting is performed by BrokerClient after durable acceptance;
                 # this single pipe loop must remain available to other callers.

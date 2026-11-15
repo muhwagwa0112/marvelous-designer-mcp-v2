@@ -343,7 +343,7 @@ def _whole_document_mapping(before, after):
     ]
 
 
-def prepare_retopology(module, kwargs, binding):
+def prepare_retopology(module, kwargs, binding, *, load_module=importlib.import_module):
     """Resolve the fixed action and the real selected document before native entry."""
     observer = module._observer
     app, objects = observer._objects()
@@ -365,7 +365,7 @@ def prepare_retopology(module, kwargs, binding):
         or type(inspect_only) is not bool
     ):
         raise ValueError('QT_RETOPOLOGY_ARGUMENT_INVALID')
-    pattern = importlib.import_module('pattern_api')
+    pattern = load_module('pattern_api')
     inventory = [(i, pattern.GetPatternPieceName(i)) for i in range(pattern.GetPatternCount())]
     if any(value >= len(inventory) for value in indices):
         raise ValueError('QT_RETOPOLOGY_TARGET_STALE')
@@ -455,7 +455,7 @@ def prepare_retopology(module, kwargs, binding):
         # resolved now; enabled state is required again immediately before entry.
         finalize_action = resolve_finalize(require_enabled=False)
     if finalize or inspect_only:
-        fabric = importlib.import_module('fabric_api')
+        fabric = load_module('fabric_api')
         catalog_before = _pattern_catalog(pattern, fabric)
         if inventory != [(row['index'], row['name']) for row in catalog_before] or selected != [
             row['selected'] for row in catalog_before

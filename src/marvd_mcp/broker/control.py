@@ -75,3 +75,22 @@ def events(
 
 def cancel(job_id: str, *, root: Path | None = None, max_bytes: int = MAX_FRAME_BYTES) -> dict:
     return public_job_status(_store(root).cancel(job_id), max_bytes=max_bytes)
+
+
+def find_intent(intent_id: str, payload_sha256: str | None = None, *, root=None) -> dict:
+    """MD-free recovery of a public immutable intent; never submit or schedule work."""
+    store = _store(root)
+    value = store.find_intent(intent_id)
+    native = False
+    if value is None:
+        value = store.find_native_garment(intent_id)
+        native = value is not None
+    if value is None:
+        return {"status": "not_found", "intent_id": intent_id, "backend": "broker"}
+    actual = value["payload_sha256"] if native else value["request"]["plan"].get("public_payload_sha256", value["payload_sha256"])
+    if payload_sha256 is not None and payload_sha256 != actual:
+        raise ValueError("AUTHORING_INTENT_PAYLOAD_CONFLICT")
+    return {"status": "ok", "backend": "broker", "job_id": value["job_id"],
+            "job": {"id": value["job_id"]}, "intent_id": intent_id, "payload_sha256": actual,
+            "state_root": str(_store(root).root.resolve()), "survives_disconnect": True,
+            "job_state": value["state"]}

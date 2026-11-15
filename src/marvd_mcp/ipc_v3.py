@@ -311,6 +311,27 @@ class DispatcherClientV3:
             request_id, submitted=True, reason=reason, native_started=bool(row["native_started"])
         )
 
+    def authenticated_request(self, request_id):
+        """Read the original signed request without publishing or native work."""
+        return validate_request(self.coordinator.get_request(request_id)["payload"],
+                                self.secret, instance=self.paths.instance)
+
+    def authenticated_receipt(self, request_id, *, expected_request=None):
+        """Return only the signed correlated journal receipt, with no native wake."""
+        try:
+            row = self.coordinator.get_request(request_id)
+        except LookupError:
+            return None
+        request = validate_request(row["payload"], self.secret, instance=self.paths.instance)
+        if expected_request is not None and canonical_bytes(request) != canonical_bytes(expected_request):
+            raise ProtocolError("NATIVE_JOB_BUDGET_REQUEST_CORRELATION_CHANGED")
+        if row["receipt"] is None:
+            self.reconcile_request(request_id)
+            row = self.coordinator.get_request(request_id)
+        if row["receipt"] is None:
+            return None
+        return validate_receipt(row["receipt"], request, self.secret)
+
     def reconcile_request(self, request_id: str) -> dict[str, Any]:
         """Observe persisted receipt/markers. Never publish, trigger, claim, or call native."""
         row = self.coordinator.get_request(request_id)

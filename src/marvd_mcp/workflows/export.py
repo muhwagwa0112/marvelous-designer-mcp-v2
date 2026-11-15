@@ -55,6 +55,19 @@ class ExportRunner:
     native unknown is never upgraded using subsequently discovered files.
     """
 
+    @staticmethod
+    def observe_ordinary_obj(authority, profile, binding, *, runtime_fingerprint,
+                             request_id, expected_scope):
+        """Read an existing ordinary export using its own signed broker authority.
+
+        Installed code supplies profile/binding; public wire payloads cannot
+        supply executable adapters. This entry submits no work and borrows no
+        fixture session or queue receipt identity.
+        """
+        from ..ordinary_export_observation import OrdinaryObjExportObserver
+        return OrdinaryObjExportObserver(authority, profile, binding,
+            runtime_fingerprint=runtime_fingerprint).observe(request_id, expected_scope=expected_scope)
+
     def __init__(
         self,
         session: ExportSession,
@@ -68,6 +81,7 @@ class ExportRunner:
         consumer: Callable | None = None,
         limits: InspectionLimits = _DEFAULT_LIMITS,
         normalize_identical_mtl: bool = False,
+        quality_observer: Callable | None = None,
     ):
         self.session = session
         self.output_root = Path(os.path.abspath(output_root))
@@ -77,6 +91,7 @@ class ExportRunner:
         self.protected_paths = tuple(Path(os.path.abspath(p)) for p in protected_paths)
         self.inspectors = dict(inspectors or {})
         self.consumer = consumer
+        self.quality_observer = quality_observer
         self.limits = limits
         if type(normalize_identical_mtl) is not bool:
             raise ExportError('MTL_NORMALIZATION_POLICY_INVALID')
@@ -115,6 +130,7 @@ class ExportRunner:
             require_uv=profile.require_uv,
             require_materials=profile.require_materials,
             consumer_id=profile.consumer_id,
+            quality_profile=profile.quality,
             # The installed mesh-export bindings declare `calibration_options_explicit`;
             # this profile path performs that explicit validation in
             # compile_export_options above, so both claims are true here.
@@ -139,6 +155,7 @@ class ExportRunner:
         require_materials: bool = False,
         consumer_id: str | None = None,
         observed_preconditions: tuple[str, ...] = (),
+        quality_profile=None,
     ) -> dict:
         """Animation integration seam, also used by run().
 
@@ -165,8 +182,8 @@ class ExportRunner:
             raise ExportError("FORMAT_INSPECTOR_UNAVAILABLE", format)
         if self.normalize_identical_mtl and format != 'obj':
             raise ExportError('MTL_NORMALIZATION_REQUIRES_OBJ')
-        if required_level == "consumer" and (self.consumer is None or not consumer_id):
-            raise ExportError("CONSUMER_UNAVAILABLE")
+        if required_level == "consumer" and not consumer_id:
+            raise ExportError("CONSUMER_ID_REQUIRED")
         metadata = loads(canonical_bytes(metadata))
         if required_level == "consumer":
             validate_consumer_expectation(metadata.get("consumer_expectation"))
@@ -183,6 +200,10 @@ class ExportRunner:
             "reason_code": None,
             "evidence_origin": self.session.evidence_origin,
             "original_protection": "not_checked",
+            "artifact_complete": False,
+            "quality_complete": False,
+            "production_ready": False,
+            "consumer_state": "unverified",
         }
         area = None
         native_submitted = False
@@ -302,9 +323,15 @@ class ExportRunner:
                     consumer=self.consumer,
                     consumer_id=consumer_id,
                     consumer_context=metadata,
+                    quality_profile=quality_profile,
+                    quality_observer=self.quality_observer,
                     limits=self.limits,
                 )
                 record["verification"] = verification
+                record["artifact_complete"] = verification.get("artifact_complete", False)
+                record["quality"] = verification.get("quality")
+                record["quality_complete"] = (verification.get("quality") or {}).get("complete", False)
+                record["consumer_state"] = verification["levels"]["consumer"]
                 for original in originals:
                     checked_path(Path(original["path"]), (Path(original["path"]).parent,))
                     current = file_record(Path(original["path"]), self.limits)
@@ -331,7 +358,9 @@ class ExportRunner:
                     limits=self.limits,
                 )
                 record.update(
-                    status="completed", complete=True, completion_manifest=str(completion)
+                    status="completed", complete=True, completion_manifest=str(completion),
+                    production_ready=record["quality_complete"],
+                    success_scope="profile_quality_verified" if record["quality_complete"] else "artifact_bundle_verified",
                 )
         except Exception as exc:
             # No retries and no deletion/promotion of partial artifacts.

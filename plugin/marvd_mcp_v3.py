@@ -34,6 +34,9 @@ from .shared.bootstrap import (
 from .shared.codec import NativeCodec, NativeField, NativeType, canonical_bytes, digest, loads
 from .shared.config_codec import compute_config_digest, load_bridge_config, read_secret
 from .shared.protocol import InstanceIdentity, strict_uuid, validate_request
+from .shared import native_instrumentation as _native_instrumentation
+from .shared.native_call_budget import CONTRACT as NATIVE_BUDGET_CONTRACT
+from .shared.pattern_exchange import is_scene_replacing_pattern_api
 from .state.coordinator import InstanceCoordinator
 from .state.db import StateDatabase
 
@@ -95,9 +98,42 @@ _REFUSAL_CODES = frozenset(
         "FENCE_AUTHORITY_UNREADABLE",
         "FENCE_JOB_MISMATCH",
         "FENCE_STEP_MISMATCH",
+        "NATIVE_CALL_ACCOUNTING_CONTRACT_UNSUPPORTED",
+        "NATIVE_CALL_ACCOUNTING_CALLBACK_ROUTE_UNSUPPORTED",
+        "NATIVE_CALL_ACCOUNTING_HELPER_ROUTE_UNAVAILABLE",
+        "NATIVE_CALL_ACCOUNTING_MUTATION_TAIL_UNSUPPORTED",
+        "NATIVE_CALL_BUDGET_INSUFFICIENT",
+        "SCENE_REPLACEMENT_DESTRUCTIVE_EFFECT_REQUIRED",
+        "NATIVE_JOB_BUDGET_RESERVATION_MISMATCH",
+        "NATIVE_JOB_BUDGET_RESERVED_REQUEST_CHANGED",
+        "NATIVE_JOB_BUDGET_RESERVATION_UNAVAILABLE",
     }
 )
 _SESSIONS: dict[str, dict[str, Any]] = {}
+_BOOTSTRAP_BUILDS: dict[str, dict[str, Any]] = {}
+_native_import = _native_instrumentation.import_module
+# Source bounds of the SDK calls in the corresponding readbacks below. These
+# reserve the successful mandatory tail; only actual entered calls are reported.
+_NATIVE_READBACK_BOUNDS = {
+    "cpu_simulation_quality_matches": 1,
+    "qt_recording_mode_matches": 0,
+    "arrangement_position_matches": 2,
+    "arrangement_selection_observed": 3,
+    "pattern_json_exported": 0,
+    "seam_pair_group_observed": 2,
+    "created_pattern_index_observed": 2,
+    "added_fabric_index_observed": 2,
+    "animation_frame_matches": 1,
+    "animation_layer_recorded": 16,
+    "fixed_steps_completed": 0,
+    "new_project_observed": 2,
+    "project_path_matches": 3,
+    "fabric_name_matches": 1,
+    "pattern_name_matches": 1,
+    "fabric_assignment_matches_scope": 1,
+    "artifact_presence": 0,
+    "fresh_project_artifact": 1,
+}
 
 
 def _main_thread() -> None:
@@ -188,6 +224,11 @@ def _legacy_helpers(path: Path, config: dict[str, Any]) -> dict[str, Any]:
             "_canonical": canonical_bytes,
         }
     )
+    # Only this private definition namespace uses the instrumented import port.
+    # Neither importlib nor any SDK module in the MD process is monkeypatched.
+    namespace["importlib"] = _native_instrumentation.ImportPort()
+    namespace["_import"] = _native_import
+    namespace["_V3_NATIVE_IMPORT_PORT"] = _native_import
     return namespace
 
 
@@ -215,7 +256,7 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
 
     option_types = []
     try:
-        api_types = importlib.import_module("ApiTypes")
+        api_types = _native_import("ApiTypes")
     except ImportError:
         api_types = None
     # Only two reviewed, needed option constructors and their documented fields.
@@ -243,7 +284,7 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
             ]
             if len(members) > 1024:
                 raise ValueError('OPTION_DESCRIPTOR_INVENTORY_LIMIT')
-            option = constructor()
+            option = _native_instrumentation.invoke(constructor)
             for field_name, documented_type in field_types.items():
                 observation = {
                     "name": field_name,
@@ -251,7 +292,7 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
                     "default_observed": False,
                 }
                 try:
-                    value = getattr(option, field_name)
+                    value = _native_instrumentation.field_get(option, field_name)
                     observation["runtime_type"] = type(value).__name__
                     if type(value) in (str, int, float, bool) or value is None:
                         canonical_bytes(value)
@@ -306,10 +347,10 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
                     }
                 )
             probe["members"] = sorted(fields, key=lambda row: row["name"])
-            # Value-object read of exactly the observed member names, the same shape the
-            # two reviewed option types use. No further discovery, no native call.
+            # Construct exactly the reviewed type and read only observed members.
+            # Constructors and native property descriptors use the active counter.
             if probe["members"]:
-                option = candidate()
+                option = _native_instrumentation.invoke(candidate)
                 probe["constructor_called"] = True
                 probe["instance_fields_read"] = True
                 observed = []
@@ -323,7 +364,7 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
                         "error": None,
                     }
                     try:
-                        value = getattr(option, member["name"])
+                        value = _native_instrumentation.field_get(option, member["name"])
                         entry["runtime_type"] = type(value).__name__
                         if type(value) in (str, int, float, bool) or value is None:
                             canonical_bytes(value)
@@ -341,6 +382,13 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
         usd_option_probe.append(probe)
     return {
         "protocol_version": 3,
+        "native_call_budget_contract": NATIVE_BUDGET_CONTRACT,
+        "native_call_budget_scope_contract": "native_session_parent_v1",
+        "native_call_budget_unsupported_routes": ["callback_contract"],
+        "native_call_budget_bounded_postcondition_adapters": sorted(_NATIVE_READBACK_BOUNDS),
+        "native_call_budget_unsupported_mutation_routes": [
+            "workflow_except_save_project_checkpoint", "postcondition_without_source_native_tail_bound"],
+        "native_call_budget_entry_scope": "python_to_sdk_calls_constructors_and_native_option_descriptors",
         "state_root": str(helpers["STATE_ROOT"]),
         "md_build": build_text,
         "md_build_source": observed_build["source"],
@@ -381,7 +429,7 @@ def _native_codec(binding: dict[str, Any]) -> NativeCodec:
             raise ValueError("OPTION_TYPE_NOT_ALLOWED")
         if not isinstance(fields, dict):
             raise ValueError("OPTION_FIELDS_INVALID")
-        module = importlib.import_module("ApiTypes")
+        module = _native_import("ApiTypes")
         native_type = getattr(module, type_name, None)
         if not isinstance(native_type, type):
             raise ValueError("OPTION_TYPE_UNAVAILABLE")
@@ -392,13 +440,14 @@ def _native_codec(binding: dict[str, Any]) -> NativeCodec:
             approved_fields.append(
                 NativeField(
                     name,
-                    lambda value, field=name: getattr(value, field),
+                    lambda value, field=name: _native_instrumentation.field_get(value, field),
                     _field_validator(kind),
-                    lambda value, item, field=name: setattr(value, field, item),
+                    lambda value, item, field=name: _native_instrumentation.field_set(value, field, item),
                 )
             )
         registrations.append(
-            NativeType(type_name, native_type, tuple(approved_fields), native_type)
+            NativeType(type_name, native_type, tuple(approved_fields),
+                       lambda native_type=native_type: _native_instrumentation.invoke(native_type))
         )
     return NativeCodec(tuple(registrations))
 
@@ -444,6 +493,11 @@ def _binding(request: dict[str, Any], bindings: dict[str, Any], profile: str) ->
         }
     ):
         raise ValueError("EFFECT_CONTRACT_UNRESOLVED")
+    if (is_scene_replacing_pattern_api(operation.get("module"), operation.get("function"))
+            and "destructive" not in effects):
+        # Historical profiles described these as ordinary setters. Reject that
+        # stale contract before argument constructors, snapshots or any SDK read.
+        raise ValueError("SCENE_REPLACEMENT_DESTRUCTIVE_EFFECT_REQUIRED")
     if binding.get("return_rule") not in {
         "GetterValue",
         "BooleanSuccess",
@@ -595,7 +649,7 @@ def _prepare_call(request: dict[str, Any], binding: dict[str, Any], helpers: dic
     )
     args, kwargs = decoded["args"], decoded["kwargs"]
     if operation["kind"] == "api":
-        module = importlib.import_module(operation["module"])
+        module = _native_import(operation["module"])
         function = getattr(module, operation["function"], None)
         if not callable(function):
             raise ValueError("NATIVE_BINDING_UNAVAILABLE")
@@ -620,7 +674,7 @@ def _prepare_call(request: dict[str, Any], binding: dict[str, Any], helpers: dic
         module = helpers.get('V3_QT_OBSERVATION')
         if module is None:
             raise ValueError(helpers.get('V3_QT_UNAVAILABLE') or 'QT_OBSERVATION_UNAVAILABLE')
-        return prepare_retopology(module, kwargs, binding), codec
+        return prepare_retopology(module, kwargs, binding, load_module=_native_import), codec
     if workflow == "runtime_manifest":
         if kwargs:
             raise ValueError("PROBE_ARGUMENTS_NOT_ALLOWED")
@@ -639,11 +693,11 @@ def _prepare_call(request: dict[str, Any], binding: dict[str, Any], helpers: dic
     if workflow == 'internal_shape_records':
         from .shared.internal_shape import approved_internal_records
 
-        getter = importlib.import_module('utility_api').GetInternalShapeInformation
+        getter = _native_import('utility_api').GetInternalShapeInformation
 
         def read_records():
             index = kwargs['query_index']
-            count = importlib.import_module('pattern_api').GetPatternCount()
+            count = _native_import('pattern_api').GetPatternCount()
             if type(count) is not int or not index < count:
                 raise ValueError('INTERNAL_RECORD_PATTERN_TARGET_STALE')
             result = approved_internal_records(getter(index))
@@ -682,6 +736,10 @@ def _prepare_postcondition(
     Returned callable runs immediately after the same native call, before the final
     receipt releases the coordinator. Unsupported scopes are rejected beforehand.
     """
+    if is_scene_replacing_pattern_api(operation.get("module"), operation.get("function")):
+        # No installed source observer proves new scene content/3D/material state.
+        # A stale count/name/path adapter must never run as replacement proof.
+        return None
     required = binding.get("required_postconditions", [])
     adapter = binding.get("postcondition_adapter")
     project_api = (operation["kind"], operation.get("module"), operation.get("function")) == (
@@ -716,7 +774,7 @@ def _prepare_postcondition(
             or mode != 0
         ):
             raise ValueError('SIMULATION_QUALITY_CPU_SCOPE_REQUIRED')
-        getter = getattr(importlib.import_module('utility_api'), 'GetSimulationQuality', None)
+        getter = getattr(_native_import('utility_api'), 'GetSimulationQuality', None)
         if not callable(getter):
             raise ValueError('SIMULATION_QUALITY_READBACK_UNAVAILABLE')
 
@@ -805,15 +863,15 @@ def _prepare_postcondition(
     if adapter == 'fabric_material_properties_changed':
         from .shared.fabric_readback import prepare_replace_readback
 
-        return prepare_replace_readback(operation, execution_guard, importlib.import_module)
+        return prepare_replace_readback(operation, execution_guard, _native_import)
     if adapter == 'pattern_point_absolute_moved':
         from .shared.pattern_dimension import prepare_point_move
 
-        return prepare_point_move(operation, execution_guard, importlib.import_module)
+        return prepare_point_move(operation, execution_guard, _native_import)
     from .shared.advanced_primitives import ADAPTERS, prepare_advanced_readback
 
     if adapter in ADAPTERS:
-        return prepare_advanced_readback(operation, adapter, importlib.import_module)
+        return prepare_advanced_readback(operation, adapter, _native_import)
     if adapter == 'arrangement_position_matches':
         if (operation['kind'], operation['module'], operation['function']) != (
             'api',
@@ -821,7 +879,7 @@ def _prepare_postcondition(
             'SetArrangementPosition',
         ):
             raise ValueError('READBACK_CONTRACT_MISMATCH')
-        module = importlib.import_module('pattern_api')
+        module = _native_import('pattern_api')
         index = _argument(operation, 0, 'arg0')
         keys = ('ArrangementOffsetX', 'ArrangementOffsetY', 'ArrangementOffsetZ')
         expected = [_argument(operation, i + 1, 'arg' + str(i + 1)) for i in range(3)]
@@ -863,7 +921,7 @@ def _prepare_postcondition(
             raise ValueError('READBACK_CONTRACT_MISMATCH')
         from .shared.arrangement import FIELDS, select_arrangement
 
-        module = importlib.import_module('pattern_api')
+        module = _native_import('pattern_api')
         pattern_index, point_index = (
             _argument(operation, 0, 'arg0'),
             _argument(operation, 1, 'arg1'),
@@ -946,8 +1004,8 @@ def _prepare_postcondition(
                 )
             ):
                 raise ValueError('STATIC_OBJ_IMPORT_OPTIONS_INVALID')
-        exports = importlib.import_module('export_api')
-        patterns = importlib.import_module('pattern_api')
+        exports = _native_import('export_api')
+        patterns = _native_import('pattern_api')
         if exports.GetAvatarCount() != 0:
             raise ValueError('AVATAR_IMPORT_REQUIRES_EMPTY_AVATAR_SCENE')
         pattern_count = patterns.GetPatternCount()
@@ -990,9 +1048,9 @@ def _prepare_postcondition(
             'ImportZpac',
         ):
             raise ValueError('READBACK_CONTRACT_MISMATCH')
-        patterns = importlib.import_module('pattern_api')
-        exports = importlib.import_module('export_api')
-        utility = importlib.import_module('utility_api')
+        patterns = _native_import('pattern_api')
+        exports = _native_import('export_api')
+        utility = _native_import('utility_api')
         getter = getattr(utility, 'GetProjectFilePathW', None) or getattr(
             utility, 'GetProjectFilePath', None
         )
@@ -1084,7 +1142,7 @@ def _prepare_postcondition(
                 )
             ):
                 raise ValueError('INTERNAL_SHAPE_STRAIGHT_POINTS_REQUIRED')
-        getter = importlib.import_module('pattern_api').GetPatternInputInformation
+        getter = _native_import('pattern_api').GetPatternInputInformation
         before = getter(pattern_index)
         children(indexed_pattern(before))
 
@@ -1093,7 +1151,7 @@ def _prepare_postcondition(
             # Optional, separately labelled SDK metadata observation. Never read
             # arbitrary returned object properties or turn metadata into geometry.
             try:
-                types = importlib.import_module('utility_api').GetInternalShapeInformation(
+                types = _native_import('utility_api').GetInternalShapeInformation(
                     pattern_index
                 )
                 observed['observation']['return_type_metadata'] = returned_type_metadata(types)
@@ -1171,7 +1229,7 @@ def _prepare_postcondition(
             raise ValueError("READBACK_CONTRACT_MISMATCH")
         if set(required) - {"seam_pair_group_observed"}:
             raise ValueError("READBACK_CONTRACT_MISMATCH")
-        module = importlib.import_module("pattern_api")
+        module = _native_import("pattern_api")
         count = module.GetSeamlinePairGroupCount
         name = getattr(module, "GetSeamlinePairGroupName", None)
         first_pattern = _argument(operation, 0, "arg0")
@@ -1214,7 +1272,7 @@ def _prepare_postcondition(
         )
         if (operation["module"], operation["function"]) != expected_route:
             raise ValueError("READBACK_CONTRACT_MISMATCH")
-        module = importlib.import_module(expected_route[0])
+        module = _native_import(expected_route[0])
         count = (
             (lambda: module.GetPatternCount())
             if pattern
@@ -1262,7 +1320,7 @@ def _prepare_postcondition(
         expected = _argument(operation, 0, "_frame")
         if type(expected) not in (int, float):
             raise ValueError("ANIMATION_FRAME_INVALID")
-        getter = getattr(importlib.import_module("utility_api"), getters[operation["function"]])
+        getter = getattr(_native_import("utility_api"), getters[operation["function"]])
         before = getter()
 
         def readback(value):
@@ -1287,7 +1345,7 @@ def _prepare_postcondition(
             raise ValueError("READBACK_CONTRACT_MISMATCH")
         from .shared.cloth_coordinates import checked_coordinates, full_cloth_observation
 
-        module = importlib.import_module("utility_api")
+        module = _native_import("utility_api")
 
         def sample():
             buffer: list = []
@@ -1324,7 +1382,7 @@ def _prepare_postcondition(
         end = _argument(operation, 1, "_endFrame")
         if type(start) not in (int, float) or type(end) not in (int, float):
             raise ValueError("ANIMATION_RANGE_INVALID")
-        module = importlib.import_module("utility_api")
+        module = _native_import("utility_api")
 
         def ranges():
             observed = []
@@ -1416,8 +1474,8 @@ def _prepare_postcondition(
             or binding["return_rule"] != "VoidReadback"
         ):
             raise ValueError("READBACK_CONTRACT_MISMATCH")
-        utility = importlib.import_module("utility_api")
-        patterns = importlib.import_module("pattern_api")
+        utility = _native_import("utility_api")
+        patterns = _native_import("pattern_api")
         getter = getattr(utility, "GetProjectFilePathW", None) or getattr(
             utility, "GetProjectFilePath", None
         )
@@ -1459,7 +1517,7 @@ def _prepare_postcondition(
         expected = Path(_argument(operation, 0, "filePath")).resolve()
         if expected.suffix.lower() != ".zprj" or not expected.is_file():
             raise ValueError("PROJECT_INPUT_MISSING")
-        utility = importlib.import_module("utility_api")
+        utility = _native_import("utility_api")
         getter = getattr(utility, "GetProjectFilePathW", None) or getattr(
             utility, "GetProjectFilePath", None
         )
@@ -1483,8 +1541,8 @@ def _prepare_postcondition(
                 )
             ):
                 raise ValueError('PROJECT_APPEND_SCOPE_UNQUALIFIED')
-            patterns = importlib.import_module('pattern_api')
-            exports = importlib.import_module('export_api')
+            patterns = _native_import('pattern_api')
+            exports = _native_import('export_api')
             if patterns.GetPatternCount() != 0 or exports.GetAvatarCount() != 0:
                 raise ValueError('PROJECT_APPEND_REQUIRES_EMPTY_GEOMETRY')
 
@@ -1545,7 +1603,7 @@ def _prepare_postcondition(
             raise ValueError('READBACK_CONTRACT_MISMATCH')
         index = _argument(operation, 0, 'arg0')
         expected = _argument(operation, 1, 'arg1')
-        getter = importlib.import_module('fabric_api').GetFabricNameW
+        getter = _native_import('fabric_api').GetFabricNameW
 
         def readback(value):
             actual = getter(index)
@@ -1573,7 +1631,7 @@ def _prepare_postcondition(
         expected = _argument(operation, 1, "_patternName")
         if type(index) is not int or index < 0 or type(expected) is not str:
             raise ValueError("READBACK_ARGUMENT_INVALID")
-        getter = importlib.import_module("pattern_api").GetPatternPieceName
+        getter = _native_import("pattern_api").GetPatternPieceName
 
         def readback(value):
             after = getter(index)
@@ -1604,7 +1662,7 @@ def _prepare_postcondition(
             raise ValueError("COLORWAY_SCOPE_ADAPTER_REQUIRED")
         if type(index) is not int or index < 0 or type(fabric) is not int or fabric < 0:
             raise ValueError("READBACK_ARGUMENT_INVALID")
-        getter = importlib.import_module("fabric_api").GetFabricIndexForPattern
+        getter = _native_import("fabric_api").GetFabricIndexForPattern
 
         def readback(value):
             after = getter(index)
@@ -1719,7 +1777,7 @@ def _prepare_postcondition(
             roots.append(Path(config["state_root"]) / "checkpoints")
         if not any(root in path.parents for root in roots):
             raise ValueError("PROJECT_OUTPUT_ROOT_REJECTED")
-        utility = importlib.import_module("utility_api")
+        utility = _native_import("utility_api")
         project_path_getter = getattr(utility, "GetProjectFilePathW", None) or getattr(
             utility, "GetProjectFilePath", None
         )
@@ -1828,14 +1886,18 @@ def _evaluate_call(
     request: dict[str, Any], binding: dict[str, Any], call, readback, codec: NativeCodec
 ) -> dict[str, Any]:
     """Adapt actual same-request observations to the shared semantic evaluator."""
+    replacement = is_scene_replacing_pattern_api(
+        request["operation"].get("module"), request["operation"].get("function"))
     value, error, observed = None, None, None
     try:
         value = call()
     except Exception as exc:
         error = exc
-    if error is None:
+    if error is None and not replacement:
         value = _normalize_native_value(request["operation"], binding, value)
     required = tuple(binding.get("required_postconditions", ()))
+    if replacement:
+        required = ("pattern_scene_replacement_readback",)
     if not required and binding.get("postcondition_adapter"):
         required = (binding["postcondition_adapter"],)
     if not required and binding["return_rule"] in {"VoidReadback", "ArtifactSet"}:
@@ -1843,7 +1905,7 @@ def _evaluate_call(
             "readback" if binding["return_rule"] == "VoidReadback" else "artifact_bundle_complete",
         )
     observations = {name: "unavailable" for name in required}
-    if readback is not None:
+    if readback is not None and not replacement:
         try:
             observed = readback(value)
             observations = {name: observed["matched"] for name in required}
@@ -1878,7 +1940,9 @@ def _evaluate_call(
         # Capture with verified unchanged selection/catalog has no net native
         # change. Keep effects unknown on failed/unavailable readback;
         # successful inspection is never a retopology-Apply receipt.
-        effect_observation="none"
+        effect_observation="unknown"
+        if replacement
+        else "none"
         if inspection_completed
         else "partial"
         if observed and not observed["matched"] and observed["changed"]
@@ -1894,6 +1958,27 @@ def _evaluate_call(
             ],
         }
     return result
+
+
+def _quarantine_pattern_scene_replacement(request, result, *, primary_started, plugin_session=None):
+    """Retain the raw return without upgrading an entered replacement to proof."""
+    operation = request["operation"]
+    if not primary_started or not is_scene_replacing_pattern_api(
+            operation.get("module"), operation.get("function")):
+        return
+    observation = {"possible_scene_replacement": True,
+        "prior_document_id": request["document_id"], "prior_document_identity_invalidated": True,
+        "scene_content_verified": False, "current_3d_verified": False,
+        "material_preservation_verified": False}
+    result.update(effect_state="unknown", postcondition_state="unavailable",
+                  reason_code="SCENE_REPLACEMENT_READBACK_UNAVAILABLE", artifacts=[])
+    result["result"] = {"$codec": "map", "items": [
+        ["native_return", result["result"]],
+        ["postcondition", NativeCodec().encode(observation)]]}
+    if plugin_session is not None:
+        plugin_session.pop("document_binding", None)
+        plugin_session["scene_replacement_quarantine"] = {
+            "request_id": request["request_id"], **observation}
 
 
 def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], helpers) -> None:
@@ -2019,7 +2104,7 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
         )
         if type(expected_hash) is not str or len(expected_hash) != 64:
             raise ValueError(geometry_scope + '_GEOMETRY_GUARD_REQUIRED')
-        current = importlib.import_module('pattern_api').GetPatternInputInformation(
+        current = _native_import('pattern_api').GetPatternInputInformation(
             guard['pattern']['index']
         )
         if digest(current) != expected_hash:
@@ -2037,7 +2122,7 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
             raise ValueError('ARRANGEMENT_GUARD_REQUIRED')
         if selected['index'] != _argument(operation, 1, 'arg1'):
             raise ValueError('ARRANGEMENT_TARGET_STALE')
-        module = importlib.import_module('pattern_api')
+        module = _native_import('pattern_api')
         catalog = module.GetArrangementList()
         select_arrangement(catalog, index=selected['index'], name=selected['name'])
         if (
@@ -2070,7 +2155,7 @@ def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], he
             arguments[position] for position in positions
         ]:
             raise ValueError("SEAM_TARGET_STALE")
-        module = importlib.import_module("pattern_api")
+        module = _native_import("pattern_api")
         for entry, line in zip(guarded, seam_lines, strict=False):
             index = entry.get("index")
             if type(index) is not int or index < 0 or line.get("pattern_index") != index:
@@ -2169,6 +2254,80 @@ def _command_fence_scope(
     return _HeldFenceGuard(guard, lambda held: held.release())
 
 
+def _dispatch_counter(request):
+    control = request.get("native_call_budget")
+    if control is None:
+        return None
+    # The strict signed protocol validates the complete parent-chain metadata.
+    # Native enforces this dispatch allowance; the trusted session ledger owns
+    # cumulative parent accounting from correlated authenticated receipts.
+    if (type(control) is not dict or control.get("contract") != NATIVE_BUDGET_CONTRACT
+            or type(control.get("limit")) is not int or control["limit"] < 0):
+        raise ValueError("NATIVE_CALL_ACCOUNTING_CONTRACT_UNSUPPORTED")
+    return _native_instrumentation.DispatchCounter(control["limit"])
+
+
+def _assert_accounted_routes(request, binding, helpers, counter):
+    if counter is None:
+        return
+    if "callback_contract" in binding:
+        raise ValueError("NATIVE_CALL_ACCOUNTING_CALLBACK_ROUTE_UNSUPPORTED")
+    operation = request["operation"]
+    needs_helpers = (bool(set(binding["effects"]) - {"scene_read"})
+                     or (operation["kind"] == "workflow"
+                         and operation["workflow"] in SAFE_LEGACY_WORKFLOWS | {"runtime_manifest"}))
+    if needs_helpers and helpers.get("_V3_NATIVE_IMPORT_PORT") is not _native_import:
+        raise ValueError("NATIVE_CALL_ACCOUNTING_HELPER_ROUTE_UNAVAILABLE")
+    _native_mutation_reservation(operation, binding)
+
+
+def _native_mutation_reservation(operation, binding):
+    if not set(binding["effects"]) - {"scene_read"}:
+        return 1 if operation["kind"] == "api" else 0
+    if (operation["kind"] == "workflow" and operation["workflow"] == "qt_retopology"
+            and operation["kwargs"].get("inspect_only") is True):
+        return 0  # Source route forbids selection changes and Apply/Convert.
+    if operation["kind"] == "workflow" and operation["workflow"] not in {"save_project", "checkpoint"}:
+        raise ValueError("NATIVE_CALL_ACCOUNTING_MUTATION_TAIL_UNSUPPORTED")
+    required = binding.get("required_postconditions", [])
+    adapter = binding.get("postcondition_adapter")
+    if adapter is None and len(required) == 1:
+        adapter = required[0]
+    if (adapter is None and operation.get("module") == "export_api"
+            and operation.get("function") == "ExportZPrjW" and "fresh_project_artifact" in required):
+        adapter = "fresh_project_artifact"
+    if adapter is None:
+        if required or binding["return_rule"] in {"VoidReadback", "ArtifactSet"}:
+            raise ValueError("NATIVE_CALL_ACCOUNTING_MUTATION_TAIL_UNSUPPORTED")
+        return 1  # One approved SDK primary, with no mandatory readback.
+    if adapter not in _NATIVE_READBACK_BOUNDS:
+        raise ValueError("NATIVE_CALL_ACCOUNTING_MUTATION_TAIL_UNSUPPORTED")
+    tail = _NATIVE_READBACK_BOUNDS[adapter]
+    if adapter == "artifact_presence" and operation["kind"] == "workflow":
+        tail = 1  # The project workflow also reads its active native path.
+    if adapter == "project_path_matches":
+        options = _argument(operation, 1, "loadOption")
+        if not (isinstance(options, dict) and options.get("fields", {}).get("bAppend") is True):
+            tail = 1
+    return 1 + tail
+
+
+def _reserve_native_mutation_tail(counter, operation, binding):
+    if counter is not None:
+        counter.ensure(_native_mutation_reservation(operation, binding))
+
+
+def _finish_native_accounting(counter, result):
+    if counter is not None:
+        result["native_call_budget"] = counter.to_dict()
+        if counter.used > 0:
+            result["native_started"] = True
+            # The approved primary was not called, but its read-only guards did
+            # enter native. Preserve known no mutation and the refusal reason.
+            if result["api_outcome"] == "not_called":
+                result["api_outcome"] = "failed"
+
+
 def dispatch_one(
     *,
     config: dict[str, Any],
@@ -2244,10 +2403,28 @@ def dispatch_one(
         request = claimed_request
         started = False
         binding = None
+        counter = _dispatch_counter(request)
+        accounting_scope = None
+        journal_started = False
+
+        def mark_native_entry():
+            nonlocal journal_started
+            if not journal_started:
+                port.mark_native_started(request_id)
+                journal_started = True
+
+        if counter is not None:
+            counter.before_entry = mark_native_entry
         try:
             if request["config_sha256"] != compute_config_digest(config):
                 raise ValueError("CONFIG_HASH_MISMATCH")
             binding = _binding(request, bindings, config["profile_id"])
+            if counter is not None:
+                from .shared.native_budget_reservation import validate_parent_budget_reservation
+                validate_parent_budget_reservation(coordinator.database.path, request)
+            _assert_accounted_routes(request, binding, helpers, counter)
+            accounting_scope = _native_instrumentation.scope(counter)
+            accounting_scope.__enter__()
             if "callback_contract" in binding:
                 if plugin_session is None:
                     raise ValueError("CALLBACK_SESSION_LIFETIME_REQUIRED")
@@ -2311,10 +2488,13 @@ def dispatch_one(
                 },
             }
             _assert_execution_guard(guard_request, binding, helpers)
+            _reserve_native_mutation_tail(counter, native_request["operation"], binding)
             with _command_fence_scope(request, instance=instance, config=config):
-                port.mark_native_started(request_id)
+                mark_native_entry()
                 started = True
                 result = _evaluate_call(native_request, binding, call, readback, codec)
+                if counter is not None and counter.blocked:
+                    raise ValueError("NATIVE_CALL_BUDGET_INSUFFICIENT")
         except Exception as error:
             # Exception strings can contain paths/credentials; expose a fixed code.
             reason = (
@@ -2333,6 +2513,14 @@ def dispatch_one(
                 evidence_origin="md_native" if started else "host_observation",
             ).to_dict()
             result["reason_code"] = reason
+            if counter is not None and counter.blocked:
+                result["reason_code"] = "NATIVE_CALL_BUDGET_INSUFFICIENT"
+        finally:
+            if accounting_scope is not None:
+                accounting_scope.__exit__(None, None, None)
+        _quarantine_pattern_scene_replacement(request, result, primary_started=started,
+                                             plugin_session=plugin_session)
+        _finish_native_accounting(counter, result)
         return port.write_result(request_id, result)
     return None
 
@@ -2462,6 +2650,8 @@ def dispatch_one_v4(
         try:
             with port.claim(request_id) as claimed:
                 started = False
+                counter = _dispatch_counter(request)
+                accounting_scope = None
                 try:
                     native_request = {
                         **request,
@@ -2475,6 +2665,12 @@ def dispatch_one_v4(
                         },
                     }
                     binding = _binding(request, bindings, config["profile_id"])
+                    if counter is not None:
+                        from .shared.native_budget_reservation import validate_parent_budget_reservation
+                        validate_parent_budget_reservation(database.path, request)
+                    _assert_accounted_routes(request, binding, helpers, counter)
+                    accounting_scope = _native_instrumentation.scope(counter)
+                    accounting_scope.__enter__()
                     from .shared.call_binding import normalize_call
 
                     native_request["operation"] = normalize_call(
@@ -2489,8 +2685,11 @@ def dispatch_one_v4(
                         helpers=helpers,
                     )
                     _assert_execution_guard(request, binding, helpers)
+                    _reserve_native_mutation_tail(counter, native_request["operation"], binding)
                     started = True
                     result = _evaluate_call(native_request, binding, call, readback, codec)
+                    if counter is not None and counter.blocked:
+                        raise ValueError("NATIVE_CALL_BUDGET_INSUFFICIENT")
                     entry_state = "returned"
                 except Exception as error:
                     # Exception strings can contain paths/credentials; expose a fixed code.
@@ -2514,7 +2713,14 @@ def dispatch_one_v4(
                         evidence_origin="md_native" if started else "host_observation",
                     ).to_dict()
                     result["reason_code"] = reason
+                    if counter is not None and counter.blocked:
+                        result["reason_code"] = "NATIVE_CALL_BUDGET_INSUFFICIENT"
                     entry_state = "entry_committed"
+                finally:
+                    if accounting_scope is not None:
+                        accounting_scope.__exit__(None, None, None)
+                _quarantine_pattern_scene_replacement(request, result, primary_started=started)
+                _finish_native_accounting(counter, result)
                 return port.write_receipt(
                     claimed,
                     result,
@@ -2596,6 +2802,34 @@ def _pending_bootstrap_ticket(
         return None
 
 
+def _bootstrap_build(actual):
+    key = digest({name: actual[name] for name in ("pid", "process_created_at", "executable_identity")})
+    if key in _BOOTSTRAP_BUILDS:
+        return loads(canonical_bytes(_BOOTSTRAP_BUILDS[key]))
+    md_build = {"value": None, "source": None, "observed": False}
+    utility = _native_import("utility_api")
+    for name in ("GetCLOVersion", "GetVersion"):
+        function = getattr(utility, name, None)
+        if callable(function):
+            try:
+                value = function()
+                canonical_bytes(value)
+                if type(value) not in (str, int) or not str(value):
+                    continue
+                md_build = {"value": value, "source": "utility_api." + name, "observed": True}
+                break
+            except Exception:
+                continue
+    if not md_build["observed"] and actual.get("executable_version"):
+        md_build = {
+            "value": actual["executable_version"],
+            "source": "executable_version_resource",
+            "observed": True,
+        }
+    _BOOTSTRAP_BUILDS[key] = loads(canonical_bytes(md_build))
+    return md_build
+
+
 def main(
     sidecar_path: str, bundle_id: str, wrapper_path: str, *, resident: bool = False
 ) -> dict[str, Any] | None:
@@ -2660,27 +2894,9 @@ def main(
         for name in ("pid", "process_created_at", "executable_identity")
     ):
         raise ValueError("PLUGIN_PROCESS_IDENTITY_CHANGED")
-    # Version is observed from the real MD API, never inferred from a fixture.
-    md_build = {"value": None, "source": None, "observed": False}
-    utility = importlib.import_module("utility_api")
-    for name in ("GetCLOVersion", "GetVersion"):
-        function = getattr(utility, name, None)
-        if callable(function):
-            try:
-                value = function()
-                canonical_bytes(value)
-                if type(value) not in (str, int) or not str(value):
-                    continue
-                md_build = {"value": value, "source": "utility_api." + name, "observed": True}
-                break
-            except Exception:
-                continue
-    if not md_build["observed"] and actual.get("executable_version"):
-        md_build = {
-            "value": actual["executable_version"],
-            "source": "executable_version_resource",
-            "observed": True,
-        }
+    # Fresh OS process identity was checked above. Version SDK calls occur only
+    # once in bootstrap, never as free work before a later accepted request.
+    md_build = _bootstrap_build(actual)
     session["helpers"]["V3_MD_BUILD"] = md_build
     session["helpers"]["V3_BUNDLE_ID"] = bundle_id
     # Runtime contracts identify executable plugin code independently of the

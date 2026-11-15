@@ -139,6 +139,11 @@ def build_domain_factories(bridge):
             consumer=consumer,
             inspectors=inspectors,
             normalize_identical_mtl=config.get('normalize_identical_mtl', False),
+            quality_observer=(
+                (lambda mesh, context: bridge.observation_adapters[config['quality_observer']](
+                    session, mesh, context
+                )) if config.get('quality_observer') in bridge.observation_adapters else None
+            ),
         )
 
         def execute(payload, *, cancel=lambda: False):
@@ -237,6 +242,7 @@ def build_domain_factories(bridge):
                 timeout_per_call=payload.get("timeout_per_call", 120),
             )
 
+        execute.recipe_runner = runner
         return execute
 
     def make_simulation(session, config):
@@ -934,6 +940,7 @@ def build_domain_factories(bridge):
         return FixtureRunner(session, configuration('qualification', profile_id)).handler()
 
     from .motion_observation import bind_motion_domain_factory
+    from .native_garment import NativeGarmentAuthoringFactory
 
     return {
         "export": export_factory,
@@ -943,4 +950,5 @@ def build_domain_factories(bridge):
         "advanced": advanced_factory,
         "qualification": qualification_factory,
         "avatar": avatar_factory,
+        "garment_authoring": NativeGarmentAuthoringFactory(bridge, recipe_factory),
     }

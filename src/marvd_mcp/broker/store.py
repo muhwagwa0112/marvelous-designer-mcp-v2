@@ -31,10 +31,11 @@ SELECTED_BYTES = 24 * 1024
 RESULT_FIELDS = (
     "status", "reason_code", "reason", "error", "effect_state", "api_outcome",
     "postcondition_state", "native_started", "execution_state", "applied", "changed",
+    "quality_state", "delivery_state", "production_ready", "artifact_complete", "success_scope",
     "completed_steps", "failed_steps", "total_steps", "calls", "counts", "path",
     "output_path", "artifact_path", "format", "artifacts", "cancelled",
     "budget_exceeded", "duration_ms", "request_id", "document_id", "error_message",
-    "plan_status", "phase", "mutations", "inspection_status",
+    "plan_status", "phase", "mutations", "inspection_status", "native_call_budget",
 )
 STEP_FIELDS = ("index", "id", "step_id", *RESULT_FIELDS)
 READ_FIELDS = (
@@ -138,6 +139,10 @@ def _project_fields(value, fields) -> dict:
                 name[:80]: count for name, count in islice(item.items(), 20)
                 if type(name) is str and type(count) in (int, float)
             }
+        elif key == "native_call_budget" and type(item) is dict:
+            answer[key] = _project_fields(item, (
+                "contract", "enforced", "scope", "limit", "used", "remaining",
+                "prepare_discovery_included"))
         elif key == "artifacts" and type(item) is list:
             answer[key] = [
                 _project_fields(artifact, ("path", "output_path", "format", "status"))
@@ -302,6 +307,10 @@ CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS native_garment_intents (
+    intent_id TEXT PRIMARY KEY, payload_sha256 TEXT NOT NULL,
+    job_id TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS ownership (
     instance_key TEXT PRIMARY KEY,
     leadership_epoch INTEGER NOT NULL,
@@ -360,6 +369,75 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE INDEX IF NOT EXISTS documents_identity ON documents(document_id);
 """
 
+AUTHORING_SCHEMA_VERSION = 2
+AUTHORING_SCHEMA = """
+CREATE TABLE IF NOT EXISTS authoring_sessions (
+    grant_id TEXT PRIMARY KEY, intent_id TEXT NOT NULL UNIQUE, policy_id TEXT NOT NULL,
+    approval_json TEXT NOT NULL, grant_json TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS authoring_owners (
+    instance_key TEXT PRIMARY KEY, grant_id TEXT NOT NULL, generation INTEGER NOT NULL,
+    state TEXT NOT NULL, active_request TEXT
+);
+CREATE TABLE IF NOT EXISTS authoring_intents (
+    intent_id TEXT PRIMARY KEY, payload_sha256 TEXT NOT NULL,
+    payload_json TEXT NOT NULL, job_id TEXT NOT NULL UNIQUE, created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS authoring_parents (
+    job_id TEXT PRIMARY KEY, intent_id TEXT NOT NULL UNIQUE,
+    current_attempt_id TEXT, version INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS authoring_attempts (
+    id TEXT PRIMARY KEY, parent_job_id TEXT NOT NULL, job_id TEXT NOT NULL,
+    previous_attempt_id TEXT, stage_id TEXT NOT NULL, context_json TEXT NOT NULL,
+    state TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL, settled_at REAL
+);
+CREATE INDEX IF NOT EXISTS authoring_attempt_parent ON authoring_attempts(parent_job_id);
+CREATE TABLE IF NOT EXISTS authoring_dispatches (
+    id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE,
+    request_sha256 TEXT NOT NULL, envelope_json TEXT NOT NULL,
+    state TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 0,
+    prepared_at REAL NOT NULL, publishing_at REAL, sent_at REAL, entered_at REAL,
+    receipt_json TEXT, settlement_json TEXT
+);
+CREATE INDEX IF NOT EXISTS authoring_dispatch_pending ON authoring_dispatches(state, prepared_at);
+"""
+
+
+def _immutable_json(value) -> tuple[str, str]:
+    """Canonical finite JSON for stored plans and signed transport envelopes."""
+    from ..shared.codec import canonical_bytes
+
+    encoded = canonical_bytes(value)
+    if len(encoded) > MAX_FRAME_BYTES:
+        raise ValueError("AUTHORING_PAYLOAD_TOO_LARGE")
+    return encoded.decode("utf-8"), hashlib.sha256(encoded).hexdigest()
+
+
+def _authoring_context(context: dict) -> dict:
+    required = {
+        "compiled_plan_sha256", "capability_key", "document_identity", "document_epoch",
+        "owner_generation", "checkpoint_id", "slice_start", "slice_end", "carry",
+        "confirmed_prefix", "grant_id",
+    }
+    if type(context) is not dict or not required <= set(context):
+        raise ValueError("AUTHORING_CONTEXT_INCOMPLETE")
+    for key in ("document_epoch", "owner_generation", "slice_start", "slice_end"):
+        if type(context[key]) is not int or context[key] < 0:
+            raise ValueError("AUTHORING_CONTEXT_INTEGER_INVALID")
+    if context["slice_end"] <= context["slice_start"]:
+        raise ValueError("AUTHORING_SLICE_INVALID")
+    for key in ("compiled_plan_sha256", "capability_key", "grant_id"):
+        if type(context[key]) is not str or not context[key]:
+            raise ValueError("AUTHORING_CONTEXT_IDENTITY_INVALID")
+    if type(context["document_identity"]) is not dict or not context["document_identity"]:
+        raise ValueError("AUTHORING_DOCUMENT_IDENTITY_MISSING")
+    if type(context["carry"]) is not dict or type(context["confirmed_prefix"]) is not list:
+        raise ValueError("AUTHORING_PREFIX_INVALID")
+    encoded, _ = _immutable_json(context)
+    return json.loads(encoded)
+
 
 def broker_root() -> Path:
     override = os.environ.get("MARVD_BROKER_ROOT")
@@ -375,13 +453,46 @@ class JobStore:
         self.root.mkdir(parents=True, exist_ok=True)
         self.path = self.root / "jobs.sqlite3"
         self.clock = clock
+        self.read_only = False
         with self.connect() as connection:
-            connection.executescript(SCHEMA)
+            # Lock before version admission: a competing new writer cannot be downgraded
+            # between the version read and this writer's additive migration.
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                has_meta = connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
+                ).fetchone()
+                version = connection.execute(
+                    "SELECT value FROM meta WHERE key='authoring_schema_version'"
+                ).fetchone() if has_meta else None
+                if version and version[0] > AUTHORING_SCHEMA_VERSION:
+                    connection.execute("COMMIT")
+                    self.read_only = True
+                    return
+                # execute(), rather than executescript(), keeps DDL and version admission
+                # in the same transaction (executescript commits any existing transaction).
+                for statement in (SCHEMA + AUTHORING_SCHEMA).split(";"):
+                    if statement.strip():
+                        connection.execute(statement)
+                connection.execute(
+                    "INSERT INTO meta(key,value) VALUES('authoring_schema_version',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (AUTHORING_SCHEMA_VERSION,),
+                )
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
 
     def connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(str(self.path), timeout=10.0, isolation_level=None)
+        connection = sqlite3.connect(
+            self.path.resolve().as_uri() + "?mode=ro" if self.read_only else str(self.path),
+            timeout=10.0, isolation_level=None, uri=self.read_only,
+        )
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
+        if not self.read_only:
+            connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA busy_timeout=10000")
         return connection
 
@@ -433,6 +544,440 @@ class JobStore:
         if row is None:
             raise LookupError("JOB_NOT_FOUND")
         return row
+
+    def submit_intent(
+        self, kind: str, request: dict, *, intent_id: str, payload_sha256: str | None = None
+    ) -> dict:
+        """Insert the immutable intent and queued job in one transaction, or find it."""
+        if type(kind) is not str or not kind.startswith("authoring."):
+            raise ValueError("AUTHORING_JOB_KIND_INVALID")
+        if type(intent_id) is not str or not intent_id or len(intent_id) > 256:
+            raise ValueError("AUTHORING_INTENT_ID_INVALID")
+        if type(request) is not dict:
+            raise ValueError("AUTHORING_REQUEST_INVALID")
+        payload, computed = _immutable_json({"kind": kind, "request": request})
+        if payload_sha256 is not None and payload_sha256 != computed:
+            raise ValueError("AUTHORING_PAYLOAD_HASH_MISMATCH")
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = connection.execute(
+                    "SELECT job_id,payload_sha256 FROM authoring_intents WHERE intent_id=?",
+                    (intent_id,),
+                ).fetchone()
+                if existing:
+                    if existing["payload_sha256"] != computed:
+                        raise ValueError("AUTHORING_INTENT_PAYLOAD_CONFLICT")
+                    identifier, duplicate = existing["job_id"], True
+                else:
+                    identifier, duplicate = str(uuid.uuid4()), False
+                    now = self.clock()
+                    connection.execute(
+                        "INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) "
+                        "VALUES(?,?,?,?,?,?)",
+                        (identifier, kind, _immutable_json(request)[0], "queued", now, now),
+                    )
+                    connection.execute(
+                        "INSERT INTO authoring_intents VALUES(?,?,?,?,?)",
+                        (intent_id, computed, payload, identifier, now),
+                    )
+                    connection.execute(
+                        "INSERT INTO authoring_parents(job_id,intent_id) VALUES(?,?)",
+                        (identifier, intent_id),
+                    )
+                    self._event(connection, identifier, "submitted", {
+                        "kind": kind, "intent_id": intent_id, "payload_sha256": computed,
+                    })
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return dict(self.status(identifier), duplicate=duplicate, intent_id=intent_id,
+                    payload_sha256=computed)
+
+    def submit_native_garment(self, request):
+        """Atomic immutable ordinary-native intent; no native work or fixture grant."""
+        intent_id = request.get("intent_id")
+        if type(intent_id) is not str or not intent_id or len(intent_id) > 256:
+            raise ValueError("NATIVE_GARMENT_INTENT_INVALID")
+        payload, computed = _immutable_json(request)
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute("SELECT * FROM native_garment_intents WHERE intent_id=?", (intent_id,)).fetchone()
+                if row:
+                    if row["payload_sha256"] != computed:
+                        raise ValueError("NATIVE_GARMENT_INTENT_SCOPE_CONFLICT")
+                    identifier = row["job_id"]
+                else:
+                    identifier, now = str(uuid.uuid4()), self.clock()
+                    connection.execute("INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) VALUES(?,?,?,'queued',?,?)",
+                                       (identifier, "domain.garment", payload, now, now))
+                    connection.execute("INSERT INTO native_garment_intents VALUES(?,?,?)", (intent_id, computed, identifier))
+                    self._event(connection, identifier, "submitted", {"kind": "domain.garment", "intent_id": intent_id,
+                                                                         "payload_sha256": computed})
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return dict(self.status(identifier), intent_id=intent_id, payload_sha256=computed)
+
+    def find_native_garment(self, intent_id):
+        with self.connect() as connection:
+            row = connection.execute("SELECT * FROM native_garment_intents WHERE intent_id=?", (intent_id,)).fetchone()
+        return dict(self.status(row["job_id"]), intent_id=intent_id, payload_sha256=row["payload_sha256"]) if row else None
+
+    def find_intent(self, intent_id: str, payload_sha256: str | None = None) -> dict | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT job_id,payload_sha256 FROM authoring_intents WHERE intent_id=?",
+                (intent_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        if payload_sha256 is not None and row["payload_sha256"] != payload_sha256:
+            raise ValueError("AUTHORING_INTENT_PAYLOAD_CONFLICT")
+        return dict(self.status(row["job_id"]), intent_id=intent_id,
+                    payload_sha256=row["payload_sha256"])
+
+    @staticmethod
+    def _attempt_row(connection, attempt_id):
+        row = connection.execute(
+            "SELECT * FROM authoring_attempts WHERE id=?", (attempt_id,)
+        ).fetchone()
+        if row is None:
+            raise LookupError("AUTHORING_ATTEMPT_NOT_FOUND")
+        return row
+
+    def inspect_attempt(self, attempt_id: str) -> dict:
+        with self.connect() as connection:
+            row = dict(self._attempt_row(connection, attempt_id))
+            rows = connection.execute(
+                "SELECT * FROM authoring_dispatches WHERE attempt_id=? ORDER BY prepared_at,id",
+                (attempt_id,),
+            ).fetchall()
+        row["context"] = json.loads(row.pop("context_json"))
+        row["dispatches"] = [self._dispatch_dict(item) for item in rows]
+        return row
+
+    @staticmethod
+    def _dispatch_dict(row) -> dict:
+        result = dict(row)
+        for source, target in (("envelope_json", "envelope"), ("receipt_json", "receipt"),
+                               ("settlement_json", "settlement")):
+            raw = result.pop(source)
+            result[target] = json.loads(raw) if raw else None
+        return result
+
+    def begin_attempt(
+        self, job_id: str, stage_id: str, *, context: dict, attempt_id: str | None = None
+    ) -> dict:
+        self._validate(job_id)
+        if type(stage_id) is not str or not stage_id:
+            raise ValueError("AUTHORING_STAGE_ID_INVALID")
+        context = _authoring_context(context)
+        identifier = attempt_id or str(uuid.uuid4())
+        self._validate(identifier)
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                parent = connection.execute(
+                    "SELECT * FROM authoring_parents WHERE job_id=?", (job_id,)
+                ).fetchone()
+                job = self._row(connection, job_id)
+                if parent is None or parent["current_attempt_id"] is not None:
+                    raise ValueError("AUTHORING_ATTEMPT_ALREADY_EXISTS")
+                if job["cancel_requested"] or job["state"] not in {"queued", "running"}:
+                    raise ValueError("AUTHORING_PARENT_NOT_RUNNABLE")
+                connection.execute(
+                    "INSERT INTO authoring_attempts(id,parent_job_id,job_id,stage_id,context_json,"
+                    "state,created_at) VALUES(?,?,?,?,?,?,?)",
+                    (identifier, job_id, job_id, stage_id, _immutable_json(context)[0],
+                     "prepared", self.clock()),
+                )
+                connection.execute(
+                    "UPDATE authoring_parents SET current_attempt_id=?,version=version+1 "
+                    "WHERE job_id=? AND current_attempt_id IS NULL", (identifier, job_id),
+                )
+                self._event(connection, job_id, "attempt_prepared", {"attempt_id": identifier})
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return self.inspect_attempt(identifier)
+
+    def record_prepared(
+        self, attempt_id: str, envelope: dict, *, dispatch_id: str | None = None,
+        expected_version: int | None = None,
+    ) -> dict:
+        encoded, hashed = _immutable_json(envelope)
+        request_id = envelope.get("request_id") if type(envelope) is dict else None
+        self._validate(request_id)
+        identifier = dispatch_id or str(uuid.uuid4())
+        self._validate(identifier)
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                attempt = self._attempt_row(connection, attempt_id)
+                if expected_version is not None and attempt["version"] != expected_version:
+                    raise ValueError("AUTHORING_ATTEMPT_VERSION_CONFLICT")
+                parent = self._row(connection, attempt["parent_job_id"])
+                active = connection.execute(
+                    "SELECT current_attempt_id FROM authoring_parents WHERE job_id=?",
+                    (attempt["parent_job_id"],),
+                ).fetchone()
+                if (
+                    parent["cancel_requested"] or parent["state"] in TERMINAL_STATES
+                    or active is None or active[0] != attempt_id
+                    or attempt["state"] not in {"prepared", "running"}
+                ):
+                    raise ValueError("AUTHORING_ATTEMPT_NOT_RUNNABLE")
+                pending = connection.execute(
+                    "SELECT 1 FROM authoring_dispatches WHERE attempt_id=? AND state!='settled'",
+                    (attempt_id,),
+                ).fetchone()
+                if pending:
+                    raise ValueError("AUTHORING_DISPATCH_UNSETTLED")
+                connection.execute(
+                    "INSERT INTO authoring_dispatches(id,attempt_id,request_id,request_sha256,"
+                    "envelope_json,state,prepared_at) VALUES(?,?,?,?,?,?,?)",
+                    (identifier, attempt_id, request_id, hashed, encoded, "prepared", self.clock()),
+                )
+                connection.execute(
+                    "UPDATE authoring_attempts SET state='running',version=version+1 WHERE id=?",
+                    (attempt_id,),
+                )
+                self._event(connection, attempt["parent_job_id"], "dispatch_prepared", {
+                    "dispatch_id": identifier, "attempt_id": attempt_id,
+                    "request_id": request_id, "request_sha256": hashed,
+                })
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+            row = connection.execute(
+                "SELECT * FROM authoring_dispatches WHERE id=?", (identifier,)
+            ).fetchone()
+        return self._dispatch_dict(row)
+
+    def mark_dispatch(self, dispatch_id: str, state: str, *, expected_version: int) -> dict:
+        transitions = {"publishing": {"prepared"}, "published": {"publishing"},
+                       "entered": {"publishing", "published"}}
+        timestamp = {"publishing": "publishing_at", "published": "sent_at", "entered": "entered_at"}
+        if state not in transitions:
+            raise ValueError("AUTHORING_DISPATCH_STATE_INVALID")
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT * FROM authoring_dispatches WHERE id=?", (dispatch_id,)
+                ).fetchone()
+                if row is None or row["version"] != expected_version or row["state"] not in transitions[state]:
+                    raise ValueError("AUTHORING_DISPATCH_VERSION_CONFLICT")
+                if state == "publishing":
+                    attempt = self._attempt_row(connection, row["attempt_id"])
+                    parent = self._row(connection, attempt["parent_job_id"])
+                    if parent["cancel_requested"] or parent["state"] in TERMINAL_STATES:
+                        raise ValueError("AUTHORING_PARENT_NOT_RUNNABLE")
+                connection.execute(
+                    "UPDATE authoring_dispatches SET state=?,version=version+1,"
+                    + timestamp[state] + "=? WHERE id=? AND version=?",
+                    (state, self.clock(), dispatch_id, expected_version),
+                )
+                connection.execute("COMMIT")
+                row = connection.execute(
+                    "SELECT * FROM authoring_dispatches WHERE id=?", (dispatch_id,)
+                ).fetchone()
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return self._dispatch_dict(row)
+
+    def pending_dispatches(self, *, limit: int = 20) -> list[dict]:
+        _bounded_int(limit, 1, 200, "AUTHORING_PENDING_LIMIT_INVALID")
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM authoring_dispatches WHERE state!='settled' ORDER BY prepared_at,id LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [self._dispatch_dict(row) for row in rows]
+
+    def settle_attempt(
+        self, attempt_id: str, *, request_id: str, receipt: dict, expected_version: int,
+        validate_receipt,
+    ) -> dict:
+        """Adopt a correlated receipt once; this method never schedules native work.
+
+        The trusted transport validator returns an authenticated projection, not a caller's
+        approval boolean. The signed receipt itself remains immutable beside that projection.
+        """
+        if not callable(validate_receipt):
+            raise ValueError("AUTHORING_RECEIPT_VALIDATOR_REQUIRED")
+        encoded, _ = _immutable_json(receipt)
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                attempt = self._attempt_row(connection, attempt_id)
+                if attempt["version"] != expected_version:
+                    raise ValueError("AUTHORING_ATTEMPT_VERSION_CONFLICT")
+                dispatch = connection.execute(
+                    "SELECT * FROM authoring_dispatches WHERE attempt_id=? AND request_id=?",
+                    (attempt_id, request_id),
+                ).fetchone()
+                if dispatch is None:
+                    raise ValueError("AUTHORING_RECEIPT_REQUEST_MISMATCH")
+                if dispatch["state"] == "settled":
+                    raise ValueError("AUTHORING_ATTEMPT_ALREADY_SETTLED")
+                envelope = json.loads(dispatch["envelope_json"])
+                context = json.loads(attempt["context_json"])
+                projection = validate_receipt(envelope, receipt, context)
+                if (
+                    type(projection) is not dict or projection.get("authenticated") is not True
+                    or projection.get("request_id") != request_id
+                    or type(projection.get("native_started")) is not bool
+                    or projection.get("effect_state") not in {"none", "partial", "applied", "unknown"}
+                    or projection.get("postcondition_state") not in {
+                        "passed", "failed", "not_checked", "not_applicable", "unavailable",
+                    }
+                ):
+                    raise ValueError("AUTHORING_RECEIPT_UNVERIFIED")
+                status = projection.get("status")
+                if status not in {"ok", "error", "precondition_failed", "unknown_outcome", "cancelled"}:
+                    raise ValueError("AUTHORING_SETTLEMENT_STATUS_INVALID")
+                unknown = (
+                    status == "unknown_outcome" or projection["effect_state"] == "unknown"
+                    or (status == "ok" and projection["postcondition_state"] not in {"passed", "not_applicable"})
+                )
+                state = "unknown" if unknown else "confirmed" if status == "ok" else "failed"
+                parent = self._row(connection, attempt["parent_job_id"])
+                # Cancellation changes the parent projection, never the actual native receipt.
+                if parent["cancel_requested"] and not unknown:
+                    state = "cancelled"
+                connection.execute(
+                    "UPDATE authoring_dispatches SET state=?,version=version+1,"
+                    "receipt_json=?,settlement_json=? WHERE id=?",
+                    ("observing" if unknown else "settled", encoded,
+                     _immutable_json(projection)[0], dispatch["id"]),
+                )
+                connection.execute(
+                    "UPDATE authoring_attempts SET state=?,version=version+1,settled_at=? "
+                    "WHERE id=? AND version=?",
+                    (state, self.clock(), attempt_id, expected_version),
+                )
+                if state == "cancelled":
+                    result = {
+                        "status": "cancelled", "job_state": "cancelled",
+                        "effect_state": projection["effect_state"], "native_receipt": receipt,
+                        "settlement": projection,
+                    }
+                    connection.execute(
+                        "UPDATE jobs SET state='cancelled',result_json=?,updated_at=? WHERE id=?",
+                        (_immutable_json(result)[0], self.clock(), attempt["parent_job_id"]),
+                    )
+                self._event(connection, attempt["parent_job_id"], "attempt_settled", {
+                    "attempt_id": attempt_id, "request_id": request_id, "state": state,
+                    "receipt_sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+                })
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return self.inspect_attempt(attempt_id)
+
+    def create_continuation(
+        self, attempt_id: str, *, expected_version: int, context: dict, validate_context,
+    ) -> dict:
+        """CAS a verified prefix into one new queued attempt; never replay its dispatch."""
+        from ..shared.codec import canonical_bytes
+
+        if not callable(validate_context):
+            raise ValueError("AUTHORING_CONTEXT_VALIDATOR_REQUIRED")
+        context = _authoring_context(context)
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                previous = self._attempt_row(connection, attempt_id)
+                if previous["version"] != expected_version or previous["state"] != "confirmed":
+                    raise ValueError("AUTHORING_CONTINUATION_UNCONFIRMED")
+                parent = self._row(connection, previous["parent_job_id"])
+                active = connection.execute(
+                    "SELECT * FROM authoring_parents WHERE job_id=?", (parent["id"],)
+                ).fetchone()
+                if (
+                    parent["cancel_requested"] or parent["state"] in {"cancelled", "completed", "failed"}
+                    or active["current_attempt_id"] != attempt_id
+                ):
+                    raise ValueError("AUTHORING_CONTINUATION_PARENT_STOPPED")
+                rows = connection.execute(
+                    "SELECT * FROM authoring_dispatches WHERE attempt_id=?", (attempt_id,)
+                ).fetchall()
+                if not rows or any(row["state"] != "settled" for row in rows):
+                    raise ValueError("AUTHORING_CONTINUATION_DISPATCH_UNSETTLED")
+                settlement = json.loads(rows[-1]["settlement_json"])
+                old = json.loads(previous["context_json"])
+                fixed = ("compiled_plan_sha256", "capability_key", "document_identity",
+                         "document_epoch", "owner_generation", "grant_id")
+                if canonical_bytes({key: context[key] for key in fixed}) != canonical_bytes(
+                    {key: old[key] for key in fixed}
+                ):
+                    raise ValueError("AUTHORING_CONTINUATION_CONTEXT_CHANGED")
+                prefix = settlement.get("confirmed_prefix")
+                next_index = settlement.get("next_index")
+                if (
+                    type(prefix) is not list
+                    or canonical_bytes(prefix[:len(old["confirmed_prefix"])]) != canonical_bytes(old["confirmed_prefix"])
+                    or len(prefix) <= len(old["confirmed_prefix"])
+                    or type(next_index) is not int or not old["slice_start"] < next_index <= old["slice_end"]
+                    or context["slice_start"] != next_index
+                    or canonical_bytes(context["confirmed_prefix"]) != canonical_bytes(prefix)
+                    or canonical_bytes(context["carry"]) != canonical_bytes(settlement.get("carry"))
+                ):
+                    raise ValueError("AUTHORING_CONTINUATION_PREFIX_INVALID")
+                observed = validate_context(old, context, settlement)
+                if (
+                    type(observed) is not dict
+                    or canonical_bytes({key: observed.get(key) for key in (*fixed, "confirmed_prefix", "carry")})
+                    != canonical_bytes({key: context[key] for key in (*fixed, "confirmed_prefix", "carry")})
+                    or any(observed.get(key) is not True for key in ("grant_valid", "ownership_valid", "prefix_valid"))
+                ):
+                    raise ValueError("AUTHORING_CONTINUATION_CONTEXT_UNVERIFIED")
+                child_id, identifier = str(uuid.uuid4()), str(uuid.uuid4())
+                request = json.loads(parent["request_json"])
+                request["authoring_continuation"] = {
+                    "parent_job_id": parent["id"], "attempt_id": identifier,
+                    "previous_attempt_id": attempt_id, "context": context,
+                }
+                now = self.clock()
+                connection.execute(
+                    "INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                    (child_id, parent["kind"], _immutable_json(request)[0], "queued", now, now),
+                )
+                connection.execute(
+                    "INSERT INTO authoring_attempts(id,parent_job_id,job_id,previous_attempt_id,stage_id,"
+                    "context_json,state,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (identifier, parent["id"], child_id, attempt_id, previous["stage_id"],
+                     _immutable_json(context)[0], "prepared", now),
+                )
+                connection.execute(
+                    "UPDATE authoring_parents SET current_attempt_id=?,version=version+1 "
+                    "WHERE job_id=? AND current_attempt_id=?",
+                    (identifier, parent["id"], attempt_id),
+                )
+                # The parent observes its newly queued child. Its old attempt stays immutable;
+                # the unknown legacy job is never put back into the native queue.
+                connection.execute(
+                    "UPDATE jobs SET state='running',updated_at=? WHERE id=?",
+                    (now, parent["id"]),
+                )
+                self._event(connection, child_id, "submitted", {"parent_job_id": parent["id"]})
+                self._event(connection, parent["id"], "continuation_created", {
+                    "attempt_id": identifier, "job_id": child_id, "previous_attempt_id": attempt_id,
+                })
+                connection.execute("COMMIT")
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+        return self.inspect_attempt(identifier)
 
     def status(self, job_id: str) -> dict:
         self._validate(job_id)
@@ -767,7 +1312,10 @@ class JobStore:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = self._row(connection, job_id)
-                if row["state"] in TERMINAL_STATES:
+                authoring = connection.execute(
+                    "SELECT 1 FROM authoring_parents WHERE job_id=?", (job_id,)
+                ).fetchone()
+                if row["state"] in TERMINAL_STATES and not (authoring and row["state"] == "unknown"):
                     self._event(connection, job_id, "cancel_ignored", {"state": row["state"]})
                 elif row["cancel_requested"]:
                     self._event(connection, job_id, "cancel_duplicate", None)
@@ -777,6 +1325,73 @@ class JobStore:
                         (self.clock(), job_id),
                     )
                     self._event(connection, job_id, "cancel_requested", None)
+                    if authoring:
+                        # A queued, never-dispatched parent can settle cancellation immediately.
+                        dispatched = connection.execute(
+                            "SELECT 1 FROM authoring_dispatches d JOIN authoring_attempts a "
+                            "ON a.id=d.attempt_id WHERE a.parent_job_id=? LIMIT 1", (job_id,),
+                        ).fetchone()
+                        if row["state"] == "queued" and not dispatched:
+                            connection.execute(
+                                "UPDATE jobs SET state='cancelled' WHERE id=?", (job_id,)
+                            )
+                        children = connection.execute(
+                            "SELECT DISTINCT job_id FROM authoring_attempts WHERE parent_job_id=? "
+                            "AND job_id!=?", (job_id, job_id),
+                        ).fetchall()
+                        for child in children:
+                            connection.execute(
+                                "UPDATE jobs SET cancel_requested=1,state=CASE WHEN state='queued' "
+                                "THEN 'cancelled' ELSE state END,updated_at=? WHERE id=? "
+                                "AND state NOT IN ('completed','failed','cancelled')",
+                                (self.clock(), child["job_id"]),
+                            )
+                        # A cancelled queued parent or a parent between confirmed
+                        # slices has no worker left to release its idle owner.
+                        # Never infer this from queue absence: every dispatch must
+                        # already have an authenticated settlement (or none exist).
+                        request = json.loads(row["request_json"])
+                        unsettled = connection.execute(
+                            "SELECT 1 FROM authoring_dispatches d JOIN authoring_attempts a "
+                            "ON a.id=d.attempt_id WHERE a.parent_job_id=? AND d.state!='settled' LIMIT 1",
+                            (job_id,),
+                        ).fetchone()
+                        owner = connection.execute(
+                            "SELECT * FROM authoring_owners WHERE grant_id=?",
+                            (request.get("grant_id"),),
+                        ).fetchone()
+                        if (not unsettled and owner and owner["state"] == "idle"
+                                and owner["active_request"] is None):
+                            last = connection.execute(
+                                "SELECT d.receipt_json,d.settlement_json FROM authoring_dispatches d "
+                                "JOIN authoring_attempts a ON a.id=d.attempt_id "
+                                "WHERE a.parent_job_id=? ORDER BY d.prepared_at DESC,d.id DESC LIMIT 1",
+                                (job_id,),
+                            ).fetchone()
+                            settlement = json.loads(last["settlement_json"]) if last and last["settlement_json"] else {}
+                            prefix = settlement.get("confirmed_prefix", [])
+                            projections = [json.loads(item[0]) for item in connection.execute(
+                                "SELECT d.settlement_json FROM authoring_dispatches d JOIN authoring_attempts a "
+                                "ON a.id=d.attempt_id WHERE a.parent_job_id=? AND d.settlement_json IS NOT NULL",
+                                (job_id,),
+                            )]
+                            result = {"status": "ok", "job_state": "cancelled",
+                                      "native_started": any(p.get("native_started") is True for p in projections),
+                                      "effect_state": "partial" if any(p.get("effect_state") in {"applied", "partial"}
+                                                                         for p in projections) else "none",
+                                      "confirmed_prefix": prefix, "automatic_retry_allowed": False}
+                            if last and last["receipt_json"]:
+                                receipt = json.loads(last["receipt_json"])
+                                result["transport_receipt" if settlement.get("receipt_kind") == "transport_publication"
+                                       else "native_receipt"] = receipt
+                            connection.execute(
+                                "UPDATE authoring_owners SET state='released' WHERE grant_id=? "
+                                "AND state='idle' AND active_request IS NULL", (owner["grant_id"],),
+                            )
+                            connection.execute(
+                                "UPDATE jobs SET state='cancelled',result_json=? WHERE id=?",
+                                (_immutable_json(result)[0], job_id),
+                            )
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
@@ -988,7 +1603,16 @@ class JobStore:
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                self._row(connection, job_id)
+                row = self._row(connection, job_id)
+                authoring = row["kind"].startswith("authoring.")
+                if authoring and row["state"] == "cancelled":
+                    state = "cancelled"
+                    if result is not None:
+                        previous = json.loads(row["result_json"]) if row["result_json"] else {}
+                        result = {**previous, "late_result": result}
+                elif authoring and row["cancel_requested"] and state in {"completed", "failed"}:
+                    # The worker settled its real result; cancellation prevents the next stage.
+                    state = "cancelled"
                 connection.execute(
                     "UPDATE jobs SET state=?, result_json=?, updated_at=? WHERE id=?",
                     (

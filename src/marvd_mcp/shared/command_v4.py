@@ -27,6 +27,7 @@ from .protocol import (
     timestamp,
     validate_request,
     validate_result,
+    validate_native_budget_result,
 )
 
 COMMAND_VERSION = 4
@@ -47,6 +48,10 @@ V3_FIELDS = (
 )
 V4_FIELDS = (*V3_FIELDS, "fence", "broker_root")
 V4_ENVELOPE_FIELDS = frozenset((*V4_FIELDS, "protocol_version", "signature"))
+
+
+def _core_fields(value):
+    return (*V3_FIELDS, "native_call_budget") if "native_call_budget" in value else V3_FIELDS
 NATIVE_ENTRY_STATES = ("not_entered", "entry_committed", "returned", "async_pending")
 RETURN_KINDS = ("synchronous", "starts_async_job", "persistent_mode")
 V4_RECEIPT_FIELDS = frozenset(
@@ -142,7 +147,7 @@ def envelope_v4(
     resolved = fence if isinstance(fence, FenceV4) else FenceV4.from_mapping(dict(fence))
     if not isinstance(broker_root, str) or not broker_root.strip():
         raise ValueError("FENCE_AUTHORITY_REQUIRED")
-    payload = {key: request[key] for key in V3_FIELDS}
+    payload = {key: request[key] for key in _core_fields(request)}
     payload.update(
         {
             "protocol_version": COMMAND_VERSION,
@@ -188,7 +193,7 @@ def parse_command(
             raw_envelope=_frozen(value),
             command_sha256=command_sha256(value),
             verified_signature=str(value["signature"]),
-            request_view=_frozen({key: request[key] for key in V3_FIELDS}),
+            request_view=_frozen({key: request[key] for key in _core_fields(request)}),
             fence=None,
             authority_ref=None,
         )
@@ -196,11 +201,12 @@ def parse_command(
         raise ProtocolError("UNSUPPORTED_PROTOCOL_VERSION")
     if COMMAND_VERSION not in accepted_versions:
         raise ProtocolError("COMMAND_VERSION_NOT_ACCEPTED")
-    if set(value) != V4_ENVELOPE_FIELDS:
+    fields = V4_ENVELOPE_FIELDS | ({"native_call_budget"} if "native_call_budget" in value else set())
+    if set(value) != fields:
         raise ProtocolError("V4_COMMAND_FIELDS_INVALID")
     if not verify(dict(value), secret):
         raise ProtocolError("V4_COMMAND_SIGNATURE_INVALID")
-    request_view = {key: value[key] for key in V3_FIELDS}
+    request_view = {key: value[key] for key in _core_fields(value)}
     if authorize_entry:
         _authorize_deadline(request_view, now)
     validate_request(
@@ -291,6 +297,7 @@ def make_receipt_v4(
     if return_kind not in RETURN_KINDS:
         raise ProtocolError("RETURN_KIND_INVALID")
     validate_result(dict(result), parsed.request_id)
+    validate_native_budget_result(result, parsed.request_view)
     if result["transport_state"] != "responded":
         raise ProtocolError("A final receipt must be responded")
     payload = {
@@ -384,6 +391,7 @@ def validate_receipt_v4(
     if value["return_kind"] not in RETURN_KINDS:
         raise ProtocolError("RETURN_KIND_INVALID")
     validate_result(dict(value["operation_result"]), parsed.request_id)
+    validate_native_budget_result(value["operation_result"], parsed.request_view)
     if value["transport_state"] != "responded":
         raise ProtocolError("Not a final receipt")
     sha256(value["signature"])

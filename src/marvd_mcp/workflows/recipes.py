@@ -7,7 +7,7 @@ Host observers convert an observed version-specific format into typed contracts.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..adapters.pattern import (
@@ -35,6 +35,7 @@ from ..geometry import (
     next_topology_epoch,
 )
 from ..shared.codec import NativeCodec, digest
+from ..geometry.model import finite
 from ..shared.protocol import positive_seconds
 
 _DEFAULT_TOLERANCE = GeometryTolerance()
@@ -46,6 +47,13 @@ class EdgeTarget:
     edge_id: str
     shape_id: str = "outline"
     reverse: bool = False
+    normalized_arc_interval: tuple[float, float] = (0.0, 1.0)
+
+    def __post_init__(self):
+        interval = self.normalized_arc_interval
+        if (type(interval) is not tuple or len(interval) != 2
+                or not 0 <= finite(interval[0]) < finite(interval[1]) <= 1):
+            raise GeometryError("SEAM_INTERVAL_INVALID")
 
 
 @dataclass(frozen=True)
@@ -146,6 +154,46 @@ def recipe_from_payload(
     return convert(value, tolerance=tolerance)
 
 
+@dataclass
+class StageExecutionContext:
+    """Parent-owned stage state. Primitives never acquire another writer or checkpoint."""
+
+    session: Any
+    stages: Any
+    writer_lease: Any
+    checkpoint: dict
+    compiled_recipe: tuple[CompiledPattern, ...]
+    record: dict
+    identity: tuple[str, str]
+    cancel: Callable[[], bool] = lambda: False
+    indices: dict = field(default_factory=dict)
+    references: dict = field(default_factory=dict)
+    bindings: dict = field(default_factory=dict)
+
+    def require(self, session):
+        if (
+            self.session is not session or self.writer_lease is None
+            or self.checkpoint.get("valid") is not True
+            or not callable(getattr(self.stages, "call", None))
+        ):
+            raise GeometryError("PARENT_STAGE_CONTEXT_REQUIRED")
+        if self.cancel():
+            raise GeometryError("GARMENT_CANCELLED_AT_BOUNDARY")
+
+
+class _RecipeCalls:
+    """Legacy run adapter; the public wrapper continues using its original session guard."""
+
+    def __init__(self, session, checkpoint):
+        self.session, self.checkpoint = session, checkpoint
+
+    def call(self, key, operation, **options):
+        guarded = getattr(self.session, "call_recipe_operation", None)
+        if callable(guarded):
+            return guarded(operation, checkpoint=self.checkpoint, **options)
+        return self.session.call(operation, **options)
+
+
 class RecipeRunner:
     """A run holds session.writer() across inspection, checkpoint, create and sewing.
 
@@ -214,7 +262,11 @@ class RecipeRunner:
             for seam in recipe.seams:
                 overload = sum(t.shape_id != "outline" for t in (seam.first, seam.second))
                 try:
-                    self.sewing_contract.require(overload)
+                    if any(t.normalized_arc_interval != (0.0, 1.0)
+                           for t in (seam.first, seam.second)):
+                        self.sewing_contract.require_partial(overload)
+                    else:
+                        self.sewing_contract.require(overload)
                 except GeometryError as error:
                     reasons.append(error.reason_code)
         if self.checkpoint is None and not callable(getattr(self.session, "checkpoint", None)):
@@ -242,18 +294,37 @@ class RecipeRunner:
         elif not getattr(self.session, 'manages_topology_epochs', False):
             self.session.topology_epoch = next_topology_epoch(self.session.topology_epoch)
 
-    def _call(self, operation: dict, record: dict, *, topology: bool = False, timeout: float):
+    def _call(
+        self, operation: dict, record: dict, *, topology: bool = False, timeout: float,
+        context: StageExecutionContext | None = None, key=None,
+    ):
+        if context is not None:
+            context.require(self.session)
         prior_effect = record["effect_state"]
         record["phase"] = "native_pending"
         record["effect_state"] = "unknown"
         try:
             guarded_call = getattr(self.session, 'call_recipe_operation', None)
-            if callable(guarded_call):
+            if context is not None:
+                result = context.stages.call(key, operation, timeout=timeout)
+            elif callable(guarded_call):
                 result = guarded_call(operation, checkpoint=record['checkpoint'], timeout=timeout)
             else:
                 result = self.session.call(operation, timeout=timeout)
-        except Exception:
-            if topology:
+        except Exception as error:
+            from ..native_garment_stages import NativeGarmentStages, NativeGarmentStageStopped
+            known_none = (
+                context is not None and type(context.stages) is NativeGarmentStages
+                and context.stages.session is self.session
+                and type(error) is NativeGarmentStageStopped
+                and getattr(error, "native_outcome_known_none", False) is True
+                and not getattr(error, "native_outcome_unknown", False)
+            )
+            if known_none:
+                # This stage's actual journal proves only no-effect reads or an
+                # explicit refusal before publication. Retain earlier changes.
+                record["effect_state"] = prior_effect
+            if topology and not known_none:
                 self._bump_topology()
             raise
         record["operations"].append({"capability_id": operation["capability_id"], "result": result})
@@ -283,6 +354,110 @@ class RecipeRunner:
         if isinstance(raw, dict) and "native_return" in raw:
             raw = raw["native_return"]
         return raw
+
+    def create_patterns(self, context: StageExecutionContext, *, timeout_per_call=120.0):
+        context.require(self.session)
+        snapshot, _, _ = self._snapshot(context.identity)
+        occupied = {row["index"] for row in snapshot.value["patterns"]}
+        for pattern in context.compiled_recipe:
+            context.require(self.session)
+            self._snapshot(context.identity)
+            if pattern.id not in context.indices:
+                index = valid_index(self._call(
+                    pattern.creation_operation(), context.record, topology=True,
+                    timeout=timeout_per_call, context=context, key=("create", pattern.id),
+                ))
+                if index in occupied:
+                    raise GeometryError("CREATION_RETURNED_EXISTING_PATTERN")
+                occupied.add(index)
+                context.indices[pattern.id] = index
+                context.references[pattern.id] = self.session.new_id()
+                context.record["created"].append({
+                    "pattern_id": pattern.id, "native_index": index, "resolution": "unresolved",
+                })
+            index = context.indices[pattern.id]
+            self._snapshot(context.identity)
+            self._call(api_operation("SetPatternPieceName", [index, pattern.name]), context.record,
+                       timeout=timeout_per_call, context=context, key=("name", pattern.id))
+            for shape in pattern.paths[1:]:
+                self._snapshot(context.identity)
+                self._call(pattern.internal_operation(shape.id, index), context.record,
+                           topology=True, timeout=timeout_per_call, context=context,
+                           key=("internal", pattern.id, shape.id))
+        return dict(context.indices)
+
+    def bind_patterns(self, context: StageExecutionContext):
+        context.require(self.session)
+        snapshot, _, epoch = self._snapshot(context.identity)
+        bindings = {}
+        for pattern in context.compiled_recipe:
+            if pattern.id not in context.indices:
+                raise GeometryError("GARMENT_CREATED_PREFIX_REQUIRED")
+            index = context.indices[pattern.id]
+            observed = self.observe_pattern(self.session, snapshot, index)
+            if not isinstance(observed, NativePatternObservation):
+                raise GeometryError("NATIVE_EDGE_MAP_UNOBSERVED")
+            if observed.pattern_index != index:
+                raise GeometryError("PATTERN_OBSERVATION_WRONG_TARGET")
+            bindings[pattern.id] = bind_native_edges(
+                pattern, observed, session=self.session,
+                reference_id=context.references[pattern.id], instance_key=context.identity[0],
+                document_id=context.identity[1], topology_epoch=epoch,
+                tolerance_mm=self.mapping_tolerance_mm,
+            )
+        context.bindings = bindings
+        context.record["created"] = [
+            {"pattern_id": pattern.id, "ref": bindings[pattern.id].ref,
+             "native_index": context.indices[pattern.id], "topology_epoch": epoch,
+             "observation_id": bindings[pattern.id].observation_id, "resolution": "resolved"}
+            for pattern in context.compiled_recipe
+        ]
+        for item in context.record["created"]:
+            row = next(row for row in snapshot.value["patterns"]
+                       if row["index"] == item["native_index"])
+            if row.get("ref") and row.get("information") is not None:
+                item.update(snapshot_ref=row["ref"], document_id=snapshot.value["document_id"],
+                            native_identity_sha256=digest({"name": row["name"],
+                                                          "information": row["information"]}))
+        return bindings
+
+    def apply_seams(self, context: StageExecutionContext, recipe: Recipe, *, timeout_per_call=120.0):
+        context.require(self.session)
+        for seam in recipe.seams:
+            context.require(self.session)
+            bindings = self.bind_patterns(context)
+            snapshot, _, epoch = self._snapshot(context.identity)
+            before = self.observe_seams(self.session, snapshot)
+
+            def target(endpoint):
+                return SewTarget(bindings[endpoint.pattern_id], endpoint.shape_id, endpoint.edge_id,
+                                 endpoint.reverse, endpoint.normalized_arc_interval)
+
+            action = compile_sewing(
+                target(seam.first), target(seam.second), policy=seam.policy, existing=before,
+                contract=self.sewing_contract, session=self.session,
+                instance_key=context.identity[0], document_id=context.identity[1],
+                topology_epoch=epoch,
+            )
+            if action.operation is not None:
+                raw = self._call(action.operation, context.record, timeout=timeout_per_call,
+                                 context=context, key=("seam", seam.id))
+                rule = action.return_rule
+                if (rule == "BooleanSuccess" and raw is not True) or (
+                    rule == "NonEmptyString" and (not isinstance(raw, str) or not raw)
+                ) or (rule == "ZeroSuccess" and (type(raw) is not int or raw != 0)):
+                    raise GeometryError("SEWING_RETURN_CONTRACT_MISMATCH")
+            after_snapshot, _, after_epoch = self._snapshot(context.identity)
+            if after_epoch != epoch:
+                raise GeometryError("TOPOLOGY_CHANGED_DURING_SEWING")
+            observed = self.observe_seams(self.session, after_snapshot)
+            actual = verify_sewing_targets(action, observed, session=self.session)
+            context.record["seams"].append({
+                "recipe_seam_id": seam.id, "observed_seam_id": actual.id,
+                "mismatch_ratio": action.mismatch_ratio, "intent": action.intent,
+                "reused": action.reused_seam_id is not None, "postcondition": "passed",
+            })
+        return list(context.record["seams"])
 
     def run(self, recipe: Recipe, *, timeout_per_call: float = 120.0) -> dict[str, Any]:
         positive_seconds(timeout_per_call)
@@ -314,9 +489,8 @@ class RecipeRunner:
         }
         if reasons:
             return {**record, "status": "precondition_failed"}
-        references, indices = {}, {}
         try:
-            with self.session.writer():
+            with self.session.writer() as writer_lease:
                 snapshot, identity, _ = self._snapshot()
                 record.update(phase="checkpoint_pending", effect_state="unknown")
                 checkpoint = (
@@ -330,141 +504,15 @@ class RecipeRunner:
                 if checkpoint.get("valid") is not True or record["effect_state"] == "unknown":
                     raise GeometryError("CHECKPOINT_INVALID")
                 snapshot, _, _ = self._snapshot(identity)
-                occupied = {row["index"] for row in snapshot.value["patterns"]}
-                for pattern in compiled:
-                    # Revalidate document/session at every topology boundary.
-                    self._snapshot(identity)
-                    index = valid_index(
-                        self._call(
-                            pattern.creation_operation(),
-                            record,
-                            topology=True,
-                            timeout=timeout_per_call,
-                        )
-                    )
-                    if index in occupied:
-                        raise GeometryError("CREATION_RETURNED_EXISTING_PATTERN")
-                    occupied.add(index)
-                    indices[pattern.id] = index
-                    references[pattern.id] = self.session.new_id()
-                    record["created"].append(
-                        {
-                            "pattern_id": pattern.id,
-                            "native_index": index,
-                            "resolution": "unresolved",
-                        }
-                    )
-                    self._snapshot(identity)
-                    self._call(
-                        api_operation("SetPatternPieceName", [index, pattern.name]),
-                        record,
-                        timeout=timeout_per_call,
-                    )
-                    for shape in pattern.paths[1:]:
-                        self._snapshot(identity)
-                        # Internal creation's integer is retained in the receipt; it is NOT
-                        # assumed to be a child index. The docs' description is ambiguous.
-                        self._call(
-                            pattern.internal_operation(shape.id, index),
-                            record,
-                            topology=True,
-                            timeout=timeout_per_call,
-                        )
-
-                def map_all(snapshot, epoch):
-                    result = {}
-                    for pattern in compiled:
-                        observed = self.observe_pattern(self.session, snapshot, indices[pattern.id])
-                        if not isinstance(observed, NativePatternObservation):
-                            raise GeometryError("NATIVE_EDGE_MAP_UNOBSERVED")
-                        if observed.pattern_index != indices[pattern.id]:
-                            raise GeometryError("PATTERN_OBSERVATION_WRONG_TARGET")
-                        result[pattern.id] = bind_native_edges(
-                            pattern,
-                            observed,
-                            session=self.session,
-                            reference_id=references[pattern.id],
-                            instance_key=identity[0],
-                            document_id=identity[1],
-                            topology_epoch=epoch,
-                            tolerance_mm=self.mapping_tolerance_mm,
-                        )
-                    return result
-
-                snapshot, _, epoch = self._snapshot(identity)
-                bindings = map_all(snapshot, epoch)
-                for seam in recipe.seams:
-                    # Fresh full target geometry and seam inventory before each seam;
-                    # a manual edit cannot be hidden by an unchanged managed epoch.
-                    snapshot, _, epoch = self._snapshot(identity)
-                    bindings = map_all(snapshot, epoch)
-                    before = self.observe_seams(self.session, snapshot)
-
-                    def target(t, *, bindings=bindings):
-                        return SewTarget(bindings[t.pattern_id], t.shape_id, t.edge_id, t.reverse)
-
-                    action = compile_sewing(
-                        target(seam.first),
-                        target(seam.second),
-                        policy=seam.policy,
-                        existing=before,
-                        contract=self.sewing_contract,
-                        session=self.session,
-                        instance_key=identity[0],
-                        document_id=identity[1],
-                        topology_epoch=epoch,
-                    )
-                    if action.operation is not None:
-                        raw = self._call(action.operation, record, timeout=timeout_per_call)
-                        # Do not collapse False, strings, or unknown contract conflicts.
-                        rule = self.sewing_contract.return_rule
-                        if (rule == "BooleanSuccess" and raw is not True) or (
-                            rule == "NonEmptyString" and (not isinstance(raw, str) or not raw)
-                        ):
-                            raise GeometryError("SEWING_RETURN_CONTRACT_MISMATCH")
-                    after_snapshot, _, after_epoch = self._snapshot(identity)
-                    if after_epoch != epoch:
-                        raise GeometryError("TOPOLOGY_CHANGED_DURING_SEWING")
-                    observed = self.observe_seams(self.session, after_snapshot)
-                    actual = verify_sewing_targets(action, observed, session=self.session)
-                    record["seams"].append(
-                        {
-                            "recipe_seam_id": seam.id,
-                            "observed_seam_id": actual.id,
-                            "mismatch_ratio": action.mismatch_ratio,
-                            "intent": action.intent,
-                            "reused": action.reused_seam_id is not None,
-                            "postcondition": "passed",
-                        }
-                    )
-                # All patterns, including recipes without seams, require geometry/name evidence.
-                snapshot, _, epoch = self._snapshot(identity)
-                bindings = map_all(snapshot, epoch)
-                record["created"] = [
-                    {
-                        "pattern_id": pattern.id,
-                        "ref": bindings[pattern.id].ref,
-                        "native_index": indices[pattern.id],
-                        "topology_epoch": epoch,
-                        "observation_id": bindings[pattern.id].observation_id,
-                        "resolution": "resolved",
-                    }
-                    for pattern in compiled
-                ]
-                for item in record['created']:
-                    row = next(
-                        row
-                        for row in snapshot.value['patterns']
-                        if row['index'] == item['native_index']
-                    )
-                    if row.get('ref') and row.get('information') is not None:
-                        item.update(
-                            snapshot_ref=row['ref'],
-                            document_id=snapshot.value['document_id'],
-                            native_identity_sha256=digest(
-                                {'name': row['name'], 'information': row['information']}
-                            ),
-                        )
+                context = StageExecutionContext(
+                    self.session, _RecipeCalls(self.session, checkpoint),
+                    writer_lease if writer_lease is not None else self.session,
+                    checkpoint, compiled, record, identity,
+                )
+                self.create_patterns(context, timeout_per_call=timeout_per_call)
+                self.bind_patterns(context)
+                self.apply_seams(context, recipe, timeout_per_call=timeout_per_call)
+                self.bind_patterns(context)
                 record.update(status="completed", phase="verified_targets", effect_state="applied")
         except Exception as error:
             record["status"] = (

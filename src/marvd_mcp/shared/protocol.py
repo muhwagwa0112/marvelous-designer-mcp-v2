@@ -147,9 +147,7 @@ def validate_request(
     instance: InstanceIdentity | None = None,
     now: float | None = None,
 ) -> dict[str, Any]:
-    _fields(
-        value,
-        {
+    fields = {
             "protocol_version",
             "request_id",
             "session_id",
@@ -163,8 +161,10 @@ def validate_request(
             "deadline_at",
             "operation",
             "signature",
-        },
-    )
+        }
+    if isinstance(value, dict) and "native_call_budget" in value:
+        fields.add("native_call_budget")
+    _fields(value, fields)
     if type(value["protocol_version"]) is not int or value["protocol_version"] != 3:
         raise ProtocolError("Only protocol v3 is accepted")
     for key in ("request_id", "session_id", "transaction_id", "prepared_action_id"):
@@ -179,6 +179,8 @@ def validate_request(
     if now is not None and deadline <= now:
         raise ProtocolError("Request deadline expired")
     validate_operation(value["operation"])
+    if "native_call_budget" in value:
+        validate_native_budget_request(value["native_call_budget"])
     sha256(value["signature"])
     canonical_bytes(value)
     if secret is not None:
@@ -188,6 +190,7 @@ def validate_request(
 
 def correlation(request: Mapping[str, Any]) -> dict[str, Any]:
     return {
+        **({"native_call_budget": request["native_call_budget"]} if "native_call_budget" in request else {}),
         **{
             key: request[key]
             for key in (
@@ -209,9 +212,7 @@ def correlation(request: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def validate_result(result: Any, request_id: str) -> None:
-    _fields(
-        result,
-        {
+    fields = {
             "protocol_version",
             "request_id",
             "transport_state",
@@ -223,8 +224,16 @@ def validate_result(result: Any, request_id: str) -> None:
             "result",
             "evidence_origin",
             "artifacts",
-        },
-    )
+        }
+    if isinstance(result, dict) and "native_call_budget" in result:
+        fields.add("native_call_budget")
+    _fields(result, fields)
+    if "native_call_budget" in result:
+        from .native_call_budget import validate_report
+        try:
+            validate_report(result["native_call_budget"], limit=result["native_call_budget"].get("limit"))
+        except (ValueError, AttributeError) as error:
+            raise ProtocolError("NATIVE_JOB_BUDGET_REPORT_INVALID") from error
     if type(result["protocol_version"]) is not int or result["protocol_version"] != 3:
         raise ProtocolError("Invalid result version")
     if result["request_id"] != request_id:
@@ -266,6 +275,7 @@ def validate_result(result: Any, request_id: str) -> None:
 
 def make_receipt(request: dict[str, Any], result: dict[str, Any], secret: bytes) -> dict[str, Any]:
     validate_result(result, request["request_id"])
+    validate_native_budget_result(result, request)
     if result["transport_state"] != "responded":
         raise ProtocolError("A final receipt must be responded")
     return signed({**correlation(request), "operation_result": result}, secret)
@@ -278,9 +288,39 @@ def validate_receipt(value: Any, request: dict[str, Any], secret: bytes) -> dict
     if any(canonical_bytes(value[key]) != canonical_bytes(item) for key, item in expected.items()):
         raise ProtocolError("Receipt correlation mismatch")
     validate_result(value["operation_result"], request["request_id"])
+    validate_native_budget_result(value["operation_result"], request)
     if value["operation_result"]["transport_state"] != "responded":
         raise ProtocolError("Not a final receipt")
     return value
+
+
+def validate_native_budget_request(value):
+    """Opt-in exact parent scope; no budget fields enter SDK kwargs."""
+    from .native_call_budget import CONTRACT
+    _fields(value, {"contract", "parent_job_id", "parent_limit", "sequence", "limit", "previous_receipt_sha256"})
+    if (value["contract"] != CONTRACT or any(type(value[key]) is not int or value[key] < 0
+            for key in ("parent_limit", "sequence", "limit")) or value["limit"] > value["parent_limit"]):
+        raise ProtocolError("NATIVE_JOB_BUDGET_SCOPE_INVALID")
+    strict_uuid(value["parent_job_id"])
+    if value["sequence"] == 0:
+        if value["previous_receipt_sha256"] is not None or value["limit"] != value["parent_limit"]:
+            raise ProtocolError("NATIVE_JOB_BUDGET_INITIAL_SCOPE_INVALID")
+    else:
+        sha256(value["previous_receipt_sha256"])
+    return value
+
+
+def validate_native_budget_result(result, request):
+    if "native_call_budget" not in request:
+        if "native_call_budget" in result:
+            raise ProtocolError("NATIVE_JOB_BUDGET_UNREQUESTED_REPORT")
+        return
+    from .native_call_budget import validate_report
+    scope = validate_native_budget_request(request["native_call_budget"])
+    try:
+        validate_report(result.get("native_call_budget"), limit=scope["limit"])
+    except ValueError as error:
+        raise ProtocolError("NATIVE_JOB_BUDGET_REPORT_MISSING_OR_INVALID") from error
 
 
 def make_marker(request: dict[str, Any], stage: str, at: float, secret: bytes) -> dict[str, Any]:

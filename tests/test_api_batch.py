@@ -85,8 +85,10 @@ def test_self_sewing_through_refs_is_refused_in_process():
 
 def test_native_started_is_exact():
     calls = [{"module": "pattern_api", "function": "F", "args": [{"$ref": "missing"}]}]
-    out = authoring_batch.execute({"calls": calls}, fake_invoke([]), lambda v: v)
-    assert out["status"] == "failed" and out["native_started"] is False
+    log = []
+    with pytest.raises(ValueError, match="earlier call"):
+        authoring_batch.execute({"calls": calls}, fake_invoke(log), lambda v: v)
+    assert log == []
     calls = [{"module": "pattern_api", "function": "GetPatternCount"}]
     assert authoring_batch.execute({"calls": calls}, fake_invoke([]), lambda v: v)[
         "native_started"
@@ -124,7 +126,7 @@ def test_time_budget_slices_and_continues_with_carried_refs():
     ]
 
 
-def test_slice_never_breaks_on_a_non_json_value_still_referenced():
+def test_slice_stops_when_an_opaque_continuation_cannot_be_serialized():
     ticks = iter(range(0, 10_000, 500))
 
     def invoke(operation):
@@ -137,13 +139,14 @@ def test_slice_never_breaks_on_a_non_json_value_still_referenced():
     out = authoring_batch.execute(
         {"calls": calls, "budget_ms": 100}, invoke, repr, clock=lambda: next(ticks) / 1000
     )
-    assert out["status"] == "ok" and out["executed"] == 2
+    assert out["status"] == "failed" and out["executed"] == 1
+    assert out["reason_code"] == "OPAQUE_CONTINUATION_UNSUPPORTED"
 
 
 def test_continue_on_error_and_errors_only_output():
     log = []
     calls = [
-        {"module": "utility_api", "function": "Boom"},
+        {"module": "pattern_api", "function": "GetPatternCount", "expect": {"type": "int"}},
         {"module": "pattern_api", "function": "X"},
     ]
     out = authoring_batch.execute(
@@ -152,6 +155,19 @@ def test_continue_on_error_and_errors_only_output():
         lambda v: v,
     )
     assert len(log) == 2 and out["failed_at"] == 0 and [r["id"] for r in out["results"]] == ["0"]
+
+
+@pytest.mark.parametrize("entered,expected", [(False, "failed"), (True, "unknown_outcome")])
+def test_batch_native_entry_hint_distinguishes_rejection_from_unknown(entered, expected):
+    calls = [{"module": "pattern_api", "function": "F"}]
+
+    def invoke(operation):
+        error = RuntimeError("preflight rejection" if not entered else "response lost")
+        error.native_started = entered
+        raise error
+
+    out = authoring_batch.execute({"calls": calls}, invoke, lambda value: value)
+    assert out["status"] == expected and out["native_started"] is entered
 
 
 @pytest.mark.parametrize(
@@ -166,6 +182,149 @@ def test_continue_on_error_and_errors_only_output():
 def test_structural_validation(calls):
     with pytest.raises(ValueError):
         authoring_batch.validate(calls)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"id": ""}, {"id": 1},
+        {"args": [{"$ref": "later"}]},
+        {"args": [{"$ref": "first"}]},
+        {"args": [{"$ref": "earlier", "extra": 1}]},
+        {"args": [{"$ref": "earlier", "key": True}]},
+        {"args": [float("nan")]},
+        {"kwargs": {"value": float("inf")}},
+        {"expect": {}}, {"expect": {"mim": 0}},
+        {"expect": {"type": "missing"}},
+        {"expect": {"type": "str", "min": 0}},
+        {"expect": {"min": True}},
+        {"expect": {"min": float("inf")}},
+    ],
+)
+def test_preflight_rejects_invalid_graph_and_expectations_before_native(bad):
+    log = []
+    calls = [
+        {"id": "earlier", "module": "pattern_api", "function": "F"},
+        {"id": "first", "module": "pattern_api", "function": "F", **bad},
+        {"id": "later", "module": "pattern_api", "function": "F"},
+    ]
+    with pytest.raises(ValueError):
+        authoring_batch.execute({"calls": calls}, fake_invoke(log), lambda v: v)
+    assert log == []
+
+
+@pytest.mark.parametrize(
+    "expect,value,accepted",
+    [
+        ({"type": "int", "min": 0}, -1, False),
+        ({"type": "int", "min": 0, "not": 1}, 1, False),
+        ({"type": "int", "min": 0, "not": 1}, 2, True),
+        ({"type": "float", "min": 0}, True, False),
+        ({"type": "int"}, True, False),
+        ({"type": "float"}, float("nan"), False),
+        ({"equals": {"answer": 1}}, {"answer": True}, False),
+        ({"equals": {"answer": 1}}, {"answer": 1}, True),
+        (True, 1, False),
+    ],
+)
+def test_expectation_conditions_are_conjunctive_and_json_typed(expect, value, accepted):
+    assert authoring_batch._check(expect, value) is accepted
+
+
+@pytest.mark.parametrize("seed", [{"a": float("nan")}, {"later": 1}, {}])
+def test_invalid_continuation_seed_never_enters_native(seed):
+    calls = [
+        {"id": "a", "module": "pattern_api", "function": "F"},
+        {"module": "pattern_api", "function": "F", "args": [{"$ref": "a"}]},
+    ]
+    log = []
+    with pytest.raises(ValueError):
+        authoring_batch.execute(
+            {"calls": calls, "start": 1, "seed": seed}, fake_invoke(log), lambda v: v
+        )
+    assert log == []
+
+
+@pytest.mark.parametrize(
+    "rule,value,status,reason",
+    [
+        ("BooleanSuccess", False, "failed", "API_REPORTED_FAILURE"),
+        ("NonNegativeIndex", -1, "failed", "INVALID_RETURN_INDEX"),
+        ("ZeroSuccess", 0, "ok", None),
+        ("ZeroSuccess", 1, "failed", "API_REPORTED_FAILURE"),
+        ("VoidReadback", None, "unknown_outcome", "READBACK_REQUIRED"),
+    ],
+)
+def test_native_return_contract_is_independent_of_expect(rule, value, status, reason):
+    from marvd_mcp.contracts.return_rules import evaluate_api_return
+
+    log = []
+
+    def invoke(operation):
+        log.append(operation)
+        return value
+
+    calls = [
+        {"id": "a", "module": "pattern_api", "function": "F", "expect": value},
+        {"module": "pattern_api", "function": "NeverAfterFailure"},
+    ]
+    out = authoring_batch.execute(
+        {"calls": calls}, invoke, lambda v: v,
+        return_contracts={"a": rule}, evaluate_return=evaluate_api_return,
+    )
+    assert out["status"] == status
+    if reason:
+        assert out["results"][0]["reason_code"] == reason and len(log) == 1
+    if status == "unknown_outcome":
+        assert out["effect_state"] == "unknown"
+
+
+def test_return_rule_resolution_requires_exact_code_owned_native_signature():
+    from marvd_mcp.shared.api_returns import resolve_return_contract
+
+    assert resolve_return_contract(
+        "fabric_api", "AddFabric", "AddFabric(arg0: str) -> int\n"
+    ) == "NonNegativeIndex"
+    assert resolve_return_contract(
+        "fabric_api", "AddFabric", "AddFabric(arg0: str) -> bool\n"
+    ) == "Unresolved"
+    assert resolve_return_contract(
+        "fabric_api", "Unknown", "Unknown(arg0: str) -> bool\n"
+    ) == "Unresolved"
+
+
+@pytest.mark.parametrize("observed,expected_status", [("Front", "ok"), ("Other", "unknown_outcome")])
+def test_void_setter_only_completes_with_exact_getter_readback(observed, expected_status):
+    from types import SimpleNamespace
+
+    from marvd_mcp.shared.api_returns import evaluate_api_return, verify_void_return
+
+    def getter(index):
+        return observed
+
+    getter.__doc__ = "GetPatternPieceName(arg0: int) -> str"
+    module = SimpleNamespace(GetPatternPieceName=getter)
+    calls = [{"module": "pattern_api", "function": "SetPatternPieceName", "args": [0, "Front"]}]
+    read_calls = []
+
+    def read(operation):
+        read_calls.append(operation)
+        return observed
+
+    out = authoring_batch.execute(
+        {"calls": calls}, lambda op: None, lambda value: value,
+        return_contracts={"0": "VoidReadback"}, evaluate_return=evaluate_api_return,
+        verify_return=lambda op, value, rule: verify_void_return(
+            op, value, rule, lambda name: module, read
+        ),
+    )
+    assert out["status"] == expected_status
+    assert read_calls == [
+        {"module": "pattern_api", "function": "GetPatternPieceName", "args": [0], "kwargs": {}}
+    ]
+    assert out["results"][0]["postcondition"]["state"] == (
+        "passed" if expected_status == "ok" else "failed"
+    )
 
 
 class FakeDispatcher:
@@ -277,7 +436,9 @@ def test_engine_continues_partial_slices_and_merges_reports(engine, monkeypatch)
 
 def test_destructive_batch_needs_one_confirmation(engine):
     calls = [{"module": "pattern_api", "function": "DeletePatternPiece", "args": [0]}]
-    first = engine.api_batch(calls)
+    first = engine.api_batch(calls, checkpoint=False)
     assert first["status"] == "input_required" and engine.fake.operations == []
-    second = engine.api_batch(calls, confirmation_token=first["confirmation_token"])
+    second = engine.api_batch(
+        calls, checkpoint=False, confirmation_token=first["confirmation_token"]
+    )
     assert second["status"] == "ok" and len(engine.fake.operations) == 1

@@ -72,3 +72,69 @@ def test_missing_state_root_is_harmless(tmp_path):
     assert maintenance.prune_state(tmp_path / "absent") == {
         "responses": 0, "history": 0, "stale_queue": 0, "pumps": 0
     }
+
+
+def test_unknown_journal_receipt_and_checkpoint_survive_but_completed_are_pruned(tmp_path, monkeypatch):
+    from marvd_mcp.bootstrap import create_offline_runtime
+    from marvd_mcp.broker.store import JobStore
+    from marvd_mcp.engine import Engine
+
+    broker = tmp_path / "broker"
+    root = tmp_path / "runtime"
+    monkeypatch.setenv("MARVD_BROKER_ROOT", str(broker))
+    monkeypatch.setenv("MARVD_MCP_AUTO_CHECKPOINT_KEEP", "1")
+    store = JobStore(broker)
+    directory = root / "checkpoints"
+    directory.mkdir(parents=True)
+    unknown = directory / "authoring-unknown.zprj"
+    completed = directory / "authoring-completed.zprj"
+    current = directory / "auto-current.zprj"
+    sidecar = directory / "authoring-completed.sidecar.json"
+    week = 7 * 86400
+    for path in (unknown, completed):
+        path.write_bytes(b"synthetic project")
+        os.utime(path, (time.time() - week, time.time() - week))
+    current.write_bytes(b"current synthetic project")
+    sidecar.write_text("{}", encoding="utf-8")
+    for label, path, job_state, attempt_state, dispatch_state in (
+        ("unknown", unknown, "unknown", "unknown", "observing"),
+        ("completed", completed, "completed", "confirmed", "settled"),
+    ):
+        request_id = label + "-request"
+        job = store.submit_intent("authoring.operation", {
+            "runtime_root": str(root), "plan": {"checkpoint_path": str(path)}
+        }, intent_id=label)
+        with store.connect() as connection:
+            connection.execute("UPDATE jobs SET state=? WHERE id=?", (job_state, job["job_id"]))
+            connection.execute("""INSERT INTO authoring_attempts
+                (id,parent_job_id,job_id,stage_id,context_json,state,created_at)
+                VALUES(?,?,?,?,?,?,?)""", (label + "-attempt", job["job_id"], job["job_id"],
+                "stage", json.dumps({"checkpoint_id": str(path)}), attempt_state, time.time() - week))
+            connection.execute("""INSERT INTO authoring_dispatches
+                (id,attempt_id,request_id,request_sha256,envelope_json,state,prepared_at)
+                VALUES(?,?,?,?,?,?,?)""", (label + "-dispatch", label + "-attempt", request_id,
+                "a" * 64, json.dumps({"request_id": request_id}), dispatch_state, time.time() - week))
+        for name in ("responses", "transport_requests"):
+            write(root / name / f"{request_id}.json", {"status": "unknown_outcome" if label == "unknown" else "ok"}, week)
+    # An active job belonging to another runtime cannot pin this runtime's old output.
+    store.submit_intent("authoring.operation", {
+        "runtime_root": str(tmp_path / "other-runtime"), "plan": {"checkpoint_path": str(completed)}
+    }, intent_id="other-runtime")
+    assert not (root / "transport_pending").exists()
+    database_stamp = store.path.stat().st_mtime_ns
+    result = maintenance.prune_state(root)
+    engine = Engine(create_offline_runtime(state_root=root))
+    removed = engine._prune_automatic_checkpoints(directory, keep_path=current)
+    assert result["responses"] == result["history"] == 1
+    for name in ("responses", "transport_requests"):
+        assert (root / name / "unknown-request.json").is_file()
+        assert not (root / name / "completed-request.json").exists()
+    assert unknown.is_file() and not completed.exists() and sidecar.is_file()
+    assert removed == [completed.name]
+    assert store.path.stat().st_mtime_ns == database_stamp
+    # A failed read cannot authorize deleting any remaining recovery evidence.
+    store.path.write_bytes(b"unreadable synthetic database")
+    extra = write(root / "responses" / "old-extra.json", {}, week)
+    assert maintenance.prune_state(root)["responses"] == 0 and extra.is_file()
+    assert engine._prune_automatic_checkpoints(directory, keep_path=current) == []
+    assert unknown.is_file()

@@ -343,3 +343,130 @@ def test_runner_one_call_unknown_never_promoted_by_discovered_file(
     if uncertain:
         assert result["status"] == "unknown_outcome"
         assert (Path(result["staging_path"]) / "failure.json").exists()
+
+
+def _output_quality_profile(**changes):
+    from marvd_mcp.output_quality import CORE_METRICS, METRIC_UNITS, OutputQualityProfile
+
+    rules = {name: {"unit": METRIC_UNITS[name], "min": 0, "max": 100,
+                    "required": True} for name in CORE_METRICS}
+    rules["surface_deviation_mm"]["max"] = 0.1
+    rules["material_texture_errors"]["max"] = 0
+    return OutputQualityProfile("synthetic-explicit", rules, **changes)
+
+
+def _quality_mesh():
+    return {"vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]], "faces": [[0, 1, 2]],
+            "texture_coordinates": [[.1, .1], [.8, .1], [.1, .8]], "normals": [[0, 0, 1]],
+            "face_corners": [[[0, 0, 0], [1, 1, 0], [2, 2, 0]]],
+            "face_scopes": [{"object": "front", "material": "silk"}],
+            "coordinate_space": "canonical_mm", "artifact": {"sha256": "a" * 64}}
+
+
+def test_output_surface_deviation_is_bounded_and_not_quad_completion():
+    from copy import deepcopy
+    from marvd_mcp.output_quality import evaluate_output, surface_deviation_bound
+
+    mesh, reference = _quality_mesh(), _quality_mesh()
+    assert surface_deviation_bound(mesh, reference) == 0
+    mesh = deepcopy(mesh)
+    mesh["vertices"] = [[x, y, z + 1] for x, y, z in mesh["vertices"]]
+    assert surface_deviation_bound(mesh, reference) == pytest.approx(1)
+    result = evaluate_output(mesh, _output_quality_profile(), observation={
+        "reference_geometry": reference, "reference_receipts": ["synthetic-before"],
+        "artifact_sha256": "a" * 64, "coordinate_space": "canonical_mm",
+    })
+    assert result["metrics"]["surface_deviation_mm"]["verdict"] == "fail"
+    assert result["metrics"]["silhouette_deviation_mm"]["value"] is None
+    assert not result["production_ready"] and not result["simulation_strain_transferred"]
+
+
+def test_output_uv_overlap_requires_exact_intentional_stack_pair():
+    from marvd_mcp.output_quality import mesh_metrics
+
+    mesh = _quality_mesh()
+    mesh["vertices"] += [[0, 0, 1], [1, 0, 1], [0, 1, 1]]
+    mesh["faces"].append([3, 4, 5])
+    mesh["face_corners"].append([[3, 0, 0], [4, 1, 0], [5, 2, 0]])
+    mesh["face_scopes"].append({"object": "back", "material": "silk"})
+    assert mesh_metrics(mesh, _output_quality_profile())["uv_overlap_pairs"] == 1
+    allowed = _output_quality_profile(intentional_uv_stacks=(("front", "back"),))
+    assert mesh_metrics(mesh, allowed)["uv_overlap_pairs"] == 0
+    unrelated = _output_quality_profile(intentional_uv_stacks=(("front", "lining"),))
+    assert mesh_metrics(mesh, unrelated)["uv_overlap_pairs"] == 1
+
+
+def test_output_surface_conservative_bound_does_not_invent_measured_failure():
+    from copy import deepcopy
+    from marvd_mcp.output_quality import evaluate_output
+
+    mesh = {"vertices": [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
+            "faces": [[0, 1, 2], [0, 2, 3]], "artifact": {"sha256": "a" * 64},
+            "coordinate_space": "canonical_mm"}
+    reference = deepcopy(mesh)
+    reference["faces"] = [[0, 1, 3], [1, 2, 3]]
+    result = evaluate_output(mesh, _output_quality_profile(), observation={
+        "artifact_sha256": "a" * 64, "reference_geometry": reference,
+        "reference_receipts": ["synthetic-before"], "coordinate_space": "canonical_mm"})
+    metric = result["metrics"]["surface_deviation_mm"]
+    assert metric["bounds"]["lower"] == 0 and metric["bounds"]["upper"] > .1
+    assert metric["verdict"] == "unknown"
+    assert metric["reason_code"] == "OUTPUT_SURFACE_BOUND_INCONCLUSIVE"
+
+
+def test_output_texture_requires_bound_hash_and_missing_evidence_stays_unknown():
+    from marvd_mcp.output_quality import evaluate_output
+
+    texture = {"slot": "front", "channel": "normal", "color_space": "data",
+               "tangent_convention": "OpenGL"}
+    profile = _output_quality_profile(material_slots=("front",), texture_requirements=(texture,))
+    mesh = _quality_mesh()
+    absent = evaluate_output(mesh, profile)
+    assert absent["metrics"]["material_texture_errors"]["verdict"] == "unknown"
+    observation = {"artifact_sha256": "a" * 64, "material_slots": ["front"],
+                   "material_receipts": ["synthetic-slot-readback"], "textures": [
+                       {**texture, "path": "normal.png", "sha256": "b" * 64}]}
+    missing = evaluate_output(mesh, profile, observation=observation, verification={"files": []})
+    assert missing["metrics"]["material_texture_errors"]["verdict"] == "fail"
+    present = evaluate_output(mesh, profile, observation=observation, verification={
+        "files": [{"path": "normal.png", "sha256": "b" * 64}]})
+    assert present["metrics"]["material_texture_errors"]["value"] == 0
+    assert not present["production_ready"]
+
+
+def test_export_keeps_generated_bundle_when_requested_consumer_unavailable(tmp_path):
+    session = SyntheticSession(False, False)
+    runner = ExportRunner(session, output_root=tmp_path)
+    result = runner.run_bundle(
+        filename="cloth.obj", format="obj", expected_files=("cloth.obj",),
+        required_level="consumer", consumer_id="absent-consumer",
+        metadata={"consumer_expectation": {"reference_length_m": 1.0,
+                  "length_tolerance_m": .001, "basis_vectors": [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+                  "axis_tolerance_degrees": .1}},
+        operation_factory=lambda path: {"kind": "api", "capability_id": "api.export_api.ExportOBJW",
+                  "module": "export_api", "function": "ExportOBJW", "workflow": None,
+                  "args": [str(path)], "kwargs": {}},
+    )
+    assert len(session.calls) == 1 and result["artifact_complete"]
+    assert (Path(result["staging_path"]) / "cloth.obj").is_file()
+    assert result["consumer_state"] == "unavailable"
+    assert not result["complete"] and not result["production_ready"]
+    assert not (Path(result["staging_path"]) / "completion.json").exists()
+
+
+def test_export_profile_quality_gate_blocks_publication_with_missing_observations(tmp_path):
+    session = SyntheticSession(False, False)
+    runner = ExportRunner(session, output_root=tmp_path)
+    result = runner.run_bundle(
+        filename="cloth.obj", format="obj", expected_files=("cloth.obj",),
+        required_level="dependency_closure", quality_profile=_output_quality_profile(),
+        metadata={"profile": {"coordinates": {"meters_per_unit": 1.0}}},
+        operation_factory=lambda path: {"kind": "api", "capability_id": "api.export_api.ExportOBJW",
+                  "module": "export_api", "function": "ExportOBJW", "workflow": None,
+                  "args": [str(path)], "kwargs": {}},
+    )
+    assert len(session.calls) == 1 and result["artifact_complete"]
+    assert result["quality"]["metrics"]["surface_deviation_mm"]["value"] is None
+    assert not result["quality_complete"] and not result["production_ready"]
+    assert result["status"] == "failed" and not result["complete"]
+    assert not (Path(result["staging_path"]) / "completion.json").exists()

@@ -194,6 +194,16 @@ def classify_job_result(
             classification="invalid_effect_state", reason_code="WORKER_EFFECT_STATE_INVALID"
         )
         return outcome
+    if status in {"interrupted", "quality_failed", "unverified"}:
+        # A stopped garment retains its confirmed prefix. An unavailable final
+        # verification cannot erase known effects or establish completion.
+        return {
+            **outcome,
+            "state": "unknown" if status == "unverified" or effect in {None, "unknown"} else "failed",
+            "classification": status,
+            "effect_state": effect or "unknown",
+            "reason_code": result.get("reason_code") or str(status).upper(),
+        }
     if (
         status == "cancel_requested"
         and not result.get("completed_steps")
@@ -504,6 +514,10 @@ def selftest_runner(job: dict) -> dict:
 def mutation_allowed(job: dict) -> bool:
     """Authority comes from the broker-owned grant, never from a client flag (06.1, CD-044)."""
     grant = job.get("policy") or {}
+    if grant.get("policy_type") == "native_garment_v1":
+        return grant.get("mutation") is True and grant.get("job_id") == job.get("job_id")
+    if grant.get("policy_type") == "authoring_v1":
+        return bool(grant.get("mutation")) and bool(grant.get("grant_id"))
     return bool(grant.get("mutation")) and bool(grant.get("fixture_ref"))
 
 
@@ -517,6 +531,12 @@ def job_binding(job: dict) -> dict:
 
 def default_runner(job: dict) -> dict:
     """Production wiring: build the deployment runtime, then call the domain service."""
+    if str(job.get("kind", "")).startswith("authoring."):
+        from .authoring import run_authoring_job
+        return run_authoring_job(job)
+    if job.get("kind") == "domain.garment":
+        from .garment import run_native_garment_job
+        return run_native_garment_job(job)
     if job.get("kind") == SELFTEST_KIND:
         return selftest_runner(job)
     if job.get("kind") == PLAN_KIND:
@@ -1178,6 +1198,18 @@ class JobWorker:
         )
 
         try:
+            if kind == "domain.garment":
+                from .garment import resolve_native_garment_policy
+                try:
+                    return resolve_native_garment_policy({"job_id": job_id, "kind": kind, "request": request}, store=self.store)
+                except (ValueError, RuntimeError, OSError) as error:
+                    return PolicyDenied(str(error))
+            if kind.startswith("authoring."):
+                from .authoring import resolve_authoring_policy
+                try:
+                    return resolve_authoring_policy({"job_id": job_id, "kind": kind, "request": request}, store=self.store)
+                except (ValueError, RuntimeError, OSError) as error:
+                    return PolicyDenied(str(error))
             installation = load_installation_policy(self.store.root)
             ref = request.get("owned_fixture_ref")
             manifest = load_fixture_manifest(self.store.root, ref) if isinstance(ref, str) else None
@@ -1205,6 +1237,20 @@ class JobWorker:
         }
         policy = self._resolve_policy(job_id, claimed["kind"], claimed["request"])
         if isinstance(policy, Exception):
+            if claimed["kind"].startswith("authoring."):
+                import json
+                from .authoring import release_native
+                with self.store.connect() as connection:
+                    row = connection.execute("SELECT grant_json FROM authoring_sessions WHERE grant_id=?",
+                        (claimed["request"].get("grant_id"),)).fetchone()
+                    owner = connection.execute("SELECT state,active_request FROM authoring_owners WHERE grant_id=?",
+                        (claimed["request"].get("grant_id"),)).fetchone()
+                if row and owner and owner["state"] == "idle" and owner["active_request"] is None:
+                    release_native(self.store, json.loads(row[0]), None, release=True)
+                continuation = claimed["request"].get("authoring_continuation")
+                if continuation:
+                    self.store.transition(continuation["parent_job_id"], "failed",
+                        result={"status": "precondition_failed", "reason_code": policy.reason_code, "phase": "policy"})
             return self.store.transition(
                 job_id,
                 "failed",
@@ -1248,6 +1294,8 @@ class JobWorker:
                 detail={"phase": "runner", "classification": outcome["classification"]},
             )
         outcome = classify_job_result(result, mutation=bool(policy.mutation))
+        if isinstance(result, dict) and result.get("authoring_handled") is True:
+            return self.store.status(job_id)
         # The broker - not the job - records what a fixture job produced, and only from the bytes
         # it hashes itself inside the roots the job's own grant allowed, once that creation stage
         # is verified (M07). A later readback check that failed does not unmake the artifact that
@@ -1281,6 +1329,10 @@ class JobWorker:
                 break
             settled.append(outcome)
         return settled
+
+    def reconcile_pending(self, *, max_requests=8, deadline=None):
+        from .authoring import reconcile_pending
+        return reconcile_pending(self.store, max_requests=max_requests, deadline=deadline)
 
     def loop(
         self,

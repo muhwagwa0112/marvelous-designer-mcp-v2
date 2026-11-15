@@ -24,7 +24,8 @@ def test_automatic_checkpoints_are_pruned_to_the_newest(tmp_path, monkeypatch):
     monkeypatch.setenv("MARVD_MCP_AUTO_CHECKPOINT_KEEP", "20")
     removed = engine._prune_automatic_checkpoints(directory, keep_path=directory / "auto-24.zprj")
     assert sorted(removed) == [f"auto-{i:02d}.zprj" for i in range(5)]
-    assert not (directory / "auto-00_Default Colorway.png").exists()
+    # Sidecar references have no qualified pruning adapter yet.
+    assert (directory / "auto-00_Default Colorway.png").exists()
     assert (directory / "auto-05.zprj").exists() and (directory / "manual.zprj").exists()
 
 

@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def utc_now() -> datetime:
@@ -68,6 +68,9 @@ class Capability(BaseModel):
     adapter: str | None = None
     preconditions: list[str] = Field(default_factory=list)
     documented: bool = False
+    present: bool | None = None
+    contract_checked: bool = False
+    effect_verified: bool = False
     runtime_presence: Literal["unprobed", "present", "absent"] = "unprobed"
     adapter_state: str = "unresolved"
     verification_level: str = "none"
@@ -85,6 +88,23 @@ class DispatchOperation(BaseModel):
     workflow: str | None = None
 
 
+class AuthoringContextV1(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    parent_job_id: str
+    attempt_id: str
+    stage_id: str
+    intent_id: str
+    compiled_plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    document_id: str
+    document_epoch: int = Field(ge=0)
+    owner_generation: int = Field(ge=1)
+    grant_id: str
+    grant_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    slice_start: int = Field(ge=0)
+    confirmed_prefix_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class DispatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -99,7 +119,15 @@ class DispatchRequest(BaseModel):
     risk: Risk
     confirmation_token: str | None = None
     expected_scene_fingerprint: str | None = None
+    authoring_context_version: Literal[1] | None = None
+    authoring_context: AuthoringContextV1 | None = None
     signature: str = ""
+
+    @model_validator(mode="after")
+    def authoring_extension(self):
+        if (self.authoring_context_version is None) != (self.authoring_context is None):
+            raise ValueError("AUTHORING_CONTEXT_VERSION_REQUIRED")
+        return self
 
 
 class CommonResult(BaseModel):
@@ -147,17 +175,26 @@ class TransactionRecord(BaseModel):
 
 
 class DraftPoint(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
-    x: float = Field(description="Pattern-space X, positive to the right; units follow the draft.")
+    x: float = Field(allow_inf_nan=False,
+                     description="Pattern-space X, positive to the right; units follow the draft.")
     y: float = Field(
+        allow_inf_nan=False,
         description=(
             "Pattern-space Y, positive upward, for both normalized and mm drafts. "
             "Convert source-image downward pixel Y before submitting; preview flips Y only for "
             "display."
         )
     )
-    point_type: int = 0
+    point_type: Literal[0, 2, 3] = 0
+
+    @field_validator("point_type", mode="before")
+    @classmethod
+    def validate_point_type(cls, value):
+        if type(value) is not int:
+            raise ValueError("point_type must be an integer 0, 2 or 3")
+        return value
 
 
 class DraftInternalLine(BaseModel):
@@ -202,8 +239,22 @@ class DraftSeam(BaseModel):
     name: str
     first: DraftSeamEndpoint
     second: DraftSeamEndpoint
+    allowed_length_ratio: tuple[float, float] | None = Field(
+        default=None,
+        description="Explicit first/second arc-length ratio interval for ease or gathering.",
+    )
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     source: Literal["observed", "inferred", "template"] = "observed"
+
+    @field_validator("allowed_length_ratio")
+    @classmethod
+    def validate_length_ratio(cls, value):
+        if value is not None:
+            import math
+            lo, hi = value
+            if not (math.isfinite(lo) and math.isfinite(hi) and 0 < lo <= hi):
+                raise ValueError("allowed_length_ratio requires positive finite min <= max")
+        return value
 
 
 class PatternDraftV1(BaseModel):

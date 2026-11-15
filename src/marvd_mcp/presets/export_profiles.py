@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..shared.codec import canonical_bytes, loads
+from ..output_quality import OutputQualityProfile
 
 # Export-facing fields documented for ImportExportOption. Import-only properties
 # and authentication credentials are intentionally not accepted here.
@@ -140,6 +141,7 @@ class ExportProfile:
     consumer_id: str | None = None
     consumer_expectation: dict | None = None
     animation_scope: str = 'none'
+    quality: OutputQualityProfile | None = None
 
     def __post_init__(self):
         if not self.id or self.format not in FORMATS or self.required_level not in LEVELS:
@@ -156,6 +158,8 @@ class ExportProfile:
             raise ExportError("EXPECTED_ARTIFACTS_REQUIRED")
         if self.required_level == "consumer" and not self.consumer_id:
             raise ExportError("CONSUMER_ID_REQUIRED")
+        if self.quality is not None and not isinstance(self.quality, OutputQualityProfile):
+            raise ExportError("OUTPUT_QUALITY_PROFILE_INVALID")
         # Snapshot mutable caller input, without implicit type conversion.
         object.__setattr__(self, "options", loads(canonical_bytes(self.options)))
         if self.usd_options is not None:
@@ -239,7 +243,7 @@ def profile_from_mapping(value: dict[str, Any]) -> ExportProfile:
         "material_scope",
         "expected_files",
     }
-    optional = {"usd_options", "consumer_id", "consumer_expectation", "animation_scope"}
+    optional = {"usd_options", "consumer_id", "consumer_expectation", "animation_scope", "quality"}
     if not required <= set(value) or set(value) - required - optional:
         raise ExportError("EXPORT_PROFILE_FIELDS_MISMATCH")
     for name in ("id", "format", "required_level", "material_scope"):
@@ -286,4 +290,8 @@ def profile_from_mapping(value: dict[str, Any]) -> ExportProfile:
             raise ExportError("EXPORT_OPTION_TYPE_MISMATCH", name)
     value["coordinates"] = CoordinateMapping(**coordinate)
     value["expected_files"] = tuple(names)
+    if value.get("quality") is not None:
+        from ..output_quality import profile_from_mapping as quality_from_mapping
+
+        value["quality"] = quality_from_mapping(value["quality"])
     return ExportProfile(**value)

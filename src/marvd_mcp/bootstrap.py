@@ -21,6 +21,8 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
     from .ipc import DispatcherClient
     from .process import dependency_status, find_md_instances, launch_md, select_instance
     from .security import load_or_create_secret
+    from .ordinary_garment import OrdinaryGarmentAuthoringFactory
+    from .ordinary_garment_phases import OrdinaryGarmentPhaseFactory
 
     root = Path(state_root or STATE_ROOT)
     # Selecting MD scans every process and reads MD's environment; doing that once per call
@@ -75,6 +77,8 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
         state_root=root,
         output_roots=(root / "artifacts",),
         mode="windows_legacy",
+        domain_factories={"garment_authoring": OrdinaryGarmentAuthoringFactory(),
+                          "ordinary_garment_phases": OrdinaryGarmentPhaseFactory()},
         dispatcher_factory=dispatcher_factory,
         ui_factory=ui_factory,
         instances=find_md_instances,

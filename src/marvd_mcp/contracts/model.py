@@ -16,6 +16,7 @@ RETURN_RULES = frozenset(
         "BooleanSuccess",
         "JSONStatusSuccess",
         "NonNegativeIndex",
+        "ZeroSuccess",
         "NonEmptyPath",
         "ArtifactSet",
         "VoidReadback",

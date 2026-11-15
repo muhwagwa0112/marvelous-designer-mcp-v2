@@ -5,7 +5,10 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import json
+import sqlite3
 import time
+import uuid
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -99,6 +102,7 @@ class _Batch:
         self.started = None
         self.fingerprint = None
         self.catalogs: dict[str, dict[int, str]] = {}
+        self.runtime = None
 
     def save(self):
         atomic_write_json(self.path, self.record)
@@ -179,6 +183,7 @@ class _Batch:
         runtime = self.read("runtime_manifest")
         if not isinstance(runtime, dict) or not isinstance(runtime.get("modules"), dict):
             raise _Precondition("Native API inventory is unavailable")
+        self.runtime = runtime
         for step in steps:
             module = runtime["modules"].get(step["module"], {})
             functions = {item.get("name") for item in module.get("functions", []) if isinstance(item, dict)}
@@ -197,6 +202,41 @@ class _Batch:
         if guard:
             raise _Precondition(guard.get("error") or "Batch guard did not permit execution")
         return capabilities
+
+    def run_owned(self):
+        """Production transport: one broker owner covers checkpoint, guards and edits."""
+        from .broker.client import BrokerClient
+        from .shared.codec import digest
+
+        self.prepare()  # Only authenticated read-only observations occur before submission.
+        if self.record.get("transaction_id") is not None:
+            raise _Precondition("BATCH_EDIT_ACTIVE_TRANSACTION_UNSUPPORTED")
+        calls = _compile_owned_calls(self)
+        operation = DispatchOperation(kind="workflow", capability_id="workflow.api_batch",
+            workflow="api_batch", kwargs={"calls": calls, "stop_on_error": True, "return_values": "all"})
+        plan = {"operations": [operation.model_dump(mode="json")], "return_values": "all"}
+        self.record.update(state="broker_submitting", broker_root=str(BrokerClient().root.resolve()),
+            intent_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
+                str(self.engine.context.state_root.resolve()) + "|batch-edit|" + self.record["batch_id"])),
+            input_plan_sha256=digest(plan),
+            setter_ids={step["step_id"]: "edit:" + step["step_id"]
+                        for step in self.record["request"]["steps"]})
+        self.save()  # Never resubmit after a lost acknowledgement or interrupted caller.
+        capability = Capability(id="authoring.batch_edit", title="Apply authoring batch",
+                                domain="project", route=Route.WORKFLOW, risk=Risk.MUTATING)
+        response = self.engine.authoring_submission(plan, capability=capability,
+            intent_id=self.record["intent_id"], pid=self.pid, timeout=self.remaining(),
+            confirmation_token=self.confirmation_token, confirmation_arguments=self.record["request"],
+            checkpoint=True, as_job=True, kind="authoring.batch")
+        self.record["submission"] = response
+        if response.get("job_id"):
+            self.record["broker_job_id"] = response["job_id"]
+        if response.get("status") in {"precondition_failed", "input_required", "rejected"}:
+            self.record["broker_admission_rejected"] = True
+            return self.finish("failed", response.get("reason_code") or response.get("error"))
+        self.record["state"] = "broker_pending"
+        self.save()
+        return _summary(self.engine, _observe_owned(self.record))
 
     def finish(self, state, error=None):
         self.record["state"] = state
@@ -298,6 +338,123 @@ class _Batch:
         return self.finish("completed")
 
 
+def _compile_owned_calls(batch):
+    """Compile only reviewed setter/getter pairs; refuse unsupported void effects."""
+    from .shared.api_returns import resolve_return_contract, return_contract_available
+    from .shared.authoring_batch import MAX_CALLS, compile_batch
+
+    getters = {"SetPatternPieceName": "GetPatternPieceName", "SetPatternLayer": "GetPatternLayer",
+               "SetParticleDistanceOfPattern": "GetParticleDistanceOfPattern"}
+    steps = batch.record["request"]["steps"]
+    if any(step["module"] != "pattern_api" or step["function"] not in getters for step in steps):
+        raise _Precondition("BATCH_EDIT_OWNED_READBACK_UNSUPPORTED")
+    inventory = {item["name"]: item for item in batch.runtime["modules"]["pattern_api"]["functions"]
+                 if isinstance(item, dict) and isinstance(item.get("name"), str)}
+    required = {"GetPatternCount", "GetPatternPieceName"}
+    required.update(step["function"] for step in steps)
+    required.update(getters[step["function"]] for step in steps)
+    exact_getters = {"GetPatternCount": "GetPatternCount() -> int",
+        "GetPatternPieceName": "GetPatternPieceName(arg0: int) -> str",
+        "GetPatternLayer": "GetPatternLayer(arg0: int) -> int",
+        "GetParticleDistanceOfPattern": "GetParticleDistanceOfPattern(arg0: int) -> float"}
+    for function in required:
+        item = inventory.get(function, {})
+        signatures = item.get("signatures", [])
+        text = "\n".join(signatures) if isinstance(signatures, list) and all(isinstance(s, str) for s in signatures) else ""
+        if function in exact_getters and exact_getters[function] not in {
+            re.sub(r"^\d+\.\s*", "", line.strip()) for line in text.splitlines()
+        }:
+            raise _Precondition("BATCH_EDIT_READBACK_SIGNATURE_UNSUPPORTED:" + function)
+        rule = resolve_return_contract("pattern_api", function, text)
+        if not return_contract_available("pattern_api", function, rule):
+            raise _Precondition("BATCH_EDIT_RETURN_CONTRACT_UNSUPPORTED:" + function)
+        capability = batch.engine.registry.get("api.pattern_api." + function)
+        expected_risk = Risk.MUTATING if function.startswith("Set") else Risk.READ_ONLY
+        if (capability.route != Route.PYTHON_API or capability.risk != expected_risk
+                or capability.runtime_presence == "absent"
+                or capability.state.value == "unavailable_dependency"):
+            raise _Precondition("BATCH_EDIT_NATIVE_GUARD_UNAVAILABLE:" + function)
+    catalog = dict(batch.catalogs["pattern_api"])
+    if set(catalog) != set(range(len(catalog))) or any(not isinstance(name, str) for name in catalog.values()):
+        raise _Precondition("BATCH_EDIT_COMPLETE_CATALOG_REQUIRED")
+    calls = []
+
+    def guards():
+        offset = len(calls)
+        calls.append({"id": f"guard:{offset}:count", "module": "pattern_api", "function": "GetPatternCount",
+                      "args": [], "expect": {"equals": len(catalog)}})
+        for index, name in sorted(catalog.items()):
+            calls.append({"id": f"guard:{offset}:name:{index}", "module": "pattern_api",
+                          "function": "GetPatternPieceName", "args": [index], "expect": {"equals": name}})
+
+    if (len(catalog) + 1) * (len(steps) + 1) + 2 * len(steps) > MAX_CALLS:
+        raise _Precondition("BATCH_EDIT_CATALOG_GUARD_BUDGET_EXCEEDED")
+    for step in steps:
+        guards()  # Repeated after every continuation, before its next setter.
+        index, value = step["args"]
+        calls.append({"id": "edit:" + step["step_id"], "module": "pattern_api",
+                      "function": step["function"], "args": list(step["args"]), "expect": None})
+        calls.append({"id": "readback:" + step["step_id"], "module": "pattern_api",
+                      "function": getters[step["function"]], "args": [index], "expect": {"equals": value}})
+        if step["function"] == "SetPatternPieceName":
+            catalog[index] = value
+    guards()
+    compile_batch(calls)
+    return calls
+
+
+def _observe_owned(record):
+    """Read the broker's durable intent/receipts only; never initialize or schedule it."""
+    result = json.loads(json.dumps(record))
+    if result.get("broker_admission_rejected"):
+        return result
+    database = Path(result["broker_root"]) / "jobs.sqlite3"
+    try:
+        with sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True) as connection:
+            connection.row_factory = sqlite3.Row
+            row = connection.execute("SELECT j.* FROM authoring_intents i JOIN jobs j ON j.id=i.job_id WHERE i.intent_id=?",
+                                     (result["intent_id"],)).fetchone()
+            if row is None:
+                raise LookupError("BATCH_EDIT_SUBMISSION_NOT_OBSERVED")
+            request = json.loads(row["request_json"])
+            if request["plan"].get("input_plan_sha256") != result["input_plan_sha256"]:
+                raise ValueError("BATCH_EDIT_BROKER_INTENT_MISMATCH")
+            result["broker_job_id"] = row["id"]
+            result["broker_state"] = row["state"]
+            parent_result = json.loads(row["result_json"]) if row["result_json"] else {}
+            receipts = connection.execute("SELECT d.settlement_json,d.receipt_json FROM authoring_dispatches d "
+                "JOIN authoring_attempts a ON a.id=d.attempt_id WHERE a.parent_job_id=? ORDER BY d.prepared_at,d.id",
+                (row["id"],)).fetchall()
+        by_id = {}
+        result["broker_receipts"] = []
+        for receipt in receipts:
+            settled = json.loads(receipt["settlement_json"]) if receipt["settlement_json"] else {}
+            native = json.loads(receipt["receipt_json"]) if receipt["receipt_json"] else None
+            result["broker_receipts"].append({"receipt": native, "settlement": settled})
+            for item in settled.get("confirmed_prefix", []):
+                if "id" in item:
+                    by_id.setdefault(item["id"], (item, (native or {}).get("request_id")))
+                elif isinstance(item.get("result"), dict) and item["result"].get("path"):
+                    result["checkpoint"] = {"result": item["result"], "request_id": item.get("request_id")}
+        for step in result["steps"]:
+            observed, request_id = by_id.get(result["setter_ids"][step["step_id"]], ({}, None))
+            if observed.get("ok") is True and observed.get("postcondition", {}).get("state") == "passed":
+                step.update(state="applied", success_scope="native_property_readback",
+                            response={"request_id": request_id}, native_result=observed)
+            elif row["state"] == "unknown":
+                step["state"] = "unknown"
+        result["state"] = {"completed": "completed", "failed": "failed", "cancelled": "failed",
+                           "unknown": "unknown"}.get(row["state"], "broker_pending")
+        if result["state"] == "completed" and any(step["state"] != "applied" for step in result["steps"]):
+            result.update(state="unknown", error="BATCH_EDIT_PROPERTY_READBACK_RECEIPT_MISSING")
+        if row["state"] in {"failed", "cancelled", "unknown"}:
+            result["error"] = parent_result.get("reason_code") or parent_result.get("error") or row["state"]
+        return result
+    except (OSError, sqlite3.Error, ValueError, LookupError, KeyError) as error:
+        result.update(state="unknown", error=str(error))
+        return result
+
+
 def _summary(engine, record, *, replayed=False):
     state = record["state"]
     steps = []
@@ -324,15 +481,24 @@ def _summary(engine, record, *, replayed=False):
             "checkpoint": (record.get("checkpoint") or {}).get("result"),
             "checkpoint_request_id": (record.get("checkpoint") or {}).get("request_id"),
             "replayed": replayed,
-            "success_scope": "native_calls_returned" if state == "completed" else "progress_observation",
+            "success_scope": ("native_property_readbacks" if record.get("intent_id") and state == "completed"
+                              else "native_calls_returned" if state == "completed" else "progress_observation"),
             "record_resource": f"md://batches/{quote(record['batch_id'], safe='')}",
         },
         warnings=[record["transaction_error"]] if record.get("transaction_error") else [],
     )
     result["automatic_retry_allowed"] = False
+    if record.get("reason_code"):
+        result["reason_code"] = record["reason_code"]
     result["poll_tool"] = "md_batch_get"
+    if record.get("intent_id"):
+        result.update(backend="broker", intent_id=record["intent_id"], job_id=record.get("broker_job_id"),
+                      state_root=record.get("broker_root"), survives_disconnect=True,
+                      broker_state=record.get("broker_state"))
     if unknown:
         result["changed"] = None
+    elif state == "broker_pending":
+        result["changed"] = None  # The durable owner can be running between observations.
     return result
 
 
@@ -342,6 +508,8 @@ def observe_batch(engine, batch_id, *, details=False):
         record = read_json(_record_path(engine, batch_id))
         if not isinstance(record, dict) or record.get("batch_id") != batch_id:
             raise LookupError(f"Unknown authoring batch: {batch_id}")
+        if record.get("intent_id"):
+            record = _observe_owned(record)
         response = _summary(engine, record)
         response["capability_id"] = "authoring.batch_get"
         response["observation_only"] = True
@@ -375,6 +543,8 @@ def execute_batch(engine, steps, *, batch_id, pid=None, timeout=120.0, confirmat
                 if previous.get("request_hash") != digest or previous.get("batch_id") != batch_id:
                     raise ValueError("BATCH_ID_REUSED: batch_id is already bound to different steps or pid")
                 record = previous
+                if previous.get("intent_id"):
+                    return _summary(engine, _observe_owned(previous), replayed=True)
                 if previous["state"] not in {"completed", "failed", "unknown"}:
                     for step in previous["steps"]:
                         if step["state"] == "executing":
@@ -389,9 +559,14 @@ def execute_batch(engine, steps, *, batch_id, pid=None, timeout=120.0, confirmat
             batch = _Batch(engine, path, record, timeout, confirmation_token)
             batch.save()
             try:
-                return batch.run()
+                from .ipc import DispatcherClient
+                if isinstance(engine._dispatcher(pid), DispatcherClient):
+                    return batch.run_owned()
+                return batch.run()  # Non-production test ports retain their explicit local transaction.
             except Exception as error:
-                uncertain = record["state"] == "checkpoint_started"
+                uncertain = record["state"] == "checkpoint_started" or bool(record.get("intent_id"))
+                if str(error).startswith("BATCH_EDIT_"):
+                    record["reason_code"] = str(error).split(":", 1)[0]
                 for step in record["steps"]:
                     if step["state"] == "executing":
                         uncertain = True

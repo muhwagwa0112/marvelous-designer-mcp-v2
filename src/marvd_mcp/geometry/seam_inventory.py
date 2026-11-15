@@ -50,6 +50,7 @@ class AddressingEdge:
     segment_index: int
     start: Point
     end: Point
+    length_mm: float
 
 
 @dataclass(frozen=True)
@@ -239,7 +240,7 @@ class SeamInventoryObserver:
                 length = finite(line["Line length"])
                 if length <= 0 or abs(distance(start, end) - length) > self.tolerance_mm:
                     raise GeometryError("SEAM_INVENTORY_LENGTH_POINT_MISMATCH")
-                edges.append(AddressingEdge(index, start, end))
+                edges.append(AddressingEdge(index, start, end, length))
             resolved.append(AddressingChild(child_index, tuple(edges)))
         return PatternAddressing(pattern_index, name, tuple(resolved))
 
@@ -263,9 +264,7 @@ class SeamInventoryObserver:
                     found = [
                         edge.segment_index
                         for edge in base.edges
-                        if _same_edge(
-                            (line.start, line.end), (edge.start, edge.end), self.tolerance_mm
-                        )
+                        if self._line_forward(line, edge) is not None
                     ]
                     if len(found) != 1 or found[0] in matched.values():
                         matched = None
@@ -280,16 +279,74 @@ class SeamInventoryObserver:
             mapping[shape.identifier] = candidates[0]
         return mapping
 
-    def _line_target(self, entry: PatternAddressing, line: ExportedLine) -> tuple[int | None, int]:
+    def _line_forward(self, line: ExportedLine, edge: AddressingEdge) -> bool | None:
+        if not line.is_straight:
+            # Endpoints alone cannot identify a curved edge or its arc length.
+            raise GeometryError("SEAM_INVENTORY_CURVE_UNSUPPORTED")
+        forward = _same_edge((line.start, line.end), (edge.start, edge.end), self.tolerance_mm)
+        reverse = _same_edge((line.start, line.end), (edge.end, edge.start), self.tolerance_mm)
+        if forward == reverse:
+            return None
+        return forward
+
+    def _line_target(
+        self, entry: PatternAddressing, line: ExportedLine
+    ) -> tuple[int | None, int, bool]:
         candidates = [
-            (child.child_index, edge.segment_index)
+            (child.child_index, edge.segment_index, forward)
             for child in entry.children
             for edge in child.edges
-            if _same_edge((line.start, line.end), (edge.start, edge.end), self.tolerance_mm)
+            if (forward := self._line_forward(line, edge)) is not None
         ]
         if len(candidates) != 1:
             raise GeometryError("SEAM_INVENTORY_LINE_UNRESOLVED")
         return candidates[0]
+
+    def _interval(self, entry, shape, line, end, child_index, native_forward):
+        """LengthParam is cumulative on the exported shape, not local to its LineID."""
+        raw = (end.start_ratio, end.end_ratio)
+        if any(value is None for value in raw):
+            return None, "unavailable", None, None
+        lines = (
+            shape.base_lines if child_index is None else next(
+                (group for group in shape.internal_lines
+                 if any(item.identifier == line.identifier for item in group)),
+                (),
+            )
+        )
+        if not lines:
+            return None, "unavailable", raw, raw[1] > raw[0]
+        lengths = []
+        for item in lines:
+            child, segment, _ = self._line_target(entry, item)
+            edges = [
+                edge for group in entry.children if group.child_index == child
+                for edge in group.edges if edge.segment_index == segment
+            ]
+            if len(edges) != 1 or finite(edges[0].length_mm) <= 0:
+                return None, "unavailable", raw, raw[1] > raw[0]
+            lengths.append(edges[0].length_mm)
+        total = sum(lengths)
+        position = next(
+            index for index, item in enumerate(lines) if item.identifier == line.identifier
+        )
+        start = sum(lengths[:position]) / total
+        stop = (sum(lengths[:position]) + lengths[position]) / total
+        if not stop > start or not all(start - 1e-7 <= value <= stop + 1e-7 for value in raw):
+            return None, "invalid", raw, raw[1] > raw[0]
+        local = tuple((value - start) / (stop - start) for value in raw)
+        # Float32 export roundoff at a proven boundary is not a multi-edge interval.
+        local = tuple(
+            0.0 if abs(value) <= 1e-6 else 1.0 if abs(value - 1) <= 1e-6 else value
+            for value in local
+        )
+        traversal = local[1] > local[0]
+        if local[0] == local[1] or traversal != end.direction:
+            return None, "invalid", raw, traversal
+        interval = (min(local), max(local))
+        if not native_forward:
+            interval = (1 - interval[1], 1 - interval[0])
+        return interval, "observed", raw, traversal
 
     def observe_seams(self, session, snapshot) -> SeamInventory:
         value = getattr(snapshot, "value", None)
@@ -333,14 +390,19 @@ class SeamInventoryObserver:
                 if entry is None:
                     raise GeometryError("SEAM_INVENTORY_PATTERN_UNRESOLVED")
                 is_base, export_index, line = shape.line(end.line_id)
-                child_index, segment_index = self._line_target(entry, line)
+                child_index, segment_index, native_forward = self._line_target(entry, line)
                 if is_base and child_index is not None:
                     raise GeometryError("SEAM_INVENTORY_BASE_LINE_MISMATCH")
                 if not is_base and child_index is None:
                     raise GeometryError("SEAM_INVENTORY_INNER_LINE_MISMATCH")
-                ends.append(
-                    NativeSeamEnd(entry.pattern_index, child_index, segment_index, end.direction)
+                interval, availability, raw, traversal = self._interval(
+                    entry, shape, line, end, child_index, native_forward
                 )
+                ends.append(NativeSeamEnd(
+                    entry.pattern_index, child_index, segment_index,
+                    end.direction if native_forward else not end.direction,
+                    interval, availability, raw, traversal,
+                ))
             records.append(NativeSeamObservation(seam.name, ends[0], ends[1]))
         return SeamInventory(
             session,

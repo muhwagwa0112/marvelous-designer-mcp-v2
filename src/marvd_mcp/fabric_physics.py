@@ -11,10 +11,17 @@ blocks; edits apply to every block. Measured on MD 2026.1 presets.
 
 from __future__ import annotations
 
+import hashlib
+import io
+import math
+import os
 import struct
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
+
+from .lock import InterProcessLock
 
 # friendly field -> native keys (V2 presets carry v1 and *_v2 sets; MD reads the *_v2 ones)
 FIELDS: dict[str, tuple[str, ...]] = {
@@ -51,6 +58,8 @@ GROUPS = {  # scale shortcuts
 }
 ALL_KEYS = tuple(sorted({key for keys in FIELDS.values() for key in keys}, key=len, reverse=True))
 DENSITY_SCALE = 1e6
+PHYSICS_SCHEMA = "clo-fab-v11-v2-records"
+_CORE_KEYS = {"fBuK", "fBvK", "fSuK", "fSvK", "fHK", "fThickness", "fDensity"}
 
 
 def _positions(data: bytes, key: str) -> list[int]:
@@ -65,16 +74,46 @@ def _positions(data: bytes, key: str) -> list[int]:
     return found
 
 
-def _fab(path: Path) -> tuple[bytes, zipfile.ZipFile, str]:
-    raw = path.read_bytes()
+def _open_fab(raw: bytes, label: object) -> tuple[bytes, zipfile.ZipFile, str]:
     start = raw.find(b"PK\x03\x04")
     if start < 0:
-        raise ValueError(f"{path} is not a zfab (no zip payload)")
-    archive = zipfile.ZipFile(path)
+        raise ValueError(f"{label} is not a zfab (no zip payload)")
+    archive = zipfile.ZipFile(io.BytesIO(raw))
     names = [name for name in archive.namelist() if name.endswith(".fab")]
     if len(names) != 1:
-        raise ValueError(f"{path} must contain exactly one .fab entry, found {names}")
+        archive.close()
+        raise ValueError(f"{label} must contain exactly one .fab entry, found {names}")
     return raw[:start], archive, names[0]
+
+
+def _fab(path: Path) -> tuple[bytes, zipfile.ZipFile, str]:
+    return _open_fab(path.read_bytes(), path)
+
+
+def _raw_physics(data: bytes) -> dict[str, list[float]]:
+    raw = {}
+    for key in ALL_KEYS:
+        positions = _positions(data, key)
+        if any(position + 4 > len(data) for position in positions):
+            raise ValueError("FABRIC_PHYSICS_RECORD_TRUNCATED:" + key)
+        if positions:
+            raw[key] = [struct.unpack_from("<f", data, position)[0] for position in positions]
+    return raw
+
+
+def _require_schema(prefix: bytes, data: bytes, raw: dict) -> None:
+    # This is the measured bundled V2 preset format, not a general binary parser.
+    # Unknown headers/versions/layouts remain readable but cannot be patched.
+    if (
+        len(prefix) < 20 or prefix[:16] != b" FAB        CLO "
+        or struct.unpack_from("<I", prefix, 16)[0] != 11
+        or not _CORE_KEYS <= raw.keys()
+        or not {"fBuK_v2", "fBvK_v2"} <= raw.keys()
+        or any(not 1 <= len(values) <= 3 for values in raw.values())
+    ):
+        raise ValueError("FABRIC_PHYSICS_SCHEMA_UNAVAILABLE")
+    if any(position + 4 > len(data) for key in raw for position in _positions(data, key)):
+        raise ValueError("FABRIC_PHYSICS_SCHEMA_UNAVAILABLE")
 
 
 def read_physics(path: str | Path) -> dict[str, Any]:
@@ -82,17 +121,46 @@ def read_physics(path: str | Path) -> dict[str, Any]:
     _prefix, archive, fab = _fab(Path(path))
     with archive:
         data = archive.read(fab)
-    raw = {
-        key: [struct.unpack("<f", data[p : p + 4])[0] for p in _positions(data, key)]
-        for key in ALL_KEYS
-    }
+    raw = _raw_physics(data)
+    return {"fields": _friendly_fields(raw), "raw": raw}
+
+
+def _friendly_fields(raw: dict[str, list[float]]) -> dict[str, float]:
     fields = {}
     for name, keys in FIELDS.items():
         values = [raw[key][0] for key in keys if raw.get(key)]
         if values:
             value = values[-1]  # *_v2 key when present
             fields[name] = value * DENSITY_SCALE if name == "density_gsm" else value
-    return {"fields": fields, "raw": {k: v for k, v in raw.items() if v}}
+    return fields
+
+
+def _number(value: object, label: str) -> float:
+    if type(value) not in (int, float):
+        raise ValueError(label + " must be a finite number")
+    try:
+        numeric = float(value)
+    except (ValueError, OverflowError) as error:
+        raise ValueError(label + " must be a finite number") from error
+    if not math.isfinite(numeric):
+        raise ValueError(label + " must be a finite number")
+    return numeric
+
+
+def _physical_value(field: str, value: object) -> float:
+    numeric = _number(value, field)
+    if field in {"buckling_ratio", "buckling_stiffness"}:
+        if not 0 <= numeric <= 1:
+            raise ValueError(field + " is a fraction 0..1")
+    elif numeric < 0:
+        raise ValueError(field + " must be non-negative")
+    try:
+        packed = struct.unpack("<f", struct.pack("<f", numeric))[0]
+    except (struct.error, OverflowError) as error:
+        raise ValueError(field + " cannot be represented as finite float32") from error
+    if not math.isfinite(packed) or (numeric != 0 and packed == 0):
+        raise ValueError(field + " cannot be represented as finite nonzero float32")
+    return numeric
 
 
 def plan_edit(
@@ -103,7 +171,14 @@ def plan_edit(
     """Native key -> new value. set_values uses friendly fields; scale multiplies scalable
     fields (or the groups 'bending' / 'stretch')."""
     out: dict[str, float] = {}
+    for field, keys in FIELDS.items():
+        for key in keys:
+            for value in current.get(key, []):
+                _physical_value(field, value)
     for name, factor in (scale or {}).items():
+        factor = _number(factor, "scale factor")
+        if factor < 0:
+            raise ValueError("scale factor must be non-negative")
         names = GROUPS.get(name, (name,))
         for field in names:
             if field not in SCALABLE:
@@ -112,15 +187,18 @@ def plan_edit(
                 )
             for key in FIELDS[field]:
                 if current.get(key):
-                    out[key] = current[key][0] * float(factor)
+                    product = current[key][0] * factor
+                    if current[key][0] != 0 and factor != 0 and product == 0:
+                        raise ValueError(field + " underflows during scaling")
+                    out[key] = _physical_value(field, product)
     for name, value in (set_values or {}).items():
         if name not in FIELDS:
             raise ValueError(f"unknown physics field {name}; known: {sorted(FIELDS)}")
-        native = float(value) / DENSITY_SCALE if name == "density_gsm" else float(value)
-        if name in {"buckling_ratio", "buckling_stiffness"} and not 0.0 <= native <= 1.0:
-            raise ValueError(f"{name} is a fraction 0..1")
-        if name in {"thickness_mm", "density_gsm", "friction"} and native < 0:
-            raise ValueError(f"{name} must be non-negative")
+        value = _number(value, name)
+        native = value / DENSITY_SCALE if name == "density_gsm" else value
+        if value != 0 and native == 0:
+            raise ValueError(name + " underflows during unit conversion")
+        native = _physical_value(name, native)
         for key in FIELDS[name]:
             if current.get(key):
                 out[key] = native
@@ -136,30 +214,67 @@ def write_physics(
     scale: dict[str, float] | None = None,
 ) -> dict[str, Any]:
     """Write a copy of `source` with edited physics to `target`; returns before/after fields."""
-    source, target = Path(source), Path(target)
-    before = read_physics(source)
-    values = plan_edit(before["raw"], set_values, scale)
-    prefix, archive, fab = _fab(source)
+    source, target = Path(source).resolve(), Path(target).resolve()
+    if source == target or (target.exists() and source.samefile(target)):
+        raise ValueError("FABRIC_SOURCE_OVERWRITE_REFUSED: choose a variant target")
+    source_bytes = source.read_bytes()
+    source_hash = hashlib.sha256(source_bytes).hexdigest()
+    expected_target = hashlib.sha256(target.read_bytes()).hexdigest() if target.exists() else None
+    prefix, archive, fab = _open_fab(source_bytes, source)
+    data = archive.read(fab)
+    raw = _raw_physics(data)
+    try:
+        _require_schema(prefix, data, raw)
+        values = plan_edit(raw, set_values, scale)
+    except BaseException:
+        archive.close()
+        raise
+    before = {"fields": _friendly_fields(raw), "raw": raw}
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(f".{target.name}.tmp")
-    with archive, open(temporary, "wb") as handle:
-        handle.write(prefix)
-        with zipfile.ZipFile(handle, "w", zipfile.ZIP_DEFLATED) as out:
-            for info in archive.infolist():
-                data = archive.read(info.filename)
-                if info.filename == fab:
-                    edited = bytearray(data)
-                    for key, value in values.items():
-                        for position in _positions(data, key):
-                            edited[position : position + 4] = struct.pack("<f", value)
-                    data = bytes(edited)
-                out.writestr(info, data)
-    temporary.replace(target)
-    after = read_physics(target)
+    lock_name = "fabric-" + hashlib.sha256(os.path.normcase(str(target)).encode()).hexdigest()
+    temporary = None
+    try:
+        with archive, InterProcessLock(lock_name, directory=target.parent / ".marvd-locks"):
+            with tempfile.NamedTemporaryFile(
+                mode="w+b", prefix=f".{target.name}.", suffix=".tmp", dir=target.parent,
+                delete=False,
+            ) as handle:
+                temporary = Path(handle.name)
+                handle.write(prefix)
+                with zipfile.ZipFile(handle, "w", zipfile.ZIP_DEFLATED) as out:
+                    for info in archive.infolist():
+                        data = archive.read(info.filename)
+                        if info.filename == fab:
+                            edited = bytearray(data)
+                            for key, value in values.items():
+                                for position in _positions(data, key):
+                                    edited[position : position + 4] = struct.pack("<f", value)
+                            data = bytes(edited)
+                        out.writestr(info, data)
+                handle.flush()
+                os.fsync(handle.fileno())
+            after = read_physics(temporary)
+            target_hash = hashlib.sha256(temporary.read_bytes()).hexdigest()
+            if hashlib.sha256(source.read_bytes()).hexdigest() != source_hash:
+                raise ValueError("FABRIC_SOURCE_CHANGED")
+            observed_target = (
+                hashlib.sha256(target.read_bytes()).hexdigest() if target.exists() else None
+            )
+            if observed_target != expected_target:
+                raise ValueError("FABRIC_TARGET_CHANGED")
+            temporary.replace(target)
+            temporary = None
+    finally:
+        archive.close()
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return {
         "source": str(source),
         "target": str(target),
         "before": before["fields"],
         "after": after["fields"],
         "native_keys_changed": sorted(values),
+        "source_sha256": source_hash,
+        "target_sha256": target_hash,
+        "physics_schema": PHYSICS_SCHEMA,
     }

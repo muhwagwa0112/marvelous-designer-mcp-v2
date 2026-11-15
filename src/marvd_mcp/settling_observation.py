@@ -30,6 +30,7 @@ counted in steps; no host wall clock is used as solver time, so no velocity is r
 
 import math
 from decimal import Decimal, InvalidOperation
+from copy import deepcopy
 from pathlib import Path
 
 from .adapters.simulation import completed_step_count, settled_result
@@ -50,6 +51,85 @@ DIFFERENCE_METRIC = (
 )
 #: Candidate length units and their size in millimetres, for unit identification by area.
 UNIT_MM = {'mm': 1.0, 'cm': 10.0, 'inch': 25.4, 'm': 1000.0}
+
+
+class ConvergenceTracker:
+    """Canonical-mm geometry plus strain/contact changes over declared real intervals.
+
+    Stability is independent of fit. Samples are admitted by the owning runtime;
+    topology, document, receipt and temporal correspondence remain mandatory here.
+    """
+
+    def __init__(self, policy):
+        required = {'minimum_interval_seconds', 'displacement_mm', 'metric_deltas', 'consecutive'}
+        if not isinstance(policy, dict) or set(policy) != required:
+            raise ValueError('CONVERGENCE_POLICY_REQUIRED')
+        if type(policy['consecutive']) is not int or policy['consecutive'] < 2:
+            raise ValueError('CONVERGENCE_CONSECUTIVE_INVALID')
+        limits = [policy['minimum_interval_seconds'], policy['displacement_mm']]
+        changes = policy['metric_deltas']
+        if not isinstance(changes, dict) or not changes:
+            raise ValueError('CONVERGENCE_STRAIN_CONTACT_METRICS_REQUIRED')
+        limits += list(changes.values())
+        if any(type(v) not in (int, float) or not math.isfinite(v) or v < 0 for v in limits):
+            raise ValueError('CONVERGENCE_LIMIT_INVALID')
+        if policy['minimum_interval_seconds'] <= 0:
+            raise ValueError('CONVERGENCE_INTERVAL_REQUIRED')
+        self.policy = deepcopy(policy)
+        self.reset()
+
+    def reset(self):
+        self.before, self.consecutive = None, 0
+
+    def append(self, observation):
+        unknown = {'converged': None, 'reason_code': 'CONVERGENCE_OBSERVATION_UNAVAILABLE'}
+        sample = observation.get('convergence', {})
+        metrics = {row.get('name'): row for row in observation.get('quality', {}).get('metrics', [])}
+        try:
+            positions = sample['positions_mm']
+            if (not sample.get('source_receipts') or not sample.get('topology_sha256')
+                    or not sample.get('sample_id') or not sample.get('document_id')
+                    or type(sample.get('document_epoch')) is not int
+                    or type(sample.get('completed_steps')) is not int
+                    or not positions or len(positions) > 1_000_000
+                    or any(len(row) != 3 or any(type(v) not in (int, float)
+                        or not math.isfinite(v) for v in row) for row in positions)):
+                raise ValueError('CONVERGENCE_GEOMETRY_UNQUALIFIED')
+            timestamp = sample['observed_monotonic']
+            if type(timestamp) not in (float, int) or not math.isfinite(timestamp):
+                raise ValueError('CONVERGENCE_TIME_UNOBSERVED')
+            for name in self.policy['metric_deltas']:
+                row = metrics.get(name, {})
+                if (row.get('availability') != 'observed' or not row.get('source_receipts')
+                        or row.get('coverage') != 1 or type(row.get('value')) not in (int, float)
+                        or not math.isfinite(row['value'])):
+                    raise ValueError('CONVERGENCE_STRAIN_CONTACT_UNOBSERVED')
+            previous = self.before
+            if previous is None:
+                self.before = (deepcopy(sample), deepcopy(metrics))
+                return {'converged': False, 'reason_code': 'CONVERGENCE_BASELINE_ONLY'}
+            prior, prior_metrics = previous
+            if (any(sample[key] != prior[key] for key in ('document_id', 'document_epoch', 'topology_sha256'))
+                    or len(positions) != len(prior['positions_mm']) or sample['sample_id'] == prior['sample_id']
+                    or sample['completed_steps'] <= prior['completed_steps']):
+                raise ValueError('CONVERGENCE_CORRESPONDENCE_CHANGED')
+            elapsed = timestamp - prior['observed_monotonic']
+            if elapsed < self.policy['minimum_interval_seconds']:
+                return {'converged': False, 'reason_code': 'CONVERGENCE_INTERVAL_TOO_SHORT', 'elapsed_seconds': elapsed}
+            displacement = max(math.dist(a, b) for a, b in zip(positions, prior['positions_mm'], strict=True))
+            changes = {name: abs(metrics[name]['value'] - prior_metrics[name]['value'])
+                       for name in self.policy['metric_deltas']}
+            stable = displacement <= self.policy['displacement_mm'] and all(
+                changes[name] <= limit for name, limit in self.policy['metric_deltas'].items())
+            self.consecutive = self.consecutive + 1 if stable else 0
+            self.before = (deepcopy(sample), deepcopy(metrics))
+            return {'converged': self.consecutive >= self.policy['consecutive'],
+                    'displacement_mm': displacement, 'metric_changes': changes,
+                    'elapsed_seconds': elapsed, 'consecutive': self.consecutive,
+                    'reason_code': None if stable else 'CONVERGENCE_CHANGING'}
+        except (ValueError, KeyError, TypeError) as error:
+            self.reset()
+            return {**unknown, 'reason_code': str(error)}
 
 
 def array_difference(before, after):

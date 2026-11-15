@@ -128,7 +128,10 @@ def create_server(
             # keep-newest policy at start so an old backlog does not wait for the next one.
             directory = context.state_root / "checkpoints"
             with contextlib.suppress(OSError, ValueError):  # ValueError: no checkpoints yet
-                newest = max(directory.glob("auto-*.zprj"), key=lambda item: item.stat().st_mtime)
+                newest = max(
+                    (item for item in directory.glob("*.zprj") if item.name.startswith(("auto-", "authoring-"))),
+                    key=lambda item: item.stat().st_mtime,
+                )
                 engine._prune_automatic_checkpoints(directory, keep_path=newest)
 
         threading.Thread(target=retention, name="marvd-retention", daemon=True).start()
@@ -225,6 +228,43 @@ def create_server(
         """Return connection and pending work only; use md_coverage_report for coverage."""
         return {**engine.status(), "tool_mode": tool_mode}
 
+    @register_tool(annotations=READ_ONLY, structured_output=True, offload=True)
+    def md_garment_prepare(spec: dict[str, Any], pid: int | None = None) -> dict[str, Any]:
+        """Validate a garment spec and retain its signed plan with unavailable-route diagnostics.
+
+        Avatar, preservation and capability observations come from installed host adapters.
+        Preparation never creates patterns, grants execution or runs simulation.
+        """
+        from .garment_tools import prepare_garment
+
+        return prepare_garment(engine, spec, pid=pid)
+
+    @register_tool(annotations=GUARDED, structured_output=True, offload=True)
+    def md_garment_run(
+        plan_id: str, intent_id: str, pid: int | None = None,
+        confirmation_token: str | None = None, timeout: float = 600.0,
+    ) -> dict[str, Any]:
+        """Submit an immutable prepared garment through an installed ordinary broker factory.
+
+        Missing preservation/rest/stage adapters fail before mutation. Unknown submissions
+        are observed by intent lookup; they are never replayed as batch or recipe calls.
+        """
+        from .garment_tools import run_garment
+
+        return run_garment(engine, plan_id, intent_id, pid=pid,
+                           confirmation_token=confirmation_token, timeout=timeout)
+
+    @register_tool(annotations=READ_ONLY, structured_output=True, offload=True)
+    def md_garment_status(
+        job_id: str, wait_ms: int = 0, after_version: int | None = None,
+        state_root: str | None = None,
+    ) -> dict[str, Any]:
+        """Observe the garment's common durable broker job without resubmitting it."""
+        from .garment_tools import garment_status
+
+        return garment_status(job_id, state_root=state_root,
+                              wait_ms=wait_ms, after_version=after_version)
+
     @register_tool(annotations=READ_ONLY, structured_output=True)
     def md_request_status(request_id: str, pid: int | None = None) -> dict[str, Any]:
         """Read a correlated late authoring response, including after MD exits.
@@ -316,6 +356,8 @@ def create_server(
     def md_read(
         workflow: Literal[
             "ping", "scene_info", "list_patterns", "list_fabrics", "arrangement_context",
+            "authoring_context", "runtime_manifest",
+            "observe_pattern_binding",
             "list_graphic_styles", "pattern_bounds_3d", "qt_snapshot", "qt_animation_state",
             "qt_action_state", "qt_object_meta",
         ],
@@ -326,6 +368,8 @@ def create_server(
         """Read the scene or catalog without offering mutation or external actions."""
         allowed = {
             "ping", "scene_info", "list_patterns", "list_fabrics", "arrangement_context",
+            "authoring_context", "runtime_manifest",
+            "observe_pattern_binding",
             "list_graphic_styles", "pattern_bounds_3d", "qt_snapshot", "qt_animation_state",
             "qt_action_state", "qt_object_meta",
         }
@@ -384,9 +428,11 @@ def create_server(
         pid: int | None = None,
         confirmation_token: str | None = None,
         timeout: float = 600.0,
-        checkpoint: bool = False,
+        checkpoint: bool | None = None,
         stop_on_error: bool = True,
         return_values: Literal["all", "refs", "errors"] = "all",
+        as_job: bool = False,
+        intent_id: str | None = None,
     ) -> dict[str, Any]:
         """Run up to 5000 MD API calls in ONE dispatch (garment builds, readbacks, QA).
 
@@ -407,6 +453,8 @@ def create_server(
             checkpoint=checkpoint,
             stop_on_error=stop_on_error,
             return_values=return_values,
+            as_job=as_job,
+            intent_id=intent_id,
         )
 
     @register_tool(annotations=READ_ONLY, structured_output=True)
@@ -499,6 +547,7 @@ def create_server(
         pid: int | None = None,
         timeout_per_chunk: float = 120.0,
         checkpoint: bool = False,
+        intent_id: str | None = None,
     ) -> dict[str, Any]:
         """Start an ordinary-document draping job using at most 10 steps per native call.
 
@@ -508,20 +557,25 @@ def create_server(
         An in-flight native call cannot be force-cancelled, and a timeout is not replayed.
         Solver history continuity across separate calls is not asserted.
         """
-        from .simulation_jobs import submit_simulation
-
-        submitted = submit_simulation(
-            engine,
-            executor,
-            steps=steps,
-            chunk_steps=chunk_steps,
-            pid=pid,
-            timeout_per_chunk=timeout_per_chunk,
-            create_job=create_owned_job,
-            checkpoint=checkpoint,
-        )
-        job = submitted.get("job")
-        return local_job_ack(job["id"]) if isinstance(job, dict) and job.get("id") else submitted
+        from .shared.authoring_intents import public_payload_sha256
+        from .shared.simulation_limits import simulation_steps
+        from .models import DispatchOperation, Risk
+        try:
+            if type(steps) is not int or not 1 <= steps <= 100000:
+                raise ValueError("SIMULATION_STEPS_INVALID")
+            simulation_steps([chunk_steps], {})
+        except ValueError as error:
+            return {"status": "precondition_failed", "error": str(error), "effect_state": "none"}
+        arguments = {"steps": steps, "chunk": chunk_steps}
+        operation = DispatchOperation(kind="workflow", capability_id="workflow.simulate_for",
+                                      workflow="simulate_for", kwargs=arguments)
+        return engine.authoring_submission({"operations": [operation.model_dump(mode="json")],
+            "public_payload_sha256": public_payload_sha256("md_simulation_run", {
+                "steps": steps, "chunk_steps": chunk_steps, "pid": pid,
+                "timeout_per_chunk": timeout_per_chunk, "checkpoint": checkpoint})},
+            capability=engine._workflow_capability("simulate_for", Risk.MUTATING),
+            intent_id=intent_id, pid=pid, timeout=timeout_per_chunk,
+            checkpoint=checkpoint, as_job=True, kind="authoring.simulation")
 
     def _run_api_job(
         job_id, module, function, args, kwargs, pid, confirmation_token, timeout, checkpoint
@@ -720,7 +774,14 @@ def create_server(
             "morph_patterns",
             "delete_patterns",
             "pattern_bounds_3d",
+            "observe_pattern_binding",
             "qt_snapshot",
+            "create_semantic_pattern",
+            "semantic_sew",
+            "set_semantic_grainline",
+            "observe_semantic_arrangement",
+            "arrange_semantic_pattern",
+            "observe_material_inventory",
             "qt_animation_state",
             "qt_action_state",
             "qt_object_meta",
@@ -755,7 +816,9 @@ def create_server(
         morph_patterns takes edits=[{pattern_name, points=[[x, y], ...]}] listing every
         outline point in native order (same count; topology changes need a rebuild).
         delete_patterns takes unique names (destructive; checkpointed). pattern_bounds_3d
-        returns per-pattern 3D bounds in mm with an optional name_prefix.
+        returns named OBJ group bounds in unqualified native coordinates, with
+        an optional name_prefix. observe_pattern_binding reads qualified straight
+        outer-edge addresses for an exact named pattern and logical panel geometry.
         No workflow reorders avatars or retries uncertain native operations.
         """
         arguments = arguments or {}
@@ -986,9 +1049,11 @@ catalog."""
     def md_job_get(
         job_id: str,
         wait_ms: int = 0,
-        after_version: str | None = None,
+        after_version: str | int | None = None,
         detail: Literal["summary", "selected"] = "summary",
         fields: list[str] | None = None,
+        backend: Literal["broker", "server_owned", "prepared_observation"] | None = None,
+        state_root: str | None = None,
     ) -> dict[str, Any]:
         """Observe a server-owned/prepared job without replay; wait for a stored version change.
 
@@ -996,6 +1061,21 @@ catalog."""
         or artifacts. Full stored results are an explicit md://jobs/{job_id}/result resource.
         """
         try:
+            broker = ordinary_job_store(state_root)
+            try:
+                broker.status(job_id)
+                found_broker = True
+            except LookupError:
+                found_broker = False
+            if backend == "broker" or (backend is None and found_broker):
+                cursor = int(after_version) if after_version is not None else None
+                selected = [field.removeprefix("result.") for field in (fields or [])]
+                from .broker.store import SELECTED_FIELDS
+                selected = [field for field in selected if field in SELECTED_FIELDS]
+                value = broker.public_status(job_id, wait_ms=wait_ms, after_version=cursor,
+                    detail=detail, fields=selected if detail == "selected" else None)
+                return {"status": "ok", "backend": "broker", "job_state": value["state"],
+                        "state_root": str(broker.root.resolve()), **value}
             if context.bridge is not None:
                 from .prepared_jobs import PreparedJobObserver
 
@@ -1041,9 +1121,22 @@ catalog."""
         )
 
     @register_tool(annotations=MUTATING, structured_output=True)
-    def md_job_cancel(job_id: str) -> dict[str, Any]:
+    def md_job_cancel(job_id: str,
+                      backend: Literal["broker", "server_owned", "prepared_observation"] | None = None,
+                      state_root: str | None = None) -> dict[str, Any]:
         """Request cooperative cancellation; an in-flight MD call is never force-terminated."""
         try:
+            broker = ordinary_job_store(state_root)
+            try:
+                broker.status(job_id)
+                found_broker = True
+            except LookupError:
+                found_broker = False
+            if backend == "broker" or (backend is None and found_broker):
+                from .broker.store import public_job_status as broker_view
+                value = broker.cancel(job_id)
+                return {"status": "ok" if value["state"] == "cancelled" else "cancel_requested",
+                        "backend": "broker", "job_state": value["state"], **broker_view(value)}
             if context.bridge is not None:
                 from .prepared_jobs import PreparedJobObserver
 
@@ -1059,6 +1152,23 @@ catalog."""
             return public_job_status(engine.jobs.cancel(job_id).model_dump(mode="json"))
         except Exception as error:
             return {"status": "precondition_failed", "job_id": job_id, "error": str(error)}
+
+    def ordinary_job_store(state_root=None):
+        from .broker.store import JobStore as DurableStore, broker_root
+        root = broker_root().resolve()
+        if state_root is not None and Path(state_root).resolve() != root:
+            raise ValueError("BROKER_STATE_ROOT_MISMATCH")
+        return DurableStore(root)
+
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_job_find(intent_id: str, payload_sha256: str | None = None,
+                    state_root: str | None = None) -> dict[str, Any]:
+        """Recover a lost submit acknowledgement from durable intent identity; never replay."""
+        from .broker.control import find_intent
+        try:
+            return find_intent(intent_id, payload_sha256, root=ordinary_job_store(state_root).root)
+        except (ValueError, OSError) as error:
+            return {"status": "precondition_failed", "error": str(error), "intent_id": intent_id}
 
     def _make_domain_tool(domain: str):
         def domain_tool(
@@ -1136,6 +1246,11 @@ catalog."""
     @mcp.resource("md://jobs/{job_id}/result", mime_type="application/json")
     def job_result_resource(job_id: str) -> str:
         """Explicit raw retrieval; reading the retained result never starts native work."""
+        try:
+            result = ordinary_job_store().status(job_id)["result"]
+            return json.dumps(result, ensure_ascii=False, default=str)
+        except LookupError:
+            pass
         if context.bridge is not None:
             from .prepared_jobs import PreparedJobObserver
 

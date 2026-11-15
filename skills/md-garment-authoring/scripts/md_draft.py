@@ -1,8 +1,9 @@
 """MarvD MCP client + MD-side drafting operations for scripted garments.
 
 Geometry (Panel, cuts, splits, offline seam checks) lives in md_geom.py; this module talks
-to MD. Bulk operations run as ONE md_api_batch dispatch each (hundreds of native calls per
-round trip); against an older server/plugin they fall back to one call per round trip.
+to MD. Bulk operations use durable md_api_batch jobs with stable recovery locators.
+Older server/plugin combinations are refused before mutation; a lost response never
+selects a second mutation route.
 
     from md_draft import run, place, sew_all, build_fabrics, verify_seams, seam_coverage
     from md_geom import check_seams, check_openings
@@ -18,7 +19,7 @@ round trip); against an older server/plugin they fall back to one call per round
         await md.save('stage_jacket.zprj')
     run(main)
 
-Environment overrides: MARVD_MCP_REPO (default D:/MarvD-mcp), MARVD_MCP_STATE,
+Environment overrides: MARVD_MCP_REPO (optional source checkout), MARVD_MCP_STATE,
 MD_FABRIC_DIR (preset folder), MD_WORK_DIR (project folder: trusted for saves/exports).
 """
 
@@ -27,6 +28,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from uuid import uuid4
 
 from md_geom import (  # noqa: F401  (re-export)
     Panel,
@@ -36,7 +38,7 @@ from md_geom import (  # noqa: F401  (re-export)
     open_edges,
 )
 
-REPO = Path(os.environ.get('MARVD_MCP_REPO', 'D:/MarvD-mcp'))
+REPO = Path(os.environ['MARVD_MCP_REPO']).resolve() if os.environ.get('MARVD_MCP_REPO') else None
 STATE = os.environ.get(
     'MARVD_MCP_STATE', str(Path(os.environ.get('LOCALAPPDATA', '')) / 'MarvD/MCP/v2')
 )
@@ -94,27 +96,32 @@ def _resolve(value, values):
 
 
 def _expect_ok(expect, value):
-    if isinstance(expect, dict):
-        if 'not' in expect:
-            return value != expect['not']
-        if 'type' in expect:
-            kinds = {'int': int, 'str': str, 'bool': bool, 'list': (list, tuple), 'dict': dict,
-                     'float': (int, float)}
-            return isinstance(value, kinds[expect['type']]) and not (
-                expect['type'] == 'int' and isinstance(value, bool))
-        if 'min' in expect:
-            return isinstance(value, (int, float)) and value >= expect['min']
-    return value == expect
+    from marvd_mcp.shared.authoring_batch import _check
+
+    return _check(expect, value)
+
+
+class JobStopped(RuntimeError):
+    def __init__(self, result, locator=None, recovery_path=None):
+        self.result, self.locator, self.recovery_path = result, locator, recovery_path
+        super().__init__(json.dumps({'result': result, 'locator': locator,
+                                     'recovery_path': str(recovery_path) if recovery_path else None},
+                                    ensure_ascii=False, default=str)[:1500])
 
 
 class MD:
     """Thin wrapper over the MarvD MCP tools with confirmation handling and job polling."""
 
-    def __init__(self, session, pid):
-        self.s, self.pid = session, pid
-        self.batch_supported = None  # unknown until the first batch
+    def __init__(self, session, pid, *, recovery_dir=None):
+        from marvd_mcp.authoring_recovery import SubmissionRecovery
 
-    async def _tool(self, tool, args, confirm):
+        self.s, self.pid = session, pid
+        self.batch_supported = None
+        self.recovery = SubmissionRecovery(recovery_dir or WORK / '.marvd' / 'recovery')
+        self.last_submission = None
+        self._backend_metadata = None
+
+    async def _tool(self, tool, args, confirm=False, *, accepted=None):
         r = await self.s.call_tool(tool, args)
         v = r.structuredContent or json.loads(r.content[0].text)
         if v.get('status') == 'input_required' and confirm:
@@ -122,9 +129,148 @@ class MD:
                 tool, {**args, 'confirmation_token': v['confirmation_token']}
             )
             v = r.structuredContent or json.loads(r.content[0].text)
-        if r.isError or v.get('status') not in ('ok', 'working', None):
-            raise RuntimeError(json.dumps(v, ensure_ascii=False)[:1500])
+        allowed = accepted or ('ok', 'working', 'submitted', None)
+        if r.isError or v.get('status') not in allowed:
+            raise JobStopped(v, self.last_submission,
+                             self.last_submission.get('recovery_path') if self.last_submission else None)
         return v
+
+    async def _async_schema(self, tool):
+        inventory = await self.s.list_tools()
+        for entry in inventory.tools:
+            if entry.name == tool:
+                fields = entry.inputSchema.get('properties', {})
+                return 'intent_id' in fields and (tool != 'md_api_batch' or 'as_job' in fields)
+        return False
+
+    async def _authoring_backend(self):
+        status = await self._tool('md_status', {}, False)
+        backend = status.get('authoring_backend')
+        if not isinstance(backend, dict) and isinstance(status.get('result'), dict):
+            backend = status['result'].get('authoring_backend')
+        if not isinstance(backend, dict) or backend.get('backend') != 'broker':
+            raise JobStopped({'status': 'precondition_failed', 'reason_code': 'DURABLE_AUTHORING_BACKEND_REQUIRED'})
+        if self._backend_metadata and any(backend.get(key) != self._backend_metadata.get(key)
+                                          for key in ('backend', 'state_root', 'state_root_id')):
+            raise JobStopped({'status': 'precondition_failed', 'reason_code': 'AUTHORING_STATE_ROOT_CHANGED'})
+        self._backend_metadata = backend
+        return backend
+
+    async def recover_job(self, intent_id):
+        record = self.recovery.load(intent_id)
+        backend = await self._authoring_backend()
+        if any(record.get(key) != backend.get(key) for key in ('state_root', 'state_root_id')):
+            raise JobStopped({'status': 'precondition_failed', 'reason_code': 'RECOVERY_STATE_ROOT_MISMATCH'}, record)
+        path = str(self.recovery.path(intent_id))
+        try:
+            found = await self._tool('md_job_find', {'intent_id': intent_id,
+                'payload_sha256': record['payload_sha256'], 'state_root': record['state_root']},
+                accepted=('ok', 'found', 'submitted', 'completed', None))
+            job_id = found.get('job_id') or (found.get('job') or {}).get('id')
+            if not job_id:
+                raise JobStopped({'status': 'unknown_outcome', 'reason_code': 'INTENT_LOOKUP_UNRESOLVED',
+                                  'observation': found}, record, path)
+        except Exception as error:
+            if isinstance(error, JobStopped):
+                raise JobStopped(error.result, record, path) from error
+            raise JobStopped({'status': 'unknown_outcome', 'reason_code': 'INTENT_LOOKUP_FAILED',
+                              'error': str(error)}, record, path) from error
+        record = self.recovery.save(record, job_id=job_id, submission_state='acknowledged')
+        locator = {**found, 'status': 'submitted', 'backend': 'broker', 'job_id': job_id,
+                   'intent_id': intent_id, 'payload_sha256': record['payload_sha256'],
+                   'state_root_id': record['state_root_id'], 'state_root': record['state_root'],
+                   'recovery_path': path}
+        self.last_submission = locator
+        return locator
+
+    async def submit_job(self, tool, args, confirm=False, *, intent_id=None):
+        from marvd_mcp.shared.authoring_intents import public_payload_sha256
+
+        intent_id = intent_id or str(uuid4())
+        arguments = {key: value for key, value in args.items()
+                     if key not in {'confirmation_token', 'intent_id', 'as_job'}}
+        backend = await self._authoring_backend()
+        record, created = self.recovery.prepare(
+            intent_id=intent_id, payload_sha256=public_payload_sha256(tool, arguments),
+            tool=tool, arguments=arguments, backend=backend)
+        if not created:
+            return await self.recover_job(intent_id)
+        path = str(self.recovery.path(intent_id))
+        self.last_submission = {**record, 'recovery_path': path}
+        record = self.recovery.save(record, submission_state='submitting')
+        submission_args = {**arguments, 'intent_id': intent_id}
+        if tool == 'md_api_batch':
+            submission_args['as_job'] = True
+        try:
+            ack = await self._tool(tool, submission_args, confirm)
+        except JobStopped:
+            # A real rejection is retained; it does not select a fallback route.
+            self.recovery.save(record, submission_state='rejected')
+            raise
+        except Exception as error:
+            self.recovery.save(record, submission_state='response_lost', observation_error=str(error)[:300])
+            return await self.recover_job(intent_id)
+        job_id = ack.get('job_id') or (ack.get('job') or {}).get('id')
+        if ack.get('status') != 'submitted' or ack.get('backend') != 'broker' or not job_id:
+            self.recovery.save(record, submission_state='ack_unconfirmed')
+            raise JobStopped({'status': 'unknown_outcome', 'reason_code': 'DURABLE_SUBMISSION_ACK_REQUIRED',
+                              'response': ack}, self.last_submission, path)
+        if ack.get('payload_sha256', record['payload_sha256']) != record['payload_sha256']:
+            raise JobStopped({'status': 'unknown_outcome', 'reason_code': 'SUBMISSION_PAYLOAD_HASH_MISMATCH'}, ack, path)
+        self.recovery.save(record, submission_state='acknowledged', job_id=job_id)
+        locator = {**ack, 'intent_id': intent_id, 'payload_sha256': record['payload_sha256'],
+                   'state_root_id': record['state_root_id'], 'state_root': record['state_root'],
+                   'recovery_path': path}
+        self.last_submission = locator
+        return locator
+
+    async def _terminal_result(self, status, locator):
+        ref = status.get('result_ref') or {}
+        # Job projections are bounded. Only the retained resource is a complete batch result.
+        response = await self.s.read_resource(ref.get('uri') or f"md://jobs/{locator['job_id']}/result")
+        result = json.loads(''.join(item.text for item in response.contents))
+        if type(result) is not dict:
+            raise ValueError('TERMINAL_RESULT_OBJECT_REQUIRED')
+        return {**status, 'result': result}
+
+    async def await_job(self, locator, timeout=600):
+        from marvd_mcp.shared.protocol import positive_seconds
+
+        positive_seconds(timeout)
+        locator = dict(locator)
+        job_id = locator.get('job_id') or (locator.get('job') or {}).get('id')
+        backend = locator.get('backend') or locator.get('job_backend')
+        if not job_id or backend not in {'broker', 'server_owned', 'prepared_observation'}:
+            raise JobStopped({'status': 'precondition_failed', 'reason_code': 'EXPLICIT_JOB_BACKEND_REQUIRED'}, locator)
+        locator.update(job_id=job_id, backend=backend)
+        version, deadline = None, asyncio.get_running_loop().time()+timeout
+        while True:
+            remaining = deadline-asyncio.get_running_loop().time()
+            if remaining <= 0:
+                raise JobStopped({'status': 'unknown_outcome', 'reason_code': 'JOB_WAIT_BUDGET_EXHAUSTED'}, locator,
+                                 locator.get('recovery_path'))
+            args = {'job_id': job_id, 'backend': backend, 'wait_ms': min(10000, max(0, int(remaining*1000)))}
+            if locator.get('state_root'):
+                args['state_root'] = locator['state_root']
+            if version is not None:
+                args['after_version'] = version
+            try:
+                status = await self._tool('md_job_get', args, accepted=(
+                    'ok', 'queued', 'running', 'cancel_requested', 'submitted', 'completed', 'failed',
+                    'cancelled', 'unknown', 'unknown_outcome', 'interrupted', 'input_required', 'rejected', 'observed', None))
+                version = status.get('version', version)
+                state = status.get('state') or status.get('status')
+                if state in {'queued', 'running', 'cancel_requested', 'submitted'}:
+                    continue
+                status = await self._terminal_result(status, locator)
+                if state != 'completed':
+                    raise JobStopped(status, locator, locator.get('recovery_path'))
+                return status
+            except JobStopped as error:
+                raise JobStopped(error.result, locator, locator.get('recovery_path')) from error
+            except Exception as error:
+                raise JobStopped({'status': 'unknown_outcome', 'reason_code': 'JOB_OBSERVATION_FAILED',
+                                  'error': str(error)}, locator, locator.get('recovery_path')) from error
 
     async def api(self, mod, fn, *a, timeout=120, confirm=False):
         args = dict(
@@ -136,31 +282,32 @@ class MD:
         """api() that answers the one-time confirmation (imports, exports, deletes)."""
         return await self.api(mod, fn, *a, timeout=timeout, confirm=True)
 
-    async def batch(self, batch, confirm=True, timeout=600, stop_on_error=True):
+    async def batch(self, batch, confirm=True, timeout=600, stop_on_error=True, *, intent_id=None):
         """Run a Batch (or a list of call dicts) in one dispatch -> {call id: return value}.
 
-        Raises RuntimeError naming the failing call. Falls back to one round trip per call when
-        the server or the MD plugin predates md_api_batch (restart MD after updating MarvD).
+        Read-only tool-schema admission selects legacy single calls before any mutation.
+        Response loss after durable submission is recovered by intent lookup, never replay.
         """
         calls = batch.calls if isinstance(batch, Batch) else list(batch)
         if not calls:
             return {}
-        if self.batch_supported is not False:
+        if self.batch_supported is None:
+            self.batch_supported = await self._async_schema('md_api_batch')
+        if self.batch_supported:
             args = dict(calls=calls, pid=self.pid, timeout=timeout, stop_on_error=stop_on_error,
                         return_values='all')
-            try:
-                v = await self._tool('md_api_batch', args, confirm)
-                self.batch_supported = True
-                return {r['id']: r.get('value') for r in v['result']['results']}
-            except RuntimeError as error:
-                text = str(error)
-                unsupported = ('Unknown workflow' in text or 'Unknown tool' in text
-                               or 'md_api_batch' in text and 'not found' in text)
-                if not unsupported:
-                    raise
-                self.batch_supported = False
-                print('BATCH unsupported by this MD session; falling back to single calls',
-                      flush=True)
+            locator = await self.submit_job('md_api_batch', args, confirm, intent_id=intent_id)
+            terminal = await self.await_job(locator, timeout=timeout)
+            payload = terminal['result']
+            if payload.get('status') not in ('ok', 'completed', None):
+                raise JobStopped(terminal, locator, locator.get('recovery_path'))
+            native = payload.get('result') if isinstance(payload.get('result'), dict) else payload
+            if native.get('phase') not in (None, 'completed') or not isinstance(native.get('results'), list):
+                raise JobStopped(terminal, locator, locator.get('recovery_path'))
+            if any(row.get('ok') is False or row.get('status') in {'failed', 'error', 'unknown_outcome'}
+                   for row in native['results']):
+                raise JobStopped(terminal, locator, locator.get('recovery_path'))
+            return {row['id']: row.get('value') for row in native['results']}
         values = {}
         for i, call in enumerate(calls):
             args = _resolve(call.get('args', []), values)
@@ -210,36 +357,36 @@ class MD:
             'export_api', 'ExportOBJW', str(Path(path).resolve()), opt, confirm=True, timeout=300
         )
 
-    async def drape(self, steps, quiet=False):
-        res = await self._tool(
+    async def drape(self, steps, quiet=False, *, require_convergence=True):
+        if type(steps) is not int or steps < 1:
+            raise ValueError('SIMULATION_STEPS_INVALID')
+        if require_convergence:
+            adapter = getattr(self, 'adaptive_simulation_adapter', None)
+            if not callable(adapter):
+                raise RuntimeError('OBSERVED_ADAPTIVE_SIMULATION_ADAPTER_REQUIRED')
+            report = await adapter(self, steps)
+            if (not isinstance(report, dict) or report.get('converged') is not True
+                    or report.get('status') != 'completed' or report.get('quality_state') != 'pass'):
+                raise RuntimeError('ADAPTIVE_SIMULATION_REQUIREMENTS_UNSATISFIED: ' + str(report)[:1200])
+            if not quiet:
+                print('DRAPE CONVERGED', report.get('completed_steps'), flush=True)
+            return report
+        # Explicit execution-only route. Completion does not establish convergence or fit.
+        ack = await self.submit_job(
             'md_simulation_run',
             dict(steps=steps, chunk_steps=10, pid=self.pid, timeout_per_chunk=120),
-            False,
+            confirm=False,
         )
-        job, version = res['job']['id'], None
-        loop = asyncio.get_running_loop()
-        since = loop.time()
-        while True:
-            args = {'job_id': job, 'wait_ms': 20000}
-            if version:
-                args['after_version'] = version
-            st = (await self.s.call_tool('md_job_get', args)).structuredContent
-            version = st.get('version', version)
-            if st['status'] == 'queued' and loop.time() - since > 120:
-                raise RuntimeError(f'simulation job {job} never left the queue')
-            if st['status'] in ('completed', 'interrupted'):
-                # the dispatcher refreshes the viewport after every solver chunk
-                if st['status'] == 'interrupted':
-                    print(
-                        'DRAPE INTERRUPTED after',
-                        (st.get('result') or {}).get('completed_steps'),
-                        flush=True,
-                    )
-                elif not quiet:
-                    print('DRAPED', steps, flush=True)
-                return st['status']
-            if st['status'] not in ('queued', 'running', 'cancel_requested'):
-                raise RuntimeError(json.dumps(st, ensure_ascii=False)[:1500])
+        terminal = await self.await_job(ack, timeout=max(300, steps * 120))
+        report = dict(terminal.get('result') or {})
+        if isinstance(report.get('result'), dict):
+            report = dict(report['result'])
+        if report.get('completed_steps') != steps:
+            raise RuntimeError('SIMULATION_COMPLETED_STEPS_UNOBSERVED')
+        report.update(execution_state='completed', converged=None, quality_state='unknown')
+        if not quiet:
+            print('SOLVER STEPS COMPLETED', steps, 'convergence unavailable', flush=True)
+        return report
 
 
 def run(main):
@@ -251,17 +398,21 @@ def run(main):
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    sys.path.insert(0, str(REPO / 'src'))
+    if REPO is not None:
+        sys.path.insert(0, str(REPO / 'src'))
     from marvd_mcp.process import select_instance
 
     async def wrapper():
         pid = select_instance(None)['pid']
         trusted = os.pathsep.join(filter(None, [os.environ.get('MARVD_MCP_TRUSTED_ROOTS'), str(WORK)]))
+        source_python = REPO / '.venv' / 'Scripts' / 'python.exe' if REPO else None
+        source_paths = [str(REPO / 'src')] if REPO else []
+        source_paths += [os.environ['PYTHONPATH']] if os.environ.get('PYTHONPATH') else []
         params = StdioServerParameters(
-            command=str(REPO / '.venv' / 'Scripts' / 'python.exe'),
+            command=str(source_python) if source_python and source_python.is_file() else sys.executable,
             args=['-m', 'marvd_mcp', '--runtime', 'authoring'],
-            cwd=str(REPO),
-            env={**os.environ, 'MARVD_MCP_STATE': STATE, 'PYTHONPATH': str(REPO / 'src'),
+            cwd=str(REPO or WORK),
+            env={**os.environ, 'MARVD_MCP_STATE': STATE, 'PYTHONPATH': os.pathsep.join(source_paths),
                  'MARVD_MCP_TRUSTED_ROOTS': trusted},
         )
         async with stdio_client(params) as (r, w), ClientSession(r, w) as s:
@@ -766,17 +917,22 @@ async def scene_report(md, prefix=''):
             for name, i in names.items()}
 
 
-BLENDER = os.environ.get('BLENDER', r'C:\Program Files\Blender Foundation\Blender 4.5\blender.exe')
-HERE = Path(__file__).resolve().parent
+BLENDER = os.environ.get('BLENDER')
 
 
-async def qa(md, tag, prefixes=None, render=True, out_dir=None):
-    """Export the scene and run qa_mesh.py in Blender. Returns {pattern: metrics} for `prefixes`.
+async def qa(md, tag, prefixes=None, render=True, out_dir=None, observation_manifest=None,
+             quality_profile=None):
+    """Export and evaluate admitted role/rest/coordinate evidence with a locked profile.
 
-    Prints one line per pattern plus every open boundary chain, the input for deciding what
-    to fix (see SKILL.md 'Reading the QA report').
+    Names alone are diagnostic input; missing provenance produces unavailable metrics.
+    Prefix filtering cannot shrink required quality coverage after evaluation.
     """
-    import subprocess
+    from marvd_mcp.blender_resources import resolve_blender, run_blender_program
+
+    binary = resolve_blender(BLENDER)
+    if binary is None:
+        raise JobStopped({'status': 'unavailable', 'quality_state': 'unknown',
+                          'reason_code': 'BLENDER_EXECUTABLE_UNAVAILABLE'})
 
     out_dir = Path(out_dir or WORK / 'qa').resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -784,32 +940,34 @@ async def qa(md, tag, prefixes=None, render=True, out_dir=None):
     await md.export_obj(obj)
     names = list((await md.patterns()).keys())
     names_path = out_dir / f'{tag}_patterns.json'
-    names_path.write_text(json.dumps(names), encoding='utf-8')
-    cmd = [
-        BLENDER,
-        '-b',
-        '--python-exit-code',
-        '1',
-        '-P',
-        str(HERE / 'qa_mesh.py'),
-        '--',
-        str(obj),
-        str(names_path),
-        str(out_dir / tag),
-    ]
+    manifest = dict(observation_manifest) if observation_manifest is not None else names
+    if isinstance(manifest, dict) and quality_profile is not None:
+        manifest['quality_profile'] = quality_profile
+    names_path.write_text(json.dumps(manifest, allow_nan=False), encoding='utf-8')
+    arguments = [str(obj), str(names_path), str(out_dir / tag)]
     if render:
-        cmd.append('render')
-    done = subprocess.run(cmd, capture_output=True, text=True, errors='replace')
-    if done.returncode:
-        raise RuntimeError('qa_mesh failed:\n' + done.stdout[-3000:] + done.stderr[-2000:])
+        arguments.append('render')
+    done = run_blender_program('qa_mesh', arguments, executable=binary)
+    if done['status'] != 'ok':
+        raise JobStopped(done)
     report = json.loads((out_dir / f'{tag}_qa.json').read_text(encoding='utf-8'))
-    if prefixes:
-        report = {k: v for k, v in report.items() if k.startswith(tuple(prefixes))}
     print_qa(report)
     return report
 
 
 def print_qa(report):
+    if 'metrics' in report:
+        print('QUALITY', report.get('quality_state', 'unknown'), flush=True)
+        for metric in report['metrics']:
+            value = metric.get('value')
+            shown = f'{value:.6g}' if value is not None else 'unavailable'
+            print(f"{metric['name']:32s} {shown:>12s} {metric['unit']:8s} "
+                  f"{metric['verdict']:8s} {metric.get('reason_code') or ''}", flush=True)
+        for error in report.get('errors', []):
+            print('QUALITY ERROR', error, flush=True)
+        return
+    def shown(value, digits=3):
+        return f'{value:.{digits}f}' if value is not None else 'unavailable'
     print(
         f'{"pattern":42s} {"str50":>6s} {"str95":>6s} {"str%":>5s} {"cmp%":>5s} {"pen%":>5s} '
         f'{"gap50":>6s} {"gap90":>6s} {"wrk":>5s} {"back%":>5s}',
@@ -817,12 +975,14 @@ def print_qa(report):
     )
     for name, m in sorted(report.items()):
         print(
-            f'{name[:42]:42s} {m["stretch_p50"]:6.3f} {m["stretch_p95"]:6.3f} {m["stretched_pct"]:5.1f} '
-            f'{m["compressed_pct"]:5.1f} {m["penetration_pct"]:5.1f} {m["gap_p50_mm"]:6.1f} {m["gap_p90_mm"]:6.1f} '
-            f'{m["wrinkle_deg"]:5.1f} {m["backface_pct"] if m["backface_pct"] is not None else "-":>5}',
+            f'{name[:42]:42s} {shown(m.get("stretch_p50"))} {shown(m.get("stretch_p95"))} '
+            f'{shown(m.get("stretched_pct"), 1)} {shown(m.get("compressed_pct"), 1)} '
+            f'{shown(m.get("penetration_pct"), 1)} {shown(m.get("gap_p50_mm"), 1)} '
+            f'{shown(m.get("gap_p90_mm"), 1)} {shown(m.get("wrinkle_deg"), 1)} '
+            f'{shown(m.get("backface_pct"), 1)}',
             flush=True,
         )
-        for c in m['open_chains']:
+        for c in m.get('open_chains', []):
             print(
                 f'    open {c["length_mm"]:5d} mm at {c["center_m"]} nearest other {c["near_mm"]} mm',
                 flush=True,
@@ -859,6 +1019,8 @@ async def refine(md, panels, schedule=((15, 40), (10, 40), (8, 60)), floor=None)
     panels: pattern indices or Panel objects. floor: {index: min_pd} keeps small parts finer
     (never coarser than their own setting).
     """
+    if not callable(getattr(md, 'adaptive_simulation_adapter', None)):
+        raise RuntimeError('OBSERVED_ADAPTIVE_SIMULATION_ADAPTER_REQUIRED')
     idx = [p.index if hasattr(p, 'index') else p for p in panels]
     for pd, steps in schedule:
         b = Batch()
@@ -898,21 +1060,40 @@ async def _export_json(md, path):
 
 
 async def _import_json(md, doc, path, panels, fabrics):
-    """Write the edited document, import it and re-apply what the import resets.
+    """Import only through a runtime that can preserve and observe the full scene."""
+    import tempfile
 
-    The export's FabricList holds only name/type/colour, and importing it rebuilds the
-    scene's fabrics from that: their physics and textures are lost (measured: a
-    physics-edited, textured jacket came back white and soft). Fabrics made by
-    build_fabrics/replace_fabric in this session are reloaded from their files in place."""
-    edited = path.with_name(path.stem + '_edited.json')
-    edited.write_text(json.dumps(doc), encoding='utf-8')
+    from marvd_mcp.reimport_preservation import prepare_reimport, validate_reimport_readback
+    from marvd_mcp.shared.codec import digest
+
+    adapter, prepared = await prepare_reimport(md, doc, panels, fabrics)
+    # No import file or native mutation is created before complete preservation admission.
+    path = Path(path).resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        mode='w', encoding='utf-8', dir=path.parent,
+        prefix=path.stem + '_edited_', suffix='.json', delete=False,
+    ) as handle:
+        edited = Path(handle.name)
+        json.dump(doc, handle, allow_nan=False)
+    if digest(doc) != prepared.payload_sha256:
+        raise RuntimeError('REIMPORT_PLAN_CHANGED')
+    await adapter.guard(md, prepared)
+    # Import can replace every native index even when its response is lost.
+    for panel in panels:
+        panel.index = None
+        panel.child = {}
     if await md.api('pattern_api', 'ImportPatternJSON', str(edited), confirm=True) is not True:
-        raise RuntimeError('ImportPatternJSON failed')
-    names = await md.patterns()
-    for p in panels:
-        p.index = names[p.name]
-    await restore_fabrics(md, {fabrics[p.fabric] for p in panels})
-    await apply_props(md, panels, fabrics)
+        raise RuntimeError('ImportPatternJSON failed; native locators remain invalid')
+    imported = await _export_json(md, edited.with_name(edited.stem + '_observed.json'))
+    verified = validate_reimport_readback(
+        prepared, await adapter.restore(md, prepared, imported), panels, fabrics.keys()
+    )
+    for panel in panels:
+        panel.index = verified.panel_indices[panel.name]
+        panel.child = dict(verified.internal_indices[panel.name])
+    fabrics.update(verified.fabric_indices)
+    md.document_epoch, md.mesh_epoch = verified.document_epoch, verified.mesh_epoch
 
 
 async def restore_fabrics(md, indices):
@@ -920,8 +1101,11 @@ async def restore_fabrics(md, indices):
     sources = getattr(md, 'fabric_sources', {})
     missing = sorted(i for i in indices if i not in sources)
     if missing:
-        print(f'WARNING fabrics {missing} were not made by build_fabrics in this session: '
-              'their physics/texture may have been reset by the pattern-JSON import', flush=True)
+        raise RuntimeError(f'FABRIC_RESTORE_SOURCE_MISSING: {missing}')
+    for i in indices:
+        source, image, _name = sources[i]
+        if not Path(source).is_file() or not Path(image).is_file():
+            raise RuntimeError(f'FABRIC_RESTORE_ASSET_MISSING: {i}')
     b = Batch()
     for i in sorted(set(indices) - set(missing)):
         path, image, name = sources[i]
@@ -932,20 +1116,45 @@ async def restore_fabrics(md, indices):
 
 
 def _apply_folds(doc, folds):
+    import math
+
+    from marvd_mcp.reimport_preservation import unique_geometry_entry
+
     by_name = {p['Name']: p for p in doc['PatternList']}
+    if len(by_name) != len(doc['PatternList']):
+        raise ValueError('FOLD_PANEL_BINDING_AMBIGUOUS')
     for panel, target, angle, strength in folds:
+        if (type(angle) not in (int, float) or type(strength) not in (int, float)
+                or not math.isfinite(angle) or not math.isfinite(strength)
+                or int(angle) != angle or int(strength) != strength
+                or not 0 <= angle <= 360 or not 0 <= strength <= 20):
+            raise ValueError('fold angle/strength must be integer 0..360 / 0..20')
         pj = by_name[panel.name]
         if isinstance(target, tuple):
+            if len(target) != 2 or target[0] != 'int':
+                raise ValueError('fold internal target must be (int, semantic_id)')
             cid = target[1]
-            pts = next(pts for c, pts, _ in panel.internals if c == cid)
+            expected = [(pts, closed) for c, pts, closed in panel.internals if c == cid]
+            if len(expected) != 1:
+                raise ValueError('FOLD_INTERNAL_SOURCE_AMBIGUOUS')
+            pts, closed = expected[0]
             want = [(x + panel.offset[0], y + panel.offset[1]) for x, y in pts]
-            best = min(
-                (e for e in pj['InternalLineList'] if e.get('ShapeType') == 1),
-                key=lambda e: _geom_distance(e, want),
+            best = unique_geometry_entry(
+                [e for e in pj['InternalLineList'] if e.get('ShapeType') == 1],
+                want, closed=closed,
             )
+            if not isinstance(best.get('FoldData'), dict):
+                raise ValueError('FOLD_DATA_UNAVAILABLE')
             best['FoldData'].update(iAngle=int(angle), iStrength=int(strength))
         else:
-            line_id = pj['ShapeInfo']['LineList'][panel.line(target)]['ID']
+            segment = panel.seg(target)
+            points = [segment.p0, segment.p3] if segment.kind == 'line' else [
+                segment.p0, segment.c1, segment.c2, segment.p3
+            ]
+            want = [(x + panel.offset[0], y + panel.offset[1]) for x, y in points]
+            candidates = [{'LineList': [line], 'ID': line['ID']}
+                          for line in pj['ShapeInfo']['LineList']]
+            line_id = unique_geometry_entry(candidates, want)['ID']
             hits = [
                 g
                 for g in doc['SeamLinePairGroupList']
@@ -958,6 +1167,8 @@ def _apply_folds(doc, folds):
             if not hits:
                 raise ValueError(f'no seam on {panel.name}:{target}')
             for g in hits:
+                if not isinstance(g.get('FoldData'), dict):
+                    raise ValueError('FOLD_DATA_UNAVAILABLE')
                 g['FoldData'].update(iAngle=int(angle), iStrength=int(strength))
 
 

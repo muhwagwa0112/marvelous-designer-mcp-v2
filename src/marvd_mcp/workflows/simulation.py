@@ -272,6 +272,10 @@ def run_step_chunks(
             report["settling_state"] = observation["state"]
         report["geometry_exports"] = deepcopy(getattr(geometry_observer, "records", []))
         report["observation_cancel_requested"] = bool(cancel())
+        report["execution_state"] = report["status"]
+        report["convergence_state"] = ("observed" if report["settled"] is True else
+                                       "not_converged" if report["settled"] is False else "unknown")
+        report["quality_state"] = "unknown"  # Settling alone does not measure garment fit.
         return report
 
     before = None
@@ -772,3 +776,48 @@ class SimulationRunner:
         with self._lock:
             record["public"].update(status=report["status"], report=deepcopy(report))
         return report
+
+
+def adaptive_simulation_phase(runtime_factory=None, *, convergence, slice_steps, max_steps,
+                              minimum_improvement=0):
+    """Garment runner phase handler using its existing writer, journal and checkpoint.
+
+    The code-owned factory must use context.stages.call for native work and enforce
+    each callback's native_call_budget before invoking a native action. No nested
+    writer/checkpoint transaction is acquired by this handler.
+    """
+    from ..garment_repair import AdaptiveRuntime, run_adaptive
+
+    def handler(job_context, plan, context):
+        context.require(context.session)
+        if runtime_factory is None:
+            # The concrete native controls do not manufacture physical units,
+            # vertex identity, strain/contact or a best-checkpoint restore route.
+            # Refuse before configuration, simulation, or checkpoint mutation.
+            from ..garment_simulation import ADAPTIVE_SOURCE_GAPS, OwnedSimulationSource
+            reasons = list(ADAPTIVE_SOURCE_GAPS)
+            runtime_manifest = getattr(context.session, "_runtime_snapshot", None)
+            if not isinstance(runtime_manifest, dict):
+                reasons.insert(0, "GARMENT_SIMULATION_RUNTIME_UNOBSERVED")
+            else:
+                try:
+                    # Use the session's authenticated acquisition, never plan
+                    # kwargs. A qualified source is retained on the parent for
+                    # source-owned observers; it acquires no additional owner.
+                    context.references["owned_simulation_source"] = OwnedSimulationSource(
+                        context, runtime_manifest)
+                except ValueError as error:
+                    reasons.insert(0, str(error))
+            return {"status": "precondition_failed", "effect_state": "none",
+                    "postcondition_state": "not_checked", "quality_state": "unknown",
+                    "completed_steps": 0, "converged": None,
+                    "reason_code": reasons[0],
+                    "reason_codes": reasons, "native_calls": []}
+        runtime = runtime_factory(job_context, plan, context)
+        if not isinstance(runtime, AdaptiveRuntime) or runtime.source is not context.session:
+            raise SimulationError("TRUSTED_ADAPTIVE_RUNTIME_REQUIRED")
+        return run_adaptive(runtime, plan.spec, convergence=convergence,
+                            slice_steps=slice_steps, max_steps=max_steps,
+                            minimum_improvement=minimum_improvement, cancel=context.cancel)
+
+    return handler

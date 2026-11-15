@@ -88,6 +88,56 @@ def signed_area(contour: Contour) -> float:
     return total / 2
 
 
+def segment_bounds(segment: Segment) -> tuple[float, float, float, float]:
+    """Exact degree <=3 coordinate extrema, without using the control hull as bounds."""
+    points = (segment.start, *segment.controls, segment.end)
+    axes = []
+    for values in (tuple(p.x for p in points), tuple(p.y for p in points)):
+        coefficients = _power(values)
+        a = 3 * coefficients[3] if len(coefficients) == 4 else 0.0
+        b = 2 * coefficients[2] if len(coefficients) >= 3 else 0.0
+        c = coefficients[1]
+        candidates = [0.0, 1.0]
+        if abs(a) <= 1e-15:
+            if abs(b) > 1e-15:
+                candidates.append(-c / b)
+        else:
+            discriminant = b * b - 4 * a * c
+            if discriminant >= 0:
+                root = math.sqrt(discriminant)
+                candidates.extend(((-b - root) / (2 * a), (-b + root) / (2 * a)))
+        samples = [sum(value * t**i for i, value in enumerate(coefficients))
+                   for t in candidates if 0 <= t <= 1]
+        axes.append((min(samples), max(samples)))
+    return axes[0][0], axes[1][0], axes[0][1], axes[1][1]
+
+
+def arc_length(segment: Segment, *, tolerance_mm: float = 0.001) -> float:
+    """Bezier chord/control-polygon bounds with a total absolute error budget."""
+    if not math.isfinite(tolerance_mm) or tolerance_mm <= 0:
+        raise GeometryError("CURVE_TOLERANCE_REQUIRED")
+    stack = [((segment.start, *segment.controls, segment.end), tolerance_mm, 0)]
+    total, leaves = 0.0, 0
+    while stack:
+        polygon, budget, depth = stack.pop()
+        low = distance(polygon[0], polygon[-1])
+        high = sum(distance(a, b) for a, b in zip(polygon, polygon[1:]))
+        if high - low <= budget:
+            total += (low + high) / 2
+            leaves += 1
+        else:
+            if depth >= 32 or leaves + len(stack) >= 4095:
+                raise GeometryError("CURVE_SEGMENT_BUDGET_EXCEEDED")
+            levels = [polygon]
+            while len(levels[-1]) > 1:
+                levels.append(tuple(Point((a.x + b.x) / 2, (a.y + b.y) / 2)
+                                    for a, b in zip(levels[-1], levels[-1][1:])))
+            left = tuple(level[0] for level in levels)
+            right = tuple(level[-1] for level in reversed(levels))
+            stack.extend(((right, budget / 2, depth + 1), (left, budget / 2, depth + 1)))
+    return total
+
+
 def _cross(a: Point, b: Point, c: Point) -> float:
     return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
 

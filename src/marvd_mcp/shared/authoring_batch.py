@@ -21,7 +21,11 @@ UI thread is released every few seconds and no single dispatch approaches its ti
 This module runs inside Marvelous Designer's Python and must stay dependency-free.
 """
 
+import math
 import time
+from dataclasses import dataclass
+
+from .codec import canonical_bytes
 
 MAX_CALLS = 5000
 _TYPES = {
@@ -38,12 +42,22 @@ def _resolve(value, values):
     if isinstance(value, list):
         return [_resolve(item, values) for item in value]
     if isinstance(value, dict):
-        if "$ref" in value and set(value) <= {"$ref", "key"}:
-            ref = str(value["$ref"])
+        if "$ref" in value:
+            _validate_ref(value)
+            ref = value["$ref"]
             if ref not in values:
                 raise KeyError("unresolved $ref " + ref)
             out = values[ref]
             if "key" in value:
+                key = value["key"]
+                if isinstance(out, (list, tuple)):
+                    if type(key) is not int or not 0 <= key < len(out):
+                        raise ValueError("$ref list key must index its returned value")
+                elif isinstance(out, dict):
+                    if type(key) is not str or key not in out:
+                        raise ValueError("$ref dict key must name a returned field")
+                else:
+                    raise ValueError("$ref key requires a returned list or object")
                 out = out[value["key"]]
             return out
         return {key: _resolve(item, values) for key, item in value.items()}
@@ -57,8 +71,9 @@ def refs_in(value, found=None):
         for item in value:
             refs_in(item, found)
     elif isinstance(value, dict):
-        if "$ref" in value and set(value) <= {"$ref", "key"}:
-            found.add(str(value["$ref"]))
+        if "$ref" in value:
+            _validate_ref(value)
+            found.add(value["$ref"])
         else:
             for item in value.values():
                 refs_in(item, found)
@@ -68,7 +83,9 @@ def refs_in(value, found=None):
 def _plain(value, depth=0):
     if depth > 20:
         return False
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if type(value) is float:
+        return math.isfinite(value)
+    if value is None or type(value) in (bool, int, str):
         return True
     if isinstance(value, (list, tuple)):
         return all(_plain(item, depth + 1) for item in value)
@@ -98,28 +115,85 @@ def _hazard(module, function, args):
     return None
 
 
+def _validate_ref(value):
+    if set(value) - {"$ref", "key"}:
+        raise ValueError("$ref cannot be mixed with ordinary object fields")
+    if type(value["$ref"]) is not str or not value["$ref"].strip():
+        raise ValueError("$ref must name a non-empty call id")
+    if "key" in value and type(value["key"]) not in (int, str):
+        raise ValueError("$ref key must be an integer index or string field")
+    if type(value.get("key")) is int and value["key"] < 0:
+        raise ValueError("$ref index must be non-negative")
+
+
+def _validate_expect(expect):
+    canonical_bytes(expect)
+    if not isinstance(expect, dict):
+        return
+    if not expect or set(expect) - {"type", "min", "not", "equals"}:
+        raise ValueError("expect must contain known, non-empty conditions")
+    if "equals" in expect and set(expect) != {"equals"}:
+        raise ValueError("equals must be the only expectation condition")
+    if "type" in expect and (
+        type(expect["type"]) is not str or expect["type"] not in _TYPES
+    ):
+        raise ValueError("unknown expect type " + str(expect["type"]))
+    if "min" in expect:
+        if not _finite_number(expect["min"]):
+            raise ValueError("expect min must be a finite number")
+        if "type" in expect and expect["type"] not in ("int", "float"):
+            raise ValueError("expect min requires a numeric type")
+
+
+def _finite_number(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def _equal(left, right):
+    # Python equates True and 1; the batch JSON contract deliberately does not.
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is type(right) and left == right
+    if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
+        return len(left) == len(right) and all(_equal(a, b) for a, b in zip(left, right))
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(_equal(left[k], right[k]) for k in left)
+    return left == right
+
+
 def _check(expect, value):
-    if isinstance(expect, dict):
-        if "not" in expect:
-            return value != expect["not"]
-        if "type" in expect:
-            kind = _TYPES.get(expect["type"])
-            if kind is None:
-                raise ValueError("unknown expect type " + str(expect["type"]))
-            if expect["type"] == "int" and isinstance(value, bool):
-                return False
-            return isinstance(value, kind)
-        if "min" in expect:
-            return (
-                isinstance(value, (int, float))
-                and not isinstance(value, bool)
-                and value >= expect["min"]
-            )
-        raise ValueError("unknown expectation " + repr(expect))
-    return value == expect
+    _validate_expect(expect)
+    if not isinstance(expect, dict):
+        return _equal(value, expect)
+    if "equals" in expect:
+        return _equal(value, expect["equals"])
+    if "not" in expect and _equal(value, expect["not"]):
+        return False
+    if "type" in expect:
+        if not isinstance(value, _TYPES[expect["type"]]):
+            return False
+        if expect["type"] in ("int", "float") and isinstance(value, bool):
+            return False
+        if isinstance(value, float) and not math.isfinite(value):
+            return False
+    if "min" in expect and (
+        not _finite_number(value)
+        or value < expect["min"]
+    ):
+        return False
+    return True
 
 
-def validate(calls):
+@dataclass(frozen=True)
+class CompiledBatch:
+    calls: tuple
+    return_contracts: tuple
+
+
+def compile_batch(calls, return_contracts=None):
+    """Validate the whole graph before native entry; contracts come from trusted code."""
+    canonical_bytes(calls)
+
+
     if not isinstance(calls, list) or not calls:
         raise ValueError("calls must be a non-empty list")
     if len(calls) > MAX_CALLS:
@@ -131,14 +205,58 @@ def validate(calls):
         unknown = set(call) - {"id", "module", "function", "args", "kwargs", "expect"}
         if unknown:
             raise ValueError(f"call {i} has unknown keys {sorted(unknown)}")
-        cid = str(call.get("id", i))
+        cid = call.get("id", str(i))
+        if type(cid) is not str or not cid.strip():
+            raise ValueError(f"call {i}: id must be a non-empty string")
         if cid in seen:
             raise ValueError("duplicate call id " + cid)
-        seen.add(cid)
         if not isinstance(call.get("args", []), list) or not isinstance(
             call.get("kwargs", {}), dict
         ):
             raise ValueError(f"call {i}: args must be a list and kwargs an object")
+        for field in ("module", "function"):
+            if type(call.get(field)) is not str or not call[field].isidentifier():
+                raise ValueError(f"call {i}: {field} must be an identifier")
+        if "expect" in call:
+            _validate_expect(call["expect"])
+        refs = refs_in(call.get("args", [])) | refs_in(call.get("kwargs", {}))
+        missing = refs - seen
+        if missing:
+            raise ValueError(f"call {i}: $ref must name an earlier call: {sorted(missing)}")
+        seen.add(cid)
+    contracts = return_contracts or {}
+    if not isinstance(contracts, dict) or set(contracts) - seen:
+        raise ValueError("return_contracts must map known call ids to trusted rules")
+    def check_known_shape(value):
+        if isinstance(value, list):
+            for child in value:
+                check_known_shape(child)
+        elif isinstance(value, dict):
+            if "$ref" in value and "key" in value:
+                rule = contracts.get(value["$ref"])
+                if rule in {
+                    "BooleanSuccess", "NonNegativeIndex", "NonEmptyPath", "ZeroSuccess",
+                    "VoidReadback",
+                }:
+                    raise ValueError("$ref key cannot index a known scalar return")
+                if rule == "ArtifactSet" and type(value["key"]) is not int:
+                    raise ValueError("$ref key must index the known artifact list")
+            else:
+                for child in value.values():
+                    check_known_shape(child)
+
+    for call in calls:
+        check_known_shape(call.get("args", []))
+        check_known_shape(call.get("kwargs", {}))
+    # Snapshot the plan so subsequent client mutations do not alter this compilation.
+    import json
+
+    snapshot = json.loads(canonical_bytes(calls))
+    return CompiledBatch(tuple(snapshot), tuple(contracts.items()))
+
+
+def validate(calls):
+    compile_batch(calls)
 
 
 def _carry(calls, start, values):
@@ -156,12 +274,20 @@ def _carry(calls, start, values):
     return carry
 
 
-def execute(kwargs, invoke, serialize, clock=time.monotonic):
+def execute(
+    kwargs, invoke, serialize, clock=time.monotonic, *, return_contracts=None, evaluate_return=None,
+    verify_return=None,
+):
     """invoke(operation) runs one native call; serialize(value) makes it JSON-safe."""
-    calls = kwargs.get("calls")
-    validate(calls)
+    compiled = compile_batch(kwargs.get("calls"), return_contracts)
+    calls = compiled.calls
+    contracts = dict(compiled.return_contracts)
+    if contracts and not callable(evaluate_return):
+        raise ValueError("trusted return contracts require a return evaluator")
     stop_on_error = kwargs.get("stop_on_error", True) is not False
     keep = kwargs.get("return_values", "all")
+    if keep not in ("all", "refs", "errors"):
+        raise ValueError("return_values must be all, refs or errors")
     start = kwargs.get("start", 0)
     if type(start) is not int or not 0 <= start < len(calls):
         raise ValueError("start must index a call of this batch")
@@ -170,9 +296,19 @@ def execute(kwargs, invoke, serialize, clock=time.monotonic):
         type(budget_ms) not in (int, float) or not 50 <= budget_ms <= 600000
     ):
         raise ValueError("budget_ms must be 50..600000")
-    seed = kwargs.get("seed") or {}
+    seed = kwargs.get("seed", {})
     if not isinstance(seed, dict):
         raise ValueError("seed must be an object")
+    canonical_bytes(seed)
+    prefix = {call.get("id", str(i)) for i, call in enumerate(calls[:start])}
+    if set(seed) - prefix:
+        raise ValueError("seed may contain only completed prefix call ids")
+    needed = set()
+    for call in calls[start:]:
+        refs_in(call.get("args", []), needed)
+        refs_in(call.get("kwargs", {}), needed)
+    if (needed & prefix) - set(seed):
+        raise ValueError("seed is missing a referenced completed prefix value")
     started = clock()
     values, results = dict(seed), []
     failed_at = None
@@ -180,18 +316,21 @@ def execute(kwargs, invoke, serialize, clock=time.monotonic):
     attempted = False
     executed = 0
     next_index, carry = None, None
+    reason_code = None
+    unknown_return = False
     for i in range(start, len(calls)):
         call = calls[i]
         cid = str(call.get("id", i))
         entry = {"id": cid, "function": call.get("module", "") + "." + call.get("function", "")}
         t0 = clock()
+        invoking = False
         try:
             args = _resolve(call.get("args", []), values)
             kw = _resolve(call.get("kwargs", {}), values)
             hazard = _hazard(call.get("module"), call.get("function"), args)
             if hazard:
                 raise ValueError(hazard)
-            attempted = True
+            invoking = True
             value = invoke(
                 {
                     "module": call.get("module"),
@@ -200,15 +339,50 @@ def execute(kwargs, invoke, serialize, clock=time.monotonic):
                     "kwargs": kw,
                 }
             )
+            attempted = True
+            invoking = False
             values[cid] = value
             ok = True if "expect" not in call else _check(call["expect"], value)
+            if cid in contracts:
+                evaluation = evaluate_return(value, contracts[cid])
+                outcome = (
+                    evaluation.get("api_outcome") if isinstance(evaluation, dict)
+                    else evaluation.api_outcome
+                )
+                code = (
+                    evaluation.get("reason_code") if isinstance(evaluation, dict)
+                    else evaluation.reason_code
+                )
+                if outcome == "unknown" and code == "READBACK_REQUIRED" and verify_return:
+                    try:
+                        post = verify_return(
+                            {"module": call["module"], "function": call["function"],
+                             "args": args, "kwargs": kw}, value, contracts[cid]
+                        )
+                    except Exception as error:
+                        post = {"state": "unavailable", "error": str(error)}
+                    entry["postcondition"] = post
+                    if post.get("state") == "passed":
+                        outcome, code = "success", None
+                entry["api_outcome"] = outcome
+                if outcome != "success":
+                    ok = False
+                    entry["reason_code"] = code or "RETURN_CONTRACT_UNCONFIRMED"
+                    entry["error"] = entry["reason_code"]
+                    unknown_return = unknown_return or outcome == "unknown"
             entry["ok"] = ok
             if keep == "all" or (keep == "refs" and "id" in call) or not ok:
                 entry["value"] = serialize(value)
             if not ok:
-                entry["error"] = f"expectation failed: {call['expect']!r}"
+                entry.setdefault("error", f"expectation failed: {call.get('expect')!r}")
         except Exception as error:  # noqa: BLE001 - reported per call
+            if invoking:
+                entered = getattr(error, "native_started", True)
+                attempted = attempted or entered
+                if entered:
+                    unknown_return = True
             entry["ok"] = False
+            entry["native_started"] = getattr(error, "native_started", invoking)
             entry["error"] = f"{type(error).__name__}: {error}"
         entry["ms"] = round((clock() - t0) * 1000, 2)
         executed += 1
@@ -218,7 +392,7 @@ def execute(kwargs, invoke, serialize, clock=time.monotonic):
         if not entry["ok"]:
             if failed_at is None:
                 failed_at = i
-            if stop_on_error:
+            if stop_on_error or unknown_return:
                 break
         if (
             budget_ms is not None
@@ -226,11 +400,23 @@ def execute(kwargs, invoke, serialize, clock=time.monotonic):
             and (clock() - started) * 1000 >= budget_ms
         ):
             carry = _carry(calls, i + 1, values)
-            if carry is not None:  # a non-JSON value is still referenced: keep going
-                next_index = i + 1
-                break
+            if carry is not None:
+                carry = {key: serialize(value) for key, value in carry.items()}
+                try:
+                    canonical_bytes(carry)
+                except ValueError:
+                    carry = None
+                else:
+                    next_index = i + 1
+                    break
+            # An opaque value cannot cross the JSON boundary. Do not turn a bounded
+            # slice into an unbounded run; a compiler must group a known atomic route.
+            reason_code = "OPAQUE_CONTINUATION_UNSUPPORTED"
+            if failed_at is None:
+                failed_at = i
+            break
     out = {
-        "status": "partial"
+        "status": "unknown_outcome" if unknown_return else "partial"
         if next_index is not None
         else "failed"
         if failed_at is not None
@@ -244,7 +430,15 @@ def execute(kwargs, invoke, serialize, clock=time.monotonic):
         "elapsed_ms": round((clock() - started) * 1000, 1),
         "native_started": attempted,
     }
+    if reason_code:
+        out["reason_code"] = reason_code
+    if unknown_return:
+        out["effect_state"] = "unknown"
+        out["postcondition_state"] = "not_checked"
+    elif contracts and len(contracts) == len(calls):
+        out["effect_state"] = "applied" if attempted and failed_at is None else "partial" if attempted else "none"
+        out["postcondition_state"] = "passed" if failed_at is None else "failed"
     if next_index is not None:
         out["next_index"] = next_index
-        out["carry"] = {key: serialize(value) for key, value in carry.items()}
+        out["carry"] = carry
     return out

@@ -84,6 +84,31 @@ def test_cut_keeps_area_and_names_the_seam_pair():
     assert 'bottom' in [e[0] for e in left.edges] and 'bottom' in [e[0] for e in right.edges]
 
 
+def test_cubic_cut_roots_include_exact_internal_root_and_tangent():
+    line = Seg('l', 'line', (0, 0), (10, 10))
+    assert line.crossings(0, 5) == [0.5]
+    # x(t)=(t-.5)^2, represented exactly as a cubic; the old sign-sample loop missed it.
+    tangent = Seg('t', 'curve', (0.25, 0), (0.25, 1),
+                  (-1 / 12, 1 / 3), (-1 / 12, 2 / 3))
+    assert tangent.intersections(0, 0) == [{'kind': 'touch', 't': 0.5}]
+    crossing = Seg('x', 'curve', (-0.5, 0), (0.5, 1),
+                   (-1 / 6, 1 / 3), (1 / 6, 2 / 3))
+    hits = crossing.intersections(0, 0)
+    assert len(hits) == 1 and hits[0]['kind'] == 'crossing'
+    assert hits[0]['t'] == pytest.approx(0.5)
+
+
+def test_cut_overlap_rejected_and_curved_area_preserved():
+    with pytest.raises(ValueError, match='overlap'):
+        cut_x(Panel('r', 'f', RECT), 0, 'L', 'R')
+    curved = Panel('c', 'f', [
+        ('bottom', 'line', [(0, 0)]), ('right', 'curve', [(200, 0), (250, 80), (240, 240)]),
+        ('top', 'line', [(200, 300)]), ('left', 'line', [(0, 300)]),
+    ])
+    left, right = cut_x(curved, 70, 'L', 'R')
+    assert left.area() + right.area() == pytest.approx(curved.area(), abs=1e-6)
+
+
 def test_split_edge_preserves_total_length():
     p = Panel('r', 'f', RECT)
     q = split_edge(p, 'top', [50, 120], ['t1', 't2', 't3'])

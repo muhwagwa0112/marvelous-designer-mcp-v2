@@ -118,6 +118,10 @@ class JobStore:
             job = self.get(job_id)
             if job.status in TERMINAL:
                 return job
+            from .shared.workflow_results import project_workflow_result
+
+            if job.capability_id.startswith("workflow."):
+                result = project_workflow_result(job.capability_id[9:], result)
             status = result.get("status")
             job.status = {
                 "ok": "completed",
@@ -126,6 +130,12 @@ class JobStore:
                 "cancelled": "cancelled",
                 "interrupted": "interrupted",
             }.get(status, "failed")
+            # Cancellation is a parent decision; preserve the native receipt and
+            # applied prefix while never resurrecting a cancelled parent on success.
+            if job.cancel_requested and status != "unknown_outcome":
+                job.status = "cancelled"
+            if status == "ok" and result.get("phase") in {"partial", "partial_progress"}:
+                job.status = "cancelled" if job.cancel_requested else "interrupted"
             job.result = result
             native = result.get("native_result")
             request_id = result.get("request_id") or (
@@ -162,6 +172,11 @@ class JobStore:
                 return job
             if result.get("request_id") != request_id:
                 raise ValueError("Late response request does not match the job")
+            from .shared.workflow_results import project_workflow_result
+
+            capability = str(result.get("capability_id", ""))
+            if capability.startswith("workflow."):
+                result = project_workflow_result(capability[9:], result)
             if job.capability_id == "workflow.simulation_chunks":
                 progress = dict(job.result or {})
                 native = progress.get("native_result") or {}
@@ -190,7 +205,10 @@ class JobStore:
                         type(done) is not int or not 0 <= done <= pending
                     ):
                         raise ValueError("Invalid late simulation slice step count")
-                    confirmed = result.get("status") == "ok" and value.get("ok") is True
+                    confirmed = (
+                        result.get("status") == "ok" and isinstance(value, dict)
+                        and value.get("ok") is True and done > 0
+                    )
                     credited = done if result.get("status") == "ok" else 0
                 else:
                     confirmed = False
@@ -206,10 +224,12 @@ class JobStore:
                 else:
                     progress["pending_chunk_steps"] = 0
                     job.status = (
-                        "completed"
+                        "cancelled" if job.cancel_requested else "completed"
                         if (confirmed or credited) and completed == requested
                         else "interrupted"
                     )
+                    if job.cancel_requested:
+                        job.status = "cancelled"
                 progress["status"] = "ok" if job.status == "completed" else job.status
                 effect = result.get("effect_state", "unknown")
                 progress["effect_state"] = (
@@ -229,6 +249,8 @@ class JobStore:
                 "unknown_outcome": "unknown_outcome",
                 "input_required": "input_required",
             }.get(result.get("status"), "failed")
+            if job.cancel_requested and result.get("status") != "unknown_outcome":
+                job.status = "cancelled"
             job.request_id = request_id
             job.result = result
             self._write(job)

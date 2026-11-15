@@ -17,6 +17,8 @@ from .config import (
 from .models import Capability, CapabilityState, Risk, Route, SupportState
 from .docs_api.types import parse_signature
 from .process import dependency_status
+from .shared.pattern_exchange import (SCENE_REPLACING_PATTERN_APIS, SCENE_REPLACEMENT_NOTICE,
+                                      is_scene_replacing_pattern_api)
 
 READ_PREFIXES = ("Get", "Is", "Has", "Find", "List", "Count", "Query")
 DESTRUCTIVE_WORDS = ("delete", "remove", "clear", "reset", "newproject")
@@ -24,10 +26,12 @@ DESTRUCTIVE_WORDS = ("delete", "remove", "clear", "reset", "newproject")
 AUTHORING_ONLY_WORKFLOWS = frozenset({
     "import_obj_trim", "arrangement_context", "arrange_pattern", "list_graphic_styles",
     "place_graphic", "morph_patterns", "delete_patterns", "pattern_bounds_3d", "api_batch",
-    "simulate_for",
+    "simulate_for", "observe_pattern_binding", "create_semantic_pattern", "semantic_sew", "set_semantic_grainline",
+    "observe_semantic_arrangement", "arrange_semantic_pattern", "observe_material_inventory",
 })
 EXTERNAL_WORDS = ("rest", "connect", "publish", "upload", "download", "goz", "ai")
 RISK_SEVERITY = (Risk.READ_ONLY, Risk.MUTATING, Risk.DESTRUCTIVE, Risk.EXTERNAL)
+RAW_PATTERN_JSON_IMPORT_NOTICE = SCENE_REPLACEMENT_NOTICE  # Backwards-compatible public name.
 
 SPECIAL_SUPPORT = {
     "api.pattern_api.GetPatternSize": {
@@ -60,6 +64,7 @@ SPECIAL_SUPPORT = {
 }
 
 OBSERVED_API_NOTES = {
+    **{f"api.pattern_api.{name}": SCENE_REPLACEMENT_NOTICE for name in SCENE_REPLACING_PATTERN_APIS},
     "api.pattern_api.GetArrangementList": (
         "Observed runtime behavior: returns arrangement data associated with the last-loaded "
         "owner; this does not guarantee the entries match the current arrangement dropdown. "
@@ -127,6 +132,8 @@ RISK_OVERRIDES = {
 
 
 def infer_risk(name: str, module: str = "") -> Risk:
+    if is_scene_replacing_pattern_api(module, name):
+        return Risk.DESTRUCTIVE
     if module != "rest_api" and name in RISK_OVERRIDES:
         return RISK_OVERRIDES[name]
     if module != "rest_api" and name.startswith("RegisterPythonScript"):
@@ -178,12 +185,19 @@ class CapabilityRegistry:
             else CAPABILITY_VERIFICATION_PATH
         )
         self._capabilities: dict[str, Capability] = {}
+        self._runtime_validated = True  # offline inspection may read historical catalogs
         self.reload()
+
+    def validate_runtime(self, valid: bool) -> None:
+        """Engine binds discovery to its selected live instance before using the catalog."""
+        if self._runtime_validated != valid:
+            self._runtime_validated = valid
+            self.reload()
 
     def reload(self) -> None:
         capabilities: dict[str, Capability] = {}
         official = read_json(self.official_path, {}) or {}
-        runtime = read_json(self.runtime_path, {}) or {}
+        runtime = (read_json(self.runtime_path, {}) or {}) if self._runtime_validated else {}
         runtime_names: set[tuple[str, str]] = set()
         runtime_modules = runtime.get("modules", {}) if isinstance(runtime, dict) else {}
         for module, details in runtime_modules.items():
@@ -219,6 +233,8 @@ class CapabilityRegistry:
                     signatures=list(item.get("signatures", [])),
                     description=str(item.get("doc", ""))[:4000],
                     documented=True,
+                    present=(True if (module, function) in runtime_names else False
+                             if module in runtime_modules else None),
                     runtime_presence=(
                         "present"
                         if (module, function) in runtime_names
@@ -253,6 +269,7 @@ class CapabilityRegistry:
                     route=Route.PYTHON_API,
                     risk=infer_risk(function, module),
                     state=CapabilityState.PRESENT,
+                    present=True,
                     runtime_presence="present",
                     support=SupportState.CONDITIONAL,
                     module=module,
@@ -362,8 +379,75 @@ class CapabilityRegistry:
                 risk=Risk.READ_ONLY,
                 state=CapabilityState.ADAPTED,
                 description=(
-                    "Bounds in mm (MD axes, +Y up) of each garment pattern from a temporary "
-                    "garment-only OBJ export; optional name_prefix filter."
+                    "Named OBJ face-group bounds in unqualified native export coordinates; "
+                    "optional name_prefix filter. Physical units, basis and native pattern "
+                    "identity require separate evidence."
+                ),
+            ),
+            Capability(
+                id="workflow.semantic_sew",
+                title="Sew and read back semantic outer edges",
+                domain="pattern",
+                route=Route.WORKFLOW,
+                risk=Risk.MUTATING,
+                state=CapabilityState.ADAPTED,
+                description=(
+                    "Re-observe two qualified straight outer-edge bindings, check the complete "
+                    "native seam inventory and length policy, sew once and verify the actual "
+                    "relation. Identical reuse requires an explicit policy. Partial intervals "
+                    "remain unavailable without matching native effect evidence."
+                ),
+            ),
+            Capability(
+                id="workflow.set_semantic_grainline",
+                title="Set and read back a semantic grainline",
+                domain="pattern", route=Route.WORKFLOW, risk=Risk.MUTATING,
+                state=CapabilityState.ADAPTED,
+                description=("Set a panel grain vector once after re-observing its semantic geometry, "
+                             "then verify native angle and target readbacks. Requires independent "
+                             "zero-axis, handedness and period evidence for the exact runtime; "
+                             "degree-valued getters alone do not qualify this route."),
+            ),
+            Capability(
+                id="workflow.observe_semantic_arrangement", title="Observe calibrated avatar landmark metadata",
+                domain="pattern", route=Route.WORKFLOW, risk=Risk.READ_ONLY, state=CapabilityState.ADAPTED,
+                description="Read the current avatar and arrangement catalogue against source-installed landmark calibration; does not verify realized 3D placement.",
+            ),
+            Capability(
+                id="workflow.arrange_semantic_pattern", title="Arrange a semantic pattern with metadata readback",
+                domain="pattern", route=Route.WORKFLOW, risk=Risk.MUTATING, state=CapabilityState.ADAPTED,
+                description="Convert a calibrated landmark-local offset and local-Z rotation to exact native integer parameters; set arrangement and layer once per setter, then verify metadata and semantic target. Physical placement and strengthen state require separate evidence.",
+            ),
+            Capability(
+                id="workflow.observe_material_inventory", title="Observe global fabric inventory and panel assignments",
+                domain="fabric", route=Route.WORKFLOW, risk=Risk.READ_ONLY, state=CapabilityState.ADAPTED,
+                description="Read every global fabric and current panel assignment with bounded exact native contracts. Source equivalence, hidden properties, colorways and face assignment remain separate requirements.",
+            ),
+            Capability(
+                id="workflow.create_semantic_pattern",
+                title="Create and read back a semantic pattern",
+                domain="pattern",
+                route=Route.WORKFLOW,
+                risk=Risk.MUTATING,
+                state=CapabilityState.ADAPTED,
+                description=(
+                    "Create a qualified straight outer contour once, prove the returned index "
+                    "is newly added before naming it, then read back its geometry and edge "
+                    "addresses. Unknown creation effects are retained without replay or cleanup."
+                ),
+            ),
+            Capability(
+                id="workflow.observe_pattern_binding",
+                title="Observe semantic outer-edge bindings",
+                domain="pattern",
+                route=Route.WORKFLOW,
+                risk=Risk.READ_ONLY,
+                state=CapabilityState.ADAPTED,
+                description=(
+                    "Read the named pattern's straight outer edges and native lengths, then "
+                    "bind semantic edge IDs to unique native addresses. Requires a measured "
+                    "unit contract for the exact running executable; unsupported geometry "
+                    "or ambiguous matches are refused. Does not qualify sewing effects."
                 ),
             ),
             Capability(
@@ -521,6 +605,15 @@ class CapabilityRegistry:
                 details = record.get("details", {})
                 if isinstance(details, dict) and details.get("precondition"):
                     capabilities[cap_id].dependency = str(details["precondition"])
+        # An exact observed native signature can establish a return contract, never its
+        # scene effect. Historical verification files are not current-instance receipts.
+        from .shared.api_returns import resolve_return_contract
+
+        for cap in capabilities.values():
+            if cap.route == Route.PYTHON_API and cap.present:
+                cap.contract_checked = resolve_return_contract(
+                    cap.module, cap.function, "\n".join(cap.signatures)
+                ) != "Unresolved"
         self._capabilities = capabilities
 
     def all(self) -> list[Capability]:
@@ -602,6 +695,13 @@ class CapabilityRegistry:
             "workflow.morph_patterns": ["edits=[{pattern_name, points=[[x, y], ...]}]"],
             "workflow.delete_patterns": ["names"],
             "workflow.pattern_bounds_3d": [],
+            "workflow.observe_pattern_binding": ["pattern_index", "panel_id", "name", "paths"],
+            "workflow.create_semantic_pattern": ["panel_id", "name", "paths"],
+            "workflow.semantic_sew": ["seam", "bindings"],
+            "workflow.set_semantic_grainline": ["binding", "vector"],
+            "workflow.observe_semantic_arrangement": [],
+            "workflow.arrange_semantic_pattern": ["binding", "placement"],
+            "workflow.observe_material_inventory": [],
             "workflow.api_batch": ["calls=[{id, module, function, args, kwargs, expect}]"],
             "workflow.simulate_for": ["steps", "chunk", "budget_ms"],
             "workflow.arrange_pattern": ["pattern_index", "pattern_name", "arrangement_name", "position", "orientation", "shape"],
@@ -769,6 +869,7 @@ class CapabilityRegistry:
 
     def save_runtime(self, runtime_manifest: dict[str, Any]) -> None:
         atomic_write_json(self.runtime_path, runtime_manifest)
+        self._runtime_validated = True
         self.reload()
 
     def save_runtime_ui(

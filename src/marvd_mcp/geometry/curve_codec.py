@@ -72,7 +72,7 @@ def _pair(value: Point) -> list:
     return [value.x, value.y]
 
 
-def segments(points: tuple[TypedPoint, ...]) -> tuple:
+def segments(points: tuple[TypedPoint, ...], *, closed: bool = False) -> tuple:
     """Compile the measured layout into explicit segments.
 
     Polyline points keep sampling='host_sampled' because MD interpolates them; only Bezier
@@ -81,6 +81,16 @@ def segments(points: tuple[TypedPoint, ...]) -> tuple:
     """
     if len(points) < 2:
         raise GeometryError("CURVE_POINTS_INVALID")
+    if closed:
+        # Rotate at an actual anchor so the closing control run is parsed by the
+        # same measured pair rule. The closing edge must never silently disappear.
+        anchors = [i for i, point in enumerate(points) if point.kind == STRAIGHT]
+        if not anchors:
+            raise GeometryError("CURVE_LAYOUT_UNVERIFIED")
+        start = anchors[0]
+        points = points[start:] + points[:start]
+        if points[-1] != points[0]:
+            points += points[:1]
     compiled = []
     position = 0
     while position < len(points) - 1:
@@ -139,6 +149,22 @@ def segments(points: tuple[TypedPoint, ...]) -> tuple:
         compiled.append(segment)
         position += 1
     return tuple(compiled)
+
+
+def contour(points: tuple[TypedPoint, ...], *, closed: bool, unit: str = "mm"):
+    """Verified line/cubic geometry only; through-point/run layouts need host data."""
+    from .model import Contour, Segment
+
+    edges = []
+    for index, edge in enumerate(segments(points, closed=closed)):
+        if edge["kind"] not in {"line", "cubic"}:
+            raise GeometryError("CURVE_HOST_SAMPLING_REQUIRED")
+        edges.append(Segment(
+            str(index), Point(*edge["from"]), Point(*edge["to"]),
+            () if edge["kind"] == "line" else
+            (Point(*edge["control1"]), Point(*edge["control2"])),
+        ))
+    return Contour(tuple(edges), unit, closed)
 
 
 def cubic_point(segment: Any, t: float) -> list:

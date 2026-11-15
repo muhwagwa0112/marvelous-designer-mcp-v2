@@ -10,6 +10,10 @@ from .config import REPO_ROOT, STATE_ROOT
 OUTPUT_PREFIXES = ("Export", "Save", "Generate", "CreateZ")
 
 
+def is_output_call(function: str) -> bool:
+    return function.startswith(OUTPUT_PREFIXES) or function == "ConvertPatternJSONToCPX"
+
+
 @dataclass(frozen=True)
 class PathDecision:
     output_path: Path | None
@@ -51,14 +55,24 @@ def analyze_output_path(
 ) -> PathDecision:
     """roots: the running context's own guarded roots (its state root and output roots),
     which differ from the import-time defaults when the server runs with --state-root."""
-    if not function.startswith(OUTPUT_PREFIXES):
+    if not is_output_call(function):
         return PathDecision(None, False)
-    candidates = [item for item in args if isinstance(item, str)]
-    candidates.extend(
-        value
-        for key, value in kwargs.items()
-        if isinstance(value, str) and ("path" in key.lower() or "file" in key.lower())
-    )
+    if function == "ConvertPatternJSONToCPX":
+        # arg0 is the source JSON, never the output destination.
+        from .shared.pattern_exchange import raw_exchange_paths
+        try:
+            destination = raw_exchange_paths(function, args, kwargs)[1]
+        except ValueError as error:
+            return PathDecision(None, False, error=str(error))
+        if type(destination) is not str or not destination:
+            return PathDecision(None, False, error="Output path must be a literal absolute path")
+        candidates = [destination]
+    else:
+        candidates = [item for item in args if isinstance(item, str)]
+        candidates.extend(
+            value for key, value in kwargs.items()
+            if isinstance(value, str) and ("path" in key.lower() or "file" in key.lower())
+        )
     if not candidates:
         return PathDecision(None, False)
     raw = Path(candidates[0]).expanduser()

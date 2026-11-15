@@ -94,26 +94,76 @@ class Seg:
         m = lerp(p012, p123, t)
         return Seg(a, 'curve', self.p0, m, p01, p012), Seg(b, 'curve', m, self.p3, p123, p23)
 
-    def crossings(self, axis, value, n=200):
-        """Parameters where coordinate `axis` (0=x, 1=y) equals value."""
+    def intersections(self, axis, value):
+        """Isolate all line/cubic roots, distinguishing crossing, touch and overlap.
+
+        Derivative roots partition a cubic into monotone intervals. Unlike uniform
+        sampling this finds exact internal zeros, tangencies and narrow paired
+        crossings above numerical tolerance. Classification is topological.
+        """
+        if axis not in (0, 1) or type(value) not in (int, float) or not math.isfinite(value):
+            raise ValueError('cut axis/value must be finite x or y')
+        v = [p[axis] - value for p in (self.p0, self.c1, self.c2, self.p3)]
+        if not all(math.isfinite(x) for x in v):
+            raise ValueError('segment coordinates must be finite')
+        scale = max(1.0, *(abs(x) for x in v))
+        eps = max(1e-10, scale * 1e-12)
+        if max(abs(x) for x in v) <= eps:
+            return [{'kind': 'overlap', 'interval': [0.0, 1.0]}]
+        if self.kind == 'line':
+            delta = v[3] - v[0]
+            if abs(delta) <= eps:
+                return []
+            t = -v[0] / delta
+            return [{'kind': 'crossing', 't': max(0.0, min(1.0, t))}] if 0 <= t <= 1 else []
+        d, c = v[0], 3 * (v[1] - v[0])
+        b, a = 3 * (v[2] - 2 * v[1] + v[0]), v[3] - 3 * v[2] + 3 * v[1] - v[0]
+        def f(t):
+            return ((a * t + b) * t + c) * t + d
+        critical = []
+        if abs(a) <= eps:
+            if abs(b) > eps:
+                critical = [-c / (2 * b)]
+        else:
+            discriminant = 4 * b * b - 12 * a * c
+            if discriminant >= -eps * max(1.0, abs(b), abs(c)):
+                root = math.sqrt(max(0.0, discriminant))
+                critical = [(-2 * b - root) / (6 * a), (-2 * b + root) / (6 * a)]
+        partitions = sorted({0.0, 1.0, *(t for t in critical if 0 < t < 1)})
+        roots = [t for t in partitions if abs(f(t)) <= eps]
+        for lo, hi in zip(partitions, partitions[1:]):
+            flo, fhi = f(lo), f(hi)
+            if abs(flo) <= eps or abs(fhi) <= eps or flo * fhi >= 0:
+                continue
+            for _ in range(60):
+                mid = (lo + hi) / 2
+                fm = f(mid)
+                if flo * fm <= 0:
+                    hi = mid
+                else:
+                    lo, flo = mid, fm
+            roots.append((lo + hi) / 2)
+        merged = []
+        for t in sorted(roots):
+            if not merged or t - merged[-1] > 1e-10:
+                merged.append(t)
         out = []
-        prev_t, prev = 0.0, self.point(0)[axis] - value
-        for i in range(1, n + 1):
-            t = i / n
-            cur = self.point(t)[axis] - value
-            if prev == 0 and i == 1:
-                out.append(0.0)
-            if prev * cur < 0 or (cur == 0 and i == n):
-                lo, hi = prev_t, t
-                for _ in range(60):
-                    mid = (lo + hi) / 2
-                    if (self.point(lo)[axis] - value) * (self.point(mid)[axis] - value) <= 0:
-                        hi = mid
-                    else:
-                        lo = mid
-                out.append((lo + hi) / 2)
-            prev_t, prev = t, cur
+        for i, t in enumerate(merged):
+            if t <= 1e-10 or t >= 1 - 1e-10:
+                kind = 'crossing'  # endpoint is classified with its adjacent panel edge by _cut
+            else:
+                left = (merged[i - 1] + t) / 2 if i else t / 2
+                right = (t + merged[i + 1]) / 2 if i + 1 < len(merged) else (t + 1) / 2
+                kind = 'crossing' if f(left) * f(right) < 0 else 'touch'
+            out.append({'kind': kind, 't': t})
         return out
+
+    def crossings(self, axis, value, n=None):
+        """Legacy numeric parameters for roots; use intersections for classifications."""
+        hits = self.intersections(axis, value)
+        if any(hit['kind'] == 'overlap' for hit in hits):
+            raise ValueError('cut overlaps a segment; an explicit overlap policy is required')
+        return [hit['t'] for hit in hits]
 
 
 def lerp(a, b, t):
@@ -174,17 +224,27 @@ class Panel:
     def line(self, edge):
         return [e[0] for e in self.edges].index(edge)
 
+    def _contour(self):
+        from marvd_mcp.geometry.model import Contour, Point, Segment
+        return Contour(
+            segments=tuple(Segment(id=str(i), start=Point(*s.p0), end=Point(*s.p3),
+                                   controls=() if s.kind == 'line' else
+                                   (Point(*s.c1), Point(*s.c2)))
+                           for i, s in enumerate(self.segs())),
+            closed=True,
+            unit='mm',
+        )
+
     def area(self):
-        return signed_area([p for s in self.segs() for p in s.samples(16)[:-1]])
+        # Use the core polynomial Green integral, preserving the actual Bezier.
+        from marvd_mcp.geometry.outline import signed_area as curve_area
+        return curve_area(self._contour())
 
     def bounds(self):
-        pts = [p for s in self.segs() for p in s.samples(16)]
-        return (
-            min(p[0] for p in pts),
-            min(p[1] for p in pts),
-            max(p[0] for p in pts),
-            max(p[1] for p in pts),
-        )
+        from marvd_mcp.geometry.outline import segment_bounds
+        bounds = [segment_bounds(edge) for edge in self._contour().segments]
+        return (min(b[0] for b in bounds), min(b[1] for b in bounds),
+                max(b[2] for b in bounds), max(b[3] for b in bounds))
 
     def edge_length(self, edge):
         return self.seg(edge).length()
@@ -316,7 +376,11 @@ def _cut(p, axis, value, low_name, high_name, low_edge, high_edge):
     segs = p.segs()
     parts = []  # (seg, side) with side 'lo'/'hi'
     for s in segs:
-        ts = [t for t in s.crossings(axis, value) if 1e-6 < t < 1 - 1e-6]
+        hits = s.intersections(axis, value)
+        if any(hit['kind'] == 'overlap' for hit in hits):
+            raise ValueError(f'{p.name}: cut overlaps an outline edge')
+        ts = [hit['t'] for hit in hits
+              if hit['kind'] == 'crossing' and 1e-10 < hit['t'] < 1 - 1e-10]
         pieces, rest, used = [], s, 0.0
         for t in ts:
             local = (t - used) / (1 - used)
@@ -325,9 +389,14 @@ def _cut(p, axis, value, low_name, high_name, low_edge, high_edge):
             used = t
         pieces.append(rest)
         for q in pieces:
-            mid = q.point(0.5)[axis]
+            # A tangent exactly at the midpoint does not move the whole edge to
+            # the opposite half plane. Pick the most separated interior sample.
+            mid = max((q.point(t)[axis] for t in (0.25, 0.5, 0.75)),
+                      key=lambda x: abs(x - value))
             parts.append((q, 'lo' if mid < value else 'hi'))
     sides = {}
+    if {side for _, side in parts} != {'lo', 'hi'}:
+        raise ValueError(f'{p.name}: cut does not cross both sides of the panel')
     for side, name, edge_name in (('lo', low_name, low_edge), ('hi', high_name, high_edge)):
         n = len(parts)
         # rotate so the run of this side starts right after a side change
@@ -356,6 +425,10 @@ def _cut(p, axis, value, low_name, high_name, low_edge, high_edge):
             internals=keep,
             extra=dict(p.extra),
         )
+    before_area = p.area()
+    if not math.isclose(sides['lo'].area() + sides['hi'].area(), before_area,
+                        rel_tol=1e-9, abs_tol=1e-6):
+        raise ValueError(f'{p.name}: cut did not preserve the Bezier area')
     return sides['lo'], sides['hi']
 
 

@@ -96,7 +96,8 @@ def recipe_from_payload(value: dict, *, tolerance: GeometryTolerance = _DEFAULT_
         _object(item, {"id", "first", "second", "policy"})
         targets = []
         for endpoint in (item["first"], item["second"]):
-            _object(endpoint, {"pattern_id", "edge_id", "reverse"}, {"shape_id"})
+            _object(endpoint, {"pattern_id", "edge_id", "reverse"},
+                    {"shape_id", "normalized_arc_interval"})
             if type(endpoint["reverse"]) is not bool:
                 raise GeometryError("SEWING_DIRECTION_REQUIRED")
             targets.append(
@@ -105,6 +106,7 @@ def recipe_from_payload(value: dict, *, tolerance: GeometryTolerance = _DEFAULT_
                     _text(endpoint["edge_id"]),
                     _text(endpoint.get("shape_id", "outline")),
                     endpoint["reverse"],
+                    tuple(endpoint.get("normalized_arc_interval", [0.0, 1.0])),
                 )
             )
         policy = _object(item["policy"], {"intent", "max_mismatch_ratio", "duplicate_policy"})

@@ -181,7 +181,10 @@ async def main(md):
             for name, row in (await scene_report(md, rest)).items():
                 print('REPORT', name, json.dumps(row, ensure_ascii=False), flush=True)
         elif key == 'qa':
-            await qa(md, rest)
+            result = await qa(md, rest)
+            if result.get('quality_state') != 'pass':
+                raise RuntimeError('Quality requirements are not satisfied: ' +
+                                   str(result.get('quality_state', 'unknown')))
         else:
             await build_garment(md, step)
 

@@ -84,8 +84,27 @@ def _slice(engine, pid, progress, timeout, sliced):
         if result.get("status") != "ok" and "Unknown workflow" in str(result.get("error", "")):
             return result, 0, None, False  # old dispatcher: nothing ran; use single chunks
         value = result.get("result") if isinstance(result.get("result"), dict) else {}
-        done = int(value.get("steps_done") or 0) if result.get("status") == "ok" else 0
-        return result, done, result.get("status") == "ok" and value.get("ok") is True, True
+        if result.get("status") == "unknown_outcome":
+            return result, 0, False, True
+        done = value.get("steps_done")
+        # No numeric coercion: bool, strings, floats and out-of-range counts are
+        # untrusted evidence and must never advance or restart the solver.
+        if type(done) is not int or not 0 <= done <= remaining:
+            if result.get("status") not in {"precondition_failed", "unavailable_dependency"}:
+                result = {**result, "status": "unknown_outcome", "effect_state": "unknown",
+                          "reason_code": "SIMULATION_PROGRESS_INVALID"}
+            return result, 0, False, True
+        if value.get("ok") is True and done == 0:
+            result = {**result, "status": "error", "effect_state": "unknown",
+                      "reason_code": "SIMULATION_NO_PROGRESS"}
+            return result, 0, False, True
+        if type(value.get("ok")) is not bool:
+            result = {**result, "status": "unknown_outcome", "effect_state": "unknown",
+                      "reason_code": "SIMULATION_PROGRESS_INVALID"}
+            return result, 0, False, True
+        # A failed slice can still contain a confirmed prefix; it is preserved
+        # without replaying the unconfirmed final native call.
+        return result, done, result.get("status") == "ok" and value["ok"], True
     pending = min(progress["chunk_steps"], remaining)
     result = engine.api_invoke(
         "utility_api", "Simulate", [pending], pid=pid, timeout=timeout, checkpoint=False
@@ -101,6 +120,7 @@ def _run(engine, job_id, pid, started, timeout):
         return
     progress = dict(engine.jobs.get(job_id).result)
     pending = 0
+    credited_requests = set(progress.get("credited_request_ids", []))
     sliced = callable(getattr(engine, "workflow", None))
     try:
         if progress.get("checkpoint"):
@@ -141,12 +161,23 @@ def _run(engine, job_id, pid, started, timeout):
                 pending = 0
                 continue  # retry the same steps through single chunks
             progress["native_result"] = result
+            request_id = result.get("request_id")
+            if request_id and request_id in credited_requests:
+                engine.jobs.complete(job_id, {
+                    **progress, "status": "unknown_outcome", "effect_state": "unknown",
+                    "pending_chunk_steps": pending,
+                    "reason_code": "SIMULATION_DUPLICATE_RECEIPT",
+                })
+                return
             value = result.get("result") if isinstance(result.get("result"), dict) else {}
             if "viewport_refresh" in result or "viewport_refresh" in value:
                 progress["viewport_refresh"] = result.get("viewport_refresh") or value.get(
                     "viewport_refresh"
                 )
             progress["completed_steps"] += done
+            if request_id and done:
+                credited_requests.add(request_id)
+                progress["credited_request_ids"] = sorted(credited_requests)
             job = engine.jobs.get(job_id)
             job.request_id = result.get("request_id")
             job.result = dict(progress)
@@ -160,7 +191,7 @@ def _run(engine, job_id, pid, started, timeout):
                     {
                         **progress,
                         "status": result.get("status") if result.get("status") != "ok" else "error",
-                        "pending_chunk_steps": pending - done
+                        "pending_chunk_steps": pending
                         if result.get("status") == "unknown_outcome"
                         else 0,
                         "effect_state": effect,
@@ -169,7 +200,11 @@ def _run(engine, job_id, pid, started, timeout):
                 )
                 return
             pending = 0
-        engine.jobs.complete(job_id, {**progress, "status": "ok", "effect_state": "applied"})
+        engine.jobs.complete(job_id, {
+            **progress, "status": "ok", "effect_state": "applied",
+            "phase": "completed_steps", "success_scope": "native_solver_steps_returned",
+            "remaining_steps": 0,
+        })
     except Exception as error:
         engine.jobs.complete(
             job_id,

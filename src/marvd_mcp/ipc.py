@@ -9,6 +9,7 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,27 @@ from .models import DispatchOperation, DispatchRequest, Risk
 from .security import load_or_create_secret, sign_mapping, verify_mapping
 
 Trigger = Callable[[str], None]
+
+
+@dataclass(frozen=True)
+class PreparedDispatch:
+    """Exact signed bytes, fixed before the broker commits its dispatch record."""
+
+    envelope_bytes: bytes
+
+    @property
+    def envelope(self) -> dict[str, Any]:
+        return json.loads(self.envelope_bytes)
+
+    @property
+    def request_id(self) -> str:
+        return self.envelope["request_id"]
+
+
+class DispatchPreparationError(RuntimeError):
+    def __init__(self, result: dict[str, Any]):
+        super().__init__(result["error"])
+        self.result = result
 
 _DIALOG_CACHE: dict[tuple[int, bool], tuple[float, list[dict[str, Any]]]] = {}
 _DIALOG_CACHE_SECONDS = 5.0
@@ -262,6 +284,10 @@ class DispatcherClient:
         for key in ("session_id", "protocol_version", "target_instance"):
             if key in response and response[key] != request.get(key):
                 raise ValueError(f"Response {key} mismatch")
+        if request.get("authoring_context") is not None:
+            for key in ("authoring_context_version", "authoring_context"):
+                if response.get(key) != request.get(key):
+                    raise ValueError(f"Response {key} mismatch")
         if request.get("target_pid") is not None and (
             type(response.get("target_pid")) is not int
             or response["target_pid"] != request["target_pid"]
@@ -544,22 +570,109 @@ class DispatcherClient:
             time.sleep(min(0.05, max(0.0, deadline - time.monotonic())))
         raise TimeoutError("Resident dispatcher pump bootstrap timed out")
 
+    def prepare_request(
+        self, operation: DispatchOperation, risk: Risk, *, ownership_context=None,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS, confirmation_token=None,
+        expected_scene_fingerprint=None,
+    ) -> PreparedDispatch:
+        """Resolve the physical pump and sign once; never publish native work."""
+        if self.read_only:
+            raise RuntimeError("Observation-only dispatcher cannot prepare native work")
+        if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("Timeout must be positive and finite")
+        request_id = str(uuid.uuid4())
+        deadline = time.monotonic() + timeout
+
+        def refuse(error, **fields):
+            raise DispatchPreparationError({
+                "status": "precondition_failed", "request_id": request_id,
+                "capability_id": operation.capability_id,
+                "route": "python_api" if operation.kind == "api" else "workflow",
+                "changed": False, "native_started": False, "effect_state": "none",
+                "result": None, "error": error, **fields,
+            })
+
+        pending = [row for row in self.pending()
+                   if row["transport_state"] not in {"target_exited", "target_replaced"}]
+        if pending:
+            refuse("NATIVE_BUSY: observe unsettled requests before fresh dispatch",
+                   transport_state="native_busy", pending_request_ids=[r["request_id"] for r in pending])
+        if self._process_state(self.pid, None) == "exited":
+            refuse("TARGET_EXITED: target process is no longer running", transport_state="target_exited")
+        request = DispatchRequest(
+            request_id=request_id, session_id=self.session_id, target_pid=self.pid,
+            deadline_at=datetime.now(UTC) + timedelta(seconds=timeout), operation=operation,
+            risk=risk, confirmation_token=confirmation_token,
+            expected_scene_fingerprint=expected_scene_fingerprint,
+            **({"authoring_context_version": 1, "authoring_context": ownership_context}
+               if ownership_context is not None else {}),
+        )
+        payload = request.model_dump(mode="json", exclude_none=False)
+        if ownership_context is None:
+            payload.pop("authoring_context_version", None)
+            payload.pop("authoring_context", None)
+        payload.pop("target_instance", None)
+        if self.pid is None:
+            payload.pop("target_pid", None)
+        if self.trigger is None:
+            try:
+                pump = self._ensure_pump(request_id, deadline)
+                if pump.get("busy"):
+                    pump = self._wait_not_busy(pump, min(0.5, max(0, deadline-time.monotonic())))
+            except Exception as error:
+                refuse(f"Pump bootstrap failed: {type(error).__name__}: {error}")
+            if pump.get("busy"):
+                refuse("NATIVE_BUSY: the authenticated dispatcher is executing", transport_state="native_busy")
+            if pump.get("modal"):
+                refuse("MD_MODAL_DIALOG_OPEN: close the MD dialog before submitting",
+                       transport_state="modal_dialog", reason_code="MD_MODAL_DIALOG_OPEN")
+            payload["target_instance"] = pump["instance"]
+        if time.monotonic() >= deadline:
+            refuse("Deadline expired before preparation")
+        json.dumps(payload, allow_nan=False)
+        payload["signature"] = sign_mapping(payload, self.secret)
+        from .atomic import canonical_json_bytes
+        encoded = canonical_json_bytes(payload)
+        if len(encoded) > MAX_REQUEST_BYTES:
+            refuse("Request exceeds dispatcher size limit")
+        return PreparedDispatch(encoded)
+
     def submit(
+        self, operation: DispatchOperation, risk: Risk, *, timeout=DEFAULT_TIMEOUT_SECONDS,
+        confirmation_token=None, expected_scene_fingerprint=None, ownership_context=None,
+        journal_dispatch_id=None,
+    ) -> dict[str, Any]:
+        try:
+            prepared = self.prepare_request(
+                operation, risk, timeout=timeout, confirmation_token=confirmation_token,
+                expected_scene_fingerprint=expected_scene_fingerprint,
+                ownership_context=ownership_context,
+            )
+        except DispatchPreparationError as error:
+            return error.result
+        return self.submit_prepared(prepared, journal_dispatch_id=journal_dispatch_id)
+
+    def submit_prepared(
         self,
-        operation: DispatchOperation,
-        risk: Risk,
+        prepared: PreparedDispatch,
         *,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        confirmation_token: str | None = None,
-        expected_scene_fingerprint: str | None = None,
+        journal_dispatch_id: str | None = None,
     ) -> dict[str, Any]:
         if self.read_only:
             raise RuntimeError("Observation-only dispatcher cannot submit native work")
-        if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
-            raise ValueError("Timeout must be positive and finite")
+        if not isinstance(prepared, PreparedDispatch):
+            raise TypeError("PREPARED_DISPATCH_REQUIRED")
+        payload = prepared.envelope
+        if not verify_mapping(payload, self.secret):
+            raise ValueError("PREPARED_SIGNATURE_INVALID")
+        request = DispatchRequest.model_validate(payload)
+        if request.session_id != self.session_id or request.target_pid != self.pid:
+            raise ValueError("PREPARED_TARGET_MISMATCH")
+        operation, risk = request.operation, request.risk
+        timeout = (request.deadline_at - datetime.now(UTC)).total_seconds()
         started = time.monotonic()
-        deadline = started + timeout
-        request_id = str(uuid.uuid4())
+        deadline = started + max(0, timeout)
+        request_id = request.request_id
         route = "python_api" if operation.kind == "api" else "workflow"
 
         def outcome(error: str, submitted: bool) -> dict[str, Any]:
@@ -603,25 +716,23 @@ class DispatcherClient:
             result["transport_state"] = "target_exited"
             return result
 
-        request = DispatchRequest(
-            request_id=request_id,
-            session_id=self.session_id,
-            target_pid=self.pid,
-            deadline_at=datetime.now(UTC) + timedelta(seconds=timeout),
-            operation=operation,
-            risk=risk,
-            confirmation_token=confirmation_token,
-            expected_scene_fingerprint=expected_scene_fingerprint,
-        )
-        payload = request.model_dump(mode="json")
-        payload.pop("target_instance", None)
-        if self.pid is None:
-            payload.pop("target_pid", None)
-        # Reject non-finite values before signing rather than changing v2 signing bytes.
-        json.dumps(payload, allow_nan=False)
-        payload["signature"] = sign_mapping(payload, self.secret)
-        if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > MAX_REQUEST_BYTES:
-            return outcome("Request exceeds dispatcher size limit", False)
+        journal = None
+        if request.authoring_context is not None:
+            if not journal_dispatch_id:
+                return outcome("AUTHORING_JOURNAL_REQUIRED", False)
+            from .broker.store import JobStore
+            from .shared.codec import digest
+            journal = JobStore()
+            with journal.connect() as connection:
+                row = connection.execute(
+                    "SELECT * FROM authoring_dispatches WHERE id=?", (journal_dispatch_id,)
+                ).fetchone()
+            if (row is None or row["state"] != "prepared"
+                    or row["request_id"] != request_id
+                    or row["request_sha256"] != digest(payload)):
+                return outcome("AUTHORING_JOURNAL_MISMATCH", False)
+        elif journal_dispatch_id is not None:
+            return outcome("AUTHORING_CONTEXT_REQUIRED", False)
         self.requests_dir.mkdir(parents=True, exist_ok=True)
         self.responses_dir.mkdir(parents=True, exist_ok=True)
         request_path = self.requests_dir / f"{request_id}.json"
@@ -634,13 +745,18 @@ class DispatcherClient:
             ):
                 if time.monotonic() >= deadline:
                     return outcome("Deadline expired before submission", False)
+                # Publication is single use, including a crash after the signed history commit.
+                if (self.history_dir / request_path.name).exists():
+                    return outcome("REQUEST_ALREADY_PREPARED: observe the original request", True)
                 busy = busy_outcome()
                 if busy is not None:
                     return busy
                 pump = None
                 if self.trigger is None:
                     try:
-                        pump = self._ensure_pump(request_id, deadline)
+                        pump = self._read_pump()
+                        if pump is None or pump.get("instance") != payload.get("target_instance"):
+                            return outcome("PREPARED_INSTANCE_CHANGED", False)
                     except Exception as error:
                         return outcome(
                             f"Pump bootstrap failed: {type(error).__name__}: {error}", False
@@ -675,8 +791,6 @@ class DispatcherClient:
                         if dialogs:
                             result["dialogs"] = dialogs
                         return result
-                    payload["target_instance"] = pump["instance"]
-                    payload["signature"] = sign_mapping(payload, self.secret)
                 if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > MAX_REQUEST_BYTES:
                     return outcome("Request exceeds dispatcher size limit", False)
                 # Keep signed provenance independently of the incomplete-request index.
@@ -687,11 +801,13 @@ class DispatcherClient:
                 staged_path = self.requests_dir / f".{request_id}.unpublished"
                 try:
                     atomic_write_json(staged_path, payload)
+                    if journal is not None:
+                        journal.mark_dispatch(journal_dispatch_id, "publishing", expected_version=row["version"])
                     self._write_phase(payload, "publishing")
                     # No fallible cleanup follows this commit inside the try. If replace
                     # raises, this request was never made visible to the native queue.
                     os.replace(staged_path, request_path)
-                except OSError as error:
+                except Exception as error:
                     # Preserve conservative uncertainty if even state persistence fails.
                     with contextlib.suppress(OSError):
                         self._write_phase(payload, "not_submitted")
@@ -705,6 +821,13 @@ class DispatcherClient:
                 # The signed publishing marker already protects this submitted request.
                 with contextlib.suppress(OSError):
                     self._write_phase(payload, "published")
+                if journal is not None:
+                    # If this write fails the signed publishing marker remains uncertain;
+                    # never re-publish to try to repair the journal.
+                    try:
+                        journal.mark_dispatch(journal_dispatch_id, "published", expected_version=row["version"] + 1)
+                    except Exception as error:
+                        return outcome(f"Publication journal uncertain: {type(error).__name__}", True)
                 try:
                     if self.trigger is not None:
                         self.trigger(request_id)

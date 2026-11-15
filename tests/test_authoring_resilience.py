@@ -75,14 +75,63 @@ def test_a_module_slip_gets_a_hint_and_no_probe(engine, monkeypatch):
 
 
 def test_no_probe_when_a_runtime_manifest_exists(engine, monkeypatch):
-    engine.registry.runtime_path.parent.mkdir(parents=True, exist_ok=True)
-    engine.registry.runtime_path.write_text("{}", encoding="utf-8")
+    engine._save_runtime_manifest({"modules": {}}, None)
     monkeypatch.setattr(
         engine, "workflow", lambda *a, **k: pytest.fail("must not probe again")
     )
     assert engine.api_invoke("pattern_api", "NoSuchFunctionC", [])["status"] == (
         "precondition_failed"
     )
+
+
+def test_stale_catalog_reprobes_once_per_runtime_generation(engine, monkeypatch):
+    from marvd_mcp.runtime_catalog import stamp_manifest
+
+    identity = {"pid": 4242, "process_start_time": 10, "md_build": "2026.1",
+                "plugin_session": "a", "plugin_build": "b", "wrapper_schema": 1,
+                "official_catalog_sha256": "c"}
+    monkeypatch.setattr(engine, "_runtime_manifest_identity", lambda pid: dict(identity))
+    engine.registry.save_runtime(stamp_manifest({"modules": {"pattern_api": {
+        "functions": [{"name": "OldOnly", "signatures": []}]} }}, identity))
+    probes = []
+
+    def failed_probe(*args, **kwargs):
+        probes.append(dict(identity))
+        return {"status": "error"}
+
+    monkeypatch.setattr(engine, "workflow", failed_probe)
+    assert engine._ensure_runtime_manifest(4242)
+    identity["process_start_time"] = 11
+    assert not engine._ensure_runtime_manifest(4242)
+    assert not engine._ensure_runtime_manifest(4242)
+    with pytest.raises(LookupError):
+        engine.registry.get("api.pattern_api.OldOnly")
+    for key, value in (("md_build", "2026.2"), ("plugin_session", "next"),
+                       ("plugin_build", "next"), ("wrapper_schema", 2),
+                       ("official_catalog_sha256", "next")):
+        identity[key] = value
+        assert not engine._ensure_runtime_manifest(4242)
+        assert not engine._ensure_runtime_manifest(4242)
+    assert len(probes) == 6
+
+
+def test_unscoped_and_tampered_catalogs_are_not_current(engine, monkeypatch):
+    from marvd_mcp.atomic import atomic_write_json
+    from marvd_mcp.runtime_catalog import matches_manifest, stamp_manifest
+
+    identity = {"pid": 4242, "plugin_session": "a"}
+    assert not matches_manifest({"modules": {}}, identity)
+    catalog = stamp_manifest({"modules": {}}, identity)
+    assert matches_manifest(catalog, identity)
+    catalog["modules"]["pattern_api"] = {"functions": []}
+    assert not matches_manifest(catalog, identity)
+    atomic_write_json(engine.registry.runtime_path, catalog)
+    monkeypatch.setattr(engine, "_runtime_manifest_identity", lambda pid: identity)
+    probes = []
+    monkeypatch.setattr(engine, "workflow", lambda *a, **k: probes.append(1) or {"status": "error"})
+    assert not engine._ensure_runtime_manifest(4242)
+    assert not engine._ensure_runtime_manifest(4242)
+    assert probes == [1]
 
 
 def test_job_get_long_poll_runs_off_the_event_loop(tmp_path):

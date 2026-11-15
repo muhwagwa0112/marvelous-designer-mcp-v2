@@ -22,12 +22,115 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import sqlite3
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 DEFAULT_MAX_AGE_DAYS = 3.0
+
+
+@dataclass(frozen=True)
+class RecoveryProtections:
+    request_ids: frozenset[str] = frozenset()
+    checkpoint_paths: frozenset[Path] = frozenset()
+
+
+def broker_recovery_protections(runtime_root: Path) -> RecoveryProtections | None:
+    """Read the canonical journal without creating/migrating a database.
+
+    None means recovery references could not be established: callers must skip
+    deletion. Unknown is protected even when the public job state is terminal.
+    """
+    from .broker.store import AUTHORING_SCHEMA_VERSION, broker_root
+
+    maximum = 10_000
+    requests, checkpoints = set(), set()
+    nodes = 0
+    try:
+        runtime_root = Path(runtime_root).resolve()
+        runtime_key = os.path.normcase(str(runtime_root))
+        database = broker_root().resolve() / "jobs.sqlite3"
+        try:
+            database.stat()
+        except FileNotFoundError:
+            return RecoveryProtections()
+
+        def references(value, depth=0):
+            nonlocal nodes
+            nodes += 1
+            if nodes > 250_000 or depth > 40:
+                raise ValueError("RECOVERY_REFERENCE_LIMIT")
+            if isinstance(value, dict):
+                for key, child in value.items():
+                    if key in {"request_id", "native_request_id"} and isinstance(child, str):
+                        requests.add(child)
+                    references(child, depth + 1)
+            elif isinstance(value, list):
+                for child in value:
+                    references(child, depth + 1)
+            elif isinstance(value, str) and value.lower().endswith(".zprj"):
+                path = Path(value)
+                checkpoints.add((path if path.is_absolute() else runtime_root / path).resolve())
+
+        with contextlib.closing(sqlite3.connect(
+            database.as_uri() + "?mode=ro", uri=True, timeout=1.0, isolation_level=None
+        )) as connection:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA query_only=ON")
+            connection.execute("BEGIN")
+            version = connection.execute(
+                "SELECT value FROM meta WHERE key='authoring_schema_version'"
+            ).fetchone()
+            if version is None or version[0] > AUTHORING_SCHEMA_VERSION:
+                raise ValueError("RECOVERY_SCHEMA_UNSUPPORTED")
+            jobs = connection.execute("""
+                SELECT j.id,j.request_json,j.result_json FROM jobs j
+                WHERE j.kind LIKE 'authoring.%' AND (
+                    j.state NOT IN ('completed','failed','cancelled') OR EXISTS (
+                        SELECT 1 FROM authoring_attempts a
+                        LEFT JOIN authoring_dispatches d ON d.attempt_id=a.id
+                        WHERE (a.parent_job_id=j.id OR a.job_id=j.id) AND (
+                            a.state NOT IN ('confirmed','failed','cancelled') OR d.state!='settled'
+                        )
+                    )
+                ) LIMIT ?
+            """, (maximum + 1,)).fetchall()
+            if len(jobs) > maximum:
+                raise ValueError("RECOVERY_JOB_LIMIT")
+            total = 0
+            for row in jobs:
+                request = json.loads(row["request_json"])
+                if not isinstance(request, dict) or not isinstance(request.get("runtime_root"), str):
+                    raise ValueError("RECOVERY_RUNTIME_IDENTITY_MISSING")
+                if os.path.normcase(str(Path(request["runtime_root"]).resolve())) != runtime_key:
+                    continue
+                references(request)
+                references(json.loads(row["result_json"]) if row["result_json"] else None)
+                attempts = connection.execute(
+                    "SELECT id,context_json FROM authoring_attempts WHERE parent_job_id=? OR job_id=? LIMIT ?",
+                    (row["id"], row["id"], maximum + 1),
+                ).fetchall()
+                total += len(attempts)
+                if total > maximum:
+                    raise ValueError("RECOVERY_ATTEMPT_LIMIT")
+                for attempt in attempts:
+                    references(json.loads(attempt["context_json"]))
+                    dispatches = connection.execute(
+                        "SELECT request_id,envelope_json FROM authoring_dispatches WHERE attempt_id=? LIMIT ?",
+                        (attempt["id"], maximum + 1),
+                    ).fetchall()
+                    total += len(dispatches)
+                    if total > maximum:
+                        raise ValueError("RECOVERY_DISPATCH_LIMIT")
+                    for dispatch in dispatches:
+                        requests.add(dispatch["request_id"])
+                        references(json.loads(dispatch["envelope_json"]))
+        return RecoveryProtections(frozenset(requests), frozenset(checkpoints))
+    except (OSError, sqlite3.Error, ValueError, TypeError, RecursionError):
+        return None
 
 
 def _process_alive(pid: Any, start_time: Any = None) -> bool:
@@ -84,7 +187,11 @@ def prune_state(
     cutoff = now - max_age_days * 86400
     counts = {"responses": 0, "history": 0, "stale_queue": 0, "pumps": 0}
 
-    active: set[str] = set()
+    recovery = broker_recovery_protections(root)
+    if recovery is None:
+        return counts
+
+    active: set[str] = set(recovery.request_ids)
     for name in ("requests", "processing", "transport_pending"):
         with contextlib.suppress(OSError):
             active.update(path.stem for path in (root / name).glob("*.json"))
@@ -93,6 +200,8 @@ def prune_state(
     for name in ("requests", "processing"):
         with contextlib.suppress(OSError):
             for path in list((root / name).glob("*.json")):
+                if path.stem in recovery.request_ids:
+                    continue
                 record = _read(path)
                 if record is None:
                     continue

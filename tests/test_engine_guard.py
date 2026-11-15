@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from marvd_mcp.bootstrap import create_offline_runtime
 from marvd_mcp.engine import Engine
 from marvd_mcp.security import ConfirmationStore
@@ -28,6 +30,96 @@ class FakeDispatcher:
             "scene_fingerprint": "after",
             "error": None,
         }
+
+
+@pytest.mark.parametrize(("route", "scope_change"), [
+    ("workflow", None), ("api", None), ("api", "before_consume"), ("api", "before_authorize"),
+    ("rollback", None),
+])
+def test_checkpoint_and_mutation_compile_into_one_authoring_intent(tmp_path, monkeypatch,
+                                                                  route, scope_change):
+    from marvd_mcp.broker import authoring
+    from marvd_mcp.broker.store import JobStore
+    from marvd_mcp.ipc import DispatcherClient
+    from marvd_mcp.shared.codec import digest
+
+    engine = Engine(create_offline_runtime(state_root=tmp_path / "runtime"))
+    engine.confirmations = ConfirmationStore(tmp_path / "confirmations.json", secret=b"a" * 32)
+    engine.context.mode = "windows_legacy"
+    dispatcher = DispatcherClient(lambda request: pytest.fail("native input forbidden"),
+        secret=b"synthetic-authoring-secret-bytes!!", pid=4321,
+        requests_dir=tmp_path / "native-requests", responses_dir=tmp_path / "native-responses")
+    monkeypatch.setattr(engine, "_dispatcher", lambda pid: dispatcher)
+    monkeypatch.setattr(engine, "_automatic_checkpoint",
+                        lambda *a: pytest.fail("checkpoint must be in the same authoring plan"))
+    observed = {"instance": {"pid": 4321, "process_start_time": 1, "plugin_session_nonce": "synthetic"},
+                "document_id": "doc", "document_epoch": 3, "plugin_generation": "synthetic",
+                "scene": {"version": "synthetic"}}
+    monkeypatch.setattr(authoring, "observe_authoring", lambda *a: observed)
+    submissions = []
+
+    class Broker:
+        root = tmp_path / "broker"
+
+        def request(self, op, arguments):
+            assert op == "authoring_submit"
+            submissions.append(arguments)
+            value = JobStore(self.root).submit_intent(arguments["kind"], arguments["request"],
+                intent_id=arguments["request"]["intent_id"], payload_sha256=arguments["payload_sha256"])
+            return {"status": "submitted", "job_id": value["job_id"]}
+
+    monkeypatch.setattr("marvd_mcp.broker.client.BrokerClient", Broker)
+    if route == "rollback":
+        engine.transactions = TransactionStore(tmp_path / "transactions.json")
+        checkpoint = tmp_path / "checkpoint.zprj"
+        checkpoint.write_bytes(b"synthetic checkpoint")
+        transaction = engine.transactions.begin(str(checkpoint), None, target_pid=4321)
+        invoke = lambda **kw: engine.transaction_rollback(transaction.id, pid=4321,
+            **{key: value for key, value in kw.items() if key != "timeout"})
+        monkeypatch.setattr(engine, "_authoring_wait",
+            lambda job, root, timeout, as_job: {"status": "submitted", "job_id": job["job_id"]})
+    else:
+        invoke = (lambda **kw: engine.workflow("new_project", **kw)) if route == "workflow" else (
+            lambda **kw: engine.api_invoke("pattern_api", "DeletePatternPiece", [0], **kw))
+    approval = invoke()
+    assert approval["status"] == "input_required" and submissions == []
+    assert approval["result"]["scope"] == {key: observed[key]
+        for key in ("instance", "document_id", "document_epoch")}
+    if scope_change == "before_consume":
+        observed = {**observed, "document_id": "other-doc", "document_epoch": 4}
+    elif scope_change == "before_authorize":
+        original_consume = engine.confirmations.consume
+
+        def switch_after_consume(*args, **kwargs):
+            nonlocal observed
+            consumed = original_consume(*args, **kwargs)
+            if consumed:
+                observed = {**observed, "document_id": "other-doc", "document_epoch": 4}
+            return consumed
+
+        monkeypatch.setattr(engine.confirmations, "consume", switch_after_consume)
+    result = invoke(confirmation_token=approval["confirmation_token"], timeout=0)
+    if scope_change:
+        assert result["status"] == "precondition_failed" and submissions == []
+        assert result["native_started"] is False and result["effect_state"] == "none"
+        assert "SCOPE_CHANGED" in f"{result.get('error')} {result.get('reason_code')}"
+        assert not (tmp_path / "authoring-approvals.json").exists()
+        assert not dispatcher.requests_dir.exists()
+        return
+    assert result["status"] == "submitted" and len(submissions) == 1
+    request = submissions[0]["request"]
+    operations = request["plan"]["operations"]
+    if route == "rollback":
+        assert len(operations) == 1 and operations[0]["workflow"] == "open_project"
+        assert request["approval_receipt"]["capability_id"] == "transaction.rollback"
+        assert engine.transactions.get(transaction.id).status != "rolled_back"
+    else:
+        assert len(operations) == 2 and operations[0]["workflow"] == "checkpoint"
+        assert operations[1]["capability_id"] == ("workflow.new_project" if route == "workflow"
+                                                 else "api.pattern_api.DeletePatternPiece")
+    assert request["approval_receipt"]["approval_basis"] == "consumed_exact_confirmation"
+    assert request["approval_receipt"]["plan_sha256"] == digest(request["plan"])
+    assert not dispatcher.requests_dir.exists()
 
 
 def test_scene_replacement_confirms_before_checkpoint_and_dispatch(tmp_path, monkeypatch):

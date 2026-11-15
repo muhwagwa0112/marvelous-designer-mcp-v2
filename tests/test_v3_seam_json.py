@@ -12,12 +12,26 @@ import pytest
 
 from marvd_mcp.geometry import GeometryError
 from marvd_mcp.geometry.seam_json import parse_seams, parse_shapes, shape_by_id
+from marvd_mcp.shared.seam_relations import SeamRelationError, parse_seams as parse_native_seams
 
 LIVE_SEWING_PAYLOAD = (
     Path(__file__).resolve().parent
     / "fixtures/host-evidence"
     / "sewing-probe-7e042c5e-4c0e-40c2-a10a-f16be7128b49/patterns-after.json"
 )
+
+
+def test_shared_relation_parser_preserves_host_types_unknown_ratios_and_error_codes():
+    payload = json.loads(LIVE_SEWING_PAYLOAD.read_text(encoding="utf-8-sig"))
+    assert parse_native_seams(payload) == parse_seams(payload)
+    payload["SeamLinePairGroupList"][0]["PairList"][0]["First"].pop("LengthParam", None)
+    assert parse_native_seams(payload)[0].first.start_ratio is None
+    payload["SeamLinePairGroupList"][0]["PairList"][0]["First"]["Direction"] = 1
+    with pytest.raises(SeamRelationError) as native:
+        parse_native_seams(payload)
+    with pytest.raises(GeometryError) as host:
+        parse_seams(payload)
+    assert native.value.reason_code == host.value.reason_code == "SEAM_JSON_DIRECTION_UNOBSERVED"
 
 
 def _line(identifier, points, kind="Straight"):
@@ -137,3 +151,66 @@ def test_live_recorded_export_maps_the_sewn_lines():
     assert first.line(seam.first.line_id)[:2] == (True, 1)
     assert second.line(seam.second.line_id)[:2] == (True, 3)
     assert first.line(seam.first.line_id)[2].is_straight is True
+
+
+def _addressing(shape, reverse=False):
+    from marvd_mcp.geometry.outline import distance
+    from marvd_mcp.geometry.seam_inventory import AddressingChild, AddressingEdge, PatternAddressing
+
+    edges = tuple(AddressingEdge(
+        line.index, line.end if reverse else line.start, line.start if reverse else line.end,
+        distance(line.start, line.end),
+    ) for line in shape.base_lines)
+    return PatternAddressing(0, shape.name, (AddressingChild(None, edges),))
+
+
+def test_shape_cumulative_ratio_on_second_edge_is_edge_local_and_reverse_is_preserved():
+    from marvd_mcp.geometry.seam_inventory import SeamInventoryObserver
+
+    payload = _payload([_seam()])
+    shapes = parse_shapes(payload)
+    seam = parse_seams(payload)[0]
+    observer = SeamInventoryObserver()
+    first = shapes[0]
+    line = first.line(seam.first.line_id)[2]
+    interval, available, raw, traversal = observer._interval(
+        _addressing(first), first, line, seam.first, None, True,
+    )
+    assert interval == pytest.approx((0, 1))
+    assert available == "observed" and raw == (0.2, 0.5) and traversal is True
+    second = shapes[1]
+    line = second.line(seam.second.line_id)[2]
+    interval, available, raw, traversal = observer._interval(
+        _addressing(second), second, line, seam.second, None, True,
+    )
+    assert interval == pytest.approx((0, 1))
+    assert available == "observed" and traversal is False and raw[0] > raw[1]
+
+
+def test_partial_interval_reverses_only_with_native_edge_orientation():
+    from dataclasses import replace
+    from marvd_mcp.geometry.seam_inventory import SeamInventoryObserver
+
+    shape = parse_shapes(_payload())[0]
+    end = replace(parse_seams(_payload([_seam()]))[0].first, start_ratio=0.23, end_ratio=0.35)
+    line = shape.line(end.line_id)[2]
+    observer = SeamInventoryObserver()
+    interval, available, raw, traversal = observer._interval(
+        _addressing(shape, reverse=True), shape, line, end, None, False,
+    )
+    assert interval == pytest.approx((0.5, 0.9))
+    assert available == "observed" and traversal is True and raw == (0.23, 0.35)
+
+
+@pytest.mark.parametrize("start,end,availability", [(None, None, "unavailable"), (0.1, 0.5, "invalid"), (0.5, 0.2, "invalid")])
+def test_missing_multi_edge_or_contradictory_ratios_never_become_full_edge(start, end, availability):
+    from dataclasses import replace
+    from marvd_mcp.geometry.seam_inventory import SeamInventoryObserver
+
+    shape = parse_shapes(_payload())[0]
+    seam_end = replace(parse_seams(_payload([_seam()]))[0].first, start_ratio=start, end_ratio=end)
+    line = shape.line(seam_end.line_id)[2]
+    interval, state, _, _ = SeamInventoryObserver()._interval(
+        _addressing(shape), shape, line, seam_end, None, True,
+    )
+    assert interval is None and state == availability

@@ -9,7 +9,8 @@ from typing import Any
 from .config import PLUGIN_TITLE, PUBLIC_PLUGIN_SETTINGS
 from .ipc import DispatcherClient
 from .jobs import JobStore
-from .manifest import AUTHORING_ONLY_WORKFLOWS, RISK_SEVERITY, CapabilityRegistry
+from .manifest import (AUTHORING_ONLY_WORKFLOWS, RAW_PATTERN_JSON_IMPORT_NOTICE,
+                       RISK_SEVERITY, CapabilityRegistry)
 from .models import (
     Capability,
     CommonResult,
@@ -23,6 +24,7 @@ from .pattern_drafts import PatternDraftStore, analysis_schema, scale_draft
 from .runtime_context import RuntimeContext
 from .security import ConfirmationStore, load_or_create_secret
 from .transactions import TransactionStore
+from .shared.pattern_exchange import is_scene_replacing_pattern_api
 
 DOMAIN_ALIASES: dict[str, dict[str, str]] = {
     "project": {
@@ -72,31 +74,81 @@ class Engine:
         self.transactions = context.transactions or TransactionStore(root / "transactions.json")
         self.jobs = context.jobs or JobStore(root / "jobs")
         self.pattern_drafts = PatternDraftStore(root / "pattern-drafts")
-        self._runtime_probe_attempted = False
+        self._runtime_probe_keys: set[str] = set()
+        self._runtime_identity_nonce = str(uuid.uuid4())
+        if context.mode == "windows_legacy":
+            self.registry.validate_runtime(False)
         # One native dispatch at a time per server: concurrent tool calls (they run in worker
         # threads) and job threads queue here instead of failing with DISPATCH_PENDING.
         self._native_lock = threading.RLock()
 
-    def _ensure_runtime_manifest(self, pid: int | None) -> bool:
-        """Probe MD's runtime API once when this state root has no runtime manifest.
-
-        About 140 functions (button placement, topstitch placement, material properties ...)
-        exist only in the runtime dump, so a fresh or overridden state root refused them as
-        unknown until someone ran workflow.runtime_manifest by hand. Read-only; once per Engine.
-        """
-        if (
-            self._runtime_probe_attempted
-            or self.context.bridge is not None
-            or self.context.mode != "windows_legacy"
-            or self.registry.runtime_path.exists()
-        ):
+    def _ensure_runtime_manifest(self, pid: int | None, *, probe_missing: bool = True) -> bool:
+        """Reuse only an intact catalog for this process/build/plugin/schema generation."""
+        if self.context.bridge is not None or self.context.mode != "windows_legacy":
             return False
-        self._runtime_probe_attempted = True
+        from .atomic import read_json
+        from .runtime_catalog import digest, matches_manifest
+
+        identity = self._runtime_manifest_identity(pid)
+        try:
+            valid = matches_manifest(read_json(self.registry.runtime_path, {}), identity)
+        except (OSError, ValueError, TypeError):
+            valid = False
+        self.registry.validate_runtime(valid)
+        if valid:
+            return True
+        if not probe_missing and not self.registry.runtime_path.exists():
+            return False
+        key = digest(identity)
+        if key in self._runtime_probe_keys:
+            return False
+        self._runtime_probe_keys.add(key)
         try:
             probed = self.workflow("runtime_manifest", pid=pid, timeout=120.0)
         except Exception:  # noqa: BLE001 - the original lookup error is reported instead
             return False
         return probed.get("status") == "ok" and self.registry.runtime_path.exists()
+
+    def _runtime_manifest_identity(self, pid: int | None) -> dict[str, Any]:
+        from .config import DISPATCHER_PATH
+        from .process import executable_version
+        from .runtime_catalog import WRAPPER_SCHEMA, file_digest, plugin_build_digest
+        from .shared.pump_protocol import process_start_time
+
+        rows = self.context.instances()
+        target = pid
+        if target is None:
+            with suppress(Exception):
+                target = self._dispatcher(pid).pid
+        instance = next((row for row in rows if row.get("pid") == target), {})
+        started = instance.get("process_start_time", instance.get("create_time"))
+        with suppress(OSError, RuntimeError, ValueError, TypeError):
+            started = process_start_time(target)
+        pump = next((row.get("pump") for row in self.background_status()
+                     if row.get("pid") == target and row.get("active")), None)
+        pump_instance = (pump or {}).get("instance", {})
+        session = pump_instance.get("plugin_session_nonce")
+        if pump_instance.get("process_start_time") is not None:
+            started = pump_instance["process_start_time"]
+        build = instance.get("md_build") or instance.get("version")
+        if not build and instance.get("exe"):
+            with suppress(OSError):
+                build = executable_version(instance["exe"])
+        return {
+            "pid": target, "process_start_time": started, "md_build": build,
+            "plugin_session": session,
+            "plugin_build": plugin_build_digest(DISPATCHER_PATH, Path(__file__).parent / "shared"),
+            "wrapper_schema": WRAPPER_SCHEMA,
+            "official_catalog_sha256": file_digest(self.registry.official_path),
+            # Missing physical identity cannot authorize persistent cache reuse across servers.
+            "unobserved_identity": None if started is not None and session and build
+            else self._runtime_identity_nonce,
+        }
+
+    def _save_runtime_manifest(self, runtime: dict, pid: int | None) -> None:
+        from .runtime_catalog import stamp_manifest
+
+        self.registry.save_runtime(stamp_manifest(runtime, self._runtime_manifest_identity(pid)))
 
     @property
     def confirmations(self):
@@ -113,6 +165,151 @@ class Engine:
 
     def close(self) -> None:
         self.context.close()
+
+    def authoring_submission(
+        self, plan, *, capability, intent_id=None, pid=None, confirmation_token=None,
+        confirmation_arguments=None, timeout=120.0, checkpoint=None, as_job=False,
+        kind="authoring.operation",
+    ):
+        """Approve one immutable intent and submit exactly once to the resident broker."""
+        import time
+        from .atomic import canonical_json_bytes
+        from .broker.client import BrokerClient
+        from .broker.store import JobStore as DurableStore
+        from .broker.authoring import observe_authoring
+        from .security import authorize_intent
+        from .shared.codec import digest
+        from .shared.authoring_scope import runtime_key
+        from .shared.authoring_refs import require_runtime_refs, validate_plan_refs
+
+        if self.context.mode != "windows_legacy" or self.context.bridge is not None:
+            return {"status": "precondition_failed", "reason_code": "AUTHORING_PROFILE_UNAVAILABLE",
+                    "effect_state": "none", "native_started": False}
+        identity = intent_id or str(uuid.uuid4())
+        client = BrokerClient()
+        input_plan_sha256 = digest(plan)
+        try:
+            # Recovery lookup precedes fresh target discovery. It never resumes execution.
+            existing = DurableStore(client.root).find_intent(identity)
+            if existing:
+                if existing["request"]["plan"].get("input_plan_sha256") != input_plan_sha256:
+                    raise ValueError("AUTHORING_INTENT_PAYLOAD_CONFLICT")
+                return self._authoring_wait(existing, client.root, timeout, as_job)
+            validate_plan_refs(plan)
+            observed = observe_authoring(self.context.state_root, pid or self._dispatcher(pid).pid)
+            require_runtime_refs(plan, observed)
+            if plan.get("native_call_budget") is not None:
+                from .shared.native_call_budget import CONTRACT
+                native_budget = plan["native_call_budget"]
+                if (type(native_budget) is not dict or native_budget.get("contract") != CONTRACT
+                        or type(native_budget.get("limit")) is not int or native_budget["limit"] < 0
+                        or native_budget.get("scope") != "authoring_job_native_calls"
+                        or native_budget.get("prepare_discovery_included") is not False):
+                    raise ValueError("AUTHORING_NATIVE_CALL_BUDGET_INVALID")
+                if observed.get("native_call_budget_contract") != CONTRACT:
+                    raise ValueError("AUTHORING_NATIVE_CALL_ACCOUNTING_UNAVAILABLE")
+            if "expected_document_scope" in plan:
+                actual_scope = {"instance": observed["instance"],
+                                "document_id": observed["document_id"],
+                                "document_epoch": observed["document_epoch"],
+                                "runtime_key": runtime_key(observed)}
+                if digest(plan["expected_document_scope"]) != digest(actual_scope):
+                    raise ValueError("AUTHORING_PREPARED_DOCUMENT_SCOPE_CHANGED")
+            if "stage_phases" in plan and (
+                type(plan["stage_phases"]) is not list
+                or len(plan["stage_phases"]) != len(plan["operations"])
+                or any(type(phase) is not str or not 0 < len(phase) <= 128
+                       for phase in plan["stage_phases"])
+            ):
+                raise ValueError("AUTHORING_STAGE_PHASE_METADATA_INVALID")
+            operations = [DispatchOperation.model_validate(operation).model_dump(mode="json")
+                          for operation in plan["operations"]]
+            capture = checkpoint is True or (checkpoint is None and capability.risk == Risk.DESTRUCTIVE)
+            if capture:
+                checkpoint_path = self.context.state_root / "checkpoints" / f"authoring-{uuid.uuid5(uuid.NAMESPACE_URL, identity)}.zprj"
+                checkpoint_op = DispatchOperation(kind="workflow", capability_id="workflow.checkpoint",
+                    workflow="checkpoint", kwargs={"path": str(checkpoint_path)}).model_dump(mode="json")
+                native_budget = plan.get("native_call_budget")
+                if native_budget is not None:
+                    from .shared.native_call_budget import ARGUMENT, CONTRACT
+                    if (type(native_budget) is not dict or native_budget.get("contract") != CONTRACT
+                            or type(native_budget.get("limit")) is not int or native_budget["limit"] < 0
+                            or not plan.get("stage_ids")
+                            or type(operations[0].get("kwargs", {}).get(ARGUMENT)) is not int
+                            or operations[0].get("kwargs", {}).get(ARGUMENT) != native_budget["limit"]):
+                        raise ValueError("AUTHORING_NATIVE_CALL_BUDGET_INVALID")
+                    checkpoint_op["kwargs"][ARGUMENT] = native_budget["limit"]
+                    operations[0]["kwargs"][ARGUMENT] = {"$stage_ref": {
+                        "stage_id": "__checkpoint__", "path": ["native_call_budget", "remaining"]}}
+                operations.insert(0, checkpoint_op)
+                plan = {**plan, "checkpoint_path": str(checkpoint_path)}
+                if "stage_ids" in plan:
+                    if "__checkpoint__" in plan["stage_ids"]:
+                        raise ValueError("AUTHORING_CHECKPOINT_STAGE_ID_RESERVED")
+                    plan = {**plan, "stage_ids": ["__checkpoint__", *plan["stage_ids"]]}
+                if "stage_phases" in plan:
+                    plan = {**plan, "stage_phases": ["checkpoint", *plan["stage_phases"]]}
+            plan = {**plan, "operations": operations,
+                    "input_plan_sha256": input_plan_sha256,
+                    "capability_key": runtime_key(observed)}
+            if plan.get("native_call_budget") is not None:
+                from .shared.native_call_budget import with_admission_stages
+                plan = with_admission_stages(plan)
+            validate_plan_refs(plan)
+            require_runtime_refs(plan, observed)
+            scope = {"instance": observed["instance"], "document_id": observed["document_id"],
+                     "document_epoch": observed["document_epoch"],
+                     "output_roots": [str(path.resolve()) for path in self._guarded_roots()]}
+            receipt = authorize_intent(intent_id=identity, plan=plan, capability=capability, scope=scope,
+                confirmations=self.confirmations, confirmation_token=confirmation_token,
+                confirmation_arguments=confirmation_arguments, local_edits_allowed=True)
+            if receipt.get("status") == "input_required":
+                return {**receipt, "intent_id": identity, "capability_id": capability.id,
+                        "native_started": False, "effect_state": "none"}
+            request = {"runtime_root": str(self.context.state_root.resolve()), "intent_id": identity,
+                       "plan": plan, "grant_id": str(uuid.uuid5(uuid.NAMESPACE_URL, receipt["signature"])),
+                       "approval_receipt": receipt, "timeout": timeout, "checkpoint": checkpoint}
+            # This exact hash can be used even if the pipe acknowledgement is lost.
+            payload_hash = digest({"kind": kind, "request": request})
+            try:
+                answer = client.request("authoring_submit", {"kind": kind, "request": request,
+                                                             "payload_sha256": payload_hash})
+            except Exception as error:
+                return {"status": "unknown_outcome", "reason_code": "AUTHORING_SUBMISSION_UNCERTAIN",
+                        "intent_id": identity, "payload_sha256": plan.get("public_payload_sha256", payload_hash),
+                        "backend": "broker", "state_root": str(client.root.resolve()),
+                        "automatic_retry_allowed": False, "recover_tool": "md_job_find", "error": str(error)}
+            if answer.get("status") in {"rejected", "not_found"} or not answer.get("job_id"):
+                return answer
+            stored = DurableStore(client.root).status(answer["job_id"])
+            stored.update(intent_id=identity, payload_sha256=plan.get("public_payload_sha256", payload_hash))
+            return self._authoring_wait(stored, client.root, timeout, as_job)
+        except (ValueError, OSError, RuntimeError, LookupError) as error:
+            return {"status": "precondition_failed", "reason_code": "AUTHORING_ADMISSION_FAILED",
+                    "error": str(error), "effect_state": "none", "native_started": False,
+                    "intent_id": identity}
+
+    @staticmethod
+    def _authoring_wait(job, root, timeout, as_job):
+        import time
+        from .broker.store import JobStore as DurableStore, TERMINAL_STATES
+        store = DurableStore(root)
+        deadline = time.monotonic() + max(0, timeout)
+        while not as_job and job["state"] not in TERMINAL_STATES and time.monotonic() < deadline:
+            job = store.status(job["job_id"])
+            if job["state"] not in TERMINAL_STATES:
+                time.sleep(min(.1, max(0, deadline-time.monotonic())))
+        if not as_job and job["state"] in TERMINAL_STATES:
+            value = dict(job["result"] or {})
+            value.update(backend="broker", job_id=job["job_id"], job={"id": job["job_id"]},
+                         job_state=job["state"], state_root=str(Path(root).resolve()), survives_disconnect=True)
+            value.update(intent_id=job["request"].get("intent_id"),
+                         payload_sha256=job["request"]["plan"].get("public_payload_sha256"))
+            return value
+        return {"status": "submitted", "backend": "broker", "job_id": job["job_id"],
+                "job": {"id": job["job_id"]}, "intent_id": job.get("intent_id", job["request"].get("intent_id")),
+                "payload_sha256": job["request"]["plan"].get("public_payload_sha256", job.get("payload_sha256")), "state_root": str(Path(root).resolve()),
+                "survives_disconnect": True, "result_state": "pending"}
 
     @staticmethod
     def _result(
@@ -188,6 +385,11 @@ class Engine:
             "pending_count": transport.get("pending_count", len(pending)),
             "active_transaction_id": transaction.id if transaction else None,
         }
+        from .broker.store import broker_root
+        from .shared.codec import digest
+        canonical_root = str(broker_root().resolve())
+        result["authoring_backend"] = {"backend": "broker", "state_root": canonical_root,
+                                        "state_root_id": digest(canonical_root.casefold())}
         dialogs = next(
             (
                 (item.get("pump_observation") or {}).get("dialogs")
@@ -353,23 +555,55 @@ class Engine:
         capability: Capability,
         arguments: dict[str, Any],
         confirmation_token: str | None,
+        *,
+        pid: int | None = None,
+        authoring_scope: bool = False,
     ) -> dict[str, Any] | None:
         if capability.risk not in {Risk.DESTRUCTIVE, Risk.EXTERNAL}:
             return None
+        scope = None
+        if authoring_scope and self.context.mode == "windows_legacy" and self.context.bridge is None:
+            try:
+                dispatcher = self._dispatcher(pid)
+                if isinstance(dispatcher, DispatcherClient):
+                    from .broker.authoring import observe_authoring
+                    from .security import authoring_confirmation_scope
+                    from .shared.authoring_scope import runtime_key
+                    observed = observe_authoring(self.context.state_root, pid or dispatcher.pid)
+                    runtime_key(observed)
+                    scope = authoring_confirmation_scope(observed)
+            except Exception as error:
+                return {**self._result(status=ResultStatus.PRECONDITION_FAILED,
+                    capability_id=capability.id, route=capability.route, error=str(error)),
+                    "reason_code": "AUTHORING_CONFIRMATION_SCOPE_UNAVAILABLE",
+                    "native_started": False, "effect_state": "none"}
         if confirmation_token and self.confirmations.consume(
-            confirmation_token, capability.id, arguments
+            confirmation_token, capability.id, arguments, scope=scope
         ):
+            if not hasattr(self, "_consumed_approval_arguments"):
+                self._consumed_approval_arguments = {}
+            self._consumed_approval_arguments[(capability.id, confirmation_token)] = arguments
             return None
+        if confirmation_token and scope is not None:
+            return {**self._result(status=ResultStatus.PRECONDITION_FAILED,
+                capability_id=capability.id, route=capability.route,
+                error="Confirmation does not match this operation and observed MD document scope"),
+                "reason_code": "AUTHORING_CONFIRMATION_REJECTED_OR_SCOPE_CHANGED",
+                "native_started": False, "effect_state": "none"}
         summary = (
             f"{capability.title} may be {capability.risk.value}; "
             "review its arguments and repeat with the one-time confirmation token."
         )
-        confirmation = self.confirmations.issue(capability.id, arguments, summary)
+        if scope is not None:
+            summary += (f" Target MD instance {scope['instance']}, document {scope['document_id']}, "
+                        f"epoch {scope['document_epoch']}.")
+        confirmation = self.confirmations.issue(capability.id, arguments, summary, scope=scope)
         return self._result(
             status=ResultStatus.INPUT_REQUIRED,
             capability_id=capability.id,
             route=capability.route,
-            result={"expires_at": confirmation.expires_at, "arguments": arguments},
+            result={"expires_at": confirmation.expires_at, "arguments": arguments,
+                    **({"scope": scope} if scope is not None else {})},
             confirmation_token=confirmation.token,
             confirmation_summary=confirmation.summary,
         )
@@ -384,10 +618,12 @@ class Engine:
         timeout: float,
         expected_scene_fingerprint: str | None = None,
         skip_guard: bool = False,
+        checkpoint: bool | None = False,
     ) -> dict[str, Any]:
         arguments = operation.model_dump(mode="json", exclude={"capability_id"})
         if not skip_guard:
-            guarded = self._guard(capability, arguments, confirmation_token)
+            guarded = self._guard(capability, arguments, confirmation_token,
+                                  pid=pid, authoring_scope=True)
             if guarded:
                 return guarded
         if not self._native_lock.acquire(timeout=max(0.0, float(timeout))):
@@ -401,7 +637,24 @@ class Engine:
             result["reason_code"] = "DISPATCH_QUEUE_TIMEOUT"
             return result
         try:
-            return self._dispatcher(pid).submit(
+            dispatcher = self._dispatcher(pid)
+            if capability.risk != Risk.READ_ONLY and isinstance(dispatcher, DispatcherClient):
+                return self.authoring_submission(
+                    {"operations": [operation.model_dump(mode="json")]}, capability=capability,
+                    pid=pid, confirmation_token=confirmation_token, timeout=timeout,
+                    confirmation_arguments=getattr(self, "_consumed_approval_arguments", {}).get(
+                        (capability.id, confirmation_token), arguments), checkpoint=checkpoint,
+                )
+            # Custom dispatcher ports retain their synchronous checkpoint seam. The
+            # installed native dispatcher compiles both operations under one owner above.
+            if checkpoint:
+                checkpoint_result = self._automatic_checkpoint(pid, timeout)
+                if checkpoint_result.get("status") != "ok":
+                    checkpoint_result.setdefault("warnings", []).append(
+                        f"Original operation {capability.id} was not dispatched because checkpointing failed"
+                    )
+                    return checkpoint_result
+            return dispatcher.submit(
                 operation,
                 capability.risk,
                 timeout=timeout,
@@ -499,7 +752,7 @@ class Engine:
             if workflow == "runtime_manifest" and result.get("status") == "ok":
                 runtime = result.get("result")
                 if isinstance(runtime, dict) and "modules" in runtime:
-                    self.registry.save_runtime(runtime)
+                    self._save_runtime_manifest(runtime, pid)
             return result
         default_risk = (
             Risk.READ_ONLY
@@ -508,11 +761,13 @@ class Engine:
                 "ping",
                 "scene_info",
                 "runtime_manifest",
+                "authoring_context",
                 "list_patterns",
                 "list_fabrics",
                 "arrangement_context",
                 "list_graphic_styles",
                 "pattern_bounds_3d",
+                "observe_pattern_binding",
                 "qt_snapshot",
                 "qt_animation_state",
                 "qt_action_state",
@@ -548,24 +803,19 @@ class Engine:
                 capability,
                 operation.model_dump(mode="json", exclude={"capability_id"}),
                 confirmation_token,
+                pid=pid,
+                authoring_scope=True,
             )
             if guarded:
                 return guarded
         checkpointed = SCENE_REPLACING_WORKFLOWS | {"delete_patterns"}
         if checkpoint:
             checkpointed = checkpointed | {"import_obj_trim", "arrange_pattern", "place_graphic"}
-        if (
+        checkpoint_needed = (
             workflow in checkpointed
             and checkpoint is not False
             and self._active_transaction_for(pid) is None
-        ):
-            checkpoint_result = self._automatic_checkpoint(pid, timeout)
-            if checkpoint_result.get("status") != "ok":
-                checkpoint_result.setdefault("warnings", []).append(
-                    f"Original operation {capability.id} was not dispatched "
-                    "because checkpointing failed"
-                )
-                return checkpoint_result
+        )
         result = self._dispatch_operation(
             capability,
             operation,
@@ -573,11 +823,15 @@ class Engine:
             confirmation_token=confirmation_token,
             timeout=timeout,
             skip_guard=True,
+            checkpoint=checkpoint_needed,
         )
+        from .shared.workflow_results import project_workflow_result
+
+        result = project_workflow_result(workflow, result)
         if workflow == "runtime_manifest" and result.get("status") == "ok":
             runtime = result.get("result")
             if isinstance(runtime, dict):
-                self.registry.save_runtime(runtime)
+                self._save_runtime_manifest(runtime, pid)
                 result["coverage"] = self.registry.coverage()
         return result
 
@@ -693,7 +947,8 @@ class Engine:
 
         Each is a full project save (tens of MB); without retention they grew without bound
         (282 files / 7.8 GB in one authoring session). 0 keeps everything. Checkpoints that a
-        transaction still references are never removed.
+        transaction or unresolved broker job still references are never removed.
+        Sidecars are preserved until a reference-aware sidecar adapter exists.
         """
         import os
 
@@ -703,20 +958,29 @@ class Engine:
             keep = 20
         if keep <= 0:
             return []
+        from .maintenance import broker_recovery_protections
+
+        recovery = broker_recovery_protections(self.context.state_root)
+        if recovery is None:
+            return []
         protected = {keep_path.resolve()}
+        protected.update(recovery.checkpoint_paths)
         active = self.transactions.active()
         if active is not None and getattr(active, "checkpoint_path", None):
             protected.add(Path(active.checkpoint_path).resolve())
-        files = sorted(
-            directory.glob("auto-*.zprj"), key=lambda item: item.stat().st_mtime, reverse=True
-        )
+        try:
+            files = sorted(
+                (item for item in directory.glob("*.zprj") if item.name.startswith(("auto-", "authoring-"))),
+                key=lambda item: item.stat().st_mtime, reverse=True,
+            )
+        except OSError:
+            return []
         removed = []
         for stale in files[keep:]:
             if stale.resolve() in protected:
                 continue
             with suppress(OSError):
-                for sibling in directory.glob(stale.stem + "*"):
-                    sibling.unlink()
+                stale.unlink()
                 removed.append(stale.name)
         return removed
 
@@ -771,6 +1035,11 @@ class Engine:
                 route=Route.PYTHON_API,
                 error=hazard,
             )
+        # A definitely misplaced official function needs no native discovery.
+        if not self._module_hint(module, function) or any(
+            cap.id == cap_id for cap in self.registry.all()
+        ):
+            self._ensure_runtime_manifest(pid, probe_missing=False)
         try:
             capability = self.registry.get(cap_id)
         except LookupError as error:
@@ -795,6 +1064,9 @@ class Engine:
                 error=f"Capability is unavailable in the current runtime: {capability.title}",
             )
         arguments = {"args": args or [], "kwargs": kwargs or {}}
+        if is_scene_replacing_pattern_api(module, function):
+            capability = capability.model_copy(update={"risk": Risk.DESTRUCTIVE})
+            arguments["scene_replacement_policy"] = RAW_PATTERN_JSON_IMPORT_NOTICE
         path_decision = analyze_output_path(
             function, args or [], kwargs or {}, roots=self._guarded_roots()
         )
@@ -809,24 +1081,18 @@ class Engine:
         if path_decision.requires_confirmation:
             capability = capability.model_copy(update={"risk": Risk.DESTRUCTIVE})
             arguments["path_policy_reason"] = path_decision.reason
-        guarded = self._guard(capability, arguments, confirmation_token)
+        guarded = self._guard(capability, arguments, confirmation_token,
+                              pid=pid, authoring_scope=True)
         if guarded:
             return guarded
-        if (
+        checkpoint_needed = (
             (
                 scene_risk in {Risk.MUTATING, Risk.DESTRUCTIVE}
                 if checkpoint
                 else scene_risk == Risk.DESTRUCTIVE and checkpoint is None
             )
             and self._active_transaction_for(pid) is None
-        ):
-            checkpoint_result = self._automatic_checkpoint(pid, timeout)
-            if checkpoint_result.get("status") != "ok":
-                checkpoint_result.setdefault("warnings", []).append(
-                    f"Original operation {capability.id} was not dispatched "
-                    "because checkpointing failed"
-                )
-                return checkpoint_result
+        )
         target_module, target_function = API_ALIASES.get((module, function), (module, function))
         operation = DispatchOperation(
             kind="api",
@@ -843,6 +1109,7 @@ class Engine:
             confirmation_token=confirmation_token,
             timeout=timeout,
             skip_guard=True,
+            checkpoint=checkpoint_needed,
         )
 
     def fabric_physics(
@@ -943,9 +1210,11 @@ class Engine:
         pid: int | None = None,
         confirmation_token: str | None = None,
         timeout: float = 600.0,
-        checkpoint: bool = False,
+        checkpoint: bool | None = None,
         stop_on_error: bool = True,
         return_values: str = "all",
+        as_job: bool = False,
+        intent_id: str | None = None,
     ) -> dict[str, Any]:
         """Run many python_api calls inside MD in one dispatch.
 
@@ -957,7 +1226,7 @@ class Engine:
         to each slice dispatch.
         """
         from .modal_hazards import modal_hazard
-        from .path_policy import OUTPUT_PREFIXES
+        from .path_policy import is_output_call
         from .shared.authoring_batch import refs_in, validate
 
         cap_id = "workflow.api_batch"
@@ -981,6 +1250,7 @@ class Engine:
         except ValueError as error:
             return refuse(str(error))
         order = {risk: rank for rank, risk in enumerate(RISK_SEVERITY)}
+        self._ensure_runtime_manifest(pid, probe_missing=False)
         roots = self._guarded_roots()
         overall = Risk.READ_ONLY
         destructive: list[str] = []
@@ -1009,13 +1279,13 @@ class Engine:
                     return refuse(f"{label}: {error}; {hint}".rstrip("; "))
             if capability.state.value == "unavailable_dependency":
                 return refuse(f"{label}: unavailable in the current runtime")
-            if function.startswith(OUTPUT_PREFIXES) and (refs_in(args) or refs_in(kwargs)):
+            if is_output_call(function) and (refs_in(args) or refs_in(kwargs)):
                 # The output-path policy can only judge literal paths before dispatch.
                 return refuse(
                     f"{label}: output calls take literal arguments only ($ref would bypass the "
                     "output-path policy); read the value first, then pass the path itself"
                 )
-            risk = capability.risk
+            risk = Risk.DESTRUCTIVE if is_scene_replacing_pattern_api(module, function) else capability.risk
             decision = analyze_output_path(function, args, kwargs, roots=roots)
             if decision.error:
                 return refuse(f"{label}: {decision.error}")
@@ -1030,15 +1300,29 @@ class Engine:
             update={
                 "risk": overall,
                 "title": f"API batch of {len(calls)} calls"
-                + (f" (needs confirmation: {', '.join(destructive[:8])})" if destructive else ""),
+                + (f" (needs confirmation: {', '.join(destructive[:8])})" if destructive else "")
+                + (f". {RAW_PATTERN_JSON_IMPORT_NOTICE}" if any(
+                    is_scene_replacing_pattern_api(call.get("module"), call.get("function"))
+                    for call in calls) else ""),
             }
         )
-        guarded = self._guard(capability, arguments, confirmation_token)
+        guarded = self._guard(capability, arguments, confirmation_token,
+                              pid=pid, authoring_scope=True)
         if guarded:
             return guarded
+        if as_job or isinstance(self._dispatcher(pid), DispatcherClient):
+            from .shared.authoring_intents import public_payload_sha256
+            operation = DispatchOperation(kind="workflow", capability_id=cap_id,
+                                          workflow="api_batch", kwargs=arguments)
+            plan = {"operations": [operation.model_dump(mode="json")], "return_values": return_values,
+                    "public_payload_sha256": public_payload_sha256("md_api_batch", {
+                        **arguments, "pid": pid, "timeout": timeout, "checkpoint": checkpoint})}
+            return self.authoring_submission(plan, capability=capability, intent_id=intent_id,
+                pid=pid, confirmation_token=confirmation_token, confirmation_arguments=arguments,
+                timeout=timeout, checkpoint=checkpoint, as_job=as_job, kind="authoring.batch")
         if (
             overall in {Risk.MUTATING, Risk.DESTRUCTIVE}
-            and checkpoint
+            and (checkpoint is True or (checkpoint is None and overall == Risk.DESTRUCTIVE))
             and self._active_transaction_for(pid) is None
         ):
             checkpoint_result = self._automatic_checkpoint(pid, timeout)
@@ -1052,7 +1336,7 @@ class Engine:
             timeout=timeout,
         )
         if (
-            result.get("status") == "ok"
+            result.get("status") in {"ok", "error"}
             and isinstance(batch, dict)
             and batch.get("status") == "failed"
         ):
@@ -1076,6 +1360,9 @@ class Engine:
         timeout: float,
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """Dispatch the batch in native time slices, merging the per-slice reports."""
+        from .shared.authoring_batch import _plain
+        from .shared.workflow_results import project_workflow_result
+
         merged: dict[str, Any] | None = None
         start, seed, slices = 0, {}, 0
         while True:
@@ -1091,8 +1378,11 @@ class Engine:
                 timeout=timeout, skip_guard=True,
             )
             slices += 1
+            result = project_workflow_result("api_batch", result)
             batch = result.get("result")
-            if result.get("status") != "ok" or not isinstance(batch, dict):
+            if not isinstance(batch, dict) or (
+                result.get("status") != "ok" and batch.get("status") not in {"failed", "unknown_outcome"}
+            ):
                 if merged is not None:
                     # Earlier slices were applied; report them with this slice's outcome.
                     result["result"] = {**merged, "status": "interrupted", "slices": slices,
@@ -1125,16 +1415,29 @@ class Engine:
             next_index = batch.get("next_index")
             if (
                 batch.get("status") == "partial"
-                and isinstance(next_index, int)
-                and next_index > start
+                and result.get("status") == "ok"
             ):
+                carry = batch.get("carry")
+                if (type(next_index) is not int or not start < next_index < len(arguments["calls"])
+                        or next_index != start + batch.get("executed", -1)
+                        or not isinstance(carry, dict) or not _plain(carry)):
+                    result.update(status="unknown_outcome", effect_state="unknown",
+                                  reason_code="BATCH_CONTINUATION_INVALID", result=merged)
+                    return result, merged
                 start, seed = next_index, batch.get("carry") or {}
                 continue
             merged["status"] = (
                 "failed" if merged.get("failed_at") is not None else batch.get("status", "ok")
             )
+            if merged.get("failed_at") is not None and merged.get("native_started"):
+                result["effect_state"] = (
+                    "unknown" if result.get("effect_state") == "unknown" else "partial"
+                )
             merged["start"] = 0
             result["result"] = merged
+            if merged["status"] == "failed" and result.get("status") == "ok":
+                result.update(status="error", reason_code="BATCH_CALL_FAILED",
+                              automatic_retry_allowed=False)
             if not merged.get("native_started"):
                 result["changed"] = False
                 result["effect_state"] = "none"
@@ -1153,7 +1456,10 @@ class Engine:
 
         Steps require step_id, module, function, args=[index, value], expected_name.
         See batch_edit.BATCH_EDIT_APIS for the explicit permitted native functions.
-        timeout is the total native execution budget, including preflight/checkpoint.
+        Production dispatch submits one durable broker owner for checkpoint, native
+        catalog guards, setters and property readbacks. Repeating batch_id observes
+        that intent. Setter pairs without qualified readback fail before mutation.
+        timeout bounds preflight and each broker dispatch; observe via md_batch_get.
         """
         from .batch_edit import execute_batch
 
@@ -1224,6 +1530,20 @@ class Engine:
                 route=Route.UI_AUTOMATION,
                 error=decision.reason_code,
             )
+        if capability.risk != Risk.READ_ONLY:
+            # UIA has no broker-owned stage adapter. It must not race a durable
+            # authoring owner or silently fall back to an unguarded UI write.
+            return {
+                **self._result(
+                    status=ResultStatus.PRECONDITION_FAILED,
+                    capability_id=capability.id,
+                    route=Route.UI_AUTOMATION,
+                    error="UI_AUTHORING_OWNERSHIP_ADAPTER_UNAVAILABLE",
+                ),
+                "reason_code": "UI_AUTHORING_OWNERSHIP_ADAPTER_UNAVAILABLE",
+                "native_started": False,
+                "effect_state": "none",
+            }
         payload = {"action": action, "selector": selector, "arguments": arguments}
         if capability.dependency:
             dependency = self.context.dependencies().get(capability.dependency, {})
@@ -1675,7 +1995,8 @@ class Engine:
             "transaction_id": transaction_id,
             "checkpoint_path": transaction.checkpoint_path,
         }
-        guarded = self._guard(capability, arguments, confirmation_token)
+        guarded = self._guard(capability, arguments, confirmation_token,
+                              pid=pid, authoring_scope=True)
         if guarded:
             return guarded
         if not transaction.checkpoint_path or not Path(transaction.checkpoint_path).exists():
@@ -1684,14 +2005,23 @@ class Engine:
                 capability_id=capability.id,
                 error="Transaction checkpoint is missing",
             )
-        loaded = self.workflow(
-            "open_project",
-            {"path": transaction.checkpoint_path},
-            pid=pid,
-            timeout=120.0,
-            checkpoint=False,
-            skip_guard=True,
-        )
+        if isinstance(self._dispatcher(pid), DispatcherClient):
+            operation = DispatchOperation(kind="workflow", capability_id="workflow.open_project",
+                workflow="open_project", kwargs={"path": transaction.checkpoint_path})
+            loaded = self.authoring_submission(
+                {"operations": [operation.model_dump(mode="json")]}, capability=capability,
+                pid=pid, confirmation_token=confirmation_token, confirmation_arguments=arguments,
+                timeout=120.0, checkpoint=False,
+            )
+        else:
+            loaded = self.workflow(
+                "open_project",
+                {"path": transaction.checkpoint_path},
+                pid=pid,
+                timeout=120.0,
+                checkpoint=False,
+                skip_guard=True,
+            )
         if loaded.get("status") == "ok":
             self.transactions.set_status(transaction_id, "rolled_back")
         return loaded

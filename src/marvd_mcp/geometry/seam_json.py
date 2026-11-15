@@ -20,11 +20,17 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from ..shared.seam_relations import (
+    EVIDENCE_ID as EVIDENCE_ID,
+    SEAM_LIST_KEY as SEAM_LIST_KEY,
+    ExportedSeam,
+    ExportedSeamEnd as ExportedSeamEnd,
+    SeamRelationError,
+    parse_seams as _parse_seams,
+)
 from .curve_codec import classification, segments, typed_points
-from .model import GeometryError, Point, finite
+from .model import GeometryError, Point
 
-EVIDENCE_ID = "sewing-probe-7e042c5e-4c0e-40c2-a10a-f16be7128b49"
-SEAM_LIST_KEY = "SeamLinePairGroupList"
 PATTERN_LIST_KEY = "PatternList"
 
 
@@ -98,49 +104,6 @@ class ExportedShape:
         return matches[0]
 
 
-@dataclass(frozen=True)
-class ExportedSeamEnd:
-    shape_id: str
-    line_id: str
-    direction: bool
-    start_ratio: float | None
-    end_ratio: float | None
-
-
-@dataclass(frozen=True)
-class ExportedSeam:
-    name: str
-    first: ExportedSeamEnd
-    second: ExportedSeamEnd
-    pair_count: int
-    turned: bool
-
-
-def _ratio(value: Any, reason: str) -> float | None:
-    if value is None:
-        return None
-    number = finite(value)
-    if not 0.0 <= number <= 1.0:
-        raise GeometryError(reason)
-    return float(number)
-
-
-def _end(entry: Any) -> ExportedSeamEnd:
-    if not isinstance(entry, dict):
-        raise GeometryError("SEAM_JSON_END_INVALID")
-    direction = entry.get("Direction")
-    if type(direction) is not bool:
-        raise GeometryError("SEAM_JSON_DIRECTION_UNOBSERVED")
-    length = entry.get("LengthParam") if isinstance(entry.get("LengthParam"), dict) else {}
-    return ExportedSeamEnd(
-        shape_id=_text(entry.get("ShapeID"), "SEAM_JSON_SHAPE_ID_INVALID"),
-        line_id=_text(entry.get("LineID"), "SEAM_JSON_LINE_ID_INVALID"),
-        direction=direction,
-        start_ratio=_ratio(length.get("fStart"), "SEAM_JSON_RATIO_INVALID"),
-        end_ratio=_ratio(length.get("fEnd"), "SEAM_JSON_RATIO_INVALID"),
-    )
-
-
 def parse_shapes(payload: Any) -> tuple[ExportedShape, ...]:
     """Parse the observed PatternList into ids, names and per-line geometry."""
     if not isinstance(payload, dict) or not isinstance(payload.get(PATTERN_LIST_KEY), list):
@@ -177,31 +140,11 @@ def parse_shapes(payload: Any) -> tuple[ExportedShape, ...]:
 
 
 def parse_seams(payload: Any) -> tuple[ExportedSeam, ...]:
-    """Parse the observed SeamLinePairGroupList; every side must be fully addressed."""
-    if not isinstance(payload, dict) or not isinstance(payload.get(SEAM_LIST_KEY), list):
-        raise GeometryError("SEAM_JSON_SEAM_LIST_MISSING")
-    seams = []
-    for entry in payload[SEAM_LIST_KEY]:
-        if not isinstance(entry, dict):
-            raise GeometryError("SEAM_JSON_GROUP_INVALID")
-        pairs = entry.get("PairList")
-        if not isinstance(pairs, list) or not pairs:
-            raise GeometryError("SEAM_JSON_PAIR_LIST_INVALID")
-        for pair in pairs:
-            if not isinstance(pair, dict) or set(pair) != {"First", "Second"}:
-                raise GeometryError("SEAM_JSON_PAIR_INVALID")
-            seams.append(
-                ExportedSeam(
-                    name=_text(entry.get("Name"), "SEAM_JSON_GROUP_NAME_INVALID"),
-                    first=_end(pair["First"]),
-                    second=_end(pair["Second"]),
-                    pair_count=len(pairs),
-                    turned=entry.get("bIsTurned") is True,
-                )
-            )
-    if len({seam.name for seam in seams}) != len(seams):
-        raise GeometryError("SEAM_JSON_GROUP_NAME_DUPLICATE")
-    return tuple(seams)
+    """Host-compatible wrapper around the dispatcher's shared measured grammar."""
+    try:
+        return _parse_seams(payload)
+    except SeamRelationError as error:
+        raise GeometryError(error.reason_code) from None
 
 
 def shape_by_id(shapes: tuple[ExportedShape, ...], shape_id: str) -> ExportedShape:

@@ -76,10 +76,27 @@ def observed_sewing_contract(bindings: dict) -> SewingContract | None:
         if _argument_shape(spelling) != _argument_shape(documented):
             return None
         runtime.append(spelling)
+    partial, partial_evidence = [], []
+    for suffix in ("", ".inner", ".inner_pair"):
+        binding = bindings.get("api.pattern_api.AddSeamlinePairGroupPartial" + suffix)
+        if (
+            not isinstance(binding, dict)
+            or binding.get("return_rule") != "ZeroSuccess"
+            or binding.get("observed_signatures") != [binding.get("signature")]
+            or not isinstance(binding.get("return_rule_evidence_id"), str)
+            or not binding["return_rule_evidence_id"]
+        ):
+            partial = []
+            break
+        partial.append(binding["signature"])
+        partial_evidence.append(binding["return_rule_evidence_id"])
     return SewingContract(
         signatures=tuple(DOCUMENTED_SIGNATURES) + tuple(runtime),
         return_rule=OBSERVED_RETURN_RULE,
         resolution_evidence_id=OBSERVED_RETURN_RULE_EVIDENCE,
+        partial_signatures=tuple(partial),
+        partial_return_rule="ZeroSuccess" if partial else None,
+        partial_resolution_evidence_id=";".join(partial_evidence) if partial else None,
     )
 
 
@@ -88,6 +105,9 @@ class SewingContract:
     signatures: tuple[str, ...]
     return_rule: str  # BooleanSuccess or NonEmptyString, resolved by native fixture
     resolution_evidence_id: str
+    partial_signatures: tuple[str, ...] = ()
+    partial_return_rule: str | None = None
+    partial_resolution_evidence_id: str | None = None
 
     def require(self, overload: int) -> None:
         normalized = {re.sub(r"\s+", "", signature) for signature in self.signatures}
@@ -98,6 +118,19 @@ class SewingContract:
             or not self.resolution_evidence_id
         ):
             raise GeometryError("SEAM_RETURN_BOOL_VS_NAME_UNRESOLVED")
+
+    def require_partial(self, overload: int) -> None:
+        if (
+            len(self.partial_signatures) != 3
+            or self.partial_return_rule != "ZeroSuccess"
+            or not self.partial_resolution_evidence_id
+        ):
+            raise GeometryError("PARTIAL_SEWING_CONTRACT_UNRESOLVED")
+        left = ["int", "int"] if overload < 2 else ["int", "int", "int"]
+        right = ["int", "int"] if overload == 0 else ["int", "int", "int"]
+        expected = (left + ["float", "float", "bool"] + right + ["float", "float", "bool"], "int")
+        if _argument_shape(self.partial_signatures[overload]) != expected:
+            raise GeometryError("PARTIAL_SEWING_OVERLOAD_UNRESOLVED")
 
 
 @dataclass(frozen=True)
@@ -121,6 +154,7 @@ class SewTarget:
     shape_id: str
     edge_id: str
     reverse: bool = False
+    normalized_arc_interval: tuple[float, float] = (0.0, 1.0)
 
 
 @dataclass(frozen=True)
@@ -129,6 +163,10 @@ class NativeSeamEnd:
     child_index: int | None
     segment_index: int
     forward: bool
+    normalized_arc_interval: tuple[float, float] | None = None
+    interval_availability: str = "unavailable"
+    raw_shape_interval: tuple[float, float] | None = None
+    raw_traversal_forward: bool | None = None
 
     def __post_init__(self):
         if any(type(i) is not int or i < 0 for i in (self.pattern_index, self.segment_index)):
@@ -139,6 +177,27 @@ class NativeSeamEnd:
             raise GeometryError("INVALID_SEAM_CHILD")
         if type(self.forward) is not bool:
             raise GeometryError("SEAM_DIRECTION_UNOBSERVED")
+        if self.interval_availability not in {"observed", "unavailable", "invalid"}:
+            raise GeometryError("SEAM_INTERVAL_AVAILABILITY_INVALID")
+        interval = self.normalized_arc_interval
+        if interval is not None:
+            if (
+                type(interval) is not tuple
+                or len(interval) != 2
+                or not 0 <= finite(interval[0]) < finite(interval[1]) <= 1
+                or self.interval_availability != "observed"
+            ):
+                raise GeometryError("SEAM_INTERVAL_INVALID")
+        elif self.interval_availability == "observed":
+            raise GeometryError("SEAM_INTERVAL_UNOBSERVED")
+        if self.raw_shape_interval is not None:
+            if (
+                type(self.raw_shape_interval) is not tuple
+                or len(self.raw_shape_interval) != 2
+                or any(not 0 <= finite(value) <= 1 for value in self.raw_shape_interval)
+                or type(self.raw_traversal_forward) is not bool
+            ):
+                raise GeometryError("SEAM_RAW_INTERVAL_INVALID")
 
     @property
     def address(self):
@@ -182,11 +241,25 @@ class SeamInventory:
 def _same_pair(
     seam: NativeSeamObservation, a: NativeSeamEnd, b: NativeSeamEnd, *, directions: bool
 ) -> bool:
-    left, right = (
-        (seam.first, seam.second) if directions else (seam.first.address, seam.second.address)
-    )
-    first, second = (a, b) if directions else (a.address, b.address)
-    return (left == first and right == second) or (left == second and right == first)
+    def key(end):
+        # Provenance is retained on the observation but does not change semantic identity.
+        # An unobserved interval can never establish a duplicate or successful readback.
+        if end.interval_availability != "observed" or end.normalized_arc_interval is None:
+            return None
+        return (end.address, end.normalized_arc_interval, end.forward if directions else None)
+
+    left, right, first, second = map(key, (seam.first, seam.second, a, b))
+    if any(value is None for value in (left, right, first, second)):
+        return False
+
+    def same(left, right):
+        return (
+            left[0] == right[0]
+            and left[2] == right[2]
+            and all(abs(a - b) <= 1e-6 for a, b in zip(left[1], right[1], strict=True))
+        )
+
+    return (same(left, first) and same(right, second)) or (same(left, second) and same(right, first))
 
 
 @dataclass(frozen=True)
@@ -200,13 +273,15 @@ class CompiledSewing:
     duplicate_policy: str
     reused_seam_id: str | None
     before: SeamInventory
+    function: str = "AddSeamlinePairGroup"
+    return_rule: str = "BooleanSuccess"
 
     @property
     def operation(self) -> dict | None:
         return (
             None
             if self.reused_seam_id is not None
-            else api_operation("AddSeamlinePairGroup", list(self.args))
+            else api_operation(self.function, list(self.args))
         )
 
 
@@ -236,15 +311,25 @@ def compile_sewing(
         edge = target.pattern.edge(target.shape_id, target.edge_id)
         if finite(edge.length_mm) <= 0:
             raise GeometryError("ZERO_LENGTH_SEWING_EDGE")
+        interval = target.normalized_arc_interval
+        if (
+            type(interval) is not tuple
+            or len(interval) != 2
+            or not 0 <= finite(interval[0]) < finite(interval[1]) <= 1
+        ):
+            raise GeometryError("SEWING_INTERVAL_INVALID")
+        native_interval = interval if edge.native_forward else (1 - interval[1], 1 - interval[0])
         endpoints.append(
             NativeSeamEnd(
                 target.pattern.pattern_index,
                 edge.child_index,
                 edge.segment_index,
                 edge.native_forward != target.reverse,
+                native_interval,
+                "observed",
             )
         )
-        lengths.append(edge.length_mm)
+        lengths.append(edge.length_mm * (interval[1] - interval[0]))
     a, b = endpoints
     if a.address == b.address:
         raise GeometryError("SELF_SEWING_EDGE_REJECTED")
@@ -286,7 +371,38 @@ def compile_sewing(
             a.forward,
             b.forward,
         )
-    contract.require(overload)
+    partial = any(end.normalized_arc_interval != (0.0, 1.0) for end in (a, b))
+    if partial:
+        contract.require_partial(overload)
+
+        def side(end):
+            address = [end.pattern_index]
+            if end.child_index is not None:
+                address.append(end.child_index)
+            return (*address, end.segment_index, *end.normalized_arc_interval, end.forward)
+
+        args = (*side(a), *side(b))
+    else:
+        contract.require(overload)
+    for seam in existing.seams:
+        ordered = (seam.first, seam.second)
+        if (ordered[0].address, ordered[1].address) == (b.address, a.address):
+            ordered = tuple(reversed(ordered))
+        if (ordered[0].address, ordered[1].address) != (a.address, b.address):
+            continue
+        if any(end.interval_availability != "observed" for end in ordered):
+            raise GeometryError("SEWING_RELATION_INTERVAL_UNOBSERVED")
+        overlaps = all(
+            min(old.normalized_arc_interval[1], new.normalized_arc_interval[1])
+            > max(old.normalized_arc_interval[0], new.normalized_arc_interval[0]) + 1e-6
+            for old, new in zip(ordered, (a, b), strict=True)
+        )
+        if (
+            overlaps
+            and not _same_pair(seam, a, b, directions=False)
+            and policy.duplicate_policy != "allow_parallel"
+        ):
+            raise GeometryError("DUPLICATE_SEAM_INTERVAL_CONFLICT")
     duplicates = [seam for seam in existing.seams if _same_pair(seam, a, b, directions=False)]
     reused = None
     if duplicates:
@@ -297,7 +413,9 @@ def compile_sewing(
                 raise GeometryError("DUPLICATE_SEAM_DIRECTION_OR_MULTIPLICITY_CONFLICT")
             reused = duplicates[0].id
     return CompiledSewing(
-        a, b, args, overload, mismatch, policy.intent, policy.duplicate_policy, reused, existing
+        a, b, args, overload, mismatch, policy.intent, policy.duplicate_policy, reused, existing,
+        "AddSeamlinePairGroupPartial" if partial else "AddSeamlinePairGroup",
+        "ZeroSuccess" if partial else contract.return_rule,
     )
 
 

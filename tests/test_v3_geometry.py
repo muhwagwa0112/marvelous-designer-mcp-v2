@@ -276,6 +276,41 @@ def test_duplicate_policy_and_target_readback_not_counts():
     )
 
 
+def test_unknown_seam_interval_cannot_be_reused_or_duplicated():
+    fixture = seam_fixture()
+    source, first, second, before, contract = fixture
+    action = sew_compile(fixture)
+    unknown = NativeSeamObservation(
+        "existing", replace(action.first, normalized_arc_interval=None, interval_availability="unavailable"),
+        action.second,
+    )
+    with pytest.raises(GeometryError, match="SEWING_RELATION_INTERVAL_UNOBSERVED"):
+        sew_compile((source, first, second, replace(before, seams=(unknown,)), contract))
+
+
+def test_partial_sewing_requires_verified_contract_and_binds_edge_local_intervals():
+    fixture = seam_fixture()
+    source, first, second, before, contract = fixture
+    first = replace(first, normalized_arc_interval=(0.2, 0.5))
+    second = replace(second, normalized_arc_interval=(0.1, 0.4))
+    with pytest.raises(GeometryError, match="PARTIAL_SEWING_CONTRACT_UNRESOLVED"):
+        sew_compile((source, first, second, before, contract))
+    signatures = (
+        "AddSeamlinePairGroupPartial(a:int,l:int,s:float,e:float,d:bool,b:int,m:int,t:float,u:float,f:bool)->int",
+        "AddSeamlinePairGroupPartial(a:int,l:int,s:float,e:float,d:bool,b:int,c:int,m:int,t:float,u:float,f:bool)->int",
+        "AddSeamlinePairGroupPartial(a:int,c:int,l:int,s:float,e:float,d:bool,b:int,k:int,m:int,t:float,u:float,f:bool)->int",
+    )
+    contract = replace(contract, partial_signatures=signatures, partial_return_rule="ZeroSuccess",
+                       partial_resolution_evidence_id="synthetic-partial-return-contract")
+    action = sew_compile((source, first, second, before, contract))
+    assert action.return_rule == "ZeroSuccess"
+    assert action.operation["function"] == "AddSeamlinePairGroupPartial"
+    assert action.operation["args"] == [0, 5, 0.2, 0.5, True, 1, 6, 0.1, 0.4, False]
+    changed = NativeSeamObservation("new", replace(action.first, normalized_arc_interval=(0.0, 1.0)), action.second)
+    with pytest.raises(GeometryError, match="SEWING_TARGET_OR_DIRECTION_MISMATCH"):
+        verify_sewing_targets(action, replace(before, observation_id="after", seams=(changed,)), session=source)
+
+
 class RecordingSession:
     """Test-only operation recorder; never installed or selected by production code."""
 
@@ -339,8 +374,8 @@ class RecordingSession:
             self.seams.append(
                 NativeSeamObservation(
                     str(uuid4()),
-                    NativeSeamEnd(args[0], None, args[1], args[4]),
-                    NativeSeamEnd(args[2], None, args[3], args[5]),
+                    NativeSeamEnd(args[0], None, args[1], args[4], (0.0, 1.0), "observed"),
+                    NativeSeamEnd(args[2], None, args[3], args[5], (0.0, 1.0), "observed"),
                 )
             )
             returned = True

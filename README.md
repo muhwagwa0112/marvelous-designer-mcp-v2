@@ -19,6 +19,235 @@ verification) agents should load the `skills/md-garment-authoring` skill; link
 it into `~/.claude/skills/` or `~/.codex/skills/` (a directory junction keeps it
 current with this checkout).
 
+### Durable authoring and runtime requirements
+
+Ordinary mutation now requires a matching resident dispatcher advertising
+`mutation_ownership_contract=authoring_v1`. Update both the server and MD plug-in;
+an older plug-in is refused before mutation. Installed v3/v4 fixture profiles
+retain their existing authority. The v3 GarmentSpec parent uses a separate signed
+ordinary-document grant; it never borrows fixture authority. The v4 ordinary
+GarmentSpec grant is currently unavailable.
+UI mutation also requires an ownership adapter and is currently unavailable.
+
+`md_api_batch(as_job=True, intent_id="<stable ID>")` and `md_simulation_run`
+submit to the existing broker. The acknowledgement contains `backend="broker"`,
+`job_id`, `intent_id`, `payload_sha256`, `state_root`, and
+`survives_disconnect=true`. Keep that locator. Poll `md_job_get` with the backend
+and root, cancel with `md_job_cancel`, and read the complete original result from
+`md://jobs/{job_id}/result`. After a lost acknowledgement use `md_job_find` with
+the original intent and payload hash. Status/find never resume native execution;
+the broker reconciles authenticated receipts and schedules only confirmed work.
+An unknown request is retained without replay. Checkpoints and changes share
+one owner, including across bounded native slices.
+
+Installed multi-stage authoring code can use immutable `stage_ids` and
+`{"$stage_ref":{"stage_id":"create.front","path":[]}}` arguments. Only a
+confirmed direct native result from a prior stage can supply the value. The
+broker and MD independently resolve it from the same settled journal and compare
+the concrete operation with JSON types preserved. Batch/simulation progress,
+unconfirmed returns, caller carry, and dynamic file destinations cannot supply
+these references. Staged plans require
+`stage_reference_contract=prior_stage_json_v1` before their first mutation;
+older dispatchers cannot create a partial prefix and then fail on a reference.
+
+`md_garment_prepare(spec)` validates `GarmentSpecV1` and saves a signed immutable
+plan, its lowered native operations, and observed document/runtime scope. The
+ordinary runtime installs its broker factory and observes native capabilities
+and explicit avatar names without borrowing fixture authority. Run checks the
+retained scope and immutable operations again before submitting one parent job;
+an existing intent is observed before rediscovering the current MD document.
+Presence and callable return contracts remain separate from effect verification.
+Declared material/texture files are hashed before cached observations are reused;
+a missing or replaced source blocks preparation for execution. Matching source
+bytes establish input identity, without certifying native material properties.
+The read-only `observe_material_inventory` prerequisite retains the entire native
+fabric catalog, including unused entries and duplicate names, the existing
+`GetFabricInfo` property projection, and raw pattern assignment indices. Signed
+document-scoped observations enter preparation fingerprints; a changed native
+material state requires preparation again before submission. Fresh acquisition
+receipts are retained separately so unchanged state keeps the same immutable plan.
+This observation does not qualify material assignment or preservation: source
+asset equivalence, current colorway, face mapping, hidden physics and texture
+identity remain explicit blockers. It never mutates or reimports fabrics.
+Preservation, avatar landmarks/rest capture, curved/internal/partial sewing,
+materials, adaptive simulation/quality and delivery phases still require real ordinary host adapters;
+the full plan is refused before submission when any requested route is absent.
+`md_garment_status` observes an accepted broker job. Planning a garment does not
+certify that the current host can execute it.
+
+The installed `create_semantic_pattern` workflow accepts one named straight outer
+contour, proves a fresh native index before naming it, and reads back its actual
+geometry and edge addresses. `observe_pattern_binding` can refresh those semantic
+addresses after other creation stages. Both require the exact measured executable,
+build, Python ABI and native getter contracts. The creator result is consumed with
+`path=["pattern_index"]`; a missing or uncertain receipt cannot supply an index.
+These routes do not qualify curved/internal geometry, sewing or a complete garment.
+
+`arrange_semantic_pattern` applies only source-qualified landmark-local metadata
+that the native integer position/orientation controls can represent. It checks
+the semantic panel, avatar and arrangement catalogue before and after setting,
+reserving the full readback tail before the first setter. Its result describes
+metadata readback; actual 3D placement and the separate strengthen state remain
+unverified. The full garment arrangement phase stays unavailable without those
+observations, and no current-host landmark frame calibration is installed.
+
+`semantic_sew` re-observes two logical edge bindings and the complete exported
+native seam inventory before and after a single full-edge sew. Reusing an
+identical existing relation requires an explicit duplicate policy and performs
+no additional sew. Its measured route covers straight outer edges only, with
+declared capacities checked before creation. Missing ratios remain unknown;
+partial intervals are refused without matching native effect evidence. Unit and
+return-contract qualification alone does not promote this route to effect-verified
+garment readiness.
+
+`set_semantic_grainline` accepts a semantic binding and a pattern-space vector.
+It re-observes the target, sets once, then verifies the native angle and target
+geometry. Vector conversion requires independent zero-axis, positive-rotation
+and period evidence bound to the exact executable, build, ABI and signatures.
+The source registry currently has no such calibration, so preparation reports
+`NATIVE_GRAINLINE_ANGLE_BASIS_UNQUALIFIED` before mutation. A degree scalar or
+an existing pattern's zero angle cannot establish that basis.
+
+Garment native-call limits are carried through the immutable stage results,
+including the initial checkpoint. The dispatcher counts actual API entries,
+admission reads, nested helper reads and final fingerprint reads. A mutation's
+mandatory readback tail must fit before that mutation enters native code.
+Preparation discovery is outside this execution budget; old dispatchers without
+the explicit accounting contract cannot qualify a garment plan for execution.
+After acceptance, each broker revalidation is an immutable `authoring_context`
+admission stage in that same journal and budget. It must settle before the next
+operation; a missing acknowledgement cannot trigger replay. Reserved budget
+references use authenticated control metadata, preserving raw API return values
+while keeping export paths and options fixed in the approved plan.
+
+For the v3/v4 `NativeSession` route, a concrete `native_job_budget` context
+must start before the accepted parent's first inspection or checkpoint. Each
+signed request carries the remaining allowance; the native dispatcher caps SDK
+entries for that request, and a durable server ledger accumulates its signed
+usage under the original parent job and immutable limit. This includes nested
+readbacks and SDK option construction. An unresolved dispatch freezes that
+parent's budget; observing its late receipt does not authorize another dispatch.
+Reattaching after unbudgeted accepted work, substituting a child job, or supplying
+a counter-shaped callback cannot establish this contract. Older installed
+dispatchers without the authenticated accounting contract remain unavailable.
+The manifest lists supported mandatory-tail adapters. Budgeted callback
+contracts, mutating workflows other than save/checkpoint, and mutations without
+a concrete readback bound are refused before SDK work. Read-only Qt retopology
+inspection is supported; its apply/convert routes remain unavailable with this
+budget contract. These are SDK-entry counts, not physical effect qualification.
+The v3 runtime registers `NativeGarmentAuthoringFactory` and connects prepare,
+the signed plan and approval, broker admission, and one parent-owned execution.
+Installed Python routes supply qualified environment, phase, measurement and
+delivery adapters; a GarmentSpec or JSON profile cannot install those callbacks.
+The default native route registry is empty, so this registration alone does not
+make the connected MD build executable. The legacy ordinary lowering route remains
+available under its own prerequisites.
+
+Native parent stages save their immutable operation and every signed request
+before publication, including nested admission reads. Confirmed duplicate calls
+return the authenticated original projection. Interrupted or unknown stages stay
+observe-only even after a late receipt. The parent's call and time limits begin
+before its first accepted inspection and checkpoint and survive reconnection;
+they do not reset at each garment phase. A native call already in progress cannot
+be forcibly interrupted by this budget, and an uncertain timeout is not a known
+zero-effect failure. Native confirmation binds the observed document generation
+using `native_document_generation_v1`; this does not establish a physical mesh
+epoch or detect every same-path external edit.
+If the source-owned stage hook refuses a request before transport entry, its
+explicit signed unpublished record releases only that pending reservation. A
+failed stage still cannot replay. Confirmed no-effect reads and unpublished
+refusals preserve effects already recorded by earlier parent stages; a missing
+receipt or a cancellation request alone cannot establish zero effect.
+
+Adaptive simulation consumes the remaining step count in its last slice and
+retains calls already spent by earlier parent stages. Candidate quality must use
+the locked profile's exact units and regions with unique, finite metric values;
+convergence cannot turn missing or conflicting quality evidence into completion.
+The concrete adaptive observation source uses this same accepted-parent counter.
+An independently qualified best-checkpoint restoration route is still required;
+the default session snapshot also lacks independently observed document/mesh
+lineage needed by the physical observation source. These accounting controls do
+not install a complete default adaptive runtime.
+
+Quality observations require explicit mesh roles, units/axes, and qualified rest
+correspondence. Missing measurements remain unknown. Solver steps, convergence,
+quality pass, output artifact presence, and consumer verification are separate
+results. Legacy pattern-JSON reimport requires a complete preservation adapter;
+otherwise scripted reimport is refused before changing MD.
+The paired-boundary metrics `seam_gap_max_mm` and `seam_gap_rms_mm` require
+complete semantic seam/mesh boundary correspondence with design arc parameters;
+they never select the nearest unrelated edge. Partial intervals and direction are
+retained, and stale/missing correspondence produces unknown values. Region strain
+uses independently observed face mappings at the current mesh epoch; a global
+strain statistic cannot satisfy a collar/sleeve region threshold. Exceedance-area
+rules can declare `sample_min`/`sample_max` separately from the aggregate bounds.
+With the qualified planar rest source installed, the seam observer reuses its
+complete analytic boundary chains and reads fresh native seam inventories through
+the parent journal. Exact partners, intervals and directions must agree before
+those chains enter gap measurement; a caller-supplied receipt list cannot qualify
+them. Seam-gap profiles therefore include the rest-capture phase for this route.
+Explicit `fit.*` metrics may declare a `measurement` with `panel_ids`, canonical
+3D `axis` (0/1/2), and `kind` `extent` or `section_circumference`. A section also
+requires `coordinate_mm`; multiple connected contours require an explicit
+`contour_index`. These measurements require independently qualified canonical mm
+coordinates. Open sections and coincident surfaces remain unknown; section
+intersection coordinates are not rounded to close small gaps. Separate contours
+never become one convex hull. The metric's explicit mm thresholds define its
+acceptance range; sample-exceedance thresholds do not apply to these dimensions.
+Region collision metrics check pairs involving the selected faces against the
+complete other surfaces, so an intersecting partner outside the region is retained.
+Missing or stale region mappings cannot fall back to the global collision result.
+
+The parent-session measurement and delivery adapters borrow the existing writer
+and journal. Measurement exports authenticate their native receipts and artifact
+bytes, retain selected/unselected target provenance, and convert only qualified
+coordinates to canonical mm. Delivery evaluates the requested output profile,
+keeps formats in one fresh bundle directory, and rechecks file identity before
+consumer verification. These adapters require source-installed, current-document
+qualifications; their existence does not qualify the connected MD build.
+`ExportRunner.observe_ordinary_obj` separately authenticates a completed ordinary
+export against its persisted approval, journal, signed response and artifact hash.
+It submits no new operation. Its historical OBJ observation does not establish
+current-scene identity, physical units, or persistent vertex correspondence.
+
+`ordinary_frozen_export_phases_v1` lowers qualified final OBJ and editable ZPRJ
+exports into fixed paths and profiles in the same immutable ordinary authoring
+plan. The broker authenticates each actual native return and signed primary-file
+hash before evaluating output quality. Installed source routes must independently
+qualify physical coordinates, garment selection and metric acquisition. ZPRJ
+archive structure and qualified editable-content readback are distinct checks;
+file presence alone proves neither. Requested target-tool consumer checks cover
+the selected mesh formats; `require_consumer=False` invokes no target consumer.
+SQLite records consumer entry before execution, so an interrupted consumer remains
+observe-only across recovery. A fresh bundle receives its completion manifest only
+after all requested outputs and their hashes are rechecked; this is a last-write
+completion record, not an atomic filesystem publication of the whole bundle.
+The default installed route registry is empty: current host coordinate, selection
+and editable-content qualifications remain unavailable, so this path refuses
+before native mutation. Other rest, adaptive simulation and quality prerequisites
+retain their own independent blockers.
+
+Requested mesh formats, retopology or skinning require explicit
+`output_profile.mesh_quality` thresholds. This strict profile converts to the
+existing `OutputQualityProfile`, including topology, deviation, UV and material
+requirements; skinned output also binds the target skeleton and deformation poses.
+No mesh quality thresholds are silently supplied. Editable-project-only output
+does not acquire unrelated UV or rig requirements.
+Raw `pattern_api.ImportPatternJSON`, `ImportPatternCPX` and
+`ConvertPatternJSONToCPX` require a document-scoped destructive confirmation,
+also inside batches. The JSON-to-CPX converter replaces the current scene while
+writing the CPX file; it is suitable only for a disposable document. Without
+semantic/material/3D readback, an entered replacement remains
+`unknown_outcome`, invalidates prior document/mesh bindings, and stops the plan;
+its boolean return is insufficient evidence to continue or retry.
+The [current MD 2026.1 documentation](https://developer.marvelousdesigner.com/list.html)
+deprecates Pattern JSON import/export in favor of binary CPX and documents the
+JSON functions as returning `False`. Historical JSON qualifications remain tied
+to their observed build. The bundled catalog contains a partial refresh of these
+five exchange APIs, not a refresh of the full SDK surface. CPX has no qualified
+geometry, seam or material preservation parser here and cannot replace the JSON
+adapter merely by changing the file extension.
+
 ### Fast authoring (batches, physics, fewer round trips)
 
 - **`md_api_batch`** runs up to 5000 MD API calls inside MD in one dispatch (a garment
@@ -26,8 +255,8 @@ current with this checkout).
   Every call is checked like `md_api_invoke`; arguments may reference earlier results with
   `{"$ref": "<id>"}`; `expect` asserts returns (e.g. `true` for `AddSeamlinePairGroup`);
   the batch carries its highest call risk and a destructive batch needs one confirmation.
-  Long batches run as ~3 s native slices that the server continues automatically (`slices`
-  in the result), so MD stays responsive and no dispatch nears its timeout. `$ref` may not
+  Long batches run as ~3 s native slices that the broker continues after receipt
+  settlement. `$ref` may not
   feed an Export/Save path (the output-path policy only judges literal paths), and
   self-sewing is re-checked after `$ref` resolution. `utility_api.Simulate` stays with
   `md_simulation_run`.
@@ -50,7 +279,8 @@ current with this checkout).
 - **Automatic checkpoints** (a full `.zprj` save, ~4 s) precede only destructive or
   scene-replacing operations by default (`checkpoint=None` on `md_api_invoke` and
   `md_workflow_execute`, including `as_job`); `True` also checkpoints mutating calls and
-  arrange/trim/graphic workflows, `False` skips it. The newest
+  arrange/trim/graphic workflows, `False` skips it. Active and unknown job references
+  are protected from retention. The newest
   `MARVD_MCP_AUTO_CHECKPOINT_KEEP` (default 20; `0` keeps all) are kept.
 - **Retention**: an authoring server prunes `responses/` and `transport_requests/` records
   older than `MARVD_MCP_RETENTION_DAYS` (default 3) at start, moves queue files of exited MD
@@ -141,9 +371,10 @@ Rebuilding a garment from a fresh project for every tweak is unnecessary:
 - `delete_patterns` (destructive, checkpointed) deletes uniquely named patterns,
   re-verifying each name right before its delete and confirming the surviving
   catalog afterwards, so one garment can be removed and rebuilt in place.
-- `pattern_bounds_3d` (`md_read`) returns per-pattern 3D bounds in mm (MD axes,
-  +Y up) from a temporary garment-only OBJ export; `name_prefix` filters. Use it
-  for placement checks instead of exporting and parsing whole scenes.
+- `pattern_bounds_3d` (`md_read`) returns named OBJ face-group bounds from a
+  temporary garment-only export; `name_prefix` filters. Coordinates retain full
+  native precision. `units` and `axes` remain null until an exact export route
+  establishes their physical meaning; OBJ names alone do not bind native patterns.
 
 An active transaction whose MD process has exited or been replaced is settled
 as `interrupted` (its checkpoint file is kept) by status, batch and transaction
@@ -159,8 +390,9 @@ and `next_cursor`, passed as `after` on the next call. Candidate reads wait up t
 one second by default and return a job handle if still running.
 
 Each job response states `job_backend`, `survives_disconnect`, and `poll_tool`.
-Ordinary executor jobs belong to their MCP server and receive cancellation on
-shutdown; an in-flight native call cannot be forcibly stopped. Broker jobs outlive the client.
+Legacy server-owned executor jobs receive cancellation on shutdown; an in-flight
+native call cannot be forcibly stopped. Ordinary durable batch/simulation jobs
+use the broker and outlive the client.
 Prepared external observations retain state across disconnects; cancelling
 observation does not cancel the external request. Retrieve local raw results only
 when needed through `md://jobs/{job_id}/result`. `md_broker_result` remains a

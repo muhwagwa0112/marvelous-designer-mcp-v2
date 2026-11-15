@@ -162,6 +162,8 @@ class DispatcherClientV4:
         observed = bool(operation)
         submitted_state = "uncertain" if submitted else "not_submitted"
         return {
+            **({"native_call_budget": operation["native_call_budget"]}
+               if "native_call_budget" in operation else {}),
             "protocol_version": COMMAND_VERSION,
             "request_id": request_id,
             "transport_state": "responded" if responded else submitted_state,
@@ -311,6 +313,29 @@ class DispatcherClientV4:
         }.get(str(command.get("state")), "not_entered")
 
     # -- observation -------------------------------------------------------------
+    def authenticated_request(self, request_id):
+        """Read the original authenticated command view, without native work."""
+        return dict(self._parse_published(request_id).request_view)
+
+    def authenticated_receipt(self, request_id, *, expected_request=None):
+        """Return the actual signed command-correlated receipt; never wake native."""
+        try:
+            parsed = self._parse_published(request_id)
+        except LookupError:
+            return None
+        if expected_request is not None:
+            expected_core = {key: value for key, value in expected_request.items()
+                             if key not in {"signature", "protocol_version"}}
+            if canonical_bytes(expected_core) != canonical_bytes(dict(parsed.request_view)):
+                raise ProtocolError("NATIVE_JOB_BUDGET_REQUEST_CORRELATION_CHANGED")
+        stored = self.execution.receipt(request_id)
+        if stored is None:
+            self.observe(request_id)
+            stored = self.execution.receipt(request_id)
+        if stored is None:
+            return None
+        return validate_receipt_v4(stored["receipt"], parsed, secret=self.secret, **self._receipt_scope())
+
     def observe(self, request_id: str) -> dict[str, Any]:
         """Observe stored state only: never publish, wake, claim or call native."""
         parsed = self._parse_published(request_id)
