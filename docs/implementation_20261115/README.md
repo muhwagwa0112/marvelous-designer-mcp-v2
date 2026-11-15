@@ -7,6 +7,13 @@
 - 최종 명세: v3
 - 검수: 모델링 품질·자동화·안정성 모두 `ACCEPT`, 열린 명세 blocker 0개
 
+## 최신 구현과 후속 작업
+
+- [IMPLEMENTATION_PROGRESS_AND_BLOCKERS.md](IMPLEMENTATION_PROGRESS_AND_BLOCKERS.md): `7fdaf57` 구현 범위와 남은 실제 MD 조건.
+- [ADDITIONAL_IMPLEMENTATION_PLAN.md](ADDITIONAL_IMPLEMENTATION_PLAN.md): 해당 구현을 기준으로 정리한 F01–F07 추가 작업, 수정 위치·선행 관계·완료 조건.
+
+추가 계획은 품질·자동화·안정성 검수 모두 `ACCEPT`이며, 실제 MD 실행이나 모델링 결과의 합격을 뜻하지 않습니다. 아래 원본 v3 명세와 검수 JSON의 상태는 작성·검수 당시의 기록입니다.
+
 ## 파일
 
 | 파일 | 내용 |
