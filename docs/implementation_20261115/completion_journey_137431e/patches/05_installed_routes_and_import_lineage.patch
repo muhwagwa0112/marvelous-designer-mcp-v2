@@ -1,0 +1,69 @@
+--- a/src/marvd_mcp/shared/build_qualification.py
++++ b/src/marvd_mcp/shared/build_qualification.py
+@@ -79,7 +79,13 @@
+ 
+ def installed_build_contracts():
+     """Historical calibration only; no .237 calibration has been acquired."""
+-    return (
++    try:
++        from .installed_physical_calibration import BUILD_RECORDS
++    except ModuleNotFoundError as error:
++        if error.name != __package__ + ".installed_physical_calibration":
++            raise
++        BUILD_RECORDS = ()
++    return tuple(BUILD_RECORDS) + (
+         InstalledBuildContract("pattern_2d_linear", LEGACY_EXECUTABLE, LEGACY_BUILD, LEGACY_ABI,
+             DISPATCHER_VERSION, SOURCE_VERSION,
+             signature_rows({("pattern_api", name): docs for name, docs in PATTERN_SIGNATURES.items()}),
+--- a/src/marvd_mcp/bootstrap.py
++++ b/src/marvd_mcp/bootstrap.py
+@@ -108,6 +108,15 @@
+     from .generated_finalizer_source import build_installed_finalizer_sources
+ 
+     bridge.observation_adapters["generated_finalizer_sources_v1"] = build_installed_finalizer_sources(bridge)
++    try:
++        from .installed_generated_bundle import GENERATED_BUNDLE
++    except ModuleNotFoundError as error:
++        if error.name != __package__ + ".installed_generated_bundle":
++            raise
++        GENERATED_BUNDLE = None
++    if GENERATED_BUNDLE is not None:
++        from .generated_journey import install_generated_journey
++        install_generated_journey(bridge, installed_bundle=GENERATED_BUNDLE)
+     from .domain_runtime import build_domain_factories
+ 
+     return RuntimeContext(
+--- a/src/marvd_mcp/workorder/native_garment_policy.py
++++ b/src/marvd_mcp/workorder/native_garment_policy.py
+@@ -146,7 +146,9 @@
+             raise ValueError("NATIVE_GARMENT_DOCUMENT_ADMISSION_REQUIRED")
+         if effects & {"external", "destructive"}:
+             from ..owned_project_restore import admit_owned_restore_operation
+-            if not admit_owned_restore_operation(session, operation, binding, grant):
++            from ..generated_feature_import import admit_generated_feature_import
++            if not (admit_generated_feature_import(session, operation, binding, grant)
++                    or admit_owned_restore_operation(session, operation, binding, grant)):
+                 raise ValueError("NATIVE_GARMENT_DESTRUCTIVE_ROUTE_NOT_ADMITTED")
+     return True
+ 
+--- a/src/marvd_mcp/generated_scope.py
++++ b/src/marvd_mcp/generated_scope.py
+@@ -187,9 +187,15 @@
+     _require(row is not None and row["grant_sha256"] == digest(grant),
+              "GENERATED_SAVE_TRANSITION_UNAVAILABLE")
+     value = loads(bytes(row["result_json"]))
+-    _require(value["initial_observation_sha256"] == initial_observation_sha256
+-             and value["current_document"] == {"document_id": session.document_id,
+-                                                "generation": session.document_generation},
++    _require(value["initial_observation_sha256"] == initial_observation_sha256,
+              "GENERATED_SAVE_TRANSITION_CHANGED")
++    if value["current_document"] != {"document_id": session.document_id,
++                                      "generation": session.document_generation}:
++        with session.bridge.database.connection() as db:
++            parent = db.execute("SELECT record_json FROM native_garment_parents WHERE job_id=?",
++                                (grant["job_id"],)).fetchone()
++        _require(parent is not None, "GENERATED_IMPORT_PARENT_RECORD_REQUIRED")
++        from .generated_feature_import import validate_import_chain
++        return validate_import_chain(session, value, loads(bytes(parent["record_json"])))
+     return value
+ 

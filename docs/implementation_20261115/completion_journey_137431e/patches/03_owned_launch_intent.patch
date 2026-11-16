@@ -1,0 +1,37 @@
+--- a/src/marvd_mcp/windows_md_launch.py
++++ b/src/marvd_mcp/windows_md_launch.py
+@@ -78,7 +78,7 @@
+     raise RuntimeError("Marvelous Designer is already running")
+ 
+ 
+-def launch_fixed_md() -> dict:
++def launch_fixed_md(*, attempt_id: str | None = None) -> dict:
+     """Create only the configured MD app, once; never fall back to a child spawn.
+ 
+     Unlike breakaway subprocess flags, local WMI creation also keeps MD outside
+@@ -86,6 +86,8 @@
+     """
+     if os.name != "nt":
+         raise RuntimeError("MD_WMI_WINDOWS_REQUIRED")
++    if attempt_id is not None and (type(attempt_id) is not str or str(uuid.UUID(attempt_id)) != attempt_id):
++        raise ValueError("MD_WMI_ATTEMPT_ID_INVALID")
+     from .process import find_md_instances
+ 
+     executable = Path(MD_EXE).resolve(strict=True)
+@@ -110,11 +112,14 @@
+         with InterProcessLock(
+             "md-wmi-launch", directory=root, timeout=max(0.0, deadline - time.monotonic())
+         ):
+-            _guard_previous(read_json(marker))
++            previous = read_json(marker)
++            if attempt_id is not None and previous is not None and previous.get("attempt_id") == attempt_id:
++                raise RuntimeError("MD_WMI_EXISTING_ATTEMPT_OBSERVE_ONLY")
++            _guard_previous(previous)
+             if find_md_instances():
+                 raise RuntimeError("Marvelous Designer is already running")
+             attempt = {
+-                "attempt_id": str(uuid.uuid4()),
++                "attempt_id": attempt_id or str(uuid.uuid4()),
+                 "state": "starting",
+                 "exe": str(executable),
+                 "executable_sha256": executable_sha256,

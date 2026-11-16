@@ -1,5 +1,17 @@
 # Marvelous Designer MCP 구현 준비 명세
 
+## 2026-11-16 최종 완성 여정 — `137431e7` 기준 적용 전 코드
+
+- [전체 연결·적용 순서·완료 조건](completion_journey_137431e/README.md)
+- [입력·모든 생성 phase·실측 descriptor·설치 bundle의 세부 계약](completion_journey_137431e/PHASES_AND_CAPABILITIES.md)
+- [실제 acquisition·진행·중단 회수](completion_journey_137431e/AUTOMATION_JOURNEY.md)
+- [교정·측정·grain·배치·simulation source](completion_journey_137431e/CALIBRATION_AND_MEASUREMENT.md)
+- [독립 재개방·파생 topology/skin·consumer·최종 전달](completion_journey_137431e/FINALIZER_AND_CONSUMER.md)
+
+이 패키지는 빈 provider interface 이후의 concrete 공급자·factory·호출부 patch와 마지막 전달/재개 경로를 함께 준비합니다. 후보 ZPRJ 봉인과 최종 production delivery를 분리하고 원래 품질·모든 출력·consumer 요구는 보존합니다. **아래의 과거 v3 ACCEPT는 당시 설계 검수이며, 이번 제안의 production 적용 또는 실제 MD 모델 합격을 뜻하지 않습니다.** 실제 수행한 검증과 남은 host 조건은 새 README에 기재했습니다.
+
+## 원본 v3 설계 기록
+
 최종 모델링 품질, 완전자동화, 안정성을 위한 코드 수준 수정 계획과 검수 결과입니다.
 
 - 검토 기준: `64bd4ae8d74c914970bea66d4c7e559177f43016`
@@ -79,5 +91,6 @@ P01·P02부터 작업별 선행 관계에 따라 구현합니다. P12는 각 변
 ```text
 70373fe9c307f698ea22a0e7f8d0fd8f90358059ca6f7bcf1280b3e696ee04be
 ```
+
 
 
