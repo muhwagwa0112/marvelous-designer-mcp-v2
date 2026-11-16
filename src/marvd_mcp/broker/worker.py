@@ -537,6 +537,9 @@ def default_runner(job: dict) -> dict:
     if job.get("kind") == "domain.garment":
         from .garment import run_native_garment_job
         return run_native_garment_job(job)
+    if job.get("kind") == "domain.garment.generated_finalize":
+        from .generated_finalizer import run_generated_finalizer_job
+        return run_generated_finalizer_job(job)
     if job.get("kind") == SELFTEST_KIND:
         return selftest_runner(job)
     if job.get("kind") == PLAN_KIND:
@@ -1198,6 +1201,12 @@ class JobWorker:
         )
 
         try:
+            if kind == "domain.garment.generated_finalize":
+                from .generated_finalizer import resolve_generated_finalizer_policy
+                try:
+                    return resolve_generated_finalizer_policy({"job_id": job_id, "kind": kind, "request": request}, store=self.store)
+                except (ValueError, RuntimeError, OSError) as error:
+                    return PolicyDenied(str(error))
             if kind == "domain.garment":
                 from .garment import resolve_native_garment_policy
                 try:

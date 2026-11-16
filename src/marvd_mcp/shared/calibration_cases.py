@@ -18,10 +18,29 @@ from .native_pattern_binding import CREATION_SIGNATURES
 WORKFLOW = "calibration_rectangle_2d_v1"
 PROBE_ID = "rectangle_2d_v1"
 RAW_OBJ_PROBE_ID = "raw_obj_export_v1"
+ROLE_EXPORT_PROBES = {"reference_garment_obj_v1": "garment", "reference_avatar_obj_v1": "avatar",
+                      "reference_joint_obj_v1": "joint"}
+RAW_EXPORT_PROBES = frozenset({RAW_OBJ_PROBE_ID, *ROLE_EXPORT_PROBES})
 MIN_RAW_CALLS = 10
 MAX_JOB_CALLS = 64
 POINTS = ((13.0, 17.0, 0), (213.0, 17.0, 0),
           (213.0, 117.0, 0), (13.0, 117.0, 0))
+ASYMMETRIC_PROBE_ID = "asymmetric_2d_v1"
+ASYMMETRIC_WORKFLOW = "calibration_asymmetric_2d_v1"
+ASYMMETRIC_POINTS = ((13.0, 17.0, 0), (213.0, 17.0, 0), (239.0, 74.0, 0),
+                     (137.0, 159.0, 0), (21.0, 121.0, 0))
+PATTERN_CASES = {
+    PROBE_ID: (WORKFLOW, POINTS, "disposable_rectangle_raw_readback"),
+    ASYMMETRIC_PROBE_ID: (ASYMMETRIC_WORKFLOW, ASYMMETRIC_POINTS, "disposable_asymmetric_raw_readback"),
+}
+
+
+def pattern_case(probe_id):
+    if probe_id not in PATTERN_CASES:
+        raise ValueError("CALIBRATION_CASE_UNSUPPORTED")
+    workflow, points, success_scope = PATTERN_CASES[probe_id]
+    return {"workflow": workflow, "points": points, "success_scope": success_scope,
+            "minimum_raw_calls": len(points) + 6}
 SIGNATURES = {name: PATTERN_SIGNATURES[name] for name in
               ("GetPatternCount", "GetPatternInputInformation", "GetLineLength")}
 SIGNATURES["CreatePatternWithPoints"] = CREATION_SIGNATURES["CreatePatternWithPoints"]
@@ -51,11 +70,12 @@ def validate_exact_arguments(kwargs):
     return dict(kwargs)
 
 
-def require_remaining_budget(request, limit):
+def require_remaining_budget(request, limit, *, probe_id=PROBE_ID):
     kwargs = validate_exact_arguments(request["operation"]["kwargs"])
+    minimum = pattern_case(probe_id)["minimum_raw_calls"]
     # This allowance is the journal-resolved remainder, never the original cap.
-    if (type(limit) is not int or not MIN_RAW_CALLS <= limit <= MAX_JOB_CALLS
-            or not MIN_RAW_CALLS <= kwargs[call_budget.ARGUMENT] <= limit):
+    if (type(limit) is not int or not minimum <= limit <= MAX_JOB_CALLS
+            or not minimum <= kwargs[call_budget.ARGUMENT] <= limit):
         raise ValueError("CALIBRATION_ALLOWANCE_OUTSIDE_LEASE")
 
 
@@ -73,7 +93,8 @@ def _require_signatures(api):
 def descriptor(api):
     result = {"contract": "disposable_raw_calibration_v1", "probe_id": PROBE_ID,
               "source_case_sha256": source_case_sha256(), "available": False,
-              "physical_unit_qualified": False}
+              "physical_unit_qualified": False,
+              "pattern_cases": {probe: pattern_case(probe) for probe in PATTERN_CASES}}
     try:
         result["signatures"] = _require_signatures(api)
         result["available"] = True
@@ -83,17 +104,27 @@ def descriptor(api):
 
 
 def rectangle2d_v1(kwargs, api, *, claim):
+    return _pattern2d_v1(kwargs, api, claim=claim, probe_id=PROBE_ID)
+
+
+def asymmetric2d_v1(kwargs, api, *, claim):
+    return _pattern2d_v1(kwargs, api, claim=claim, probe_id=ASYMMETRIC_PROBE_ID)
+
+
+def _pattern2d_v1(kwargs, api, *, claim, probe_id):
     from .calibration_scope import require_native_calibration_claim
+    specification = pattern_case(probe_id)
+    points, minimum = specification["points"], specification["minimum_raw_calls"]
 
     result = {"status": "precondition_failed", "changed": False,
               "effect_state": "none", "postcondition_state": "unavailable",
               "success_scope": "not_executed", "native_started": False,
-              "probe_id": PROBE_ID, "physical_unit_qualified": False,
+              "probe_id": probe_id, "physical_unit_qualified": False,
               "coordinate_unit": "native_unqualified", "calls": []}
     counter, started_at, mutation_entered = None, 0, False
     try:
         checked = validate_exact_arguments(kwargs)
-        require_native_calibration_claim(claim, checked)
+        require_native_calibration_claim(claim, checked, probe_id=probe_id)
         clean, api, counter = call_budget.prepare(checked, api)
         started_at = counter.used
         if counter.limit is None:
@@ -116,14 +147,14 @@ def rectangle2d_v1(kwargs, api, *, claim):
             finally:
                 entry["native_call_debit"] = counter.used - before
 
-        counter.ensure(MIN_RAW_CALLS)
+        counter.ensure(minimum)
         before = invoke("GetPatternCount")
         if type(before) is not int or before != 0:
             raise ValueError("CALIBRATION_EMPTY_PATTERN_DOCUMENT_REQUIRED")
         # Preserve the entire mandatory verification tail before mutation entry.
-        counter.ensure(MIN_RAW_CALLS - 1)
+        counter.ensure(minimum - 1)
         mutation_entered = True
-        index = invoke("CreatePatternWithPoints", list(POINTS))
+        index = invoke("CreatePatternWithPoints", list(points))
         if type(index) is not int or index != 0:
             raise ValueError("CALIBRATION_CREATE_INDEX_UNCONFIRMED")
         count = invoke("GetPatternCount")
@@ -132,7 +163,7 @@ def rectangle2d_v1(kwargs, api, *, claim):
         raw = invoke("GetPatternInputInformation", index)
         if type(raw) is not str or not raw:
             raise ValueError("CALIBRATION_RAW_OUTLINE_UNAVAILABLE")
-        lengths = [invoke("GetLineLength", index, segment) for segment in range(4)]
+        lengths = [invoke("GetLineLength", index, segment) for segment in range(len(points))]
         if any(type(value) not in (float, int) or not math.isfinite(value) or value <= 0
                for value in lengths):
             raise ValueError("CALIBRATION_RAW_LENGTH_UNAVAILABLE")
@@ -141,8 +172,8 @@ def rectangle2d_v1(kwargs, api, *, claim):
         if digest(raw) != digest(confirmed) or type(final_count) is not int or final_count != 1:
             raise ValueError("CALIBRATION_READBACK_CHANGED")
         result.update(status="ok", changed=True, effect_state="applied",
-                      postcondition_state="passed", success_scope="disposable_rectangle_raw_readback",
-                      pattern_index=index, requested_points_native=serialize(POINTS),
+                      postcondition_state="passed", success_scope=specification["success_scope"],
+                      pattern_index=index, requested_points_native=serialize(points),
                       raw_pattern_input=raw, raw_segment_lengths=lengths,
                       raw_pattern_input_sha256=digest(raw))
     except Exception as error:

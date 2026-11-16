@@ -525,6 +525,20 @@ class JobStore:
             ),
         )
 
+    def _require_unfenced_target(self, connection, kind, request):
+        """Serialize fresh queue admission with disposable-worker revocation."""
+        instance = None
+        if kind.startswith("authoring.") and request.get("grant_id"):
+            row = connection.execute("SELECT grant_json FROM authoring_sessions WHERE grant_id=?",
+                                     (request["grant_id"],)).fetchone()
+            if row is not None:
+                instance = json.loads(row["grant_json"]).get("instance")
+        elif kind == "domain.garment":
+            instance = request.get("approval_receipt", {}).get("scope", {}).get("instance")
+        if type(instance) is dict:
+            from ..generated_worker_lifecycle import require_worker_not_fenced
+            require_worker_not_fenced(self.root, instance=instance, db=connection)
+
     def submit(self, kind: str, request: dict, *, job_id: str | None = None) -> dict:
         if type(kind) is not str or not kind.strip():
             raise ValueError("JOB_KIND_INVALID")
@@ -536,6 +550,7 @@ class JobStore:
         with self.connect() as connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
+                self._require_unfenced_target(connection, kind, request)
                 connection.execute(
                     "INSERT INTO jobs(id, kind, request_json, state, created_at, updated_at) "
                     "VALUES(?,?,?,?,?,?)",
@@ -582,6 +597,7 @@ class JobStore:
                         raise ValueError("AUTHORING_INTENT_PAYLOAD_CONFLICT")
                     identifier, duplicate = existing["job_id"], True
                 else:
+                    self._require_unfenced_target(connection, kind, request)
                     identifier, duplicate = str(uuid.uuid4()), False
                     now = self.clock()
                     connection.execute(
@@ -622,6 +638,7 @@ class JobStore:
                         raise ValueError("NATIVE_GARMENT_INTENT_SCOPE_CONFLICT")
                     identifier = row["job_id"]
                 else:
+                    self._require_unfenced_target(connection, "domain.garment", request)
                     identifier, now = str(uuid.uuid4()), self.clock()
                     connection.execute("INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) VALUES(?,?,?,'queued',?,?)",
                                        (identifier, "domain.garment", payload, now, now))

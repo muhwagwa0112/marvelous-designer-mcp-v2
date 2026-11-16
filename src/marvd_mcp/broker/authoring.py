@@ -5,6 +5,7 @@ This module issues a separate grant. It never relaxes qualification fixture poli
 from __future__ import annotations
 
 import json
+import hashlib
 import time
 import uuid
 from dataclasses import dataclass
@@ -19,6 +20,8 @@ from ..shared.authoring_refs import operation_units, require_runtime_refs, resol
 from .store import JobStore
 
 AUTHORING_KINDS = frozenset({"authoring.batch", "authoring.simulation", "authoring.operation", "authoring.garment"})
+AUTHORING_ADMISSION_CONTRACT = "physical_authoring_admission_v1"
+_LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 REQUEST_FIELDS = frozenset({"runtime_root", "intent_id", "plan", "grant_id", "approval_receipt",
                             "timeout", "checkpoint", "authoring_continuation"})
 
@@ -68,22 +71,23 @@ def validate_request(kind, request):
     return request
 
 
-def observe_authoring(root, pid):
+def observe_authoring(root, pid, *, resident_only=False):
     from ..bootstrap import create_windows_runtime
     from ..engine import Engine
     runtime = create_windows_runtime(root)
+    if resident_only:
+        factory = runtime.dispatcher_factory
+        def existing_dispatcher(target):
+            client = factory(target)
+            client.bootstrap = None
+            return client
+        runtime.dispatcher_factory = existing_dispatcher
     engine = Engine(runtime)
     try:
         observed = engine.workflow("authoring_context", pid=pid, risk=Risk.READ_ONLY, timeout=20)
         if observed.get("status") != "ok" or observed.get("authenticated_response") is not True:
-            if observed.get("authenticated_response") is True:
-                # Keep the signed failure's locator and actual native cause.
-                # An older resident dispatcher can be connected yet lack this
-                # workflow; that is different from an unconfirmed transport.
-                detail = observed.get("reason_code") or observed.get("error") or observed.get("status")
-                raise ValueError("AUTHORING_CONTEXT_UNAVAILABLE: request_id="
-                    + str(observed.get("request_id")) + "; native=" + str(detail)[:512])
-            raise ValueError("AUTHORING_CONTEXT_UNAVAILABLE")
+            from ..authoring_activation import AuthoringContextUnavailable
+            raise AuthoringContextUnavailable(observed)
         value = observed.get("result") or {}
         if (value.get("mutation_ownership_contract") != "authoring_v1"
                 or not value.get("document_id") or type(value.get("document_epoch")) is not int
@@ -95,6 +99,12 @@ def observe_authoring(root, pid):
 
 
 def register_authoring_session(intent, approval_receipt, observed_instance, *, store):
+    from ..authoring_activation import authoring_admission
+    with authoring_admission(store, observed_instance):
+        return _register_authoring_session_locked(intent, approval_receipt, observed_instance, store=store)
+
+
+def _register_authoring_session_locked(intent, approval_receipt, observed_instance, *, store):
     """Broker-only issuer; admission is re-observed, signed approval scope is exact."""
     root = _trusted_root(intent["runtime_root"])
     receipt = approval_receipt
@@ -124,6 +134,8 @@ def register_authoring_session(intent, approval_receipt, observed_instance, *, s
     with store.connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
         try:
+            from ..generated_worker_lifecycle import require_worker_not_fenced
+            require_worker_not_fenced(store.root, instance=actual["instance"], db=connection)
             existing = connection.execute("SELECT * FROM authoring_sessions WHERE intent_id=?", (intent["intent_id"],)).fetchone()
             if existing:
                 if json.loads(existing["approval_json"]) != receipt:

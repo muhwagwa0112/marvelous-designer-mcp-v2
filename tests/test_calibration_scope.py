@@ -35,7 +35,7 @@ def signed(value):
 
 
 class CalibrationAuthority:
-    def __init__(self, root, monkeypatch):
+    def __init__(self, root, monkeypatch, probe_id=cases.PROBE_ID):
         self.monkeypatch = monkeypatch
         self.runtime = root / "runtime"
         self.runtime.mkdir()
@@ -74,7 +74,7 @@ class CalibrationAuthority:
             "launch_record_sha256": digest(marker), "process_identity": self.process,
             "document_scope": scope.document_scope(self.observed), "project_path": "",
             "source_case_sha256": cases.source_case_sha256(),
-            "allowed_probes": [cases.PROBE_ID, cases.RAW_OBJ_PROBE_ID]}
+            "allowed_probes": [probe_id, cases.RAW_OBJ_PROBE_ID]}
         approval_scope = {key: self.observed[key] for key in ("instance", "document_id", "document_epoch")}
         approval_scope["output_roots"] = [str(self.output)]
         expiry = time.time() + 300
@@ -94,10 +94,11 @@ class CalibrationAuthority:
             connection.execute("INSERT INTO calibration_hosts VALUES(?,?)",
                                (self.host_id, canonical_bytes(policy).decode()))
         self.intent_id = "offline-rectangle"
-        result = calibration.acquire_calibration_lease(self.engine, host_id=self.host_id, intent_id=self.intent_id)
+        result = calibration.acquire_calibration_lease(self.engine, host_id=self.host_id,
+            intent_id=self.intent_id, probe_id=probe_id)
         self.lease_id = result["lease_id"]
         self.lease = json.loads(self.row()["payload_json"])
-        self.plan = calibration._rectangle_plan(self.lease)
+        self.plan = calibration._pattern_plan(self.lease)
         self.plan["capability_key"] = runtime_key(self.observed)
         self.plan = budget.with_admission_stages(self.plan)
 
@@ -281,6 +282,39 @@ for _name, _signatures in cases.SIGNATURES.items():
     getattr(SyntheticPatternApi, _name).__doc__ = "\n".join(sorted(_signatures))
 
 
+def test_asymmetric_case_keeps_separate_exact_claim_and_eleven_call_tail(tmp_path, monkeypatch):
+    import math
+    from marvd_mcp.shared.workflow_results import normalize_workflow_result
+    authority = CalibrationAuthority(tmp_path, monkeypatch, probe_id=cases.ASYMMETRIC_PROBE_ID)
+    envelope = authority.published()
+    claim = authority.admit()
+
+    class AsymmetricApi(SyntheticPatternApi):
+        def CreatePatternWithPoints(self, points):
+            self.calls.append("CreatePatternWithPoints")
+            assert points == list(cases.ASYMMETRIC_POINTS)
+            self.count += 1
+            return 0
+
+        def GetLineLength(self, index, segment):
+            self.calls.append("GetLineLength")
+            points = cases.ASYMMETRIC_POINTS
+            return math.dist(points[segment][:2], points[(segment + 1) % 5][:2])
+
+    for name, signatures in cases.SIGNATURES.items():
+        getattr(AsymmetricApi, name).__doc__ = "\n".join(sorted(signatures))
+    api = AsymmetricApi()
+    counter = budget.NativeCallBudget(58)
+    counter.used = 48  # Ten calls cannot cover this case's eleven-call tail.
+    refused = cases.asymmetric2d_v1(envelope["operation"]["kwargs"], budget.wrap(api, counter), claim=claim)
+    assert refused["status"] == "precondition_failed" and not api.calls and api.count == 0
+    result = cases.asymmetric2d_v1(envelope["operation"]["kwargs"], api, claim=claim)
+    assert result["status"] == "ok" and len(api.calls) == result[budget.RESULT]["used"] == 11
+    assert len(result["raw_segment_lengths"]) == 5 and result["physical_unit_qualified"] is False
+    assert normalize_workflow_result(cases.ASYMMETRIC_WORKFLOW, result, native_started=True)["status"] == "ok"
+    assert cases.rectangle2d_v1(envelope["operation"]["kwargs"], AsymmetricApi(), claim=claim)["status"] == "precondition_failed"
+
+
 def test_fixed_rectangle_uses_exactly_ten_synthetic_native_calls(authority):
     envelope = authority.published()
     claim = authority.admit()
@@ -356,7 +390,11 @@ def test_signed_rectangle_predecessor_issues_exactly_one_raw_export_lease(author
         "contract": "raw_export_option_observation_v1",
         "document_scope": scope.document_scope(authority.observed), "descriptor_fields": descriptors,
         "descriptor_sha256": digest(descriptors), "observed_option_types": EXPORT_FIELD_TYPES,
-        "defaults": option_values, "field_errors": {}, "physical_calibration_verified": False}
+        "defaults": option_values, "field_errors": {}, "physical_calibration_verified": False,
+        "export_return_contract": {"module": "export_api", "function": "ExportOBJW",
+            "callable": True, "signature_text":
+                "ExportOBJW(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]",
+            "rule": "ArtifactSet", "available": True}}
     option_id = str(uuid4())
     operation = {"kind": "workflow", "capability_id": "workflow." + WORKFLOW,
         "workflow": WORKFLOW, "module": None, "function": None, "args": [],
@@ -387,11 +425,13 @@ def test_signed_rectangle_predecessor_issues_exactly_one_raw_export_lease(author
         export = json.loads(connection.execute("SELECT payload_json FROM calibration_leases WHERE lease_id=?",
                                                (issued["lease_id"],)).fetchone()[0])
     plan = calibration._raw_obj_plan(export)
+    assert authority.lease["native_call_limit"] == 64  # Pattern reservation is unchanged.
+    assert export["native_call_limit"] == 128  # New exports include DTO calls.
     api = plan["operations"][0]
     assert api == {"kind": "api", "capability_id": "api.export_api.ExportOBJW", "workflow": None,
         "module": "export_api", "function": "ExportOBJW", "args": [str(authority.output / "rectangle-raw.obj"),
             {"$codec": "native", "type": "ImportExportOption", "fields": option_values}],
-        "kwargs": {budget.ARGUMENT: 64}}
+        "kwargs": {budget.ARGUMENT: 128}}
     assert plan["calibration"]["source_case_sha256"] == cases.source_case_sha256()
     assert export["predecessor_plan_sha256"] == digest(authority.plan)
     assert export["option_source_receipts"][0]["receipt_sha256"] == digest(option_receipt)

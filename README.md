@@ -104,6 +104,46 @@ Unknown restoration stays observe-only. No complete full-scene source or dedicat
 process supplier is installed by default. Product-supported absence, observed
 absence, and unobserved material/physics state remain distinct.
 
+`execution_scope.mode="generated_candidate"` is a separate disposable lifecycle.
+The native parent requires an approved batch action, an actually owned fresh
+process/document, protected original roots and a genuine initial ZPRJ save with
+its observed document-generation transition. It then uses the existing recipe,
+rest, simulation, measurement and export phases. This mode does not remove
+existing-document preservation errors or establish full owned-project restore.
+A settled child reports `generated_candidate_only`; it cannot report final
+editable delivery by itself.
+
+`NativeGarmentAuthoringFactory.advance_generated_batch` is the internal batch
+entry for a source-installed route. Its signed approved manifest freezes candidate
+specs, selection policy, output requirements, deadline and cumulative native-call
+reservations. SQLite binds each reserved action and child queue insertion in one
+transaction. Repeated advances observe the same actions; unknown work retains
+its reservation. Before acquiring a new candidate worker, the same transaction
+requires room for generation, both retirements, fresh verifier acquisition and
+final verification. The first candidate with fully verified final delivery wins.
+Generating-worker retirement, fresh verifier acquisition, exact-project semantic
+reopening and requested consumer comparisons remain mandatory. Their actual
+acquisition and semantic/delivery sources are not installed by default, so batch
+preflight reports the missing source before reserving or dispatching an action.
+The disposition implementation requires an approved lifecycle policy, the actual
+acquisition and native terminal journals, and the loaded immutable runtime's
+fence implementation. Broker revocation and a separate runtime database fence
+precede termination on the same held Windows process handle used to verify its
+creation time, executable and owner. Unknown native requests retain their original
+outcome, writer and reservations; disposal excludes their candidate artifacts.
+No uncertain external/consumer operation is treated as disposable scene work. JSON fields,
+an artifact hash or a signed coordinator record cannot supply these observations.
+
+The queued `domain.garment.generated_finalize` parent binds its actual broker job,
+native-call budget and writer to the selected project and fresh verifier's retained
+runtime source. It copies the authenticated selected ZPRJ into the verifier root
+and consumes an exact one-use import intent before checking the correlated path
+and document-generation transition. An installed same-session semantic source is
+required before that import. This parent currently grants no requested-format
+export or consumer operation and cannot produce successful final-delivery evidence;
+those integrations remain incomplete. Missing source or a confirmed reopen is
+reported separately from editable semantics and final quality.
+
 The installed `create_semantic_pattern` workflow accepts one named straight outer
 contour, proves a fresh native index before naming it, and reads back its actual
 geometry and edge addresses. `observe_pattern_binding` can refresh those semantic
@@ -218,6 +258,75 @@ source qualification. Every material sample is retained; bounded spatial lookup
 refuses excessive or ambiguous work. This route does not supply seam relations,
 atomic garment/avatar capture, or live repair authority. No current-host UV/3D
 calibration is installed by this implementation.
+Dense straight boundaries retain every original OBJ texture index and native
+boundary sample. Simplification identifies contiguous straight spans; the chosen
+transform still checks the original samples in both directions and checks full
+triangle coverage. Symmetric fits need independent anchors or a source-installed
+linear rule bound to the exact build and measurement profiles. An arbitrary
+first fit cannot select the material frame.
+
+The internal ordinary calibration entry is
+`calibration_resume.resume_calibration(engine, run_path=..., spec=...)`.
+Its frozen spec contains `run_id`, `launch_attempt_id`, `output_root` and
+`filename`; `specimen_probe="asymmetric_2d_v1"` selects the fixed five-point
+specimen instead of the rectangle. The specimen reserves eleven SDK calls
+before entry. The durable run file must be outside the new artifact root.
+Each call advances one stage or observes its existing intent. Confirmation
+tokens use the `host`, `rectangle` and `export` keys, including for an asymmetric
+specimen, and are never stored in that file. Export fields must be explicit and
+match an authenticated typed-options observation. Expiry prevents new work;
+it does not hide already authenticated results or renew authority.
+That read also captures the actual `ExportOBJW` signature and resolves its return
+contract. A fresh export lease requires the authenticated supported artifact-set
+contract; missing or unsupported metadata stops before consuming that lease.
+Preparation validates all explicit option values before freezing them. Set every
+available animation, ZIP and colorway export flag to `False` for the fixed single
+OBJ; observed defaults are field observations, not a valid export policy. An older
+invalid preparation may be corrected only before any export lease or submission
+exists, retaining the rejected values and the same intent. Valid frozen values and
+leased or submitted requests remain immutable.
+Ordinary API dispatch decodes approved `$codec:native` DTOs through the existing
+native codec, bound to the actual `ApiTypes` class descriptors. Constructors and
+property assignments count against the same native allowance, with the final
+readback reserved before export. Pattern probes retain their 64-call ceiling;
+new raw-export leases have a separate bounded 128-call allowance. For the observed
+38-field option shape, admission, DTO construction, export and fingerprints need
+75 actual entries. Existing leases and unknown exports retain their original
+approved limits and never acquire a replacement intent automatically.
+Direct exports retain the serialized native return before artifact inspection.
+The dispatcher and server authenticate the same absolute primary path, allowing
+Windows separator differences while preserving exact case, approved roots and
+the existing reparse, file identity and digest checks. Inspection failure still
+leaves the export unknown; it does not authorize a replay or adopt its files.
+
+Old-dispatcher recovery uses only an original, signed
+`Unknown workflow: authoring_context` response. The resident broker must attest
+the matching grant-admission implementation before the single bounded menu
+delivery. A durable activation marker blocks grants until the new signed source
+is observed. An uncertain click remains observation-only across restarts.
+`install_authoring` checks the entire selected native/server shared-module
+inventory before writing configuration; replacing only the registry is
+insufficient. An old resident broker requires an orderly restart before recovery.
+MD installations without Python Qt bindings also need an existing immutable
+binding-only bundle: pass `--qt-bundle <v3-bundle-directory>` and
+`--qt-bundle-id <canonical-manifest-digest>` to the ordinary authoring installer.
+The signed declaration verifies the manifest and binding files, then reuses the
+existing loader's actual host DLL, Python ABI and Qt version checks. It attaches
+the event filter to MD's existing GUI application; it does not create another
+Qt application or install that bundle's garment qualifications. Missing or
+incompatible bindings leave document ownership unavailable.
+
+`calibration_producer.produce_calibration_candidates` reads authenticated settled
+pattern and optional raw OBJ originals without another native call. It returns
+native-coordinate numerical fits and deterministic reference OBJ/spec bytes.
+Independent display-unit measurements, an actual reference import and its
+observed landmarks, and independent UV anchors remain separate inputs. These
+numerical candidates do not issue qualification records or register production
+sources. `calibration_reference.resume_reference_calibration` supports separate
+garment/avatar/joint exports only for a host explicitly approved with
+`reference_role_exports=True`, one settled panel, and one independently imported
+avatar. Each export has its own fixed options, durable intent and authenticated
+target catalogue; the three exports do not establish an atomic capture.
 If the source-owned stage hook refuses a request before transport entry, its
 explicit signed unpublished record releases only that pending reservation. A
 failed stage still cannot replay. Confirmed no-effect reads and unpublished

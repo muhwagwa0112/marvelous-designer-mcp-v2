@@ -77,7 +77,7 @@ def issue_policy(job, *, bridge, plan, record, capability_ids):
         "capability_ids": list(capability_ids), "native_limit": plan.spec.budget.native_calls,
         "expires_at": request["approval_receipt"]["expires_at"],
         "approval_sha256": digest(request["approval_receipt"])}
-    if plan.spec.execution_scope.mode == "owned_project":
+    if plan.spec.execution_scope.mode in {"owned_project", "generated_candidate"}:
         from ..garment_execution_scope import compile_execution_scope
         owned, diagnostics = compile_execution_scope(plan.spec, record.get("capabilities", {}))
         if diagnostics or not owned or owned["observation"]["instance"] != scope["instance"]:
@@ -85,7 +85,13 @@ def issue_policy(job, *, bridge, plan, record, capability_ids):
         if owned["observation"]["document"] != {"document_id": scope["document_id"],
                                                "generation": scope["document_generation"]}:
             raise ValueError("NATIVE_GARMENT_OWNED_LIFECYCLE_SCOPE_CHANGED")
-        grant["owned_project"] = owned
+        if plan.spec.execution_scope.mode == "generated_candidate":
+            from ..generated_worker_lifecycle import require_worker_not_fenced
+            require_worker_not_fenced(bridge.authority_root, instance=scope["instance"],
+                                     worker_id=owned["observation"]["worker_id"])
+            grant["generated_candidate"] = owned
+        else:
+            grant["owned_project"] = owned
     grant["signature"] = sign_mapping(grant, bridge.secret)
     return NativeGarmentPolicy(grant)
 
@@ -105,6 +111,11 @@ def _validated_session_grant(session):
             or grant["scope"].get("contracts_sha256") != digest(session.bridge.bindings)
             or grant["scope"].get("runtime_fingerprint") != runtime_fingerprint(session._runtime_snapshot)):
         raise ValueError("NATIVE_GARMENT_GRANT_REJECTED")
+    if grant.get("generated_candidate") is not None:
+        from ..generated_worker_lifecycle import require_worker_not_fenced
+        require_worker_not_fenced(session.bridge.authority_root,
+            instance=session.instance.to_dict(),
+            worker_id=grant["generated_candidate"]["observation"]["worker_id"])
     NativeJobBudget.require_active(session, job_id=grant["job_id"], limit=grant["native_limit"])
     return grant
 
@@ -117,6 +128,9 @@ def admit_native_garment_scope(session, grant, snapshot):
     expected = {key: grant["scope"][key] for key in native_scope(session, snapshot)}
     if canonical_bytes(native_scope(session, snapshot)) != canonical_bytes(expected):
         raise ValueError("NATIVE_GARMENT_DOCUMENT_CHANGED_BEFORE_ENTRY")
+    if grant.get("generated_candidate") is not None:
+        from ..generated_scope import admit_generated_scope
+        admit_generated_scope(session, grant, snapshot)
     session._native_garment_admission = (digest(grant), session.document_id, session.document_generation)
 
 

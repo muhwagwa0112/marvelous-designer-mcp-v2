@@ -15,6 +15,7 @@ from uuid import UUID
 from .artifacts.paths import InspectionLimits, checked_path, file_record
 from .presets.export_profiles import ExportError
 from .security import verify_mapping
+from .shared.api_returns import exact_primary_path_returned
 from .shared.authoring_refs import resolve_operation, validate_plan_refs
 from .shared.authoring_scope import GRANT_FIELDS, authority_root, validate_legacy_request
 from .shared.codec import digest, loads
@@ -133,8 +134,7 @@ class OrdinaryArtifactAuthority:
         path = checked_path(Path(operation["args"][0]), roots)
         returned = receipt.get("result")
         returned = [returned] if type(returned) is str else returned
-        _require(type(returned) is list and str(path) in returned
-                 and all(type(value) is str for value in returned), "ORDINARY_ARTIFACT_NATIVE_PATH_MISMATCH")
+        _require(exact_primary_path_returned(str(path), returned), "ORDINARY_ARTIFACT_NATIVE_PATH_MISMATCH")
         artifacts = receipt.get("artifacts")
         _require(type(artifacts) is list and 0 < len(artifacts) <= self.limits.max_files,
                  "ORDINARY_ARTIFACT_SIGNED_HASH_REQUIRED")

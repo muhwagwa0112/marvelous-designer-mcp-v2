@@ -309,11 +309,13 @@ class GarmentBudget(SpecModel):
 
 class GarmentExecutionScope(SpecModel):
     """Requested lifecycle only. Native ownership evidence is never public input."""
-    mode: Literal["existing_document", "owned_project"] = "existing_document"
+    mode: Literal["existing_document", "owned_project", "generated_candidate"] = "existing_document"
     output_root: str | None = None
 
     @model_validator(mode="after")
     def absolute_root(self):
+        if self.mode == "generated_candidate" and self.output_root is None:
+            raise ValueError("GARMENT_GENERATED_OUTPUT_ROOT_REQUIRED")
         if self.output_root is not None:
             from pathlib import Path
             if not self.output_root or not Path(self.output_root).is_absolute():

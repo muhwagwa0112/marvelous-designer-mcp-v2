@@ -62,7 +62,10 @@ def _kill_tree(child: subprocess.Popen) -> None:
     child.kill()
 
 
-def invoke_dispatcher(pid: int, request_id: str, *, timeout: float) -> None:
+def invoke_dispatcher(pid: int, request_id: str, *, timeout: float,
+                      refresh_registry: bool = False) -> None:
+    if type(refresh_registry) is not bool:
+        raise BootstrapError("Invalid registry refresh option", delivery_uncertain=False)
     if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
         raise BootstrapError("Bootstrap deadline expired", delivery_uncertain=False)
     deadline = time.monotonic() + timeout
@@ -79,7 +82,8 @@ def invoke_dispatcher(pid: int, request_id: str, *, timeout: float) -> None:
         raise BootstrapError(
             "UI bootstrap worker could not start", delivery_uncertain=False
         ) from error
-    payload = json.dumps({"pid": pid, "request_id": request_id, "timeout": timeout}).encode()
+    payload = json.dumps({"pid": pid, "request_id": request_id, "timeout": timeout,
+                          "refresh_registry": refresh_registry}).encode()
     timed_out = False
     try:
         output, _ = child.communicate(payload, timeout=max(0.0, deadline - time.monotonic()))
@@ -137,6 +141,9 @@ def _main() -> None:
         with desktop_input_lock(payload["timeout"]):
             emit("connect")
             automation = UIAutomation(payload["pid"])
+            if payload.get("refresh_registry") is True:
+                emit("plugin_registry_refresh")
+                automation._refresh_plugin_registry()
             automation.invoke_dispatcher(
                 request_id,
                 before_dispatch=lambda: emit("dispatch_attempted"),

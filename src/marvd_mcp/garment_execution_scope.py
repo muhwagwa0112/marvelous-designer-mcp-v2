@@ -27,6 +27,9 @@ def canonical_spec(spec):
 
 
 def preserve_capability(spec):
+    if spec.execution_scope.mode == "generated_candidate":
+        from .generated_scope import CAPABILITY
+        return CAPABILITY
     return OWNED_PRESERVE_CAPABILITY if spec.execution_scope.mode == "owned_project" else "authoring.preserve"
 
 
@@ -121,6 +124,9 @@ def _owned_observation(spec, capability):
 def compile_execution_scope(spec, capabilities):
     """Return immutable source binding and all pre-mutation scope diagnostics."""
     mode = spec.execution_scope.mode
+    if mode == "generated_candidate":
+        from .generated_scope import compile_generated_scope
+        return compile_generated_scope(spec, capabilities)
     preservation = capabilities.get(preserve_capability(spec), {})
     diagnostics = []
     if mode == "existing_document":
@@ -177,7 +183,8 @@ def require_runtime_execution_scope(plan, job_context, session):
     if diagnostics:
         raise ValueError(diagnostics[0]["reason_code"])
     observed = getattr(job_context, "execution_scope_observation", None)
-    prefix = "GARMENT_OWNED_PROJECT" if plan.spec.execution_scope.mode == "owned_project" else "GARMENT_EXISTING_DOCUMENT"
+    prefix = ("GENERATED_CANDIDATE" if plan.spec.execution_scope.mode == "generated_candidate" else
+              "GARMENT_OWNED_PROJECT" if plan.spec.execution_scope.mode == "owned_project" else "GARMENT_EXISTING_DOCUMENT")
     if not isinstance(observed, ObservedSnapshot) or observed.source is not session:
         raise ValueError(prefix + "_CURRENT_SOURCE_REQUIRED")
     if canonical_bytes(observed.value) != canonical_bytes(expected["observation"]):
@@ -188,6 +195,10 @@ def require_runtime_execution_scope(plan, job_context, session):
     current = {"document_id": session.document_id, "generation": session.document_generation}
     if current != actual["document"]:
         from .native_runtime import NativeSession
+        if plan.spec.execution_scope.mode == "generated_candidate" and type(session) is NativeSession:
+            from .generated_scope import validate_generated_transition
+            validate_generated_transition(session, expected["observation_sha256"])
+            return expected
         if plan.spec.execution_scope.mode != "owned_project" or type(session) is not NativeSession:
             raise ValueError(prefix + "_SESSION_SCOPE_CHANGED")
         # Only the concrete adapter's signed-grant + verified durable restoration

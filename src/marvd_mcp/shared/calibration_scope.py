@@ -20,6 +20,11 @@ from .codec import canonical_bytes, digest, loads, verify
 from . import native_call_budget as budget
 
 CONTRACT = "disposable_calibration_v1"
+# Export includes native DTO construction/setters and mandatory observations.
+# The observed 38-field DTO costs 40 calls including ExportOBJW; observed
+# admission/outer reads add 35 (75 total). Pattern cases retain their 64 cap.
+DEFAULT_EXPORT_JOB_CALLS = 128
+MAX_EXPORT_JOB_CALLS = 128
 _NATIVE_CLAIM_ISSUER = object()
 
 
@@ -52,9 +57,10 @@ def _secret(root):
 
 def has_installed_calibration_operation(plan):
     """Recognize reserved cases even if a caller omitted their lease metadata."""
-    from .calibration_cases import WORKFLOW
+    from .calibration_cases import PATTERN_CASES
     return "calibration" in plan or any(
-        op.get("workflow") == WORKFLOW for op in plan.get("operations", ())
+        op.get("workflow") in {row[0] for row in PATTERN_CASES.values()}
+        for op in plan.get("operations", ())
     )
 
 
@@ -140,7 +146,7 @@ def require_live_calibration_binding(lease, *, instance, observation, runtime_ro
 
 
 def _operation_shape(plan, lease):
-    from .calibration_cases import WORKFLOW, PROBE_ID, RAW_OBJ_PROBE_ID, MAX_JOB_CALLS
+    from .calibration_cases import PATTERN_CASES, pattern_case, RAW_EXPORT_PROBES, MAX_JOB_CALLS, ROLE_EXPORT_PROBES
     budget.require_admission_plan(plan)
     operations = plan.get("operations")
     _require(type(operations) is list and len(operations) == 2,
@@ -150,7 +156,8 @@ def _operation_shape(plan, lease):
     base = {"contract": CONTRACT, "lease_id": lease["lease_id"],
             "probe_id": lease["probe_id"], "source_case_sha256": lease["source_case_sha256"]}
     limit = lease["native_call_limit"]
-    _require(type(limit) is int and 1 <= limit <= MAX_JOB_CALLS
+    maximum = MAX_EXPORT_JOB_CALLS if lease["probe_id"] in RAW_EXPORT_PROBES else MAX_JOB_CALLS
+    _require(type(limit) is int and 1 <= limit <= maximum
              and plan[budget.RESULT]["limit"] == limit,
              "CALIBRATION_JOB_BUDGET_CHANGED")
     _require(plan.get("expected_document_scope") == {
@@ -159,15 +166,18 @@ def _operation_shape(plan, lease):
              "CALIBRATION_EXPECTED_SCOPE_CHANGED")
     _require(op.get("kwargs", {}).get(budget.ARGUMENT) ==
              budget.remaining_ref(plan["stage_ids"][0]), "CALIBRATION_BUDGET_CHAIN_CHANGED")
-    if lease["probe_id"] == PROBE_ID:
+    if lease["probe_id"] in PATTERN_CASES:
+        WORKFLOW = pattern_case(lease["probe_id"])["workflow"]
         expected = {"kind": "workflow", "capability_id": "workflow." + WORKFLOW,
                     "workflow": WORKFLOW, "module": None, "function": None, "args": [],
                     "kwargs": {"lease_id": lease["lease_id"],
                                "source_case_sha256": lease["source_case_sha256"],
                                "output_root": lease["output_root"],
                                budget.ARGUMENT: op["kwargs"][budget.ARGUMENT]}}
-    elif lease["probe_id"] == RAW_OBJ_PROBE_ID:
+    elif lease["probe_id"] in RAW_EXPORT_PROBES:
         require_export_option_source(lease, runtime_root=lease["host_policy"]["runtime_root"])
+        if lease["probe_id"] in ROLE_EXPORT_PROBES:
+            require_reference_target_source(lease, runtime_root=lease["host_policy"]["runtime_root"])
         base.update({key: lease[key] for key in ("predecessor_request_id",
                     "predecessor_intent_id", "predecessor_plan_sha256")})
         expected = {"kind": "api", "capability_id": "api.export_api.ExportOBJW",
@@ -237,6 +247,49 @@ def require_export_option_source(lease, *, runtime_root):
              "CALIBRATION_OPTION_OBSERVATION_CHANGED")
 
 
+def require_reference_target_source(lease, *, runtime_root):
+    """Authenticate fixed native catalogue originals without issuing another read."""
+    from .calibration_targets import WORKFLOW, CALL_LIMIT
+    from .protocol import strict_uuid
+    source = lease.get("reference_target_source", {})
+    request_id = strict_uuid(source.get("request_id"))
+    root = Path(runtime_root)
+    request = loads((root / "transport_requests" / (request_id + ".json")).read_bytes())
+    receipt = loads((root / "responses" / (request_id + ".json")).read_bytes())
+    operation = {"kind": "workflow", "capability_id": "workflow." + WORKFLOW,
+                 "workflow": WORKFLOW, "module": None, "function": None,
+                 "args": [], "kwargs": {budget.ARGUMENT: CALL_LIMIT}}
+    _require(all(_legacy_verified(value, _secret(root)) for value in (request, receipt))
+             and digest(request) == source.get("request_sha256")
+             and digest(receipt) == source.get("receipt_sha256")
+             and request.get("protocol_version") == 2 and request.get("risk") == "read_only"
+             and request.get("operation") == operation and "authoring_context" not in request
+             and all(receipt.get(key) == request.get(key) for key in
+                     ("request_id", "protocol_version", "session_id", "target_pid", "target_instance"))
+             and receipt.get("capability_id") == operation["capability_id"]
+             and receipt.get("status") == "ok" and receipt.get("changed") is False
+             and receipt.get("effect_state") == "none" and receipt.get("postcondition_state") == "passed"
+             and receipt.get("evidence_origin") == "md_native" and receipt.get("native_started") is True
+             and receipt.get("native_execution") == {"contract": "ordinary_fixed_reference_targets_v1",
+                 "operation_sha256": digest(operation), "source_case_sha256": None, "lease_id": None},
+             "CALIBRATION_REFERENCE_TARGET_ORIGINAL_INVALID")
+    budget.validate_report(receipt.get(budget.RESULT), limit=CALL_LIMIT)
+    scope = {key: lease[key] for key in ("instance", "document_id", "document_epoch", "runtime_key")}
+    value = receipt.get("result", {})
+    targets = value.get("targets")
+    _require(value.get("contract") == "raw_calibration_reference_targets_v1"
+             and value.get("document_scope") == scope and request.get("target_instance") == scope["instance"]
+             and targets == lease.get("reference_targets") and type(targets) is dict
+             and set(targets) == {"garment", "avatar"}
+             and all(type(rows) is list and len(rows) == 1 and type(rows[0]) is dict
+                     and rows[0].get("native_index") == 0 and type(rows[0].get("native_name")) is str
+                     and bool(rows[0]["native_name"]) for rows in targets.values())
+             and value.get("targets_sha256") == digest(targets)
+             and value.get("physical_calibration_verified") is False,
+             "CALIBRATION_REFERENCE_TARGET_BINDING_CHANGED")
+    return targets
+
+
 def bind_calibration_intent(connection, *, intent, approval_receipt, observed, grant_id):
     metadata = intent["plan"].get("calibration")
     _require(type(metadata) is dict and metadata.get("contract") == CONTRACT,
@@ -247,13 +300,14 @@ def bind_calibration_intent(connection, *, intent, approval_receipt, observed, g
     require_live_calibration_binding(lease, instance=observed["instance"],
                                     observation=observed, runtime_root=intent["runtime_root"])
     _require(row["intent_id"] == intent["intent_id"], "CALIBRATION_STABLE_INTENT_CHANGED")
-    expected_risk = "external" if lease["probe_id"] == "raw_obj_export_v1" else "mutating"
+    from .calibration_cases import RAW_EXPORT_PROBES
+    expected_risk = "external" if lease["probe_id"] in RAW_EXPORT_PROBES else "mutating"
     _require(approval_receipt["risk"] == expected_risk, "CALIBRATION_APPROVAL_RISK_CHANGED")
     roots = [Path(root).resolve() for root in approval_receipt["scope"]["output_roots"]]
     output = Path(lease["output_root"]).resolve()
     _require(any(root == output or root in output.parents for root in roots),
              "CALIBRATION_OUTPUT_NOT_APPROVED")
-    if lease["probe_id"] == "raw_obj_export_v1":
+    if lease["probe_id"] in RAW_EXPORT_PROBES:
         require_settled_calibration_predecessor(connection, lease, observed,
                                               runtime_root=intent["runtime_root"])
     changed = connection.execute(
@@ -290,11 +344,12 @@ def _claim(connection, *, request, plan, grant, instance, observation, runtime_r
              and row["grant_id"] == grant["grant_id"], "CALIBRATION_APPROVAL_CHANGED")
     operation = request["operation"]
     allowance = operation.get("kwargs", {}).get(budget.ARGUMENT)
-    minimum = 10 if probe_id == "rectangle_2d_v1" else 1
+    from .calibration_cases import PATTERN_CASES, pattern_case, RAW_EXPORT_PROBES
+    minimum = pattern_case(probe_id)["minimum_raw_calls"] if probe_id in PATTERN_CASES else 1
     _require(type(allowance) is int and minimum <= allowance <= lease["native_call_limit"],
              "CALIBRATION_REMAINING_BUDGET_INSUFFICIENT")
     # admit_native already compared the resolved operation with the signed plan.
-    if probe_id == "raw_obj_export_v1":
+    if probe_id in RAW_EXPORT_PROBES:
         path = Path(lease["raw_obj_path"])
         _require(path.parent == Path(lease["output_root"]) and not path.exists(),
                  "CALIBRATION_FRESH_OBJ_PATH_REQUIRED")
@@ -315,16 +370,16 @@ def _claim(connection, *, request, plan, grant, instance, observation, runtime_r
 
 
 def claim_native_calibration_scope(connection, **kwargs):
-    return _claim(connection, probe_id="rectangle_2d_v1", **kwargs)
+    return _claim(connection, probe_id=kwargs["plan"]["calibration"]["probe_id"], **kwargs)
 
 
 def claim_native_export_scope(connection, **kwargs):
-    return _claim(connection, probe_id="raw_obj_export_v1", **kwargs)
+    return _claim(connection, probe_id=kwargs["plan"]["calibration"]["probe_id"], **kwargs)
 
 
-def require_native_calibration_claim(claim, checked_args):
+def require_native_calibration_claim(claim, checked_args, *, probe_id="rectangle_2d_v1"):
     _require(type(claim) is NativeCalibrationClaim and claim._issuer is _NATIVE_CLAIM_ISSUER
-             and claim.probe_id == "rectangle_2d_v1", "CALIBRATION_NATIVE_CLAIM_REQUIRED")
+             and claim.probe_id == probe_id, "CALIBRATION_NATIVE_CLAIM_REQUIRED")
     _require(all(getattr(claim, key) == checked_args.get(key) for key in
                  ("lease_id", "source_case_sha256", "output_root")),
              "CALIBRATION_NATIVE_CLAIM_SCOPE_CHANGED")
@@ -334,7 +389,8 @@ def require_native_calibration_claim(claim, checked_args):
     return claim
 
 
-def require_settled_calibration_predecessor(connection, lease, observation, *, runtime_root):
+def require_settled_calibration_predecessor(connection, lease, observation, *, runtime_root,
+                                           historical=False):
     """Recheck immutable authenticated journal bytes, not a caller's success JSON."""
     row = connection.execute(
         "SELECT l.*,d.state AS dispatch_state,d.envelope_json,d.receipt_json,d.settlement_json,"
@@ -344,7 +400,7 @@ def require_settled_calibration_predecessor(connection, lease, observation, *, r
         "JOIN authoring_sessions s ON s.intent_id=l.intent_id WHERE l.request_id=?",
         (lease["predecessor_request_id"],)).fetchone()
     _require(row is not None and row["state"] == "settled" and row["dispatch_state"] == "settled"
-             and row["entered_at"] is not None and not row["revoked"],
+             and row["entered_at"] is not None and (historical is True or not row["revoked"]),
              "CALIBRATION_PREDECESSOR_UNCONFIRMED")
     previous = loads(row["payload_json"])
     request, receipt, projection, parent = [loads(row[key]) for key in
@@ -358,7 +414,8 @@ def require_settled_calibration_predecessor(connection, lease, observation, *, r
              and loads((root / "responses" / (request["request_id"] + ".json")).read_bytes()) == receipt,
              "CALIBRATION_PREDECESSOR_ORIGINAL_CHANGED")
     scope = document_scope(observation)
-    _require(previous["probe_id"] == "rectangle_2d_v1"
+    from .calibration_cases import PATTERN_CASES, pattern_case
+    _require(previous["probe_id"] in PATTERN_CASES
              and all(previous[key] == lease[key] == scope[key] for key in scope)
              and row["intent_id"] == lease["predecessor_intent_id"]
              and row["plan_sha256"] == lease["predecessor_plan_sha256"] == digest(parent["plan"])
@@ -380,7 +437,7 @@ def require_settled_calibration_predecessor(connection, lease, observation, *, r
                  "operation_sha256": digest(request["operation"]),
                  "source_case_sha256": previous["source_case_sha256"],
                  "lease_id": previous["lease_id"]}
-             and request["operation"].get("workflow") == "calibration_rectangle_2d_v1"
+             and request["operation"].get("workflow") == pattern_case(previous["probe_id"])["workflow"]
              and receipt.get("native_started") is True
              and all(receipt.get(key) == request.get(key) for key in
                      ("session_id", "protocol_version", "target_pid"))

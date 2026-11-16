@@ -3,12 +3,12 @@
 Geometry fits are candidates. Only an independently calibrated, exact-runtime
 source may attach their results to the garment rest observer.
 """
-from collections import Counter, defaultdict
 from copy import deepcopy
 import math
 
 from .garment_rest import RestCaptureUnavailable, _source_paths
-from .garment_uv_rest import GarmentUVRestObserver, map_uv_panel
+from .garment_uv_rest import GarmentUVRestObserver
+from . import uv_boundary_alignment as alignment
 from .host_measurement_capture import collect_read
 from .presets.export_profiles import ExportError
 from .scene.snapshots import ObservedSnapshot
@@ -49,109 +49,41 @@ def parse_linear_native_contour(raw, expected_name):
             "unit": None}
 
 
+def _boundary_result(function, *args, **kwargs):
+    try:
+        return function(*args, **kwargs)
+    except alignment.UVBoundaryError as error:
+        raise RestCaptureUnavailable(error.reason_code) from error
+
+
 def ordered_uv_boundary(mesh):
-    """Walk the actual vt adjacency, retaining original texture index lineage."""
-    texcoords, edges = mesh.get("texture_coordinates"), Counter()
-    faces, face_corners = mesh.get("faces"), mesh.get("face_corners")
-    _require(type(texcoords) is list and texcoords and type(faces) is list and faces
-             and type(face_corners) is list and len(face_corners) == len(faces),
-             "UV_BOUNDARY_FACE_CORNERS_REQUIRED")
-    _require(len(faces) <= 250000, "UV_BOUNDARY_FACE_BUDGET_EXCEEDED")
-    for face, corners in zip(faces, face_corners, strict=True):
-        _require(len(face) == len(corners) == 3, "UV_BOUNDARY_TRIANGLES_REQUIRED")
-        ids = []
-        for vertex, corner in zip(face, corners, strict=True):
-            _require(type(corner) is list and len(corner) == 3 and corner[0] == vertex
-                     and type(corner[1]) is int and 0 <= corner[1] < len(texcoords),
-                     "UV_BOUNDARY_FACE_CORNER_INVALID")
-            ids.append(corner[1])
-        _require(len(set(ids)) == 3, "UV_BOUNDARY_DEGENERATE_TRIANGLE")
-        edges.update(tuple(sorted((a, b))) for a, b in zip(ids, ids[1:]+ids[:1]))
-    _require(edges and all(count <= 2 for count in edges.values()), "UV_BOUNDARY_NONMANIFOLD")
-    adjacency = defaultdict(set)
-    for (a, b), count in edges.items():
-        if count == 1:
-            adjacency[a].add(b)
-            adjacency[b].add(a)
-    _require(adjacency and len(adjacency) <= 4096
-             and all(len(neighbors) == 2 for neighbors in adjacency.values()),
-             "UV_BOUNDARY_CLOSED_LOOP_REQUIRED")
-    start = min(adjacency)
-    ordered, visited, previous, current = [], set(), None, start
-    while True:
-        _require(current not in visited, "UV_BOUNDARY_REVISITED_VERTEX")
-        ordered.append(current)
-        visited.add(current)
-        candidates = sorted(adjacency[current] - ({previous} if previous is not None else set()))
-        next_index = candidates[0]
-        if next_index == start:
-            break
-        previous, current = current, next_index
-    _require(len(ordered) == len(adjacency), "UV_BOUNDARY_MULTIPLE_LOOPS_UNSUPPORTED")
-    points = [list(_point(texcoords[index])) for index in ordered]
-    return ordered, points
+    return _boundary_result(alignment.ordered_uv_boundary, mesh)
 
 
 def affine_from_three(uv, xy):
-    (u0, v0), (u1, v1), (u2, v2) = uv
-    det = (u1-u0)*(v2-v0) - (u2-u0)*(v1-v0)
-    _require(math.isfinite(det) and abs(det) > 1e-12, "UV_ANCHORS_COLLINEAR")
-    result = []
-    for axis in (0, 1):
-        d1, d2 = xy[1][axis]-xy[0][axis], xy[2][axis]-xy[0][axis]
-        a = (d1*(v2-v0)-d2*(v1-v0))/det
-        b = ((u1-u0)*d2-(u2-u0)*d1)/det
-        result.append([a, b, xy[0][axis]-a*u0-b*v0])
-    _require(all(math.isfinite(x) for row in result for x in row), "UV_AFFINE_NONFINITE")
-    return result
+    return _boundary_result(alignment.affine_from_three, uv, xy)
 
 
 def transform2(matrix, point):
-    u, v = point
-    return [a*u+b*v+c for a, b, c in matrix]
+    return alignment.transform2(matrix, point)
 
 
-def unique_boundary_transform(uv_boundary, native_mm_boundary, tolerance_mm):
-    uv_boundary = [list(_point(p)) for p in uv_boundary]
-    native_mm_boundary = [list(_point(p)) for p in native_mm_boundary]
-    n = len(uv_boundary)
-    _require(n == len(native_mm_boundary) and 4 <= n <= 256,
-             "UV_BOUNDARY_NATIVE_LAYOUT_UNSUPPORTED")
-    _require(type(tolerance_mm) in (int, float) and math.isfinite(tolerance_mm)
-             and 0 < tolerance_mm <= .1, "UV_MEASURED_TOLERANCE_REQUIRED")
-    anchors = next(([(i+j) % n for j in (0, 1, 2)] for i in range(n)
-        if abs((uv_boundary[(i+1) % n][0]-uv_boundary[i][0]) *
-               (uv_boundary[(i+2) % n][1]-uv_boundary[i][1]) -
-               (uv_boundary[(i+2) % n][0]-uv_boundary[i][0]) *
-               (uv_boundary[(i+1) % n][1]-uv_boundary[i][1])) > 1e-12), None)
-    _require(anchors is not None, "UV_BOUNDARY_DEGENERATE")
-    candidates = []
-    for direction in (1, -1):
-        for shift in range(n):
-            target = [native_mm_boundary[(shift+direction*i) % n] for i in range(n)]
-            matrix = affine_from_three([uv_boundary[i] for i in anchors], [target[i] for i in anchors])
-            errors = [math.dist(transform2(matrix, p), q)
-                      for p, q in zip(uv_boundary, target, strict=True)]
-            if max(errors) <= tolerance_mm:
-                candidates.append((matrix, max(errors)))
-    _require(len(candidates) == 1, "UV_NATIVE_TRANSFORM_AMBIGUOUS_OR_UNQUALIFIED")
-    return candidates[0]
+def unique_boundary_transform(uv_boundary, native_mm_boundary, tolerance_mm, *,
+                              simplification_tolerance_uv=None, texture_coordinates=None,
+                              anchors=(), linear_rule=None):
+    return _boundary_result(alignment.unique_boundary_transform,
+        uv_boundary, native_mm_boundary, tolerance_mm,
+        simplification_tolerance_uv=simplification_tolerance_uv,
+        texture_coordinates=texture_coordinates, anchors=anchors, linear_rule=linear_rule)
 
 
-def current_uv_geometry_candidate(mesh, native_mm_boundary, tolerance_mm, *, source_paths_sha256):
-    _require(mesh.get("source_artifact"), "UV_CURRENT_PARTITION_ARTIFACT_REQUIRED")
-    source_indices, boundary = ordered_uv_boundary(mesh)
-    matrix, maximum_error = unique_boundary_transform(boundary, native_mm_boundary, tolerance_mm)
-    determinant = matrix[0][0]*matrix[1][1] - matrix[0][1]*matrix[1][0]
-    candidate = {"uv_to_pattern_mm": matrix,
-        "orientation": "preserved" if determinant > 0 else "mirrored",
-        "tolerance_mm": tolerance_mm, "native_contours_mm": [native_mm_boundary],
-        "source_paths_sha256": source_paths_sha256, "grainline": None}
-    coverage = map_uv_panel(mesh, candidate)
-    return {"candidate": candidate, "coverage": coverage,
-            "source_boundary_vt_indices": source_indices,
-            "maximum_boundary_residual_mm": maximum_error,
-            "physical_units_verified": False, "independent_transform_verified": False}
+def current_uv_geometry_candidate(mesh, native_mm_boundary, tolerance_mm, *,
+                                  source_paths_sha256, anchors=(), linear_rule=None,
+                                  simplification_tolerance_uv=None):
+    return _boundary_result(alignment.current_uv_geometry_candidate,
+        mesh, native_mm_boundary, tolerance_mm, source_paths_sha256=source_paths_sha256,
+        anchors=anchors, linear_rule=linear_rule,
+        simplification_tolerance_uv=simplification_tolerance_uv)
 
 
 class NativeContourUVQualificationSource:
@@ -205,6 +137,27 @@ class NativeContourUVQualificationSource:
                  "UV_INDEPENDENT_TRANSFORM_CALIBRATION_REQUIRED")
         return calibration, selected["evidence_id"], unit
 
+    def _linear_rule(self, calibration):
+        # This row comes from select_build_contract(), not self.calibration or
+        # a caller's observation JSON. Exact profile binding includes options,
+        # exporter binding and coordinate settings used by the current source.
+        row = calibration.get("linear_rule")
+        if row is None:
+            return None
+        profiles = {role: digest(config) for role, config in self.measurement.configs.items()}
+        _require(type(row) is dict and row.get("measurement_profiles") == profiles,
+                 "UV_LINEAR_RULE_EXPORT_PROFILE_CHANGED")
+        receipts = row.get("validation_receipts")
+        _require(type(receipts) is list and receipts
+                 and all(type(receipt) is dict and receipt for receipt in receipts),
+                 "UV_LINEAR_RULE_INDEPENDENT_REFERENCE_REQUIRED")
+        tolerance = row.get("tolerance_mm")
+        _require(type(tolerance) in (int, float) and math.isfinite(tolerance)
+                 and 0 < tolerance <= calibration["tolerance_mm"],
+                 "UV_LINEAR_RULE_TOLERANCE_UNQUALIFIED")
+        return alignment.CalibratedLinearRule(
+            row.get("uv_displacements"), row.get("native_displacements_mm"), tolerance)
+
     def __call__(self, context, observation=None):
         try:
             return self._observe(context, observation)
@@ -238,6 +191,7 @@ class NativeContourUVQualificationSource:
             sample_id = observation["artifacts"]["garment"]["sha256"]
         panels, receipts = {}, []
         tolerance = calibration["tolerance_mm"]
+        linear_rule = self._linear_rule(calibration)
         from .shared.native_grainline import installed_angle_bases, _observed_vector
         angle_bases = [basis for basis in installed_angle_bases() if all(
             getattr(basis, key) == unit[key] for key in ("executable_sha256", "md_build", "python_abi"))]
@@ -304,13 +258,18 @@ class NativeContourUVQualificationSource:
                 _require(target.get("native_index") == index and target.get("native_name") == native_name,
                          "UV_NATIVE_TARGET_CHANGED")
                 candidate = current_uv_geometry_candidate(mesh, points, tolerance,
-                    source_paths_sha256=digest(paths))
+                    source_paths_sha256=digest(paths), linear_rule=linear_rule)
                 _require(candidate["candidate"]["orientation"] == calibration["orientation"],
                          "UV_CURRENT_ORIENTATION_CHANGED")
                 grain = row["grainline"]
                 row.update(candidate["candidate"], native_target=deepcopy(target),
                     boundary_validation={key: candidate[key] for key in (
-                        "source_boundary_vt_indices", "maximum_boundary_residual_mm")})
+                        "source_boundary_vt_indices", "source_corner_vt_indices",
+                        "source_boundary_vt_spans", "native_boundary_point_spans",
+                        "alignment_shift", "alignment_direction", "geometric_candidate_count",
+                        "proposal_tolerance_uv", "maximum_boundary_residual_mm")})
+                row["boundary_validation"]["installed_linear_rule_sha256"] = (
+                    digest(calibration["linear_rule"]) if linear_rule is not None else None)
                 row["grainline"] = grain
             panels[name] = row
         _require(self.measurement.current_scope(context)[1] == scope,

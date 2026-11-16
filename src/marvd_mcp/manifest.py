@@ -28,7 +28,8 @@ AUTHORING_ONLY_WORKFLOWS = frozenset({
     "place_graphic", "morph_patterns", "delete_patterns", "pattern_bounds_3d", "api_batch",
     "simulate_for", "observe_pattern_binding", "create_semantic_pattern", "semantic_sew", "set_semantic_grainline",
     "observe_semantic_arrangement", "arrange_semantic_pattern", "observe_material_inventory",
-    "calibration_rectangle_2d_v1", "observe_export_options_readonly_v1",
+    "calibration_rectangle_2d_v1", "calibration_asymmetric_2d_v1", "observe_export_options_readonly_v1",
+    "observe_calibration_targets_v1",
 })
 EXTERNAL_WORDS = ("rest", "connect", "publish", "upload", "download", "goz", "ai")
 RISK_SEVERITY = (Risk.READ_ONLY, Risk.MUTATING, Risk.DESTRUCTIVE, Risk.EXTERNAL)

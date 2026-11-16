@@ -248,7 +248,8 @@ def _replace_mcp_table(raw: bytes, name: str, entry: dict[str, Any]) -> bytes:
     return (b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b"") + result.encode("utf-8")
 
 
-def install_authoring(name: str = "marvd", *, replace_existing: bool = False) -> dict[str, Any]:
+def install_authoring(name: str = "marvd", *, replace_existing: bool = False,
+                      qt_bundle: Path | None = None, qt_bundle_id: str | None = None) -> dict[str, Any]:
     """Register ordinary resident authoring without changing candidate registrations."""
     if not name or name.startswith("-"):
         raise ValueError("A nonempty MCP server name that does not start with '-' is required")
@@ -257,6 +258,22 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
         raise RuntimeError("Authoring installation requires the default MARVD_MCP_STATE root")
     if not DISPATCHER_PATH.is_file():
         raise FileNotFoundError(DISPATCHER_PATH)
+    if (qt_bundle is None) != (qt_bundle_id is None):
+        raise ValueError("Authoring Qt requires both --qt-bundle and --qt-bundle-id")
+    from .shared.ordinary_qt import CONTRACT as QT_CONTRACT, FILENAME as QT_FILENAME, verify_declaration
+    qt_path = root / QT_FILENAME
+    qt_bytes = qt_path.read_bytes() if qt_path.exists() else None
+    qt_declaration = None
+    if qt_bundle is not None:
+        qt_declaration = {"contract": QT_CONTRACT, "runtime_root": str(root),
+            "bundle_root": str(qt_bundle.resolve(strict=True)), "bundle_id": qt_bundle_id,
+            "loader_sha256": sha256_file(Path(__file__).parent / "qt_dependencies.py"), "signature": None}
+        loader, _ = verify_declaration(qt_declaration, runtime_root=root)
+        from .config import MD_EXE
+        from .shared.bootstrap import executable_version_resource
+        for dll_name in loader.HOST_QT_DLLS:
+            if executable_version_resource(MD_EXE.parent / dll_name) != loader.QT_FILE_VERSION:
+                raise ValueError("ORDINARY_QT_INSTALL_HOST_DLL_VERSION_MISMATCH:" + dll_name)
     # Pair the standalone dispatcher helper with this server before any config
     # writes. This does not install the separate v3 deployment/profile.
     from .shared.build_qualification import source_contract
@@ -267,8 +284,18 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
     if (shared is None or not (shared / "build_qualification.py").is_file()
             or (shared / "build_qualification.py").read_bytes() != server_registry.read_bytes()):
         raise ValueError("INSTALL_BUILD_SOURCE_SERVER_DISPATCHER_MISMATCH")
+    # Every shared producer/entry guard participates in the installed source.
+    # Matching only the registry could pair new leases with an old native case.
+    server_shared = server_registry.parent
+    source_modules = {path.name: sha256_file(path) for path in sorted(server_shared.glob("*.py"))}
+    native_modules = {path.name: sha256_file(path) for path in sorted(shared.glob("*.py"))}
+    if native_modules != source_modules:
+        raise ValueError("INSTALL_SHARED_SOURCE_SERVER_DISPATCHER_MISMATCH")
+    if qt_declaration is not None and sha256_file(shared.parent / "qt_dependencies.py") != qt_declaration["loader_sha256"]:
+        raise ValueError("INSTALL_QT_LOADER_SERVER_DISPATCHER_MISMATCH")
     build_source_pair = {"contract": source_contract(), "registry_module_sha256": sha256_file(server_registry),
                          "dispatcher_sha256": sha256_file(DISPATCHER_PATH),
+                         "shared_modules_sha256": source_modules,
                          "installed_runtime": "ordinary_authoring", "v3_deployment_configured": False}
     config_bytes = CODEX_CONFIG.read_bytes() if CODEX_CONFIG.exists() else None
     config = tomllib.loads(config_bytes.decode("utf-8-sig")) if config_bytes is not None else {}
@@ -317,6 +344,9 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
         atomic_write_bytes(config_backup, config_bytes)
     if plugin_bytes is not None:
         atomic_write_bytes(plugin_backup, plugin_bytes)
+    qt_backup = backup / QT_FILENAME
+    if qt_declaration is not None and qt_bytes is not None:
+        atomic_write_bytes(qt_backup, qt_bytes)
     manifest = {
         "mode": "authoring",
         "build_source_pair": build_source_pair,
@@ -326,10 +356,21 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
         "plugin_settings_path": str(PUBLIC_PLUGIN_SETTINGS),
         "plugin_backup": str(plugin_backup) if plugin_bytes is not None else None,
     }
+    if qt_declaration is not None:
+        manifest.update(qt_binding_path=str(qt_path),
+                        qt_binding_backup=str(qt_backup) if qt_bytes is not None else None)
     atomic_write_json(backup / "manifest.json", manifest)
     try:
         secret = load_or_create_secret(root / "secret.bin")
         restrict_path_to_current_user(root / "secret.bin")
+        if qt_declaration is not None:
+            from .shared.codec import sign
+            current_qt = qt_path.read_bytes() if qt_path.exists() else None
+            if current_qt != qt_bytes:
+                raise RuntimeError("Ordinary Qt binding installation changed; refusing overwrite")
+            qt_declaration["signature"] = sign(qt_declaration, secret)
+            atomic_write_json(qt_path, qt_declaration)
+            restrict_path_to_current_user(qt_path)
         for target, original in (
             (CODEX_CONFIG, config_bytes),
             (PUBLIC_PLUGIN_SETTINGS, plugin_bytes),
@@ -354,6 +395,8 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
         codex_config_post_sha256=sha256_file(CODEX_CONFIG),
         plugin_post_sha256=sha256_file(PUBLIC_PLUGIN_SETTINGS),
     )
+    if qt_declaration is not None:
+        manifest["qt_binding_post_sha256"] = sha256_file(qt_path)
     atomic_write_json(backup / "manifest.json", manifest)
     return {
         "authoring": True,
@@ -366,6 +409,7 @@ def install_authoring(name: str = "marvd", *, replace_existing: bool = False) ->
         "state_root": str(root),
         "secret_path": str(root / "secret.bin"),
         "secret_length": len(secret),
+        "qt_binding": qt_declaration,
     }
 
 
@@ -487,6 +531,8 @@ def rollback(backup: Path | None = None) -> dict[str, Any]:
             ),
             (Path(manifest["plugin_settings_path"]), "plugin_post_sha256", "plugin_backup"),
         )
+        if "qt_binding_path" in manifest:
+            targets += ((Path(manifest["qt_binding_path"]), "qt_binding_post_sha256", "qt_binding_backup"),)
         for target, digest_key, _ in targets:
             if not target.is_file() or sha256_file(target) != manifest.get(digest_key):
                 raise RuntimeError(
@@ -536,13 +582,17 @@ def main() -> None:
     )
     parser.add_argument("--name", help="authoring MCP server name (default: marvd)")
     parser.add_argument("--replace-existing", action="store_true")
+    parser.add_argument("--qt-bundle", type=Path, help="immutable binding-only Qt source bundle for ordinary authoring")
+    parser.add_argument("--qt-bundle-id", help="exact canonical manifest digest of --qt-bundle")
     args = parser.parse_args()
     if sum((args.rollback, args.cutover, args.authoring)) > 1:
         parser.error("--rollback, --cutover and --authoring are mutually exclusive")
-    if (args.name is not None or args.replace_existing) and not args.authoring:
-        parser.error("--name and --replace-existing require --authoring")
+    if (args.name is not None or args.replace_existing or args.qt_bundle is not None
+            or args.qt_bundle_id is not None) and not args.authoring:
+        parser.error("--name, --replace-existing and Qt binding options require --authoring")
     if args.authoring:
-        result = install_authoring(args.name or "marvd", replace_existing=args.replace_existing)
+        result = install_authoring(args.name or "marvd", replace_existing=args.replace_existing,
+                                   qt_bundle=args.qt_bundle, qt_bundle_id=args.qt_bundle_id)
     elif args.rollback:
         result = rollback(args.backup)
     elif args.cutover:

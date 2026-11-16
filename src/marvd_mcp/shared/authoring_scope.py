@@ -32,6 +32,7 @@ READ_WORKFLOWS = frozenset({
     "qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta",
     "observe_pattern_binding", "observe_semantic_arrangement", "observe_material_inventory",
     "observe_export_options_readonly_v1",
+    "observe_calibration_targets_v1",
 })
 
 
@@ -246,12 +247,13 @@ def admit_native(request, *, instance, observation, root=None, runtime_root=None
             raise ValueError("AUTHORING_RISK_OUTSIDE_GRANT")
         from .calibration_scope import (has_installed_calibration_operation,
             claim_native_calibration_scope, claim_native_export_scope)
+        from .calibration_cases import RAW_EXPORT_PROBES
         if has_installed_calibration_operation(plan):
-            if operation.get("workflow") == "calibration_rectangle_2d_v1":
+            if operation.get("workflow") in {"calibration_rectangle_2d_v1", "calibration_asymmetric_2d_v1"}:
                 calibration_claim = claim_native_calibration_scope(
                     connection, request=request, plan=plan, grant=grant, instance=instance,
                     observation=observation, runtime_root=runtime_root)
-            elif (plan.get("calibration", {}).get("probe_id") == "raw_obj_export_v1"
+            elif (plan.get("calibration", {}).get("probe_id") in RAW_EXPORT_PROBES
                   and operation.get("module") == "export_api"
                   and operation.get("function") == "ExportOBJW"):
                 calibration_claim = claim_native_export_scope(
@@ -271,7 +273,7 @@ def admit_native(request, *, instance, observation, root=None, runtime_root=None
     return calibration_claim
 
 
-def install_input_epoch(state):
+def install_input_epoch(state, *, runtime_root=None):
     """Invalidate continuations on spontaneous UI editing input, including same-path reopen.
 
     This deliberately also invalidates harmless user interactions. A false refusal is safer
@@ -280,14 +282,41 @@ def install_input_epoch(state):
     if "input_epoch_filter" in state:
         return True
     import importlib
-    for package in ("PySide6", "PySide2"):
+    if runtime_root is not None:
         try:
-            core = importlib.import_module(package + ".QtCore")
-            widgets = importlib.import_module(package + ".QtWidgets")
+            from .ordinary_qt import load_installed_binding
+            binding, observation = load_installed_binding(runtime_root)
+            # Retain native DLL-directory handles for the full resident lifetime.
+            state["input_epoch_binding"] = binding
+            state["input_epoch_binding_observation"] = observation
+            choices = [(binding.qt_core, binding.qt_widgets)]
+        except (ImportError, OSError, AttributeError, RuntimeError, ValueError) as error:
+            state["input_epoch_error"] = type(error).__name__ + ": " + str(error)[:400]
+            return False
+    else:
+        # Backwards-compatible helper use; real ordinary installation always
+        # supplies its state root and must use the authenticated declaration.
+        choices = [(package, None) for package in ("PySide6", "PySide2")]
+    for core, widgets in choices:
+        try:
+            if widgets is None:
+                package = core
+                core = importlib.import_module(package + ".QtCore")
+                widgets = importlib.import_module(package + ".QtWidgets")
             app = widgets.QApplication.instance()
             if app is None:
+                if runtime_root is not None:
+                    state["input_epoch_error"] = "ORDINARY_QT_EXISTING_QAPPLICATION_UNAVAILABLE"
                 continue
-            watched = {getattr(core.QEvent, name) for name in
+            if runtime_root is not None:
+                import threading
+                if (threading.current_thread() is not threading.main_thread()
+                        or not isinstance(app, widgets.QApplication)
+                        or not binding.shiboken.isValid(app)
+                        or core.QThread.currentThread() != app.thread()):
+                    raise RuntimeError("ORDINARY_QT_EXISTING_GUI_APPLICATION_REQUIRED")
+            event_type = getattr(core.QEvent, "Type", core.QEvent)
+            watched = {getattr(event_type, name) for name in
                        ("MouseButtonPress", "KeyPress", "Drop", "Wheel", "TouchBegin")}
 
             class EpochFilter(core.QObject):
@@ -300,7 +329,10 @@ def install_input_epoch(state):
             app.installEventFilter(watcher)
             state["input_epoch_filter"] = watcher
             state.setdefault("document_epoch", 0)
+            state.pop("input_epoch_error", None)
             return True
-        except (ImportError, AttributeError, RuntimeError):
+        except (ImportError, AttributeError, RuntimeError) as error:
+            if runtime_root is not None:
+                state["input_epoch_error"] = type(error).__name__ + ": " + str(error)[:400]
             continue
     return False

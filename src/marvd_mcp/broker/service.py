@@ -36,6 +36,7 @@ CONTROL_OPS = {
     "cancel",
     "shutdown",
     "authoring_submit", "find_intent", "native_garment_submit",
+    "authoring_activation_contract",
 }
 
 
@@ -225,6 +226,12 @@ class BrokerService:
             if type(response_limit) is not int or response_limit <= 0:
                 raise ValueError("PUBLIC_RESPONSE_LIMIT_INVALID")
             response_limit = min(response_limit, self.max_frame_bytes, MAX_FRAME_BYTES)
+            if op == "authoring_activation_contract":
+                if args:
+                    raise ValueError("AUTHORING_ACTIVATION_CONTRACT_ARGUMENTS_INVALID")
+                from ..authoring_activation import admission_contract
+                return {"status": "ok", "instance_id": self.descriptor["instance_id"],
+                        "root": str(self.root.resolve()), "admission": admission_contract()}
             if op == "native_garment_submit":
                 from .garment import admit_native_garment_request
                 from .store import public_job_status

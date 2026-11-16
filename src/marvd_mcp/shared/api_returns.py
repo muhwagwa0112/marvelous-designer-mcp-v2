@@ -3,7 +3,26 @@
 These meanings describe a return, not evidence of a document postcondition.
 """
 
+import os
 import re
+from pathlib import Path
+
+
+def exact_primary_path_returned(requested, returned):
+    """Match an absolute primary path, changing only Windows return separators.
+
+    This lexical comparison preserves exact case and does not resolve returned
+    aliases or authorize a path. Root, reparse and file checks remain separate.
+    """
+    values = [returned] if type(returned) is str else returned
+    if (type(requested) is not str or not Path(requested).is_absolute()
+            or type(values) is not list or not values
+            or any(type(value) is not str for value in values)):
+        return False
+    path = str(Path(os.path.abspath(requested)))
+    return any(Path(value).is_absolute()
+               and (value.replace("/", "\\") if os.name == "nt" else value) == path
+               for value in values)
 
 
 # Reviewed signatures already recorded by fixture_profiles, builtins, graphics and
@@ -12,7 +31,13 @@ import re
 _SIGNATURES = {
     **{("export_api", name): ("ArtifactSet", (
         f"{name}(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]",))
-       for name in ("ExportOBJW", "ExportFBXW", "ExportAlembicW")},
+       for name in ("ExportFBXW", "ExportAlembicW")},
+    ("export_api", "ExportOBJW"): ("ArtifactSet", (
+        "ExportOBJW(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]",
+        # Observed in the signed MD 2026.1.237 runtime catalogue. This binding
+        # names the same native option DTO through its Python ApiTypes module.
+        "ExportOBJW(arg0: str, arg1: ApiTypes.ImportExportOption) -> List[str]",
+    )),
     ("export_api", "ExportUSDW"): ("ArtifactSet", (
         "ExportUSDW(arg0: str, arg1: Marvelous::ImportExportOption, arg2: Marvelous::ExportUSDOption) -> List[str]",)),
     ("export_api", "ExportZPrjW"): ("NonEmptyPath", (

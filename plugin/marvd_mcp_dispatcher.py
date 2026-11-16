@@ -174,11 +174,83 @@ def _decode_enum(value: dict) -> Any:
     raise ValueError(f"{enum_name} has no member with value {value['value']!r}")
 
 
+def _native_argument_call(function, *args):
+    """Account for native DTO constructors and property setters, not just APIs."""
+    _assert_authoring_epoch()
+    state = _dispatch_state()
+    budget = state.get("native_call_budget")
+    if budget is not None:
+        budget.debit()
+    state["dispatch_native_entered"] = True
+    if state.get("active_authoring_context"):
+        state["authoring_native_entered"] = True
+    return function(*args)
+
+
+def _native_argument_cost(value):
+    if isinstance(value, list):
+        return sum(_native_argument_cost(child) for child in value)
+    if not isinstance(value, dict):
+        return 0
+    fields = value.get("fields", {})
+    own = (1 + len(fields) if (value.get("$codec") == "native" or value.get("$type"))
+           and isinstance(fields, dict) else 0)
+    return own + sum(_native_argument_cost(child) for child in value.values())
+
+
+def _decode_native_codec(value):
+    """Use the shared codec, registering only actual public ApiTypes DTOs.
+
+    Class descriptors supply field membership; native setters enforce their
+    concrete value types. Before any factory runs, the codec validates envelope
+    shape and registered field membership throughout the tagged subtree. Native
+    value-type enforcement occurs at assignment, not in that metadata check.
+    Tuple/map and nested native envelopes retain their existing codec meanings.
+    """
+    codec = _shared_module("codec")
+    codec.canonical_bytes(value)
+    api_types = importlib.import_module(OPTION_MODULE)
+    registrations = {}
+
+    def collect(item):
+        if isinstance(item, list):
+            for child in item:
+                collect(child)
+        elif isinstance(item, dict):
+            if item.get("$codec") == "native":
+                name = item.get("type")
+                if not isinstance(name, str) or not name.isidentifier() or name.startswith("_"):
+                    raise ValueError("Invalid native option type")
+                cls = getattr(api_types, name, None)
+                if not isinstance(cls, type):
+                    raise ValueError("Unknown ApiTypes class: " + name)
+                if name not in registrations:
+                    fields = []
+                    for field in _shared_module("native_dto").public_data_fields(cls):
+                        descriptor = next((vars(base)[field] for base in cls.__mro__ if field in vars(base)), None)
+                        writable = not isinstance(descriptor, property) or descriptor.fset is not None
+                        fields.append(codec.NativeField(field,
+                            read=lambda obj, key=field: getattr(obj, key),
+                            # DTO type checking is performed by the real setter;
+                            # no native getter/default is sampled or substituted.
+                            validate=lambda child: None,
+                            write=(lambda obj, child, key=field: _native_argument_call(setattr, obj, key, child))
+                                  if writable else None))
+                    registrations[name] = codec.NativeType(name, cls, tuple(fields),
+                        factory=lambda target=cls: _native_argument_call(target))
+            for child in item.values():
+                collect(child)
+    collect(value)
+    return codec.NativeCodec(tuple(registrations.values())).decode(value)
+
+
 def _decode(value: Any) -> Any:
     if isinstance(value, list):
         return [_decode(item) for item in value]
     if not isinstance(value, dict):
         return value
+    if "$codec" in value:
+        return _decode_native_codec(value)
     if "$enum" in value:
         return _decode_enum(value)
     type_name = value.get("$type")
@@ -189,14 +261,14 @@ def _decode(value: Any) -> Any:
         option_type = getattr(module, type_name, None)
         if option_type is None or not callable(option_type):
             raise ValueError(f"Unknown ApiTypes class: {type_name}")
-        instance = option_type()
+        instance = _native_argument_call(option_type)
         fields = value.get("fields", {})
         if not isinstance(fields, dict):
             raise ValueError("ApiTypes fields must be an object")
         for key, item in fields.items():
             if not isinstance(key, str) or key.startswith("_") or key not in dir(instance):
                 raise ValueError(f"Invalid {type_name} field: {key}")
-            setattr(instance, key, _decode(item))
+            _native_argument_call(setattr, instance, key, _decode(item))
         return instance
     return {str(key): _decode(item) for key, item in value.items()}
 
@@ -325,6 +397,8 @@ def _authoring_observation():
         "native_call_budget_control_contract": "native_budget_control_v1" if supported else None,
         "native_call_budget_admission_contract": "journaled_authoring_context_v1" if supported else None,
         "reason_code": None if supported else "UI_INPUT_EPOCH_UNAVAILABLE",
+        "input_epoch_binding": state.get("input_epoch_binding_observation"),
+        "input_epoch_error": state.get("input_epoch_error"),
         "instance": state.get("instance"),
         "document_id": state.get("document_id"),
         "document_epoch": state.get("document_epoch"),
@@ -476,8 +550,20 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
     function = getattr(module, function_name, None)
     if not callable(function):
         raise AttributeError(f"{module_name}.{function_name} is not callable")
-    args = _decode(operation.get("args", []))
-    kwargs = _decode(operation.get("kwargs", {}))
+    try:
+        raw = [operation.get("args", []), operation.get("kwargs", {})]
+        _shared_module("codec").canonical_bytes(raw)
+        cost = _native_argument_cost(raw)
+        budget = _dispatch_state().get("native_call_budget")
+        if cost and budget is not None:
+            # Reserve DTO construction/setters, the API call, and the mandatory
+            # final scene fingerprint. Its guarded fallback paths are bounded by
+            # 2 project-name + 2 path + 3 version + 1 pattern + 2 fabric calls.
+            budget.ensure(cost + 1 + 10)
+        args = _decode(raw[0])
+        kwargs = _decode(raw[1])
+    except Exception as error:
+        raise NativeInputError(str(error)) from error
     # Dispatcher control metadata is authenticated with the operation but is
     # never an argument to the native API itself.
     kwargs.pop("_native_call_budget", None)
@@ -783,9 +869,16 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
             return _shared_module("calibration_scope").document_scope(_authoring_observation())
         return helper.observe(kwargs, types,
             construct=construct,
-            field_get=field_get, scope_observer=current_scope)
-    if name == "calibration_rectangle_2d_v1":
-        return _shared_module("calibration_cases").rectangle2d_v1(
+            field_get=field_get, scope_observer=current_scope,
+            export_function=getattr(importlib.import_module("export_api"), "ExportOBJW", None))
+    if name == "observe_calibration_targets_v1":
+        return _shared_module("calibration_targets").observe(kwargs,
+            load_module=_guarded_import,
+            scope_observer=lambda: _shared_module("calibration_scope").document_scope(_authoring_observation()))
+    if name in {"calibration_rectangle_2d_v1", "calibration_asymmetric_2d_v1"}:
+        helper = _shared_module("calibration_cases")
+        execute = helper.rectangle2d_v1 if name == helper.WORKFLOW else helper.asymmetric2d_v1
+        return execute(
             kwargs, _guarded_import("pattern_api"),
             claim=_dispatch_state().get("active_calibration_claim"))
     if name == "observe_pattern_binding":
@@ -1213,7 +1306,7 @@ def _ordinary_export_artifacts(request, returned):
             or Path(grant["runtime_root"]).resolve() != STATE_ROOT.resolve()):
         raise RuntimeError("ORDINARY_EXPORT_GRANT_CHANGED")
     path = Path(os.path.abspath(args[0]))
-    if not Path(args[0]).is_absolute() or str(path) not in values:
+    if not _shared_module("api_returns").exact_primary_path_returned(args[0], values):
         raise RuntimeError("ORDINARY_EXPORT_NATIVE_PATH_MISMATCH")
     roots = tuple(Path(os.path.abspath(root)) for root in grant["allowed_output_roots"])
     if not any(path == root or root in path.parents for root in roots):
@@ -1385,6 +1478,9 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                 value = _workflow(str(operation.get("workflow")), operation.get("kwargs", {}))
             else:
                 raise ValueError(f"Unknown operation kind: {kind}")
+            # Retain the actual native return even if artifact verification below
+            # fails and the operation must remain unknown rather than replayable.
+            response["result"] = _serialize(value)
             response["status"] = "ok"
             if response.get("api_outcome") in {"unknown", "failed"}:
                 response["status"] = "unknown_outcome" if response["api_outcome"] == "unknown" else "error"
@@ -1406,20 +1502,21 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                         "operation_sha256": _shared_module("codec").digest(operation),
                         "direct_call_entered": True, "returned": True,
                     }
-            response["result"] = _serialize(value)
             if kind == "workflow":
                 normalized = _shared_module("workflow_results").normalize_workflow_result(
                     str(operation.get("workflow")), response["result"],
                     native_started=response.get("native_started", bool(_dispatch_state().get("dispatch_native_entered"))),
                 )
                 response.update(normalized)
-                if (operation.get("workflow") in {"calibration_rectangle_2d_v1", "observe_export_options_readonly_v1"}
+                if (operation.get("workflow") in {"calibration_rectangle_2d_v1", "calibration_asymmetric_2d_v1", "observe_export_options_readonly_v1", "observe_calibration_targets_v1"}
                         and type(value) is dict and value.get("native_started") is True
                         and _running_in_md()):
                     response["evidence_origin"] = "md_native"
                     response["native_execution"] = {
                         "contract": ("ordinary_fixed_option_observation_v1"
                             if operation.get("workflow") == "observe_export_options_readonly_v1"
+                            else "ordinary_fixed_reference_targets_v1"
+                            if operation.get("workflow") == "observe_calibration_targets_v1"
                             else "ordinary_fixed_calibration_v1"),
                         "operation_sha256": _shared_module("codec").digest(operation),
                         "source_case_sha256": value.get("source_case_sha256"),
@@ -1578,7 +1675,15 @@ def _shared_root() -> Path:
 def _source_stamp() -> tuple:
     """(name, mtime_ns, size) of this dispatcher and every shared helper: the code generation."""
     files = [Path(__file__).resolve(), *sorted(_shared_root().glob("*.py"))]
-    return tuple((path.name, path.stat().st_mtime_ns, path.stat().st_size) for path in files)
+    stamp = tuple((path.name, path.stat().st_mtime_ns, path.stat().st_size) for path in files)
+    declaration = STATE_ROOT / "ordinary-qt-binding.json"
+    try:
+        binding_stamp = hashlib.sha256(declaration.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        binding_stamp = "missing"
+    # A completed installation can supply bindings after this resident first
+    # loaded. Use the existing two-observation stable reload, never another menu.
+    return stamp + ((declaration.name, binding_stamp),)
 
 
 _GENERATION: dict[str, Any] = {}
@@ -1719,7 +1824,7 @@ def main() -> None:
                 "plugin_session_nonce": str(uuid.uuid4()),
             }
         state.setdefault("document_id", str(uuid.uuid4()))
-        _shared_module("authoring_scope").install_input_epoch(state)
+        _shared_module("authoring_scope").install_input_epoch(state, runtime_root=STATE_ROOT)
         with suppress(OSError):
             _RESIDENT["stamp"] = _source_stamp()
         pump_module.ensure_pump(

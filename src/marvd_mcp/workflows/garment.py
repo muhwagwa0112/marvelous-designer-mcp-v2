@@ -254,10 +254,13 @@ def compile_garment_spec(spec, capabilities: dict, avatar_observation: dict) -> 
             if abs(ends[0]-ends[1])/max(ends) > seam.policy.max_mismatch_ratio:
                 unsupported("seam_length", seam.id, "SEWING_LENGTH_RATIO_EXCEEDED")
 
+    generated = spec.execution_scope.mode == "generated_candidate"
     required = {"authoring.patterns", "authoring.bind", preserve_capability(spec), "authoring.arrange",
                 "authoring.grainline",
                 "authoring.simulation", "export.zprj"}
-    phases = ["preserve", "create", "bind", "grainline"]
+    # A disposable generated candidate has a real initial save in the parent;
+    # it never promises lossless rollback of an existing user document.
+    phases = ([] if generated else ["preserve"]) + ["create", "bind", "grainline"]
     for panel in spec.panels:
         for shape in panel.internal_shapes:
             if shape.kind != "internal":
@@ -343,6 +346,14 @@ def compile_garment_spec(spec, capabilities: dict, avatar_observation: dict) -> 
     return GarmentPlan("garment-"+plan_hash, plan_hash, canonical.decode(), capability_sha,
                        avatar_sha, recipe, tuple(phases), tuple(blockers), tuple(residuals),
                        canonical_bytes(execution_scope).decode() if execution_scope is not None else None)
+
+
+def compile_generated_candidate_spec(spec, capabilities, avatar_observation):
+    """Compile the separate generated scope without deleting preservation errors."""
+    spec = spec if isinstance(spec, GarmentSpecV1) else GarmentSpecV1.model_validate(spec)
+    if spec.execution_scope.mode != "generated_candidate":
+        raise ValueError("GENERATED_EXECUTION_MODE_REQUIRED")
+    return compile_garment_spec(spec, capabilities, avatar_observation)
 
 
 def run_garment_plan(job_context, plan: GarmentPlan) -> dict:

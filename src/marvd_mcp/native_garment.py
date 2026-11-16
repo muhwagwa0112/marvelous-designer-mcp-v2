@@ -199,7 +199,19 @@ class NativeGarmentAuthoringFactory:
             pid=pid, confirmation_token=confirmation_token, timeout=timeout,
             profile_id=environment.authoring["profile_id"])
 
+    def advance_generated_batch(self, engine, run_id, *, profile_id):
+        from .native_generated_candidates import advance_native_generated_batch
+        if engine.context.bridge is not self.bridge or engine.context.mode != "windows_v3":
+            raise ValueError("GENERATED_INSTALLED_NATIVE_ENTRY_REQUIRED")
+        return advance_native_generated_batch(self.bridge, run_id, profile_id=profile_id)
+
     def run_parent(self, runtime, session, *, job, plan, cancel):
+        if plan.spec.execution_scope.mode == "generated_candidate":
+            from .native_generated_candidates import authorize_generated_child
+            authorize_generated_child(session, job, plan)
+        return self._run_parent(runtime, session, job=job, plan=plan, cancel=cancel)
+
+    def _run_parent(self, runtime, session, *, job, plan, cancel):
         from .garment_delivery import GarmentDelivery
         from .garment_observation import GarmentMeasurementObserver
         from .native_garment_stages import NativeGarmentStages
@@ -309,5 +321,8 @@ class NativeGarmentAuthoringFactory:
                       "effect_state": effect, "reason_code": reason,
                       "automatic_retry_allowed": False, "plan_id": plan.plan_id,
                       "execution_state": "interrupted", "mutations": execution["mutations"]}
+        if plan.spec.execution_scope.mode == "generated_candidate":
+            result.update(success_scope="generated_candidate_only", generated_batch_state="pending",
+                          editable_project_verified=False, production_ready=False)
         journal.finish(execution, result)
         return result

@@ -14,7 +14,8 @@ from .broker.store import JobStore
 from .models import Capability, Risk, Route
 from .shared import calibration_cases as case
 from .shared.calibration_scope import (document_scope, require_live_calibration_binding,
-                                       require_settled_calibration_predecessor)
+                                       require_settled_calibration_predecessor,
+                                       DEFAULT_EXPORT_JOB_CALLS, MAX_EXPORT_JOB_CALLS)
 from .shared.codec import canonical_bytes, digest, loads, sign, verify
 
 
@@ -90,7 +91,8 @@ def _fresh_host_observation(engine, launch_attempt_id):
 
 
 def install_disposable_calibration_host(engine, *, output_root, launch_attempt_id,
-                                       intent_id, confirmation_token=None):
+                                       intent_id, confirmation_token=None, specimen_probe=case.PROBE_ID,
+                                       reference_role_exports=False):
     """Approve one actually launched disposable document, without launching MD.
 
     A startup preset/empty path and zero panels are initial preconditions, not a claim
@@ -99,6 +101,11 @@ def install_disposable_calibration_host(engine, *, output_root, launch_attempt_i
     """
     _identity(intent_id, "CALIBRATION_STABLE_INTENT_REQUIRED")
     _identity(launch_attempt_id, "CALIBRATION_LAUNCH_ATTEMPT_REQUIRED")
+    case.pattern_case(specimen_probe)
+    _require(type(reference_role_exports) is bool, "CALIBRATION_REFERENCE_EXPORT_INTENT_INVALID")
+    allowed_probes = [specimen_probe, case.RAW_OBJ_PROBE_ID]
+    if reference_role_exports:
+        allowed_probes.extend(sorted(case.ROLE_EXPORT_PROBES))
     root, secret, client, store = _runtime(engine)
     host_id = _host_id(intent_id)
     with store.connect() as connection:
@@ -108,7 +115,8 @@ def install_disposable_calibration_host(engine, *, output_root, launch_attempt_i
     if previous is not None:
         policy = loads(previous["policy_json"])
         _require(verify(policy, secret) and policy.get("output_root") == str(output)
-                 and policy.get("launch_attempt_id") == launch_attempt_id,
+                 and policy.get("launch_attempt_id") == launch_attempt_id
+                 and policy.get("allowed_probes") == allowed_probes,
                  "CALIBRATION_HOST_INTENT_CONFLICT")
         return {"status": "installed", "host_id": host_id, "observe_only": True,
                 "expires_at": policy["expires_at"]}
@@ -133,7 +141,7 @@ def install_disposable_calibration_host(engine, *, output_root, launch_attempt_i
             "process_identity": process, "document_scope": document_scope(observed),
             "project_path": observed["scene"]["project_path"], "output_root": str(output),
             "source_case_sha256": case.source_case_sha256(),
-            "allowed_probes": [case.PROBE_ID, case.RAW_OBJ_PROBE_ID]}
+            "allowed_probes": allowed_probes}
     from .security import authorize_intent
     capability = Capability(id="internal.calibration.install_disposable_host",
         title="Approve disposable calibration host and document", domain="settings",
@@ -193,8 +201,9 @@ def _lease_observation(engine, store, host_id, probe_id, intent_id, native_call_
     from .broker.authoring import observe_authoring
     policy = _host(store, host_id)
     _require(probe_id in policy.get("allowed_probes", ()), "CALIBRATION_CASE_NOT_APPROVED")
-    minimum = case.MIN_RAW_CALLS if probe_id == case.PROBE_ID else 1
-    _require(type(native_call_limit) is int and minimum <= native_call_limit <= case.MAX_JOB_CALLS,
+    minimum = case.pattern_case(probe_id)["minimum_raw_calls"] if probe_id in case.PATTERN_CASES else 1
+    maximum = MAX_EXPORT_JOB_CALLS if probe_id in case.RAW_EXPORT_PROBES else case.MAX_JOB_CALLS
+    _require(type(native_call_limit) is int and minimum <= native_call_limit <= maximum,
              "CALIBRATION_JOB_BUDGET_INVALID")
     observed = observe_authoring(engine.context.state_root, policy["document_scope"]["instance"]["pid"])
     lease = {"lease_id": str(uuid5(NAMESPACE_URL, "marvd:calibration-lease:" + intent_id)),
@@ -216,22 +225,24 @@ def _insert_lease(connection, lease, intent_id):
             "observe_only": False}
 
 
-def acquire_calibration_lease(engine, *, host_id, intent_id, native_call_limit=case.MAX_JOB_CALLS):
+def acquire_calibration_lease(engine, *, host_id, intent_id, native_call_limit=case.MAX_JOB_CALLS,
+                              probe_id=case.PROBE_ID):
+    case.pattern_case(probe_id)
     _identity(intent_id, "CALIBRATION_STABLE_INTENT_REQUIRED")
     root, secret, client, store = _runtime(engine)
-    existing = _existing_lease(store, intent_id, host_id=host_id, probe_id=case.PROBE_ID)
+    existing = _existing_lease(store, intent_id, host_id=host_id, probe_id=probe_id)
     if existing is not None:
         return existing
-    lease, observed = _lease_observation(engine, store, host_id, case.PROBE_ID, intent_id, native_call_limit)
+    lease, observed = _lease_observation(engine, store, host_id, probe_id, intent_id, native_call_limit)
     _require(observed["scene"].get("pattern_count") == 0, "CALIBRATION_EMPTY_PATTERN_DOCUMENT_REQUIRED")
     with store.connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
         try:
             # A host/document is a single rectangle specimen. A different stable
             # intent is not permission to repeat an unresolved earlier specimen.
-            rows = connection.execute("SELECT payload_json FROM calibration_leases WHERE probe_id=?",
-                                      (case.PROBE_ID,)).fetchall()
+            rows = connection.execute("SELECT payload_json FROM calibration_leases").fetchall()
             _require(not any(loads(row["payload_json"])["launch_attempt_id"] == lease["launch_attempt_id"]
+                             and loads(row["payload_json"])["probe_id"] in case.PATTERN_CASES
                              for row in rows),
                      "CALIBRATION_HOST_SPECIMEN_ALREADY_ISSUED")
             answer = _insert_lease(connection, lease, intent_id)
@@ -245,7 +256,8 @@ def acquire_calibration_lease(engine, *, host_id, intent_id, native_call_limit=c
 
 def acquire_export_calibration_lease(engine, *, host_id, intent_id, predecessor_request_id,
                                      option_observation, option_values, filename="rectangle-raw.obj",
-                                     native_call_limit=case.MAX_JOB_CALLS):
+                                     native_call_limit=DEFAULT_EXPORT_JOB_CALLS, probe_id=case.RAW_OBJ_PROBE_ID,
+                                     reference_targets_request_id=None):
     """Issue exactly one export lease from a settled authenticated rectangle.
 
     The option observer's sealed object is authenticated against its original
@@ -253,18 +265,21 @@ def acquire_export_calibration_lease(engine, *, host_id, intent_id, predecessor_
     """
     _identity(intent_id, "CALIBRATION_STABLE_INTENT_REQUIRED")
     _identity(predecessor_request_id, "CALIBRATION_PREDECESSOR_REQUEST_REQUIRED")
+    _require(probe_id in case.RAW_EXPORT_PROBES, "CALIBRATION_EXPORT_CASE_REQUIRED")
     root, secret, client, store = _runtime(engine)
-    existing = _existing_lease(store, intent_id, host_id=host_id, probe_id=case.RAW_OBJ_PROBE_ID,
+    existing = _existing_lease(store, intent_id, host_id=host_id, probe_id=probe_id,
                                predecessor_request_id=predecessor_request_id)
     if existing is not None:
         return existing
-    lease, observed = _lease_observation(engine, store, host_id, case.RAW_OBJ_PROBE_ID,
+    lease, observed = _lease_observation(engine, store, host_id, probe_id,
                                          intent_id, native_call_limit)
     from .host_export_options import authenticate_ordinary_export_options
     options = authenticate_ordinary_export_options(option_observation,
         runtime_root=root, expected_scope=document_scope(observed))
     _require(options.get("contract") == "raw_export_option_observation_v1",
              "CALIBRATION_EXPORT_OPTION_SOURCE_INVALID")
+    from .shared.calibration_options import require_obj_return_contract
+    require_obj_return_contract(options)
     _require(type(filename) is str and bool(filename) and Path(filename).name == filename
              and Path(filename).suffix.lower() == ".obj", "CALIBRATION_OBJ_FILENAME_INVALID")
     path = (Path(lease["output_root"]) / filename).resolve()
@@ -275,6 +290,16 @@ def acquire_export_calibration_lease(engine, *, host_id, intent_id, predecessor_
                  observed_option_types=options["observed_option_types"],
                  option_source_receipts=options["source_receipts"],
                  option_observation_sha256=digest(options))
+    if probe_id in case.ROLE_EXPORT_PROBES:
+        from .shared.calibration_scope import require_reference_target_source
+        from .shared.protocol import strict_uuid
+        request_id = strict_uuid(reference_targets_request_id)
+        request = loads((root / "transport_requests" / (request_id + ".json")).read_bytes())
+        receipt = loads((root / "responses" / (request_id + ".json")).read_bytes())
+        lease["reference_target_source"] = {"request_id": request_id,
+            "request_sha256": digest(request), "receipt_sha256": digest(receipt)}
+        lease["reference_targets"] = receipt.get("result", {}).get("targets")
+        require_reference_target_source(lease, runtime_root=root)
     with store.connect() as connection:
         connection.execute("BEGIN IMMEDIATE")
         try:
@@ -310,7 +335,7 @@ def acquire_export_calibration_lease(engine, *, host_id, intent_id, predecessor_
             _raw_obj_plan(lease)  # exact typed values and fresh path before issuance
             issued = connection.execute(
                 "SELECT lease_id FROM calibration_leases WHERE predecessor_request_id=? AND probe_id=?",
-                (predecessor_request_id, case.RAW_OBJ_PROBE_ID)).fetchone()
+                (predecessor_request_id, probe_id)).fetchone()
             _require(issued is None, "CALIBRATION_EXPORT_PREDECESSOR_ALREADY_ISSUED")
             answer = _insert_lease(connection, lease, intent_id)
             connection.execute("COMMIT")
@@ -322,13 +347,19 @@ def acquire_export_calibration_lease(engine, *, host_id, intent_id, predecessor_
 
 
 def _rectangle_plan(lease):
-    case.require_paired_source(lease["source_case_sha256"])
-    limit = lease["native_call_limit"]
-    _require(type(limit) is int and case.MIN_RAW_CALLS <= limit <= case.MAX_JOB_CALLS,
-             "CALIBRATION_JOB_BUDGET_INVALID")
     _require(lease["probe_id"] == case.PROBE_ID, "CALIBRATION_CASE_MISMATCH")
-    return _plan(lease, {"kind": "workflow", "capability_id": "workflow." + case.WORKFLOW,
-        "workflow": case.WORKFLOW, "module": None, "function": None, "args": [],
+    return _pattern_plan(lease)
+
+
+def _pattern_plan(lease):
+    case.require_paired_source(lease["source_case_sha256"])
+    specification = case.pattern_case(lease["probe_id"])
+    limit = lease["native_call_limit"]
+    _require(type(limit) is int and specification["minimum_raw_calls"] <= limit <= case.MAX_JOB_CALLS,
+             "CALIBRATION_JOB_BUDGET_INVALID")
+    workflow = specification["workflow"]
+    return _plan(lease, {"kind": "workflow", "capability_id": "workflow." + workflow,
+        "workflow": workflow, "module": None, "function": None, "args": [],
         "kwargs": {"lease_id": lease["lease_id"], "output_root": lease["output_root"],
             "source_case_sha256": lease["source_case_sha256"], "_native_call_budget": limit}},
         "disposable_raw_calibration")
@@ -337,7 +368,7 @@ def _rectangle_plan(lease):
 def _plan(lease, operation, phase):
     metadata = {"contract": "disposable_calibration_v1", "lease_id": lease["lease_id"],
                 "probe_id": lease["probe_id"], "source_case_sha256": lease["source_case_sha256"]}
-    if lease["probe_id"] == case.RAW_OBJ_PROBE_ID:
+    if lease["probe_id"] in case.RAW_EXPORT_PROBES:
         metadata.update({key: lease[key] for key in ("predecessor_request_id",
                          "predecessor_intent_id", "predecessor_plan_sha256")})
     return {"calibration": metadata,
@@ -349,24 +380,38 @@ def _plan(lease, operation, phase):
         "operations": [operation]}
 
 
-def _raw_obj_plan(lease):
+def _validated_export_options(*, probe_id, option_values, unavailable_option_fields,
+                              observed_option_types):
+    """Validate an explicit preparation before freezing or issuing its lease."""
     from .adapters.export import _typed_fields
     from .presets.export_profiles import EXPORT_FIELD_TYPES
-    case.require_paired_source(lease["source_case_sha256"])
-    _require(lease["probe_id"] == case.RAW_OBJ_PROBE_ID, "CALIBRATION_EXPORT_CASE_REQUIRED")
-    limit = lease["native_call_limit"]
-    _require(type(limit) is int and 1 <= limit <= case.MAX_JOB_CALLS,
-             "CALIBRATION_JOB_BUDGET_INVALID")
-    fields = set(EXPORT_FIELD_TYPES) - set(lease["unavailable_option_fields"])
-    values = loads(canonical_bytes(lease["raw_obj_options"]))
-    _require(set(values) == fields and all(lease["observed_option_types"].get(name) == EXPORT_FIELD_TYPES[name]
+    _require(probe_id in case.RAW_EXPORT_PROBES, "CALIBRATION_EXPORT_CASE_REQUIRED")
+    fields = set(EXPORT_FIELD_TYPES) - set(unavailable_option_fields)
+    values = loads(canonical_bytes(option_values))
+    _require(type(values) is dict and set(values) == fields and all(observed_option_types.get(name) == EXPORT_FIELD_TYPES[name]
              for name in fields), "CALIBRATION_EXPLICIT_EXPORT_OPTIONS_REQUIRED")
     _typed_fields(values, {name: EXPORT_FIELD_TYPES[name] for name in fields})
-    _require(values.get("bExportGarment") is True and values.get("bExportAvatar") is False,
-             "CALIBRATION_RECTANGLE_EXPORT_TARGET_REQUIRED")
+    role = case.ROLE_EXPORT_PROBES.get(probe_id, "garment")
+    _require(values.get("bExportGarment") is (role in {"garment", "joint"})
+             and values.get("bExportAvatar") is (role in {"avatar", "joint"}),
+             "CALIBRATION_FIXED_EXPORT_TARGET_REQUIRED")
     _require(not any(values.get(name, False) for name in
              ("bExportAnimation", "bSaveInZip", "bSaveColorWays", "bSaveColorWaysSingleFile")),
              "CALIBRATION_STATIC_SINGLE_EXPORT_REQUIRED")
+    return values
+
+
+def _raw_obj_plan(lease):
+    case.require_paired_source(lease["source_case_sha256"])
+    limit = lease["native_call_limit"]
+    _require(type(limit) is int and 1 <= limit <= MAX_EXPORT_JOB_CALLS,
+             "CALIBRATION_JOB_BUDGET_INVALID")
+    values = _validated_export_options(probe_id=lease["probe_id"],
+        option_values=lease["raw_obj_options"], unavailable_option_fields=lease["unavailable_option_fields"],
+        observed_option_types=lease["observed_option_types"])
+    if lease["probe_id"] in case.ROLE_EXPORT_PROBES:
+        from .shared.calibration_scope import require_reference_target_source
+        require_reference_target_source(lease, runtime_root=lease["host_policy"]["runtime_root"])
     root, path = Path(lease["output_root"]).resolve(), Path(lease["raw_obj_path"]).resolve()
     _require(path.parent == root and path.suffix.lower() == ".obj" and not path.exists(),
              "CALIBRATION_FRESH_OBJ_PATH_REQUIRED")
@@ -393,12 +438,12 @@ def _submit(engine, *, lease_id, intent_id, probe_id, timeout, confirmation_toke
     _require(lease["lease_id"] == lease_id and lease["probe_id"] == probe_id
              and row["intent_id"] == intent_id, "CALIBRATION_LEASE_INTENT_CONFLICT")
     _require(row["state"] == "acquired", "CALIBRATION_LEASE_OBSERVE_ONLY")
-    rectangle = probe_id == case.PROBE_ID
-    plan = _rectangle_plan(lease) if rectangle else _raw_obj_plan(lease)
-    capability = Capability(id="workflow." + case.WORKFLOW if rectangle else "api.export_api.ExportOBJW",
-        title="Collect disposable rectangle raw readback" if rectangle else "Export disposable calibration OBJ",
-        domain="settings", route=Route.WORKFLOW if rectangle else Route.PYTHON_API,
-        risk=Risk.MUTATING if rectangle else Risk.EXTERNAL)
+    pattern = probe_id in case.PATTERN_CASES
+    plan = _pattern_plan(lease) if pattern else _raw_obj_plan(lease)
+    capability = Capability(id="workflow." + case.pattern_case(probe_id)["workflow"] if pattern else "api.export_api.ExportOBJW",
+        title="Collect disposable pattern raw readback" if pattern else "Export disposable calibration OBJ",
+        domain="settings", route=Route.WORKFLOW if pattern else Route.PYTHON_API,
+        risk=Risk.MUTATING if pattern else Risk.EXTERNAL)
     return engine.authoring_submission(plan, capability=capability, intent_id=intent_id,
         pid=lease["instance"]["pid"], confirmation_token=confirmation_token,
         timeout=timeout, checkpoint=None, as_job=True, kind="authoring.operation")
@@ -414,6 +459,25 @@ def submit_raw_obj_calibration(engine, *, lease_id, intent_id, timeout=120.0, co
                    timeout=timeout, confirmation_token=confirmation_token)
 
 
+def submit_reference_obj_calibration(engine, *, lease_id, intent_id, probe_id,
+                                     timeout=120.0, confirmation_token=None):
+    _require(probe_id in case.ROLE_EXPORT_PROBES, "CALIBRATION_REFERENCE_EXPORT_CASE_REQUIRED")
+    return _submit(engine, lease_id=lease_id, intent_id=intent_id, probe_id=probe_id,
+                   timeout=timeout, confirmation_token=confirmation_token)
+
+
+def submit_asymmetric2d_calibration(engine, *, lease_id, intent_id, timeout=120.0, confirmation_token=None):
+    return _submit(engine, lease_id=lease_id, intent_id=intent_id, probe_id=case.ASYMMETRIC_PROBE_ID,
+                   timeout=timeout, confirmation_token=confirmation_token)
+
+
+def submit_pattern_calibration(engine, *, lease_id, intent_id, probe_id=case.PROBE_ID,
+                               timeout=120.0, confirmation_token=None):
+    case.pattern_case(probe_id)
+    return _submit(engine, lease_id=lease_id, intent_id=intent_id, probe_id=probe_id,
+                   timeout=timeout, confirmation_token=confirmation_token)
+
+
 def observe_raw_obj_calibration(engine, *, lease_id, intent_id):
     """Read the already settled direct export through existing receipt authority."""
     _identity(lease_id, "CALIBRATION_LEASE_ID_REQUIRED")
@@ -425,7 +489,7 @@ def observe_raw_obj_calibration(engine, *, lease_id, intent_id):
             "LEFT JOIN authoring_dispatches d ON d.request_id=l.request_id WHERE l.lease_id=?",
             (lease_id,)).fetchone()
     _require(row is not None and row["intent_id"] == intent_id
-             and row["probe_id"] == case.RAW_OBJ_PROBE_ID, "CALIBRATION_LEASE_INTENT_CONFLICT")
+             and row["probe_id"] in case.RAW_EXPORT_PROBES, "CALIBRATION_LEASE_INTENT_CONFLICT")
     _require(row["state"] == "settled" and row["request_id"] and row["envelope_json"],
              "CALIBRATION_EXPORT_UNCONFIRMED_OBSERVE_ONLY")
     lease, envelope = loads(row["payload_json"]), loads(row["envelope_json"])

@@ -1082,6 +1082,8 @@ class NativeSession:
             raise ValueError("SCENE_REPLACEMENT_DESTRUCTIVE_EFFECT_REQUIRED")
         from .workorder.native_garment_policy import authorize_native_garment_operation
         native_garment_authorized = authorize_native_garment_operation(self, operation, binding)
+        from .workorder.generated_finalizer_policy import authorize_generated_finalizer_operation
+        generated_finalizer_authorized = authorize_generated_finalizer_operation(self, operation, binding)
         self._require_background_pump(timeout)
         effects = frozenset(binding["effects"])
         if effects - {"scene_read"}:
@@ -1124,11 +1126,11 @@ class NativeSession:
                 raise ValueError("PROJECT_OPEN_APPROVAL_INVALID")
             project_authorized = project_authorization.consume(self, operation)
         decision = evaluate_effects(
-            context, approved_scope=restore_authorized or project_authorized or native_garment_authorized
+            context, approved_scope=restore_authorized or project_authorized or native_garment_authorized or generated_finalizer_authorized
         )
         if not decision.permitted:
             raise ValueError(decision.reason_code)
-        if effects - {"scene_read"} and not self.bridge.allow_local_edits:
+        if effects - {"scene_read"} and not self.bridge.allow_local_edits and not generated_finalizer_authorized:
             raise ValueError("LOCAL_EDIT_POLICY_REQUIRED")
         # Each path is declared by the reviewed binding, never by a function prefix.
         outputs = []
@@ -2234,7 +2236,15 @@ class NativeSession:
             path = Path(grant["owned_project"]["observation"]["project_root"]) / "checkpoints" / path.name
             path.parent.mkdir(parents=True, exist_ok=True)
             internal_checkpoint = False
-        catalog = FabricCatalogCheckpoint(self).capture(before, path.stem)
+        generated = grant is not None and grant.get("generated_candidate") is not None
+        if generated:
+            from .generated_scope import begin_generated_save
+            path = Path(grant["generated_candidate"]["observation"]["project_root"]) / "initial" / path.name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            internal_checkpoint = False
+            begin_generated_save(self, before, path)
+        # Generated candidates do not claim full scene/fabric preservation.
+        catalog = None if generated else FabricCatalogCheckpoint(self).capture(before, path.stem)
         result = self.call(
             self.operation("checkpoint", {"path": str(path)}),
             internal_checkpoint=internal_checkpoint,
@@ -2265,7 +2275,7 @@ class NativeSession:
                 accept_native_garment_checkpoint(self, before, result)
             except Exception:
                 valid = False
-        return {
+        checkpoint = {
             "valid": valid,
             "path": str(path),
             "result": result,
@@ -2278,6 +2288,10 @@ class NativeSession:
             "effect_state": result["effect_state"],
             "reopen_verified": False,
         }
+        if generated and valid:
+            from .generated_scope import finish_generated_save
+            finish_generated_save(self, checkpoint)
+        return checkpoint
 
     def _accept_native_project_path(self, result: dict[str, Any]) -> str | None:
         """Only a correlated same-call observation can advance document path hints.

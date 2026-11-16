@@ -12,7 +12,35 @@ CALL_LIMIT = 192
 MAX_FIELDS = 128
 
 
-def observe(kwargs, api_types, *, construct, field_get, scope_observer):
+def obj_return_contract(native):
+    """Read binding metadata without calling the exporter or constructing a DTO."""
+    from .api_returns import resolve_return_contract, return_contract_available
+
+    signature = getattr(native, "__doc__", "") or ""
+    rule = resolve_return_contract("export_api", "ExportOBJW", signature)
+    return {"module": "export_api", "function": "ExportOBJW",
+            "callable": callable(native), "signature_text": signature,
+            "rule": rule, "available": callable(native) and
+            return_contract_available("export_api", "ExportOBJW", rule)}
+
+
+def require_obj_return_contract(observation):
+    """Require the authenticated observed signature before issuing a new lease."""
+    from .api_returns import resolve_return_contract, return_contract_available
+
+    value = observation.get("export_return_contract")
+    if (type(value) is not dict or set(value) != {
+            "module", "function", "callable", "signature_text", "rule", "available"}
+            or value.get("module") != "export_api" or value.get("function") != "ExportOBJW"
+            or value.get("callable") is not True or type(value.get("signature_text")) is not str):
+        raise ValueError("CALIBRATION_EXPORT_RETURN_OBSERVATION_REQUIRED")
+    rule = resolve_return_contract("export_api", "ExportOBJW", value["signature_text"])
+    if (rule != "ArtifactSet" or value["rule"] != rule or value["available"] is not True
+            or not return_contract_available("export_api", "ExportOBJW", rule)):
+        raise ValueError("CALIBRATION_EXPORT_RETURN_CONTRACT_UNAVAILABLE")
+
+
+def observe(kwargs, api_types, *, construct, field_get, scope_observer, export_function=None):
     if type(kwargs) is not dict or kwargs != {budget.ARGUMENT: CALL_LIMIT}:
         raise ValueError("EXPORT_OPTION_OBSERVATION_ARGUMENTS_INVALID")
     cls = getattr(api_types, "ImportExportOption", None)
@@ -47,5 +75,6 @@ def observe(kwargs, api_types, *, construct, field_get, scope_observer):
             "contract": "raw_export_option_observation_v1", "document_scope": before,
             "descriptor_fields": list(fields), "observed_option_types": types,
             "defaults": defaults, "field_errors": errors,
+            "export_return_contract": obj_return_contract(export_function),
             "descriptor_sha256": digest(list(fields)),
             "physical_calibration_verified": False}

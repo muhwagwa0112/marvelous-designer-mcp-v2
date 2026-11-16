@@ -71,6 +71,9 @@ def admit_native_garment_request(request, *, store):
         # Admission creates no grant; the worker binds the elected parent id.
         issue_policy({"job_id": "00000000-0000-0000-0000-000000000000", "request": request},
                      bridge=runtime.bridge, plan=plan, record=record, capability_ids=capabilities)
+        if plan.spec.execution_scope.mode == "generated_candidate":
+            from ..generated_store import GeneratedCandidateStore
+            return GeneratedCandidateStore(store, approval_root=runtime.bridge.root).submit_child(request, plan, record)
         return store.submit_native_garment(request)
     finally:
         runtime.close()
