@@ -1,0 +1,214 @@
+"""UNAPPLIED proposal: new src/marvd_mcp/authoring_activation.py.
+
+Preserves the existing authoring_recovery.py module. Requires the
+register_authoring_session wrapper and the bounded UI refresh
+keyword described in AUTOMATION_RECOVERY_CODE.md. The resident broker must be
+normally stopped and restarted into that same patched issuer before this entry
+is enabled; loading this client module alone is not race-safe. That deployment
+connection is not implemented by this proposal. This file does not run itself.
+"""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import hashlib
+import json
+from pathlib import Path
+import time
+from uuid import uuid4
+
+from .atomic import atomic_write_json
+from .config import DISPATCHER_PATH, PLUGIN_TITLE, PUBLIC_PLUGIN_SETTINGS
+from .ipc import DispatcherClient
+from .lock import InterProcessLock
+from .shared import calibration_cases
+from .shared.codec import digest, loads
+
+
+UNKNOWN_CONTEXT_ERRORS = frozenset({
+    "Unknown workflow: authoring_context",
+    "ValueError: Unknown workflow: authoring_context",
+})
+
+
+class AuthoringContextUnavailable(ValueError):
+    """New typed diagnostic; the original request/receipt remains authoritative."""
+
+    def __init__(self, response):
+        self.request_id = response.get("request_id")
+        self.native_error = response.get("error")
+        self.authenticated = response.get("authenticated_response") is True
+        message = "AUTHORING_CONTEXT_UNAVAILABLE"
+        if self.authenticated:
+            detail = response.get("reason_code") or self.native_error or response.get("status")
+            message += ": request_id=" + str(self.request_id) + "; native=" + str(detail)[:512]
+        super().__init__(message)
+
+
+def _physical(instance):
+    value = {key: instance.get(key) for key in ("pid", "process_start_time")}
+    if any(type(number) is not int or number <= 0 for number in value.values()):
+        raise ValueError("AUTHORING_PHYSICAL_INSTANCE_REQUIRED")
+    return value
+
+
+def _admission_lock(store, instance):
+    # New narrow mutex for grant issuance vs dispatcher activation. Native
+    # execution keeps its existing full-instance authoring writer lock.
+    return InterProcessLock(
+        "authoring-admission-" + digest(_physical(instance)),
+        timeout=0, directory=store.root / "locks",
+    )
+
+
+def _activation_path(store, instance):
+    return store.root / "recovery" / ("authoring-" + digest(_physical(instance)) + ".json")
+
+
+def _existing_activation(path):
+    return loads(path.read_bytes()) if path.is_file() else None
+
+
+@contextmanager
+def authoring_admission(store, instance):
+    """New wrapper used by the existing broker grant issuer only."""
+    with _admission_lock(store, instance):
+        marker = _existing_activation(_activation_path(store, instance))
+        if marker is not None and marker.get("state") != "verified":
+            raise ValueError("AUTHORING_ACTIVATION_UNCONFIRMED")
+        yield
+
+
+def _require_no_owner(store, instance):
+    physical = _physical(instance)
+    with store.connect() as connection:
+        rows = connection.execute(
+            "SELECT o.instance_key,o.state,o.active_request,s.grant_json "
+            "FROM authoring_owners o LEFT JOIN authoring_sessions s "
+            "ON s.grant_id=o.grant_id WHERE o.state!='released'"
+        ).fetchall()
+    for row in rows:
+        if row["grant_json"] is None:
+            raise ValueError("AUTHORING_OWNER_UNRESOLVED")
+        grant = json.loads(row["grant_json"])
+        if _physical(grant["instance"]) == physical:
+            raise ValueError("AUTHORING_OWNER_ACTIVE_OR_UNKNOWN")
+
+
+def _require_registered_source():
+    settings = loads(PUBLIC_PLUGIN_SETTINGS.read_bytes())
+    entries = [entry for entry in settings.get("plugins", [])
+               if entry.get("m_PlugInTitle") == PLUGIN_TITLE]
+    if (len(entries) != 1 or entries[0].get("m_SourceType") != "script"
+            or Path(entries[0]["m_SourcePath"]).resolve() != DISPATCHER_PATH.resolve()):
+        raise ValueError("AUTHORING_INSTALL_REGISTRATION_REQUIRED")
+    return {
+        "dispatcher_path": str(DISPATCHER_PATH.resolve()),
+        "dispatcher_sha256": hashlib.sha256(DISPATCHER_PATH.read_bytes()).hexdigest(),
+        "case_source_sha256": calibration_cases.source_case_sha256(),
+    }
+
+
+def _unsupported_context_proof(observer, request_id):
+    # Re-read authenticated originals. A caller-supplied error string is not proof.
+    request = observer._read_request(request_id)
+    response = observer._read_response(request)
+    operation = request.get("operation", {})
+    if (request.get("risk") != "read_only"
+            or operation.get("kind") != "workflow"
+            or operation.get("capability_id") != "workflow.authoring_context"
+            or operation.get("workflow") != "authoring_context"
+            or operation.get("args", []) != [] or operation.get("kwargs", {}) != {}
+            or response is None or response.get("authenticated_response") is not True
+            or response.get("transport_state") != "responded"
+            or response.get("status") not in {"error", "precondition_failed"}
+            or response.get("changed") is not False
+            or response.get("effect_state") != "none"
+            or response.get("error") not in UNKNOWN_CONTEXT_ERRORS):
+        raise ValueError("AUTHORING_EXACT_UNSUPPORTED_CONTEXT_REQUIRED")
+    return request, response
+
+
+def _ready_observation(root, instance, expected_source):
+    from .broker.authoring import observe_authoring
+
+    observed = observe_authoring(root, instance["pid"])
+    descriptor = observed.get("calibration_case_contract", {})
+    if (_physical(observed["instance"]) != _physical(instance)
+            or descriptor.get("available") is not True
+            or descriptor.get("source_case_sha256") != expected_source["case_source_sha256"]):
+        raise ValueError("AUTHORING_ACTIVATED_SOURCE_UNCONFIRMED")
+    if _require_registered_source() != expected_source:
+        raise ValueError("AUTHORING_INSTALL_CHANGED_DURING_ACTIVATION")
+    return observed
+
+
+def recover_authoring_context_once(
+    engine, *, store, pid, failure_request_id, refresh_registry=False,
+):
+    """New internal recovery. At most one menu delivery per physical process.
+
+    Unknown delivery is observed later, never redelivered. A source change after
+    an unresolved attempt does not create a new activation entitlement.
+    """
+    from .broker.authoring import _trusted_root
+    from .ui_bootstrap import require_matching_state_root, invoke_dispatcher
+
+    if engine.context.mode != "windows_legacy" or engine.context.bridge is not None:
+        raise ValueError("AUTHORING_ORDINARY_RUNTIME_REQUIRED")
+    if type(refresh_registry) is not bool:
+        raise ValueError("AUTHORING_REGISTRY_REFRESH_ARGUMENT_INVALID")
+    root = _trusted_root(engine.context.state_root)
+    observer = DispatcherClient.observer(root, pid=pid)
+    request, response = _unsupported_context_proof(observer, failure_request_id)
+    instance = request["target_instance"]
+    require_matching_state_root(pid, root)
+
+    with _admission_lock(store, instance):
+        # Same lock and name used by existing run_authoring_job().
+        with InterProcessLock("authoring-" + digest(instance), timeout=0,
+                              directory=store.root / "locks"):
+            _require_no_owner(store, instance)
+            if engine.active_transaction() is not None:
+                raise ValueError("AUTHORING_TRANSACTION_ACTIVE")
+            if observer.pending():
+                raise ValueError("AUTHORING_TRANSPORT_UNSETTLED")
+            pump = observer._read_pump()
+            if (pump is None or _physical(pump["instance"]) != _physical(instance)
+                    or pump.get("busy") or pump.get("modal") or pump.get("disabled")):
+                raise ValueError("AUTHORING_IDLE_PUMP_REQUIRED")
+            path = _activation_path(store, instance)
+            previous = _existing_activation(path)
+            source = _require_registered_source()
+            if previous is not None:
+                if previous["source"] != source:
+                    raise ValueError("AUTHORING_ACTIVATION_SOURCE_CHANGED_OBSERVE_ONLY")
+                # Only a read. This is not another plugin click or native work replay.
+                observed = _ready_observation(root, instance, source)
+                atomic_write_json(path, {**previous, "state": "verified", "observed": observed})
+                return {"state": "ready", "activation_performed": False, "observed": observed}
+            if pump["instance"] != instance:
+                raise ValueError("AUTHORING_FAILURE_INSTANCE_STALE")
+            marker = {
+                "state": "activation_entering", "physical": _physical(instance),
+                "source": source, "failure_request_id": failure_request_id,
+                "failure_error": response["error"], "activation_id": str(uuid4()),
+                "created_at": time.time(), "refresh_registry": refresh_registry,
+            }
+            # This record must reach disk before the only UI delivery.
+            atomic_write_json(path, marker)
+            try:
+                # refresh_registry is a NEW optional keyword; see integration patch.
+                # Return None means the worker's menu click completed, not readiness.
+                invoke_dispatcher(pid, marker["activation_id"], timeout=30.0,
+                                  refresh_registry=refresh_registry)
+                marker = {**marker, "state": "menu_invoked"}
+                atomic_write_json(path, marker)
+                observed = _ready_observation(root, instance, source)
+                atomic_write_json(path, {**marker, "state": "verified", "observed": observed})
+                return {"state": "ready", "activation_performed": True, "observed": observed}
+            except Exception as error:
+                # Never reset this record, owner, grant, queue, deadline or launch marker.
+                atomic_write_json(path, {**marker, "state": "observation_required",
+                    "error": type(error).__name__ + ": " + str(error),
+                    "delivery_uncertain": getattr(error, "delivery_uncertain", None)})
+                raise

@@ -7,6 +7,13 @@
 - 최종 명세: v3
 - 검수: 모델링 품질·자동화·안정성 모두 `ACCEPT`, 열린 명세 blocker 0개
 
+## 2026-11-16 반복 중단 개선안 — 적용 전 코드
+
+- [통합 적용안과 검증 결과](resume_code_20261116/README.md): `3606e17` 기준 제안 모듈 7개, 상세 설계 문서 및 순수 계산 검증 사례.
+- [자동화·재개](resume_code_20261116/AUTOMATION_RECOVERY_CODE.md), [교정·UV 품질](resume_code_20261116/QUALITY_CALIBRATION_CODE.md), [생성 전용 후보·최종 전달](resume_code_20261116/GENERATED_CANDIDATE_CODE.md).
+
+이 패키지는 **적용 전 제안 코드**입니다. Production 구현·설치·MD 실행 완료를 뜻하지 않습니다. 기존 구현과 미적용 연결, 수행한 문법·직접 계산 확인, 남은 실제 host 조건을 각 문서에서 구분합니다.
+
 ## 현재 차단 해제용 코드 준비
 
 - [HOST_UNBLOCK_CODE_PLAN.md](HOST_UNBLOCK_CODE_PLAN.md): `37d354e` 기준 최초 교정·실제 측정 source·전체 복원 source의 적용 위치, 선행 관계와 코드 준비 범위.
@@ -65,4 +72,5 @@ P01·P02부터 작업별 선행 관계에 따라 구현합니다. P12는 각 변
 ```text
 70373fe9c307f698ea22a0e7f8d0fd8f90358059ca6f7bcf1280b3e696ee04be
 ```
+
 
