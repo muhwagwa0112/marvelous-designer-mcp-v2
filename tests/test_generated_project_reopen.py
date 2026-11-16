@@ -83,3 +83,95 @@ def test_known_terminal_source_gap_projects_failure_not_success():
         source["result"].update(status=status, effect_state=effect)
         with pytest.raises(EvidenceRejected):
             _source_unavailable_evidence(action, source)
+
+
+def test_frozen_delivery_and_external_unknown_preserve_originals(tmp_path):
+    """Real signed host journal/file boundary, no native/semantic qualification."""
+    from copy import deepcopy
+    from marvd_mcp.generated_delivery_completion import (
+        _consumer, _exclusive_manifest, GeneratedDeliveryUnknown,
+        prepare_outputs, validate_output_plan,
+    )
+    from marvd_mcp.garment_specs import GarmentOutputProfile
+    from marvd_mcp.output_quality import CORE_METRICS, METRIC_UNITS
+    from marvd_mcp.presets.export_profiles import (
+        EXPORT_FIELD_TYPES, ReviewedExportBinding, profile_from_mapping,
+    )
+    from marvd_mcp.security import sign_mapping, verify_mapping
+    from marvd_mcp.shared.codec import loads
+    from marvd_mcp.broker.generated_finalizer import _parent_table
+    # These installed declarations deliberately say fixture-only. They qualify
+    # the compiler/journal contract, never the physical MD runtime.
+    options = {key: False if kind == "bool" else 0 if kind == "int" else 1.0
+               for key, kind in EXPORT_FIELD_TYPES.items()}
+    options.update(bExportGarment=True, bThin=True, scale=1.0, axisX=0, axisY=1, axisZ=2)
+    expectation = {"reference_length_m": 1.0, "length_tolerance_m": .001,
+        "basis_vectors": [[1, 0, 0], [0, 1, 0], [0, 0, 1]], "axis_tolerance_degrees": .001}
+    profile = profile_from_mapping({"id": "fixture-obj", "format": "obj",
+        "coordinates": {"unit": "mm", "meters_per_unit": .001, "scale": 1.,
+            "axes": ["X", "Y", "Z"], "native_axes": [0, 1, 2], "invert": [False]*3,
+            "evidence_id": "fixture-only-coordinate-declaration"}, "options": options,
+        "required_level": "consumer", "require_uv": False, "require_materials": False,
+        "material_scope": "current_colorway", "expected_files": ["cloth.obj"],
+        "consumer_id": "fixture-reader", "consumer_expectation": expectation})
+    binding = ReviewedExportBinding(approval_id="fixture-only", runtime_fingerprint="a"*64,
+        coordinate_evidence_id=profile.coordinates.evidence_id,
+        option_fields={"ImportExportOption": EXPORT_FIELD_TYPES})
+    output = GarmentOutputProfile.model_validate({"id": "fixture-output", "editable_project": True,
+        "formats": ["obj"], "consumer_id": "fixture-reader", "require_consumer": True,
+        "retopology": False, "skinned": False, "mesh_quality": {"id": "explicit-fixture",
+        "metrics": {name: {"unit": METRIC_UNITS[name], "min": 0, "max": 1000, "required": True}
+                    for name in CORE_METRICS}}})
+    selection = {"finalize_action_id": str(uuid.uuid4()), "selected_project_sha256": "b"*64,
+        "worker_scope_sha256": "c"*64, "output_profile_sha256": digest(output.model_dump(mode="json")),
+        "quality_profile_sha256": "d"*64, "worker_scope": {"output_roots": [str(tmp_path)]},
+        "requested_formats": ["obj"], "require_consumer": True, "consumer_id": "fixture-reader"}
+    native = {"api.export_api.ExportOBJW": {"effects": ["filesystem_write"],
+        "runtime_fingerprint": "a"*64, "signature": "ExportOBJW(arg0: str, arg1: ImportExportOption) -> list[str]"}}
+    prepared = prepare_outputs(selection, output, profiles={"obj": profile}, bindings={"obj": binding},
+        native_bindings=native, runtime_fingerprint="a"*64, output_root=tmp_path)
+    plan = validate_output_plan(prepared.plan_json, digest(prepared.plan()), selection,
+        native_bindings=native, runtime_fingerprint="a"*64)
+    changed = deepcopy(plan)
+    changed["exports"]["obj"]["operation"]["args"][0] = str(tmp_path/"escape.obj")
+    with pytest.raises(EvidenceRejected, match="PATH_CHANGED"):
+        validate_output_plan(canonical_bytes(changed).decode(), digest(changed), selection,
+            native_bindings=native, runtime_fingerprint="a"*64)
+    manifest = tmp_path/"manifest.json"
+    _exclusive_manifest(manifest, {"actual": "retained original"})
+    before = manifest.stat().st_mtime_ns
+    _exclusive_manifest(manifest, {"actual": "retained original"}, read_only=True)
+    _exclusive_manifest(manifest, {"actual": "retained original"})
+    assert manifest.stat().st_mtime_ns == before
+    with pytest.raises(EvidenceRejected, match="MANIFEST_BYTES_CHANGED"):
+        _exclusive_manifest(manifest, {"actual": "different"})
+
+    database = StateDatabase(tmp_path/"state.sqlite3", clock=time.time)
+    _parent_table(database)
+    secret = b"fixture-generated-parent-secret"
+    job_id = str(uuid.uuid4())
+    grant = {"job_id": job_id, "generated_output_plan": plan}
+    payload = {"job_id": job_id, "grant_sha256": digest(grant), "selection": selection,
+        "state": "running", "delivery": {"outputs": {"obj": {"state": "entering"}}}}
+    with database.transaction() as db:
+        db.execute("INSERT INTO generated_finalizer_parents VALUES(?,?,'running',?,?)",
+            (job_id, digest(selection), canonical_bytes(payload), sign_mapping(payload, secret)))
+    session = SimpleNamespace(bridge=SimpleNamespace(database=database, secret=secret))
+    primary = __import__("pathlib").Path(plan["exports"]["obj"]["operation"]["args"][0])
+    primary.parent.mkdir()
+    primary.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    entered = []
+    def callback(path, context):
+        entered.append(str(path))
+        raise TimeoutError("external response missing")
+    consume = _consumer(session, grant, "obj", callback, SimpleNamespace(_require_active=lambda: None))
+    with pytest.raises(GeneratedDeliveryUnknown):
+        consume(primary, {"consumer_expectation": expectation})
+    with pytest.raises(EvidenceRejected, match="OBSERVE_ONLY"):
+        consume(primary, {"consumer_expectation": expectation})
+    with database.connection() as db:
+        row = db.execute("SELECT * FROM generated_finalizer_parents WHERE job_id=?", (job_id,)).fetchone()
+    retained = loads(bytes(row["payload_json"]))
+    assert verify_mapping({**retained, "signature": row["signature"]}, secret)
+    assert retained["delivery"]["outputs"]["obj"]["consumer"]["state"] == "unknown"
+    assert entered == [str(primary)]

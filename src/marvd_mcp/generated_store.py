@@ -201,6 +201,74 @@ class GeneratedCandidateStore:
         self.load_approved_batch(row["run_id"])
         return self._action(row)
 
+    def retained_abandonment(self, plan, candidate_id):
+        """Read the original disposition, without reserving or issuing authority.
+
+        A finalizer disposition also retains the signed, previously verified
+        generation report for comparison replay only. The caller must separately
+        authenticate the disposition before using either return value.
+        """
+        _require(self.load_approved_batch(plan.run_id) == plan, "GENERATED_BATCH_PLAN_CHANGED")
+        candidate = next((item for item in plan.candidates
+                          if item.candidate_id == candidate_id), None)
+        _require(candidate is not None, "GENERATED_CANDIDATE_UNKNOWN")
+        prefix = "candidate/" + candidate_id
+        stages = {
+            prefix + "/abandon": (prefix + "/execute", ActionKind.GENERATE, candidate.native_limit),
+            prefix + "/final/abandon": (prefix + "/final/verify", ActionKind.FINALIZE, plan.final_native_limit),
+        }
+        with closing(self.jobs.connect()) as db:
+            rows = db.execute("SELECT * FROM generated_actions WHERE run_id=? AND action_key IN (?,?)",
+                              (plan.run_id, *stages)).fetchall()
+        _require(len(rows) <= 1, "GENERATED_CANDIDATE_ABANDONMENT_CONFLICT")
+        if not rows:
+            return None
+        row = rows[0]
+        _require(row["kind"] == ActionKind.ABANDON.value,
+                 "GENERATED_RETAINED_ABANDONMENT_KIND_CHANGED")
+        action = self._action(row)
+        args = loads(action.arguments_json)
+        execution_key, execution_kind, execution_limit = stages[action.key]
+        execution_id = self.action_identity(plan.run_id, execution_key)
+        _require(action.action_id == action.intent_id == self.action_identity(plan.run_id, action.key)
+                 and action.native_reservation == 0 and type(args) is dict
+                 and set(args) == {"worker_id", "worker_scope_sha256", "unresolved_action_id",
+                                   "permit_receipt_ref", "lifecycle_policy_sha256"}
+                 and args["unresolved_action_id"] == execution_id,
+                 "GENERATED_RETAINED_ABANDONMENT_IDENTITY_CHANGED")
+        execution = self.action(execution_id)
+        execution_args = loads(execution.arguments_json)
+        _require(execution.run_id == plan.run_id and execution.key == execution_key
+                 and execution.kind is execution_kind and execution.intent_id == execution_id
+                 and execution.native_reservation == execution_limit
+                 and type(execution_args) is dict
+                 and execution_args.get("candidate_id") == candidate_id
+                 and execution_args.get("worker_id") == args["worker_id"]
+                 and execution_args.get("worker_scope_sha256") == args["worker_scope_sha256"]
+                 and execution_args.get("output_profile_sha256") == plan.output_profile_sha256,
+                 "GENERATED_RETAINED_ABANDONMENT_EXECUTION_CHANGED")
+        measurement = None
+        if execution_kind is ActionKind.FINALIZE:
+            generation = self.action(self.action_identity(plan.run_id, prefix + "/execute"))
+            generation_args = loads(generation.arguments_json)
+            measurement = self.source_evidence(generation.action_id)
+            _require(generation.run_id == plan.run_id and generation.key == prefix + "/execute"
+                     and generation.kind is ActionKind.GENERATE
+                     and generation.intent_id == generation.action_id
+                     and generation.native_reservation == candidate.native_limit
+                     and type(generation_args) is dict
+                     and generation_args.get("candidate_id") == candidate_id
+                     and generation_args.get("spec_sha256") == candidate.spec_sha256
+                     and type(measurement) is CandidateEvidence
+                     and measurement == self.verified_result(generation.action_id)
+                     and measurement.candidate_id == candidate_id
+                     and measurement.spec_sha256 == candidate.spec_sha256
+                     and measurement.worker_id == generation_args.get("worker_id")
+                     and measurement.project_sha256 == execution_args.get("project_sha256")
+                     and measurement.project_manifest_ref == execution_args.get("project_manifest_ref"),
+                     "GENERATED_RETAINED_COMPARISON_SOURCE_CHANGED")
+        return action, measurement
+
     def reserve(self, plan, key, kind, arguments, native_reservation):
         _require(type(key) is str and key and isinstance(kind, ActionKind)
                  and type(native_reservation) is int and native_reservation >= 0,
@@ -396,13 +464,32 @@ class GeneratedCandidateStore:
         from .broker.store import _immutable_json
         from .generated_worker_lifecycle import require_worker_not_fenced
         self._same_action(action)
-        fields = {"run_id", "finalize_action_id", "profile_id", "deployment", "runtime_root", "native_contract_request_id"}
+        fields = {"run_id", "finalize_action_id", "profile_id", "deployment", "runtime_root", "native_contract_request_id",
+                  "generated_output_plan", "generated_output_plan_sha256"}
         _require(action.kind is ActionKind.FINALIZE and type(request) is dict and set(request) == fields
                  and all(type(value) is str and value for value in request.values())
                  and request["run_id"] == action.run_id
                  and request["finalize_action_id"] == action.action_id == action.intent_id,
                  "GENERATED_FINALIZER_REQUEST_INVALID")
+        output_plan = loads(request["generated_output_plan"])
+        _require(type(output_plan) is dict
+                 and canonical_bytes(output_plan).decode("utf-8") == request["generated_output_plan"]
+                 and digest(output_plan) == request["generated_output_plan_sha256"]
+                 and output_plan.get("contract") == "generated_final_output_plan_v1"
+                 and output_plan.get("finalize_action_id") == action.action_id,
+                 "GENERATED_FINALIZER_OUTPUT_PLAN_CHANGED")
         args = loads(action.arguments_json)
+        approved = self.load_approved_batch(action.run_id)
+        _require(output_plan.get("status") in {"ready", "source_unavailable"}
+                 and output_plan.get("selected_project_sha256") == args.get("project_sha256")
+                 and output_plan.get("worker_scope_sha256") == args.get("worker_scope_sha256")
+                 and output_plan.get("output_profile_sha256") == args.get("output_profile_sha256")
+                     == approved.output_profile_sha256
+                 and output_plan.get("quality_profile_sha256") == digest(loads(approved.quality_profile_json))
+                 and output_plan.get("requested_formats") == list(approved.requested_formats)
+                 and output_plan.get("require_consumer") is approved.require_consumer
+                 and output_plan.get("consumer_id") == approved.consumer_id,
+                 "GENERATED_FINALIZER_OUTPUT_REQUIREMENTS_CHANGED")
         prefix, separator, phase = action.key.rpartition("/")
         _require(separator and phase == "verify", "GENERATED_FINALIZER_ACTION_KEY_INVALID")
         acquired_id = self.action_identity(action.run_id, prefix + "/acquire")

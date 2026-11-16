@@ -26,10 +26,15 @@ def issue_policy(job, *, session, selection, approval):
     if (session.instance.to_dict() != selection["worker_instance"]
             or min(approval.get("expires_at", 0), deadline) <= time.time()):
         raise ValueError("GENERATED_FINALIZER_APPROVED_INSTANCE_CHANGED")
+    from ..generated_delivery_completion import validate_output_plan
+    output_plan = validate_output_plan(job["request"].get("generated_output_plan"),
+        job["request"].get("generated_output_plan_sha256"), selection,
+        native_bindings=session.bridge.bindings, runtime_fingerprint=runtime_fingerprint(session._runtime_snapshot))
     grant = {"policy_type": POLICY_TYPE, "policy_id": "local_authoring_v1",
         "job_kind": KIND, "mutation": True, "job_id": job["job_id"],
         "request_sha256": digest(job["request"]), "approval_sha256": digest(approval),
         "generated_selected_reopen": selection, "native_limit": selection["native_reservation"],
+        "generated_output_plan": output_plan, "generated_output_plan_sha256": digest(output_plan),
         "scope": {"instance": session.instance.to_dict(),
             "config_sha256": session.bridge.config_sha256, "contracts_sha256": digest(session.bridge.bindings),
             "runtime_fingerprint": runtime_fingerprint(session._runtime_snapshot)},
@@ -70,9 +75,21 @@ def authorize_generated_finalizer_operation(session, operation, binding):
     grant = validated_grant(session)
     if grant is None:
         return False
+    # Every accepted-parent read/mutation must be in its durable stage journal,
+    # including hidden nested requests. SDK-free preparation cannot issue calls.
+    from ..native_garment_stages import _ACTIVE, NativeGarmentStages
+    active = _ACTIVE.get()
+    if (active is None or type(active[0]) is not NativeGarmentStages
+            or active[0].session is not session or active[0].job_id != grant["job_id"]):
+        raise ValueError("GENERATED_FINALIZER_JOURNALED_STAGE_REQUIRED")
     effects = set(binding["effects"])
     if operation["capability_id"] in READS and not effects - {"scene_read"}:
         return True
+    from ..generated_delivery_completion import approved_export_operation, approved_semantic_operation
+    if approved_export_operation(session, operation, binding) or approved_semantic_operation(session, operation, binding):
+        return True
+    if grant["generated_output_plan"]["status"] != "ready":
+        raise ValueError("GENERATED_FINALIZER_OUTPUT_SOURCE_UNAVAILABLE")
     if (operation["capability_id"] != "api.import_api.ImportZprjW"
             or "destructive" not in effects or "external" in effects):
         raise ValueError("GENERATED_FINALIZER_CAPABILITY_NOT_APPROVED")

@@ -1627,6 +1627,35 @@ class JobStore:
                 raise
         return self.status(row["id"])
 
+    def reconcile_generated_finalizer(self, job_id, expected_result, result) -> bool:
+        """CAS a stopped finalizer's pure, original-record completion projection.
+
+        This never queues a request or resumes a running worker. The caller
+        authenticates the settled native/consumer records before this commit.
+        """
+        from ..shared.codec import canonical_bytes
+        self._validate(job_id)
+        state = "completed" if result.get("status") == "completed" else "failed"
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._row(connection, job_id)
+                previous = json.loads(row["result_json"]) if row["result_json"] else None
+                if (row["kind"] != "domain.garment.generated_finalize" or row["state"] != "unknown"
+                        or row["cancel_requested"]
+                        or canonical_bytes(previous) != canonical_bytes(expected_result)):
+                    connection.execute("ROLLBACK")
+                    return False
+                connection.execute("UPDATE jobs SET state=?,result_json=?,updated_at=? WHERE id=? AND state='unknown'",
+                    (state, json.dumps(result, sort_keys=True), self.clock(), job_id))
+                self._event(connection, job_id, "generated_finalizer_projection_reconciled",
+                    {"state": state, "native_replayed": False, "consumer_replayed": False})
+                connection.execute("COMMIT")
+                return True
+            except Exception:
+                connection.execute("ROLLBACK")
+                raise
+
     def transition(
         self, job_id: str, state: str, *, result: dict | None = None, detail: dict | None = None
     ) -> dict:

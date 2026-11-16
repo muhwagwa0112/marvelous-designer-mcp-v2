@@ -13,7 +13,7 @@ from uuid import UUID, NAMESPACE_URL, uuid5
 from .atomic import atomic_write_json
 from .authoring_activation import (
     AuthoringContextUnavailable, UNKNOWN_CONTEXT_ERRORS,
-    recover_authoring_context_once,
+    reconcile_authoring_activation, recover_authoring_context_once,
 )
 from .calibration import (
     _runtime, _host,
@@ -24,11 +24,13 @@ from .calibration import (
 from .host_export_options_resume import (
     observe_ordinary_export_options_once, restore_ordinary_export_options,
 )
-from .ipc import DispatcherClient
+from .ipc import DispatchPreparationError, DispatcherClient
 from .lock import InterProcessLock
 from .shared import calibration_cases as case
 from .shared.calibration_scope import DEFAULT_EXPORT_JOB_CALLS
 from .shared.codec import canonical_bytes, digest, loads, verify
+
+UNSUBMITTED_MARKERS = (None, "input_required", "not_submitted")
 
 
 def _load_run(path, spec):
@@ -104,7 +106,7 @@ def _unsubmitted_or_uncertain(state, name, lease_row):
         return {"state": "observe_only", "intent_id": state["intents"][name],
                 "lease_state": lease_row["state"],
                 "reason_code": "CALIBRATION_LEASE_WITHOUT_LOCATED_PARENT"}
-    if marker in (None, "input_required"):
+    if marker in UNSUBMITTED_MARKERS:
         return None
     answer = state.get("submission_results", {}).get(name, {})
     known_none = (answer.get("native_started") is False
@@ -114,6 +116,53 @@ def _unsubmitted_or_uncertain(state, name, lease_row):
             "intent_id": state["intents"][name],
             "reason_code": answer.get("reason_code") or "CALIBRATION_SUBMISSION_UNRESOLVED",
             "submission_result": answer, "native_resubmission_performed": False}
+
+
+def _reconcilable_rejection(state, name, lease_row):
+    """A returned rejection may be inspected; this never proves non-submission."""
+    answer = state.get("submission_results", {}).get(name, {})
+    if (lease_row is None or lease_row["state"] != "acquired"
+            or state["submissions"].get(name) != "returned"
+            or answer.get("status") != "rejected" or answer.get("job_id") is not None):
+        return False
+    if answer.get("submission_state") == "not_submitted":
+        return (answer.get("reason_code") == "AUTHORING_ACTIVATION_UNCONFIRMED"
+                and answer.get("admission_stage") == "before_grant"
+                and answer.get("intent_id") == state["intents"][name]
+                and answer.get("lease_id") == lease_row["lease_id"]
+                and answer.get("native_started") is False
+                and answer.get("effect_state") == "none")
+    # 849 persisted the rejection but discarded its detail. Recover the fact
+    # of non-submission from authority, never infer the lost cause from this code.
+    return (answer.get("reason_code") == "args_invalid"
+            and answer.get("submission_state") is None
+            and answer.get("native_started") in (None, False)
+            and answer.get("effect_state") in (None, "none"))
+
+
+def _reconcile_not_submitted(path, state, name, lease_row, *, store, activation):
+    from .broker.authoring import calibration_not_submitted
+    if not _reconcilable_rejection(state, name, lease_row):
+        return None
+    if activation is None or activation.get("state") != "ready":
+        return {"state": "observe_only", "intent_id": state["intents"][name],
+                "reason_code": "CALIBRATION_REJECTION_ACTIVATION_UNRESOLVED",
+                "native_resubmission_performed": False}
+    try:
+        with calibration_not_submitted(
+            store, intent_id=state["intents"][name], lease_id=lease_row["lease_id"],
+        ) as evidence:
+            previous = dict(state["submission_results"][name])
+            state.setdefault("submission_reconciliations", []).append({
+                "stage": name, "previous_result": previous, "evidence": evidence,
+            })
+            state["submissions"][name] = "not_submitted"
+            atomic_write_json(path, state)
+    except ValueError as error:
+        return {"state": "observe_only", "intent_id": state["intents"][name],
+                "reason_code": "CALIBRATION_NOT_SUBMITTED_UNPROVEN", "error": str(error),
+                "native_resubmission_performed": False}
+    return None
 
 
 def _pattern_evidence(root, store, row):
@@ -187,7 +236,7 @@ def observe_pattern_calibration(engine, *, lease_id, intent_id):
 
 def _submit_once(path, state, name, callback):
     previous = state["submissions"].get(name)
-    if previous not in (None, "input_required"):
+    if previous not in UNSUBMITTED_MARKERS:
         return {"state": "observe_only", "intent_id": state["intents"][name],
                 "reason_code": "CALIBRATION_SUBMISSION_UNRESOLVED",
                 "native_resubmission_performed": False}
@@ -203,7 +252,8 @@ def _submit_once(path, state, name, callback):
     )
     state.setdefault("submission_results", {})[name] = {
         key: answer.get(key) for key in
-        ("status", "reason_code", "error", "native_started", "effect_state", "job_id")
+        ("status", "reason_code", "error", "detail", "native_started", "effect_state", "job_id",
+         "intent_id", "lease_id", "submission_state", "admission_stage")
     }
     atomic_write_json(path, state)
     return answer
@@ -246,7 +296,7 @@ def resume_calibration(engine, *, run_path, spec, confirmation_tokens=None,
                     "production_qualification_verified": False}
         export_lease = _lease(store, ids["export"], case.RAW_OBJ_PROBE_ID)
         uncertain = _unsubmitted_or_uncertain(state, "export", export_lease)
-        if uncertain is not None:
+        if uncertain is not None and not _reconcilable_rejection(state, "export", export_lease):
             return uncertain
 
         rectangle_job = store.find_intent(ids["rectangle"])
@@ -260,7 +310,7 @@ def resume_calibration(engine, *, run_path, spec, confirmation_tokens=None,
         else:
             rectangle_lease = _lease(store, ids["rectangle"], specimen_probe)
             uncertain = _unsubmitted_or_uncertain(state, "rectangle", rectangle_lease)
-            if uncertain is not None:
+            if uncertain is not None and not _reconcilable_rejection(state, "rectangle", rectangle_lease):
                 return uncertain
 
         if state["host_id"] is None:
@@ -302,9 +352,22 @@ def resume_calibration(engine, *, run_path, spec, confirmation_tokens=None,
                 "note": "Existing host reinstall does not renew this policy; no new lease or intent was created.",
             }
 
+        # Successful authoring_context reads do not reconcile a failed activation
+        # verification. Do that explicitly before any new lease/native submission.
+        activation = reconcile_authoring_activation(
+            engine, store=store, instance=policy["document_scope"]["instance"],
+            refresh_registry=refresh_registry,
+        )
+        for name, lease_row in (("export", export_lease), ("rectangle", rectangle_lease)):
+            unresolved = _reconcile_not_submitted(
+                path, state, name, lease_row, store=store, activation=activation,
+            )
+            if unresolved is not None:
+                return unresolved
+
         if rectangle_job is None:
             # If submission already entered, missing acknowledgement is observe-only.
-            if state["submissions"].get("rectangle") not in (None, "input_required"):
+            if state["submissions"].get("rectangle") not in UNSUBMITTED_MARKERS:
                 return {"state": "observe_only", "intent_id": ids["rectangle"],
                         "reason_code": "CALIBRATION_SUBMISSION_UNRESOLVED"}
             leased = acquire_calibration_lease(
@@ -337,17 +400,27 @@ def resume_calibration(engine, *, run_path, spec, confirmation_tokens=None,
                         "error": str(error), "native_resubmission_performed": False}
         else:
             if state["options_entering"]:
-                return {"state": "blocked_not_submitted",
-                        "reason_code": "EXPORT_OPTIONS_PREPARATION_NOT_PUBLISHED"}
+                # The existing helper must durably record a locator before its
+                # only submit_prepared call. No locator means no publication,
+                # including a crash before/during prepare_request in 849.
+                _persist(path, state, options_entering=False)
             _persist(path, state, options_entering=True)
 
             def record_prepared(request_id):
                 _persist(path, state, options_request_id=request_id)
 
-            observation = observe_ordinary_export_options_once(
-                engine, pid=lease["instance"]["pid"], expected_scope=scope,
-                record_prepared=record_prepared, timeout=30.0,
-            )
+            try:
+                observation = observe_ordinary_export_options_once(
+                    engine, pid=lease["instance"]["pid"], expected_scope=scope,
+                    record_prepared=record_prepared, timeout=30.0,
+                )
+            except DispatchPreparationError as error:
+                _persist(path, state, options_entering=False,
+                         options_preparation_failure=error.result)
+                return {"state": "blocked_not_submitted",
+                        "reason_code": "EXPORT_OPTIONS_PREPARATION_NOT_PUBLISHED",
+                        "preparation_failure": error.result,
+                        "native_resubmission_performed": False}
 
         from .host_export_options import authenticate_ordinary_export_options
         from .calibration import _validated_export_options
@@ -385,7 +458,7 @@ def resume_calibration(engine, *, run_path, spec, confirmation_tokens=None,
         else:
             validated_options(state["option_values"])
 
-        if state["submissions"].get("export") not in (None, "input_required"):
+        if state["submissions"].get("export") not in UNSUBMITTED_MARKERS:
             return {"state": "observe_only", "intent_id": ids["export"],
                     "reason_code": "CALIBRATION_SUBMISSION_UNRESOLVED"}
         leased = acquire_export_calibration_lease(

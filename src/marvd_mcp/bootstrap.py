@@ -105,6 +105,9 @@ def create_v3_runtime(
         allow_local_restore=allow_local_restore,
         restore_grant=restore_grant,
     )
+    from .generated_finalizer_source import build_installed_finalizer_sources
+
+    bridge.observation_adapters["generated_finalizer_sources_v1"] = build_installed_finalizer_sources(bridge)
     from .domain_runtime import build_domain_factories
 
     return RuntimeContext(

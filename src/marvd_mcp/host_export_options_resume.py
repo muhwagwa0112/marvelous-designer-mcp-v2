@@ -30,6 +30,9 @@ def observe_ordinary_export_options_once(engine, *, pid, expected_scope,
     if engine.context.mode != "windows_legacy" or engine.context.bridge is not None:
         raise ValueError("EXPORT_OPTION_ORDINARY_RUNTIME_REQUIRED")
     client = engine.context.dispatcher_factory(pid)
+    # A preparation retry must not repeat a UI bootstrap. Activation belongs to
+    # the separately guarded recovery entry; this read needs an existing pump.
+    client.bootstrap = None
     operation = DispatchOperation(
         kind="workflow", capability_id="workflow." + WORKFLOW,
         workflow=WORKFLOW, module=None, function=None, args=[],

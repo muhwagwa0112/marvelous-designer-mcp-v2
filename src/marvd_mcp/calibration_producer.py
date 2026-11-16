@@ -175,3 +175,19 @@ def produce_calibration_candidates(engine, *, pattern_lease_id, pattern_intent_i
         result["raw_uv_candidate"] = {"state": "unavailable", "reason_code": error.reason_code,
                                       "physical_calibration_verified": False}
     return result
+
+
+def produce_completed_calibration_candidate(engine, *, pattern_lease_id, pattern_intent_id,
+        reference_run_path, reference_spec, independent, runtime_manifest,
+        measurement_config_templates, tolerance_mm, orthogonality_tolerance=1e-3):
+    """Complete collected calibration through original-source reauthentication.
+
+    Independent observations are numerical candidate inputs. This path computes
+    the real consumer fields but never installs records or source factories.
+    """
+    from .calibration_completion import complete_calibration
+    return complete_calibration(engine, pattern_lease_id=pattern_lease_id,
+        pattern_intent_id=pattern_intent_id, reference_run_path=reference_run_path,
+        reference_spec=reference_spec, independent=independent,
+        runtime_manifest=runtime_manifest, measurement_config_templates=measurement_config_templates,
+        tolerance_mm=tolerance_mm, orthogonality_tolerance=orthogonality_tolerance)

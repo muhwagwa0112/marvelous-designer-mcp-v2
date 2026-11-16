@@ -8,6 +8,7 @@ import json
 import hashlib
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -102,6 +103,84 @@ def register_authoring_session(intent, approval_receipt, observed_instance, *, s
     from ..authoring_activation import authoring_admission
     with authoring_admission(store, observed_instance):
         return _register_authoring_session_locked(intent, approval_receipt, observed_instance, store=store)
+
+
+@contextmanager
+def calibration_not_submitted(store, *, intent_id, lease_id):
+    """Prove a still-acquired calibration intent never entered the durable issuer.
+
+    The caller may update its coordinator journal while these locks are held.
+    No authority row is reset, deleted or rewritten. This is not a retry grant.
+    The updated resident broker must use this same physical admission contract.
+    """
+    from ..authoring_activation import (
+        _require_no_owner, _require_service_contract, authoring_admission,
+    )
+    if str(uuid.UUID(intent_id)) != intent_id or str(uuid.UUID(lease_id)) != lease_id:
+        raise ValueError("CALIBRATION_NOT_SUBMITTED_IDENTITY_INVALID")
+    _require_service_contract(store)  # RPC before either local lock/transaction.
+    with store.connect() as connection:
+        initial = connection.execute(
+            "SELECT payload_json FROM calibration_leases WHERE lease_id=? AND intent_id=?",
+            (lease_id, intent_id),
+        ).fetchone()
+    if initial is None:
+        raise ValueError("CALIBRATION_NOT_SUBMITTED_LEASE_MISSING")
+    original = loads(initial["payload_json"])
+    with authoring_admission(store, original["instance"]):
+        _require_no_owner(store, original["instance"])
+        with store.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                row = connection.execute(
+                    "SELECT * FROM calibration_leases WHERE lease_id=? AND intent_id=?",
+                    (lease_id, intent_id),
+                ).fetchone()
+                if (row is None or row["state"] != "acquired"
+                        or digest(loads(row["payload_json"])) != digest(original)
+                        or any(row[key] is not None for key in
+                               ("plan_sha256", "grant_id", "request_id", "result_json"))):
+                    raise ValueError("CALIBRATION_NOT_SUBMITTED_LEASE_ALREADY_BOUND")
+                for table in ("authoring_intents", "authoring_parents", "authoring_sessions"):
+                    # Table identifiers are this fixed tuple, never caller input.
+                    if connection.execute(
+                        "SELECT 1 FROM " + table + " WHERE intent_id=?", (intent_id,),
+                    ).fetchone() is not None:
+                        raise ValueError("CALIBRATION_NOT_SUBMITTED_AUTHORITY_EXISTS:" + table)
+                # Existing issuers persist canonical UUIDs literally in canonical
+                # JSON. Filter candidates, then compare structured identities.
+                jobs = connection.execute(
+                    "SELECT request_json FROM jobs WHERE kind LIKE 'authoring.%' "
+                    "AND (instr(request_json, ?) > 0 OR instr(request_json, ?) > 0)",
+                    (intent_id, lease_id),
+                ).fetchall()
+                for job in jobs:
+                    request = loads(job["request_json"])
+                    metadata = request.get("plan", {}).get("calibration", {})
+                    if request.get("intent_id") == intent_id or metadata.get("lease_id") == lease_id:
+                        raise ValueError("CALIBRATION_NOT_SUBMITTED_JOB_EXISTS")
+                dispatches = connection.execute(
+                    "SELECT envelope_json FROM authoring_dispatches "
+                    "WHERE instr(envelope_json, ?) > 0 OR instr(envelope_json, ?) > 0",
+                    (intent_id, lease_id),
+                ).fetchall()
+                for dispatch in dispatches:
+                    envelope = loads(dispatch["envelope_json"])
+                    context = envelope.get("authoring_context") or {}
+                    kwargs = envelope.get("operation", {}).get("kwargs") or {}
+                    if context.get("intent_id") == intent_id or kwargs.get("lease_id") == lease_id:
+                        raise ValueError("CALIBRATION_NOT_SUBMITTED_DISPATCH_EXISTS")
+                # bind_calibration_intent commits acquired->bound with its grant;
+                # native entry requires that grant and a committed dispatch. No
+                # supported cleanup restores acquired or prunes those records.
+                yield {"state": "not_submitted", "intent_id": intent_id,
+                       "lease_id": lease_id, "lease_sha256": digest(original),
+                       "basis": "acquired_lease_without_grant_job_or_dispatch"}
+                connection.execute("COMMIT")
+            except Exception:
+                if connection.in_transaction:
+                    connection.execute("ROLLBACK")
+                raise
 
 
 def _register_authoring_session_locked(intent, approval_receipt, observed_instance, *, store):

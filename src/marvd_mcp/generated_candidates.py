@@ -162,6 +162,8 @@ class CandidateStore(Protocol):
     def load_approved_batch(self, run_id: str) -> BatchPlan: ...
     def reserve(self, plan: BatchPlan, key: str, kind: ActionKind,
                 arguments: dict, native_reservation: int) -> Action: ...
+    def retained_abandonment(self, plan: BatchPlan, candidate_id: str
+                             ) -> tuple[Action, CandidateEvidence | None] | None: ...
     def verified_result(self, action_id: str) -> Evidence | None: ...
     def record_verified(self, action: Action, evidence: Evidence) -> None: ...
     def record_unknown(self, action: Action, error_type: str) -> None: ...
@@ -213,27 +215,13 @@ class ReceiptVerifier(Protocol):
                                 unresolved_action_id: str) -> AbandonmentPermit | None: ...
 
 
-def _once(plan: BatchPlan, key: str, kind: ActionKind, arguments: dict,
-          reservation: int, *, store: CandidateStore, ports: GeneratedPorts,
-          verifier: ReceiptVerifier) -> Evidence:
-    action = store.reserve(plan, key, kind, arguments, reservation)
+def _observe_action(action: Action, *, store: CandidateStore,
+                    ports: GeneratedPorts, verifier: ReceiptVerifier) -> Evidence:
+    """Observe one retained intent; never reserve, submit, or issue a permit."""
     cached = store.verified_result(action.action_id)
     if cached is not None:
         verifier.recheck_cached(action, cached)
         return cached
-    if action.is_new:
-        submit = {
-            ActionKind.ACQUIRE: ports.acquire,
-            ActionKind.GENERATE: ports.generate,
-            ActionKind.RETIRE: ports.retire,
-            ActionKind.ABANDON: ports.abandon,
-            ActionKind.FINALIZE: ports.finalize,
-        }[kind]
-        try:
-            submit(action)
-        except Exception as error:
-            store.record_unknown(action, type(error).__name__)
-            raise AwaitObservation(action.action_id, outcome_unknown=True) from error
     # Existing prepared/submitted/unknown actions are observed, never submitted.
     try:
         raw = ports.observe(action)
@@ -248,6 +236,26 @@ def _once(plan: BatchPlan, key: str, kind: ActionKind, arguments: dict,
                                outcome_unknown=verifier.unknown_action_observed(action, raw))
     store.record_verified(action, evidence)
     return evidence
+
+
+def _once(plan: BatchPlan, key: str, kind: ActionKind, arguments: dict,
+          reservation: int, *, store: CandidateStore, ports: GeneratedPorts,
+          verifier: ReceiptVerifier) -> Evidence:
+    action = store.reserve(plan, key, kind, arguments, reservation)
+    if action.is_new:
+        submit = {
+            ActionKind.ACQUIRE: ports.acquire,
+            ActionKind.GENERATE: ports.generate,
+            ActionKind.RETIRE: ports.retire,
+            ActionKind.ABANDON: ports.abandon,
+            ActionKind.FINALIZE: ports.finalize,
+        }[kind]
+        try:
+            submit(action)
+        except Exception as error:
+            store.record_unknown(action, type(error).__name__)
+            raise AwaitObservation(action.action_id, outcome_unknown=True) from error
+    return _observe_action(action, store=store, ports=ports, verifier=verifier)
 
 
 def _require(value: bool, reason: str) -> None:
@@ -278,6 +286,33 @@ def advance_generated_batch(run_id: str, *, store: CandidateStore,
         return _once(plan, key, kind, args, calls, store=store, ports=ports,
                      verifier=verifier)
 
+    def remember_abandonment(candidate_id: str, result: Evidence,
+                             worker_id: str, unresolved_action_id: str
+                             ) -> AbandonmentEvidence:
+        _require(type(result) is AbandonmentEvidence
+                 and result.worker_id == worker_id
+                 and result.unresolved_action_id == unresolved_action_id
+                 and all((result.runtime_fence_receipt_ref,
+                          result.grant_revocation_receipt_ref,
+                          result.process_termination_receipt_ref,
+                          result.artifact_exclusion_receipt_ref)),
+                 "UNKNOWN_WORKER_DISPOSITION_UNCONFIRMED")
+        store.exclude_abandoned_candidate(plan, candidate_id, result)
+        return result
+
+    def remember_measurement(outcome: CandidateEvidence) -> None:
+        nonlocal measurement_reference
+        comparison = None
+        if outcome.all_required_metrics_observed:
+            current = json.loads(outcome.garment_quality_json)
+            reference = (current if measurement_reference is None
+                         else json.loads(measurement_reference.garment_quality_json))
+            comparison = accept_candidate(reference, current, profile)
+            _require(comparison["known"], "CANDIDATE_REQUIRED_QUALITY_UNOBSERVED")
+            if measurement_reference is None or comparison["accepted"]:
+                measurement_reference = outcome
+        store.remember_candidate(plan, outcome, comparison)
+
     def abandon(prefix: str, worker: WorkerEvidence, candidate_id: str,
                 pending: AwaitObservation) -> AbandonmentEvidence:
         if not pending.outcome_unknown:
@@ -296,16 +331,8 @@ def advance_generated_batch(run_id: str, *, store: CandidateStore,
             "permit_receipt_ref": permit.permit_receipt_ref,
             "lifecycle_policy_sha256": permit.lifecycle_policy_sha256,
         })  # OS/process + durable journal only; no new MD SDK call is permitted.
-        _require(type(result) is AbandonmentEvidence
-                 and result.worker_id == worker.worker_id
-                 and result.unresolved_action_id == pending.action_id
-                 and all((result.runtime_fence_receipt_ref,
-                          result.grant_revocation_receipt_ref,
-                          result.process_termination_receipt_ref,
-                          result.artifact_exclusion_receipt_ref)),
-                 "UNKNOWN_WORKER_DISPOSITION_UNCONFIRMED")
-        store.exclude_abandoned_candidate(plan, candidate_id, result)
-        return result
+        return remember_abandonment(candidate_id, result, worker.worker_id,
+                                    pending.action_id)
 
     def retire(prefix: str, worker: WorkerEvidence, terminal: str,
                preserve: dict) -> RetirementEvidence:
@@ -327,6 +354,25 @@ def advance_generated_batch(run_id: str, *, store: CandidateStore,
     try:
         for candidate in plan.candidates:
             prefix = "candidate/" + candidate.candidate_id
+            retained = store.retained_abandonment(plan, candidate.candidate_id)
+            if retained is not None:
+                action, prior_measurement = retained
+                # An exclusion may already exist while process exit is pending.
+                # Observe this disposition before authenticating its old child.
+                result = _observe_action(action, store=store, ports=ports,
+                                         verifier=verifier)
+                args = json.loads(action.arguments_json)
+                disposition = remember_abandonment(candidate.candidate_id, result,
+                    args["worker_id"], args["unresolved_action_id"])
+                if prior_measurement is not None:
+                    # A finalizer abandonment occurred after this signed report
+                    # was compared. Reconstruct only that immutable comparison;
+                    # the abandoned candidate cannot become a delivery.
+                    remember_measurement(prior_measurement)
+                    if (measurement_reference is not None
+                            and measurement_reference.candidate_id == candidate.candidate_id):
+                        measurement_reference = None
+                continue
             worker = once(prefix + "/acquire", ActionKind.ACQUIRE, {
                 "candidate_id": candidate.candidate_id,
                 "purpose": "generate",
@@ -353,16 +399,7 @@ def advance_generated_batch(run_id: str, *, store: CandidateStore,
                      and bool(outcome.terminal_settlement_ref),
                      "CANDIDATE_SETTLEMENT_SCOPE_CHANGED")
 
-            comparison = None
-            if outcome.all_required_metrics_observed:
-                current = json.loads(outcome.garment_quality_json)
-                reference = (current if measurement_reference is None
-                             else json.loads(measurement_reference.garment_quality_json))
-                comparison = accept_candidate(reference, current, profile)
-                _require(comparison["known"], "CANDIDATE_REQUIRED_QUALITY_UNOBSERVED")
-                if measurement_reference is None or comparison["accepted"]:
-                    measurement_reference = outcome
-            store.remember_candidate(plan, outcome, comparison)
+            remember_measurement(outcome)
 
             # Even a known failed candidate must settle and retire before reuse
             # of the worker environment. Artifacts remain outside its work root.

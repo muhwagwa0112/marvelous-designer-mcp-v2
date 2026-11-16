@@ -64,6 +64,13 @@ class AuthoringContextUnavailable(ValueError):
         super().__init__(message)
 
 
+class AuthoringActivationUnconfirmed(ValueError):
+    """Only the physical admission guard raises this before grant issuance."""
+
+    def __init__(self):
+        super().__init__("AUTHORING_ACTIVATION_UNCONFIRMED")
+
+
 def _physical(instance):
     value = {key: instance.get(key) for key in ("pid", "process_start_time")}
     if any(type(number) is not int or number <= 0 for number in value.values()):
@@ -94,7 +101,7 @@ def authoring_admission(store, instance):
     with _admission_lock(store, instance):
         marker = _existing_activation(_activation_path(store, instance))
         if marker is not None and marker.get("state") != "verified":
-            raise ValueError("AUTHORING_ACTIVATION_UNCONFIRMED")
+            raise AuthoringActivationUnconfirmed()
         yield
 
 
@@ -167,8 +174,33 @@ def _ready_observation(root, instance, expected_source):
     return observed
 
 
+def reconcile_authoring_activation(engine, *, store, instance, refresh_registry=False):
+    """Observe a previous activation even when authoring_context now succeeds.
+
+    The saved locator is not authority: recover_authoring_context_once authenticates
+    the original failure and checks the live physical identity under its locks.
+    """
+    with _admission_lock(store, instance):
+        marker = _existing_activation(_activation_path(store, instance))
+        if marker is None:
+            return None
+        if marker.get("physical") != _physical(instance):
+            raise ValueError("AUTHORING_ACTIVATION_PHYSICAL_IDENTITY_CHANGED")
+        if marker.get("state") == "verified":
+            return {"state": "ready", "activation_performed": False}
+        failure_request_id = marker.get("failure_request_id")
+        if type(failure_request_id) is not str or not failure_request_id:
+            raise ValueError("AUTHORING_ACTIVATION_ORIGINAL_FAILURE_REQUIRED")
+    # Do not recursively acquire the physical mutex. The callee rechecks the
+    # marker under that mutex and can never deliver a menu in observe_only mode.
+    return recover_authoring_context_once(
+        engine, store=store, pid=instance["pid"], failure_request_id=failure_request_id,
+        refresh_registry=refresh_registry, observe_only=True,
+    )
+
+
 def recover_authoring_context_once(
-    engine, *, store, pid, failure_request_id, refresh_registry=False,
+    engine, *, store, pid, failure_request_id, refresh_registry=False, observe_only=False,
 ):
     """New internal recovery. At most one menu delivery per physical process.
 
@@ -182,6 +214,8 @@ def recover_authoring_context_once(
         raise ValueError("AUTHORING_ORDINARY_RUNTIME_REQUIRED")
     if type(refresh_registry) is not bool:
         raise ValueError("AUTHORING_REGISTRY_REFRESH_ARGUMENT_INVALID")
+    if type(observe_only) is not bool:
+        raise ValueError("AUTHORING_ACTIVATION_OBSERVATION_ARGUMENT_INVALID")
     root = _trusted_root(engine.context.state_root)
     _require_service_contract(store)
     observer = DispatcherClient.observer(root, pid=pid)
@@ -214,6 +248,8 @@ def recover_authoring_context_once(
                 atomic_write_json(path, {**previous, "state": "verified", "observed": observed,
                                          "observed_source": source})
                 return {"state": "ready", "activation_performed": False, "observed": observed}
+            if observe_only:
+                raise ValueError("AUTHORING_ACTIVATION_MARKER_MISSING")
             if pump["instance"] != instance:
                 raise ValueError("AUTHORING_FAILURE_INSTANCE_STALE")
             marker = {

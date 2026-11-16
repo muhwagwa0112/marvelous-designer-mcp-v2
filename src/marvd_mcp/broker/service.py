@@ -239,14 +239,26 @@ class BrokerService:
                                          max_bytes=response_limit)
             if op == "authoring_submit":
                 from .authoring import register_authoring_session, revoke_unsubmitted_grant, validate_request
+                from ..authoring_activation import AuthoringActivationUnconfirmed
                 from .store import public_job_status
                 kind, intent = args["kind"], args["request"]
                 validate_request(kind, intent)
                 existing = self.store.find_intent(intent["intent_id"], args.get("payload_sha256"))
                 if existing is not None:
                     return public_job_status(existing, max_bytes=response_limit)
-                grant = register_authoring_session(intent, intent["approval_receipt"],
-                    intent["approval_receipt"]["scope"]["instance"], store=self.store)
+                try:
+                    grant = register_authoring_session(intent, intent["approval_receipt"],
+                        intent["approval_receipt"]["scope"]["instance"], store=self.store)
+                except AuthoringActivationUnconfirmed as error:
+                    # This exact exception is raised before the issuer enters its
+                    # grant transaction. Generic args_invalid is never promoted.
+                    calibration = intent["plan"].get("calibration")
+                    lease_id = calibration.get("lease_id") if type(calibration) is dict else None
+                    return {"status": "rejected", "reason_code": str(error), "detail": str(error),
+                            "intent_id": intent["intent_id"],
+                            "lease_id": lease_id,
+                            "submission_state": "not_submitted", "admission_stage": "before_grant",
+                            "effect_state": "none", "native_started": False}
                 try:
                     if grant["grant_id"] != intent["grant_id"]:
                         raise ValueError("AUTHORING_GRANT_ID_MISMATCH")

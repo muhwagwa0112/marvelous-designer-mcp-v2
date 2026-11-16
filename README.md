@@ -139,10 +139,38 @@ native-call budget and writer to the selected project and fresh verifier's retai
 runtime source. It copies the authenticated selected ZPRJ into the verifier root
 and consumes an exact one-use import intent before checking the correlated path
 and document-generation transition. An installed same-session semantic source is
-required before that import. This parent currently grants no requested-format
-export or consumer operation and cannot produce successful final-delivery evidence;
-those integrations remain incomplete. Missing source or a confirmed reopen is
-reported separately from editable semantics and final quality.
+required before that import. Submission freezes the exact requested output
+profile, compiled operations, native binding digests, staging destinations and
+finite semantic reads in the durable child. Export borrows the same parent
+writer and native budget after the original reopen record and current document
+are checked. Signed parent updates retain export and consumer entry before
+effects; an unresolved entry is observation-only. Terminal projection rereads
+the original native receipts, manifests, artifact bytes and installed semantic
+reader before producing final delivery evidence. Missing formats, quality
+observations or consumer settlement cannot become a successful delivery.
+When all original native, export and consumer records are settled, resume can
+finish missing delivery manifests and the parent/child terminal saves without
+calling the SDK or consumer again. A parent-first save interrupted before the
+child update is recoverable from its signed recovery marker; unresolved native
+or external effects remain observation-only.
+
+`create_v3_runtime` rebuilds `generated_finalizer_sources_v1` from installed
+`generated_finalizer` domain profiles on each invocation. A profile selects a
+code-installed `GeneratedFinalizerObservationSource` by `source_id`, with
+`kind="generated_finalizer_v1"`, the exact `output_profile`, `export_profiles`
+(format to installed export profile ID), and `output_root`. The provider must
+implement SDK-free preflight and finite getter planning, actual collection,
+quality/consumer adapters and a reader that reauthenticates the original records
+without SDK or consumer replay. No complete provider is installed for the current
+MD build. Missing providers produce a retained non-executable source-unavailable
+plan and failure evidence, allowing orderly worker retirement; an empty output
+plan never satisfies requested formats.
+
+Queued/running finalizer children are pending observations. A retained ABANDON
+action is observed before its excluded generation/finalizer child is revisited;
+only authenticated process exit, fencing, revocation and artifact exclusion
+permit the next approved candidate. Resume creates no new disposal permit and
+does not resubmit termination or the original native/consumer operation.
 
 The installed `create_semantic_pattern` workflow accepts one named straight outer
 contour, proves a fresh native index before naming it, and reads back its actual
@@ -327,6 +355,36 @@ garment/avatar/joint exports only for a host explicitly approved with
 `reference_role_exports=True`, one settled panel, and one independently imported
 avatar. Each export has its own fixed options, durable intent and authenticated
 target catalogue; the three exports do not establish an atomic capture.
+
+For a completed reference run, call
+`calibration_producer.produce_completed_calibration_candidate(engine, ...)` with
+the pattern lease/intent, original reference run path/spec, actual runtime
+manifest, joint measurement config template and measured tolerance. The entry
+reopens the original signed pattern/target/export records and current OBJ bytes,
+checks exact predecessor/host/scope/options pairing, then calls the unit, 3D and
+UV calculations. It never submits another native operation.
+`calibration_completion.independent_readings_from_mapping` requires edge-indexed
+display lengths, 22 labelled straight reference distances, explicitly observed
+axis permutation/origin with source locators, import source locators, and at
+least four independently labelled native-corner/joint-OBJ texture-index pairs.
+Reference points are reconstructed from those distances; supplied `points_mm`
+cannot replace them. `reference_import_operation` prepares the existing typed
+`ImportOBJW` call for the deterministic reference input but does not submit it.
+`capture_ui_readings` and `numeric_ui_reading` preserve actual selected control
+text and screenshot sources without treating them as signed native evidence.
+The result contains candidate record fields, joint configs/profile hashes and
+the profile-bound UV linear rule. Every qualification/registration flag remains
+false; independent UI/import review and final exact-build installation are still
+required. Candidate JSON cannot register a production source. Supported frame
+calculation is limited to the fixed eight landmarks, measured tolerance at most
+0.1 mm, native millimeters, and the existing offset-free mm/cm/m signed-axis
+consumer. Separate role exports still supply no atomic or live authority.
+`attach_installed_uv_source(session, measurement, plan, context)` is available
+only after an installed route has current targets, measurement qualifications
+and the matching plan/context. The factory's measurement construction runs
+before pattern creation/binding, so it does not attach this source automatically.
+No current-host calibration record or production route is installed here.
+
 If the source-owned stage hook refuses a request before transport entry, its
 explicit signed unpublished record releases only that pending reservation. A
 failed stage still cannot replay. Confirmed no-effect reads and unpublished
