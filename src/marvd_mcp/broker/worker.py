@@ -263,6 +263,19 @@ def classify_job_result(
             "effect_state": effect or "unknown",
             "reason_code": result.get("reason_code") or "UNKNOWN_OUTCOME",
         }
+    if status == "generated_candidate_sealed":
+        if (result.get("success_scope") != "generated_candidate_only"
+                or result.get("candidate_state") != "sealed"
+                or result.get("delivery_state") != "pending"
+                or result.get("production_ready") is not False
+                or result.get("editable_project_verified") is not False
+                or result.get("quality_state") != "pass"
+                or result.get("postcondition_state") != "passed"
+                or mutation_evidence_gaps(result)):
+            return {**outcome, "classification": "generated_candidate_evidence_incomplete",
+                    "reason_code": "GENERATED_CANDIDATE_EVIDENCE_INCOMPLETE"}
+        return {**outcome, "state": "completed", "effect_state": effect,
+                "classification": "generated_candidate_sealed"}
     if status in {"ok", "completed"}:
         if mutation:
             gaps = mutation_evidence_gaps(result)

@@ -79,7 +79,13 @@ class InstalledBuildContract:
 
 def installed_build_contracts():
     """Historical calibration only; no .237 calibration has been acquired."""
-    return (
+    try:
+        from .installed_physical_calibration import BUILD_RECORDS
+    except ModuleNotFoundError as error:
+        if error.name != __package__ + ".installed_physical_calibration":
+            raise
+        BUILD_RECORDS = ()
+    return tuple(BUILD_RECORDS) + (
         InstalledBuildContract("pattern_2d_linear", LEGACY_EXECUTABLE, LEGACY_BUILD, LEGACY_ABI,
             DISPATCHER_VERSION, SOURCE_VERSION,
             signature_rows({("pattern_api", name): docs for name, docs in PATTERN_SIGNATURES.items()}),

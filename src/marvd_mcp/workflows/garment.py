@@ -69,6 +69,9 @@ class GarmentPlan:
             "simulation": ("placed_garment_quality_profile", "converged_sim_mesh", "authoring.simulation"),
             "simulation_quality": ("current_sim_mesh_rest_correspondence", "simulation_quality_evidence", "quality.metric"),
             "retopology": ("passed_sim_surface_output_profile", "final_mesh", "authoring.retopology"),
+            "skinning": ("final_surface_avatar_rig", "verified_skin_bindings", "authoring.skinning"),
+            "candidate_quality": ("settled_candidate_samples", "candidate_physical_quality", "quality.metric"),
+            "candidate_seal": ("candidate_physical_quality_semantics", "sealed_candidate_zprj", "export.zprj"),
             "final_quality": ("sim_evidence_final_mesh", "final_quality_evidence", "quality.metric"),
             "export": ("final_state_output_profile", "verified_bundle", "export.zprj"),
             "consumer_verify": ("verified_bundle_consumer_profile", "consumer_readback", "consumer"),
@@ -282,7 +285,7 @@ def compile_garment_spec(spec, capabilities: dict, avatar_observation: dict) -> 
     if any(fold.kind == "internal" for fold in spec.folds):
         required.add("authoring.folds.internal")
         phases.append("internal_folds")
-    needs_rest = any(name.startswith(("warp_strain", "weft_strain", "shear_deg", "seam_gap_"))
+    needs_rest = generated or any(name.startswith(("warp_strain", "weft_strain", "shear_deg", "seam_gap_"))
                      for name in spec.quality_profile.metrics)
     if needs_rest:
         required.add("authoring.rest_capture")
@@ -314,8 +317,12 @@ def compile_garment_spec(spec, capabilities: dict, avatar_observation: dict) -> 
             required.add("quality.metric." + name)
     if spec.output_profile.retopology:
         required.add("authoring.retopology")
-        phases.append("retopology")
-    phases += ["final_quality", "export"]
+        if not generated:
+            phases.append("retopology")
+    if spec.output_profile.skinned and not generated:
+        phases.append("skinning")
+    phases += (["candidate_quality", "candidate_seal"] if generated
+               else ["final_quality", "export"])
     required.update("export." + format for format in spec.output_profile.formats)
     if spec.output_profile.skinned:
         required.add("authoring.skinning")
@@ -330,7 +337,8 @@ def compile_garment_spec(spec, capabilities: dict, avatar_observation: dict) -> 
                     required.add("quality.output." + name)
     if spec.output_profile.require_consumer:
         required.add("consumer." + spec.output_profile.consumer_id)
-        phases.append("consumer_verify")
+        if not generated:
+            phases.append("consumer_verify")
     for feature in sorted(required):
         require(feature, spec.garment_id)
     for arrangement in spec.arrangement:
@@ -453,6 +461,9 @@ def run_garment_plan(job_context, plan: GarmentPlan) -> dict:
                            "postcondition_state": "not_checked", "created": dict(context.indices)}
             elif phase == "bind":
                 runner.bind_patterns(context)
+                after_bind = getattr(job_context, "after_bind", None)
+                if callable(after_bind):
+                    after_bind(job_context, plan, context)
                 receipt = {"status": "ok", "postcondition_state": "passed",
                            "bindings": {key: value.observation_id for key, value in context.bindings.items()}}
             elif phase == "sew":
@@ -499,18 +510,25 @@ def run_garment_plan(job_context, plan: GarmentPlan) -> dict:
                 effect = receipt.get("effect_state", "unknown")
                 if effect not in {"none", "applied", "partial"}:
                     raise GeometryError("GARMENT_PHASE_EFFECT_UNCONFIRMED")
-            if phase in {"simulation_quality", "final_quality"}:
+            if phase in {"simulation_quality", "final_quality", "candidate_quality"}:
                 result["quality_state"] = receipt.get("quality_state", "unknown")
                 if result["quality_state"] != "pass":
                     return {**result, "status": "quality_failed" if result["quality_state"] == "fail" else "unverified",
                             "execution_state": "interrupted"}
+            if phase == "candidate_seal":
+                result["candidate_state"] = receipt.get("candidate_state", "unsealed")
             if phase in {"export", "consumer_verify"}:
                 result["delivery_state"] = receipt.get("delivery_state", "unverified")
         result.update(execution_state="completed", effect_state=context.record["effect_state"])
-        result["status"] = "completed" if (
-            result["quality_state"] == "pass" and result["delivery_state"] == "verified"
-        ) else "unverified"
-        if result["status"] == "completed" and result["effect_state"] == "partial":
+        if plan.spec.execution_scope.mode == "generated_candidate":
+            result["status"] = ("generated_candidate_sealed" if result["quality_state"] == "pass"
+                                and result.get("candidate_state") == "sealed" else "unverified")
+            result["delivery_state"] = "pending"
+        else:
+            result["status"] = "completed" if (
+                result["quality_state"] == "pass" and result["delivery_state"] == "verified"
+            ) else "unverified"
+        if result["status"] in {"completed", "generated_candidate_sealed"} and result["effect_state"] == "partial":
             # Each successful mutation retains a partial prefix while later
             # phases remain. All requested phases and readbacks have now passed.
             context.record["effect_state"] = result["effect_state"] = "applied"

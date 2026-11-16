@@ -32,6 +32,10 @@ class GeneratedFinalizerObservationSource(ABC):
     @abstractmethod
     def semantic_operations(self, session, selection): ...
 
+    def observation_operations(self, session, selection):
+        """Finite exact artifact writes; never relabeled as scene reads."""
+        return ()
+
     @abstractmethod
     def collect(self, session, stages, selection, reopened): ...
 
@@ -51,14 +55,11 @@ class GeneratedFinalizerObservationSource(ABC):
 
 
 def installed_observation_sources(bridge):
-    """Reviewed deployment code owns this registry, covered by server digest.
-
-    There is currently no complete editable-semantic/measurement provider for
-    this MD build. Partial owned-state getters are deliberately not registered.
-    A future provider must implement the original-record reader as well as the
-    collector before its identifier can be selected by a domain profile.
-    """
-    return {}
+    """Fixed installed code only; configuration never names an import path."""
+    from .installed_generated_bundle import GENERATED_BUNDLE
+    from .generated_observation_provider import build_generated_observation_provider
+    provider = build_generated_observation_provider(bridge, installed_bundle=GENERATED_BUNDLE)
+    return {provider.source_id: provider}
 
 
 class InstalledGeneratedFinalizerSource(GeneratedFinalizerSource):
@@ -89,6 +90,13 @@ class InstalledGeneratedFinalizerSource(GeneratedFinalizerSource):
         self._same_session(session)
         self.preflight(session, selection)  # Installed prerequisites only, no SDK.
         output = GarmentOutputProfile.model_validate(self.config["output_profile"])
+        if output.retopology or output.skinned or "gltf" in output.formats:
+            from .generated_derived_delivery import prepare_derived_outputs
+            seeds = [op for op in self.observation_operations(session, selection)
+                     if op.get("module") == "export_api" and op.get("function") == "ExportOBJW"]
+            _require(len(seeds) == 1, "GENERATED_DERIVED_EXACT_OBJ_SEED_REQUIRED")
+            return self._bind_config(prepare_derived_outputs(session, selection, output, self.config,
+                                                             seed_operation=seeds[0]))
         profiles, bindings = {}, {}
         identifiers = self.config["export_profiles"]
         _require(type(identifiers) is dict and set(identifiers) == set(output.formats),
@@ -115,9 +123,16 @@ class InstalledGeneratedFinalizerSource(GeneratedFinalizerSource):
         _require(any(root == path.resolve() or root.is_relative_to(path.resolve())
                      for path in self.bridge.output_roots),
                  "GENERATED_FINALIZER_OUTPUT_ROOT_UNAPPROVED")
-        return prepare_outputs(selection, output, profiles=profiles, bindings=bindings,
+        return self._bind_config(prepare_outputs(selection, output, profiles=profiles, bindings=bindings,
             native_bindings=self.bridge.bindings, runtime_fingerprint=fingerprint,
-            output_root=root)
+            output_root=root))
+
+    def _bind_config(self, prepared):
+        from .generated_delivery_completion import PreparedOutputs
+        from .shared.codec import digest
+        plan = prepared.plan()
+        plan["source_configuration_sha256"] = digest(self.config)
+        return PreparedOutputs(canonical_bytes(plan).decode("utf-8"), prepared.profiles, prepared.bindings)
 
     def semantic_operations(self, session, selection):
         self._same_session(session)
@@ -143,6 +158,18 @@ class InstalledGeneratedFinalizerSource(GeneratedFinalizerSource):
                  "GENERATED_FINALIZER_COLLECTOR_PARENT_CHANGED")
         return self._snapshot(session, self.provider.collect(session, stages, selection, reopened))
 
+    def observation_operations(self, session, selection):
+        self._same_session(session)
+        operations = self.provider.observation_operations(session, selection)
+        _require(type(operations) is tuple and len(operations) <= 1024,
+                 "GENERATED_FINITE_OBSERVATION_WRITES_REQUIRED")
+        for operation in operations:
+            _require(operation.get("kind") == "api" and
+                     (operation.get("module"), operation.get("function")) in {
+                         ("pattern_api", "ExportPatternJSON"), ("export_api", "ExportOBJW")},
+                     "GENERATED_EXACT_OBSERVATION_EXPORT_REQUIRED")
+        return deepcopy(operations)
+
     def delivery_adapters(self, session, selection, observed):
         self._same_session(session)
         self._snapshot(session, observed)
@@ -158,6 +185,10 @@ def build_installed_finalizer_sources(bridge):
     """SDK-free reconstruction from installed profiles on every fresh runtime."""
     profiles = bridge.domain_profiles.get("generated_finalizer", {})
     _require(type(profiles) is dict, "GENERATED_FINALIZER_INSTALLED_PROFILES_INVALID")
+    if not profiles:
+        # Discovery/calibration must run before measured production inputs can
+        # exist. No configured production profile means no provider to load.
+        return {}
     providers = installed_observation_sources(bridge)
     _require(type(providers) is dict and all(type(key) is str and key
              and isinstance(value, GeneratedFinalizerObservationSource)

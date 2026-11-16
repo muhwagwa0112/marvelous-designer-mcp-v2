@@ -33,6 +33,9 @@ class GeneratedFinalizerSource(ABC):
     @abstractmethod
     def semantic_operations(self, session, selection): ...
 
+    def observation_operations(self, session, selection):
+        return ()
+
     @abstractmethod
     def delivery_adapters(self, session, selection, observed): ...
 
@@ -41,11 +44,12 @@ class GeneratedFinalizerSource(ABC):
 
 
 def _prepared(session, selection, profile_id):
-    from ..generated_delivery_completion import bind_semantic_reads, unavailable_outputs
+    from ..generated_delivery_completion import bind_semantic_reads, bind_observation_operations, unavailable_outputs
     try:
         source = _source(session, profile_id, selection)
         prepared = source.prepare_outputs(session, selection)
-        return bind_semantic_reads(prepared, source.semantic_operations(session, selection), session.bridge.bindings)
+        prepared = bind_semantic_reads(prepared, source.semantic_operations(session, selection), session.bridge.bindings)
+        return bind_observation_operations(prepared, source.observation_operations(session, selection), session.bridge.bindings)
     except (ValueError, OSError, KeyError) as error:
         return unavailable_outputs(selection, str(error))
 

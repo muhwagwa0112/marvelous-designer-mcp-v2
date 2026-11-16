@@ -408,7 +408,11 @@ def evaluate(observation, profile=None):
         region = rule.get("region") if rule else None
         try:
             if observation.get("observation_contract") == "garment_artifact_observation_v2":
-                require_joint_serialized_geometry(observation)
+                if observation.get("derived_avatar_reference"):
+                    from .generated_output_quality import require_derived_avatar_reference
+                    require_derived_avatar_reference(observation)
+                else:
+                    require_joint_serialized_geometry(observation)
             focused = _region_faces(observation, region) if region is not None else None
             clearance = measure_surface_clearance(garments, avatar, focused_faces=focused)
             count = sum(map(len, focused.values())) if focused is not None else total_faces

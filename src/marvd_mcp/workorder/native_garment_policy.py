@@ -146,7 +146,9 @@ def authorize_native_garment_operation(session, operation, binding):
             raise ValueError("NATIVE_GARMENT_DOCUMENT_ADMISSION_REQUIRED")
         if effects & {"external", "destructive"}:
             from ..owned_project_restore import admit_owned_restore_operation
-            if not admit_owned_restore_operation(session, operation, binding, grant):
+            from ..generated_feature_import import admit_generated_feature_import
+            if not (admit_generated_feature_import(session, operation, binding, grant)
+                    or admit_owned_restore_operation(session, operation, binding, grant)):
                 raise ValueError("NATIVE_GARMENT_DESTRUCTIVE_ROUTE_NOT_ADMITTED")
     return True
 

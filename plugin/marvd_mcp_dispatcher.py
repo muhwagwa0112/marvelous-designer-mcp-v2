@@ -1337,6 +1337,94 @@ def _ordinary_export_artifacts(request, returned):
              "verification_level": "stable_native_returned_primary"}]
 
 
+def _pattern_export_path(request, *, must_exist):
+    """Exact admitted file target; this check issues no scene or build proof."""
+    import sqlite3
+    import stat
+
+    operation = request["operation"]
+    function = operation.get("function")
+    if (operation.get("kind") != "api" or operation.get("module") != "pattern_api"
+            or function not in {"ExportPatternJSON", "ExportPatternCPX"}):
+        return None
+    reason = "PATTERN_JSON_" if function == "ExportPatternJSON" else "PATTERN_CPX_"
+    context = request.get("authoring_context")
+    args, control = operation.get("args"), operation.get("kwargs", {})
+    if (not context or type(args) is not list or len(args) != 1
+            or type(args[0]) is not str or not Path(args[0]).is_absolute()
+            or type(control) is not dict or set(control) - {"_native_call_budget"}):
+        raise NativeInputError(reason + "EXPLICIT_ADMITTED_PATH_REQUIRED")
+    helper = _shared_module("authoring_scope")
+    connection = sqlite3.connect(str(helper.authority_root() / "jobs.sqlite3"), timeout=2)
+    try:
+        row = connection.execute("SELECT grant_json FROM authoring_sessions WHERE grant_id=?",
+                                 (context["grant_id"],)).fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        raise NativeInputError(reason + "GRANT_MISSING")
+    grant = json.loads(row[0])
+    if (_shared_module("codec").digest(grant) != context["grant_sha256"]
+            or Path(grant["runtime_root"]).resolve() != STATE_ROOT.resolve()):
+        raise NativeInputError(reason + "GRANT_CHANGED")
+    path = Path(os.path.abspath(args[0]))
+    roots = tuple(Path(os.path.abspath(p)) for p in grant["allowed_output_roots"])
+    if not any(path != root and root in path.parents for root in roots):
+        raise NativeInputError(reason + "OUTSIDE_APPROVED_ROOT")
+    cursor = Path(path.anchor)
+    for position, part in enumerate(path.parts[1:], start=1):
+        cursor = cursor / part
+        if not must_exist and position == len(path.parts) - 1:
+            if os.path.lexists(cursor):
+                raise NativeInputError(reason + "FRESH_PATH_REQUIRED")
+            break
+        info = cursor.lstat()
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise NativeInputError(reason + "REPARSE_REJECTED")
+        if part not in os.listdir(cursor.parent):
+            raise NativeInputError(reason + "PATH_CASE_MISMATCH")
+    return str(path)
+
+
+def _pattern_export_artifacts(request, returned, fresh_path):
+    """Bind a true native bool to stable bytes; CPX contents remain opaque."""
+    import stat
+
+    function = request["operation"].get("function")
+    reason = "PATTERN_JSON_" if function == "ExportPatternJSON" else "PATTERN_CPX_"
+    if returned is not True or fresh_path is None:
+        raise RuntimeError(reason + "NATIVE_TRUE_AND_FRESH_TARGET_REQUIRED")
+    admitted = _pattern_export_path(request, must_exist=True)
+    if admitted is None:
+        raise RuntimeError(reason + "EXACT_EXPORT_REQUIRED")
+    path = Path(admitted)
+    if str(path) != fresh_path:
+        raise RuntimeError(reason + "TARGET_CHANGED")
+    before = path.lstat()
+    maximum = 64 * 1024 * 1024
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or not 0 < before.st_size <= maximum:
+        raise RuntimeError(reason + "FILE_LIMIT")
+    with path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        raw = stream.read(maximum + 1)
+        closed = os.fstat(stream.fileno())
+    after = path.lstat()
+    identity = lambda item: (item.st_dev, item.st_ino, item.st_size, item.st_mtime_ns,
+                             item.st_ctime_ns, item.st_nlink)
+    if (len(raw) > maximum or not identity(before) == identity(opened) == identity(closed)
+            == identity(after) or len(raw) != after.st_size):
+        raise RuntimeError(reason + "CHANGED_DURING_READ")
+    artifact = {"path": str(path), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+    if function == "ExportPatternJSON":
+        def nonfinite(value):
+            raise ValueError("PATTERN_JSON_NONFINITE:" + value)
+        payload = json.loads(raw.decode("utf-8-sig"), parse_constant=nonfinite)
+        if type(payload) is not dict:
+            raise RuntimeError("PATTERN_JSON_OBJECT_REQUIRED")
+        artifact["verification_level"] = "stable_native_true_fresh_pattern_json"
+    return [artifact]
+
+
 def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
     _dispatch_state().pop("active_calibration_claim", None)
     started = perf_counter()
@@ -1460,6 +1548,7 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                     rule = returns.resolve_return_contract(operation["module"], operation["function"], getattr(native, "__doc__", ""))
                     if not returns.return_contract_available(operation["module"], operation["function"], rule):
                         raise NativeInputError("RETURN_CONTRACT_UNAVAILABLE")
+                pattern_fresh_path = _pattern_export_path(request, must_exist=False)
                 value = _invoke_api(operation, before_native=entered)
                 if request.get("risk") != "read_only":
                     returns = _shared_module("api_returns")
@@ -1499,6 +1588,21 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                     response["evidence_origin"] = "md_native"
                     response["native_execution"] = {
                         "contract": "ordinary_direct_export_v1",
+                        "operation_sha256": _shared_module("codec").digest(operation),
+                        "direct_call_entered": True, "returned": True,
+                    }
+            if (kind == "api" and pattern_fresh_path is not None
+                    and direct_native_entered and value is True and _running_in_md()):
+                try:
+                    response["artifacts"] = _pattern_export_artifacts(request, value, pattern_fresh_path)
+                except Exception:
+                    response.update(status="unknown_outcome", effect_state="unknown",
+                                    api_outcome="unknown", postcondition_state="not_checked")
+                    raise
+                response["evidence_origin"] = "md_native"
+                if operation["function"] == "ExportPatternJSON":
+                    response["native_execution"] = {
+                        "contract": "ordinary_direct_pattern_json_v1",
                         "operation_sha256": _shared_module("codec").digest(operation),
                         "direct_call_entered": True, "returned": True,
                     }

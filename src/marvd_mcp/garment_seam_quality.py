@@ -90,6 +90,9 @@ def _endpoint(end, observation, boundaries):
 
 
 def measure_seam_gaps(observation, *, region=None):
+    if (observation.get("seam_correspondence") or {}).get("route") == "artifact_material_seam_curves_v2":
+        from .generated_finalizer_seams import measure_artifact_seam_gaps
+        return measure_artifact_seam_gaps(observation, region=region)
     """Exact maxima and integrated RMS for piecewise-linear paired boundaries.
 
     Completeness is against the compiler's expected seam IDs, including relations

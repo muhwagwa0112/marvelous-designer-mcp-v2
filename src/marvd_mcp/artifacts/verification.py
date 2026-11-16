@@ -352,6 +352,12 @@ def verify_bundle(
                 observation = quality_observer(mesh, {**(consumer_context or {}), "verification": report})
                 if not isinstance(observation, dict):
                     raise ExportError("OUTPUT_QUALITY_OBSERVER_INVALID")
+                decoded = observation.get("geometry")
+                if decoded is not None:
+                    if (not isinstance(decoded, dict) or decoded.get("artifact", {}).get("sha256")
+                            != records[expected[0]]["sha256"] or decoded.get("coordinate_space") != "canonical_mm"):
+                        raise ExportError("OUTPUT_QUALITY_ARTIFACT_CHANGED")
+                    mesh = decoded
         elif quality_profile is not None and quality_observer is not None and report["artifact_complete"]:
             # Trusted format adapter must bind decoded geometry to the actual primary hash.
             observation = quality_observer(None, {**(consumer_context or {}), "verification": report})

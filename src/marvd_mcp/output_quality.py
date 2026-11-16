@@ -200,28 +200,9 @@ def _point_triangle(p, a, b, c):
 
 
 def surface_deviation_bounds(mesh, reference, *, max_work=1_000_000):
-    """Symmetric conservative Hausdorff upper bound, never a vertex-only clearance claim.
-
-    Distance to one convex triangle is convex over each source triangle. Minimizing
-    the largest corner distance over target triangles bounds the whole source face.
-    Different triangulations may give a conservative failure, rather than false pass.
-    """
-    a, b = _triangles(mesh), _triangles(reference)
-    if not a or not b or 6 * len(a) * len(b) > max_work:
-        raise ValueError("OUTPUT_SURFACE_WORK_LIMIT")
-    def directed(source, source_tris, target, target_tris):
-        lower, upper = 0.0, 0.0
-        for _, src in source_tris:
-            nearest, face_upper = [math.inf] * 3, math.inf
-            for _, dst in target_tris:
-                distances = [_point_triangle(source["vertices"][i], *(target["vertices"][j] for j in dst))
-                             for i in src]
-                nearest = [min(x, y) for x, y in zip(nearest, distances)]
-                face_upper = min(face_upper, max(distances))
-            lower, upper = max(lower, max(nearest)), max(upper, face_upper)
-        return lower, upper
-    ab, ba = directed(mesh, a, reference, b), directed(reference, b, mesh, a)
-    return {"lower": max(ab[0], ba[0]), "upper": max(ab[1], ba[1])}
+    """Same conservative bound; finite actual AABB candidates replace size squared."""
+    from .generated_surface_bounds import surface_deviation_bounds as indexed_bounds
+    return indexed_bounds(mesh, reference, max_work=max_work)
 
 
 def surface_deviation_bound(mesh, reference, *, max_work=1_000_000):
@@ -343,7 +324,7 @@ def mesh_metrics(mesh, profile, *, max_work=1_000_000):
     # UV areas/overlap require preserved face-corner layout, never infer from vertex ids.
     try:
         triangles = _triangles(mesh)
-        if len(triangles) ** 2 > max_work:
+        if type(max_work) is not int or max_work <= 0:
             raise ValueError("OUTPUT_UV_WORK_LIMIT")
         uv = mesh["texture_coordinates"]
         corners = mesh["face_corners"]
@@ -383,17 +364,44 @@ def mesh_metrics(mesh, profile, *, max_work=1_000_000):
         overlaps = set()
         allow = {frozenset(pair) for pair in profile.intentional_uv_stacks}
         scopes = mesh.get("face_scopes", [])
+        # Reuse the existing bounded UV AABB tree, preserving the exact
+        # predicates and face/stack exclusions below. Triangle count alone is
+        # not pair work. The index separately bounds visits and total faces.
+        from .garment_uv_rest import _TriangleIndex
+        spatial = _TriangleIndex([triangle for _, triangle in uvtris])
+        multiple_charts = len({find(fi) for fi, _ in uvtris}) > 1
+        pair_work = 0
         for i, (fa, a) in enumerate(uvtris):
-            for fb, b in uvtris[i + 1:]:
+            box = spatial.boxes[i]
+            # The current padding is already an upper bound (UV-domain edge
+            # or an earlier inter-chart pair). A closer pair must intersect
+            # this expanded AABB. With nonpositive padding, only overlap can
+            # still change a reported metric. A single chart needs no gap pass.
+            radius = max(0.0, padding) if multiple_charts else 0.0
+            bounds = (box[0] - radius, box[1] - radius,
+                      box[2] + radius, box[3] + radius)
+            for candidate in spatial.query(bounds):
+                if candidate <= i:
+                    continue
+                fb, b = uvtris[candidate]
                 if fa == fb:
                     continue
                 names = frozenset((scopes[fa].get("object"), scopes[fb].get("object"))) if scopes else frozenset()
                 if names in allow:
                     continue
-                overlap = _intersection_area(a, b) > 0
+                other = spatial.boxes[candidate]
+                boxes_overlap = (box[0] <= other[2] and other[0] <= box[2]
+                                 and box[1] <= other[3] and other[1] <= box[3])
+                separate_charts = find(fa) != find(fb)
+                if not boxes_overlap and not separate_charts:
+                    continue
+                pair_work += 1
+                if pair_work > max_work:
+                    raise ValueError("OUTPUT_UV_WORK_LIMIT")
+                overlap = _intersection_area(a, b) > 0 if boxes_overlap else False
                 if overlap:
                     overlaps.add(tuple(sorted((fa, fb))))
-                if find(fa) != find(fb):
+                if separate_charts:
                     distance = 0 if overlap else min(_segment_distance(a[j], a[(j + 1) % 3], b[k], b[(k + 1) % 3])
                                                      for j in range(3) for k in range(3))
                     padding = min(padding, distance)
@@ -453,7 +461,26 @@ def evaluate_output(mesh, profile: OutputQualityProfile | None, *, observation=N
             if name == "final_mesh_strain" and not row.get("verified_rest_transfer_receipts"):
                 reasons[name] = "FINAL_MESH_REST_MAPPING_UNAVAILABLE"
                 continue
-            if name == "final_mesh_strain" and (
+            artifact_rest = name == "final_mesh_strain" and row.get("rest_transfer_contract") == "serialized_final_file_rest_transfer_v1"
+            if artifact_rest:
+                from .garment_sample_identity import validate_artifact_sample
+                try:
+                    sample = validate_artifact_sample(observation["sample_identity"])
+                    proof = observation["final_garment_report"]["final_rest_transfer"]
+                    valid = (row["final_sample_id"] == proof["sample_id"] == sample["sample_id"]
+                        and row["final_artifact_sha256"] == proof["final_artifact_sha256"] == artifact_sha
+                        and sample["artifact"] == mesh["artifact"]
+                        and row["final_topology_sha256"] == proof["final_topology_sha256"] == mesh["topology_sha256"]
+                        and row["source_topology_sha256"] == proof["source_topology_sha256"]
+                        and row["rest_correspondence_sha256"] == proof["rest_correspondence_sha256"]
+                        and row["verified_rest_transfer_receipts"] == proof["validation_receipts"]
+                        and row["live_revision_verified"] is False and proof["live_revision_verified"] is False)
+                except (KeyError, TypeError, ValueError):
+                    valid = False
+                if not valid:
+                    reasons[name] = "FINAL_FILE_REST_MAPPING_CHANGED"
+                    continue
+            if name == "final_mesh_strain" and not artifact_rest and (
                 row.get("final_topology_sha256") != mesh.get("topology_sha256")
                 or not mesh.get("topology_sha256") or not row.get("source_topology_sha256")
                 or type(observation.get("mesh_epoch")) is not int

@@ -108,6 +108,10 @@ def create_v3_runtime(
     from .generated_finalizer_source import build_installed_finalizer_sources
 
     bridge.observation_adapters["generated_finalizer_sources_v1"] = build_installed_finalizer_sources(bridge)
+    if bridge.domain_profiles.get("generated_finalizer"):
+        from .installed_generated_bundle import GENERATED_BUNDLE
+        from .generated_journey import install_generated_journey
+        install_generated_journey(bridge, installed_bundle=GENERATED_BUNDLE)
     from .domain_runtime import build_domain_factories
 
     return RuntimeContext(

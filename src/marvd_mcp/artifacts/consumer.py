@@ -24,6 +24,7 @@ def validate_consumer_expectation(expectation: dict) -> None:
     if type(expectation) is dict and expectation.get('kind') in {
         'fbx_mesh_extents',
         'usd_mesh_extents',
+        'gltf_mesh_extents',
     }:
         _validate_extent_expectation(expectation)
         return
@@ -109,6 +110,7 @@ def compare_consumer_measurements(
     if type(expectation) is dict and expectation.get('kind') in {
         'fbx_mesh_extents',
         'usd_mesh_extents',
+        'gltf_mesh_extents',
     }:
         return _compare_extent_measurements(
             observation, expectation, require_materials=require_materials

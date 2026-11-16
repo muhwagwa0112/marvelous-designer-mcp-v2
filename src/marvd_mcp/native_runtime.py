@@ -1084,6 +1084,8 @@ class NativeSession:
         native_garment_authorized = authorize_native_garment_operation(self, operation, binding)
         from .workorder.generated_finalizer_policy import authorize_generated_finalizer_operation
         generated_finalizer_authorized = authorize_generated_finalizer_operation(self, operation, binding)
+        from .workorder.generated_acquisition_policy import authorize_generated_acquisition_operation
+        generated_acquisition_authorized = authorize_generated_acquisition_operation(self, operation, binding)
         self._require_background_pump(timeout)
         effects = frozenset(binding["effects"])
         if effects - {"scene_read"}:
@@ -1126,11 +1128,12 @@ class NativeSession:
                 raise ValueError("PROJECT_OPEN_APPROVAL_INVALID")
             project_authorized = project_authorization.consume(self, operation)
         decision = evaluate_effects(
-            context, approved_scope=restore_authorized or project_authorized or native_garment_authorized or generated_finalizer_authorized
+            context, approved_scope=restore_authorized or project_authorized or native_garment_authorized or generated_finalizer_authorized or generated_acquisition_authorized
         )
         if not decision.permitted:
             raise ValueError(decision.reason_code)
-        if effects - {"scene_read"} and not self.bridge.allow_local_edits and not generated_finalizer_authorized:
+        if (effects - {"scene_read"} and not self.bridge.allow_local_edits
+                and not generated_finalizer_authorized and not generated_acquisition_authorized):
             raise ValueError("LOCAL_EDIT_POLICY_REQUIRED")
         # Each path is declared by the reviewed binding, never by a function prefix.
         outputs = []
@@ -2032,16 +2035,28 @@ class NativeSession:
                 self._native_budget_advertisement = None
         return decoded
 
-    def inspect(self):
+    def inspect(self, *, stages=None, stage_key=None):
         from .contracts import runtime_fingerprint
         from .scene import collect_snapshot
 
+        def read(workflow, kwargs=None):
+            if stages is None:
+                return self.read(workflow, kwargs)
+            from .native_garment_stages import NativeGarmentStages
+            from .fabric_checkpoint import returned
+            if (type(stages) is not NativeGarmentStages or stages.session is not self
+                    or not isinstance(stage_key, tuple) or not stage_key):
+                raise ValueError("JOURNALED_INSPECTION_SCOPE_REQUIRED")
+            return returned(stages.call((*stage_key, workflow), self.operation(workflow, kwargs)))
+
+        if stages is not None and self._runtime_snapshot is None:
+            raise ValueError("JOURNALED_INSPECTION_RUNTIME_CONTRACT_REQUIRED")
         if self._runtime_snapshot is None:
             self._runtime_snapshot = self.read("runtime_manifest")
         fingerprint = runtime_fingerprint(self._runtime_snapshot)
         if fingerprint is None:
             raise ValueError("RUNTIME_FINGERPRINT_UNRESOLVED")
-        scene = self.read("scene_info")
+        scene = read("scene_info")
         path = scene.get("project_path")
         if path is not None:
             # The live document identity is broker-issued per physical instance (N07); the path
@@ -2055,7 +2070,7 @@ class NativeSession:
             document_id=self.document_id,
             instance=self.instance.to_dict(),
             runtime_fingerprint=fingerprint,
-            read=lambda workflow: self.read(
+            read=lambda workflow: read(
                 workflow, {"details": True} if workflow == "list_patterns" else None
             ),
             observed_at=iso_time(time.time()),

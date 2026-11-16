@@ -308,7 +308,7 @@ class NativeGarmentAuthoringFactory:
                 # success. Preserve that evidence for the common broker result
                 # classifier rather than making it infer entry from a phase name.
                 result["mutations"] = execution["mutations"]
-                if result.get("status") == "completed":
+                if result.get("status") in {"completed", "generated_candidate_sealed"}:
                     result["postcondition_state"] = "passed"
         except Exception as error:
             effect = "unknown" if getattr(error, "native_outcome_unknown", False) else execution["effect_state"]

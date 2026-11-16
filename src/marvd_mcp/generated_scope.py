@@ -187,8 +187,14 @@ def validate_generated_transition(session, initial_observation_sha256):
     _require(row is not None and row["grant_sha256"] == digest(grant),
              "GENERATED_SAVE_TRANSITION_UNAVAILABLE")
     value = loads(bytes(row["result_json"]))
-    _require(value["initial_observation_sha256"] == initial_observation_sha256
-             and value["current_document"] == {"document_id": session.document_id,
-                                                "generation": session.document_generation},
+    _require(value["initial_observation_sha256"] == initial_observation_sha256,
              "GENERATED_SAVE_TRANSITION_CHANGED")
+    if value["current_document"] != {"document_id": session.document_id,
+                                      "generation": session.document_generation}:
+        with session.bridge.database.connection() as db:
+            parent = db.execute("SELECT record_json FROM native_garment_parents WHERE job_id=?",
+                                (grant["job_id"],)).fetchone()
+        _require(parent is not None, "GENERATED_IMPORT_PARENT_RECORD_REQUIRED")
+        from .generated_feature_import import validate_import_chain
+        return validate_import_chain(session, value, loads(bytes(parent["record_json"])))
     return value

@@ -38,9 +38,12 @@ def install(
     qt_sdk_path=None,
     host_cadence=None,
     plugin_title=None,
+    generated_inputs=None,
 ):
     from scripts.prepare_final_policy import _consumers, _normalize_consumers, build_policy
 
+    if generated_inputs is not None and runtime is None:
+        raise ValueError('GENERATED_INSTALLATION_REQUIRES_ACTUAL_RUNTIME')
     resolved_consumers = None
     if runtime is not None:
         resolved_consumers = _normalize_consumers(_consumers() if consumers is None else consumers)
@@ -185,6 +188,13 @@ def install(
                 prior, load_or_create_secret(secret)
             )
             profiles['animation']['external_motion'].pop('cadence_profile', None)
+        if generated_inputs is not None:
+            from marvd_mcp.generated_installation_inputs import merge_generated_profile_inputs
+
+            profiles = merge_generated_profile_inputs(
+                runtime, bindings, profiles, generated_inputs, output_roots=output_roots
+            )
+            compiled['domain_profiles'] = profiles
         _refresh_lifecycle_inventory(compiled['inventory'], profiles)
         atomic_write_json(anchor / 'policy-inventory.json', compiled['inventory'])
     record = install_plugin_bundle(
@@ -279,6 +289,10 @@ def main():
         default=Path('C:/Users/Public/Documents/MarvelousDesigner/Plugins/pluginSettings.json'),
     )
     parser.add_argument('--runtime', type=Path)
+    parser.add_argument(
+        '--generated-inputs', type=Path,
+        help='Exact measured generated profiles for the installed source bundle; requires --runtime',
+    )
     parser.add_argument('--retopology-dialog', type=Path)
     parser.add_argument('--consumers', type=Path)
     parser.add_argument('--qt-sdk', type=Path)
@@ -334,6 +348,7 @@ def main():
         qt_sdk_path=args.qt_sdk,
         plugin_title=args.plugin_title,
         host_cadence=host_cadence,
+        generated_inputs=loads(args.generated_inputs.read_bytes()) if args.generated_inputs else None,
     )
     print(record['deployment_path'])
 

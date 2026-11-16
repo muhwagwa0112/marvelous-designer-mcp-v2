@@ -335,7 +335,25 @@ def authenticate_generated_child(store, action, raw):
         _require(loads(batch.quality_profile_json) == profile and digest(plan.spec.output_profile.model_dump(mode="json")) == batch.output_profile_sha256,
                  "GENERATED_LOCKED_REQUIREMENTS_CHANGED")
         observed = _quality_values(quality, profile) is not None
-        passed = actual_result.get("status") == "completed" and observed and phases.get("final_quality", {}).get("quality_state") == "pass"
+        candidate_only = actual_result.get("status") == "generated_candidate_sealed"
+        if candidate_only:
+            seal = phases.get("candidate_seal", {})
+            baseline = execution.get("generated_semantic_baseline")
+            simulation = execution.get("generated_simulation", {})
+            _require(actual_result.get("success_scope") == "generated_candidate_only"
+                     and actual_result.get("candidate_state") == "sealed"
+                     and actual_result.get("delivery_state") == "pending"
+                     and actual_result.get("production_ready") is False
+                     and actual_result.get("editable_project_verified") is False
+                     and seal.get("candidate_state") == "sealed" and baseline
+                     and seal.get("semantic_baseline_sha256") == digest(baseline)
+                     and simulation.get("state") == "settled" and simulation.get("converged") is True
+                     and simulation.get("quality_profile_sha256") == digest(profile),
+                     "GENERATED_CANDIDATE_SEAL_EVIDENCE_REQUIRED")
+            passed = (observed and phases.get("simulation_quality", {}).get("quality_state") == "pass"
+                      and phases.get("candidate_quality", {}).get("quality_state") == "pass")
+        else:
+            passed = actual_result.get("status") == "completed" and observed and phases.get("final_quality", {}).get("quality_state") == "pass"
         checkpoint_ref, project_sha, project_ref, artifact_ref = "", "", "", ""
         if saved is not None and saved["state"] == "verified":
             checkpoint = loads(bytes(saved["result_json"]))["checkpoint"]
@@ -349,9 +367,10 @@ def authenticate_generated_child(store, action, raw):
                          for key in ("api_outcome", "postcondition_state", "effect_state", "native_started", "artifacts", "result", "native_call_budget")),
                      "GENERATED_CHECKPOINT_RECEIPT_CHANGED")
             checkpoint_ref = "generated-initial-save:" + child["job_id"] + ":" + digest(checkpoint)
-        exports = phases.get("export", {}).get("exports") or {}
+        exports = phases.get("candidate_seal" if candidate_only else "export", {}).get("exports") or {}
         if passed:
-            _require(checkpoint_ref and set(exports) == {"zprj", *batch.requested_formats}, "GENERATED_REQUIRED_EXPORTS_MISSING")
+            expected_exports = {"zprj"} if candidate_only else {"zprj", *batch.requested_formats}
+            _require(checkpoint_ref and set(exports) == expected_exports, "GENERATED_REQUIRED_EXPORTS_MISSING")
             from .state.coordinator import InstanceCoordinator
             coordinator = InstanceCoordinator(runtime.bridge.database)
             artifacts = [artifact for request_id in terminal["request_ids"]

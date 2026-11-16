@@ -1,5 +1,7 @@
 # 남은 구현의 상세 코드와 적용 계획 — `026e31f` 기준
 
+> **후속 source 통합 완료:** 모듈과 patch는 실제 source 경로에 반영됐습니다. 현재 실행 진입점과 추가 수정은 [SOURCE_INTEGRATION_20261116.md](../SOURCE_INTEGRATION_20261116.md)를 보세요. 아래 내용은 `ae949e7`에 보관한 적용 전 설계 기록입니다. 통합된 브랜치에서 source assembly를 다시 실행할 필요는 없습니다.
+
 **남은 연결을 실제 Python 코드, 기존 호출부 patch, 파일별 적용 manifest로 구체화한 패키지다.** 이전 [최종 완성 여정](../completion_journey_137431e/README.md)에 이어 설치 입력, actual host asset 자료, current SDK 원본 수집, 곡선·3D 배치·기존 프로젝트 보존, 같은 승인 batch의 실행을 연결한다.
 
 기준 source는 [`026e31f8820a857d6b0e48cdf31cbda2c1ef10bd`](https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/commit/026e31f8820a857d6b0e48cdf31cbda2c1ef10bd), 확인일은 **2026-11-16**이다. **이번 commit은 적용 전 코드와 설계다. Production source 적용, MD/Blender 실행, 실제 모델의 최종 품질 합격을 뜻하지 않는다.** 실제 SDK schema·host 관측이 있어야 작성할 수 있는 decoder와 설치 자료는 아래에서 분리한다.

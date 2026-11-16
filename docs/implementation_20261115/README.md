@@ -1,5 +1,12 @@
 # Marvelous Designer MCP 구현 준비 명세
 
+## 2026-11-16 실행 소스 통합
+
+[실제 적용 내용·실행 진입점·검증 범위](SOURCE_INTEGRATION_20261116.md)를 현재 상태의 시작점으로 사용합니다. 이전 패키지의 모듈 37개와 patch 9개를 실제 `src/`, `scripts/`, `plugin/`에 통합했고, 첫 부팅 승인 저장소 의존·출력 timeout·CPX artifact 연결·관측 provenance의 결함을 함께 수정했습니다.
+
+이 브랜치에서는 통합 source를 직접 사용합니다. 아래 제안 패키지와 source assembly manifest는 적용 전 기록입니다. 실제 MD/Blender 실행과 current-build CPX 관계/feature 해석 및 물리·자산 자료의 설치는 별도 미검증 조건으로 남아 있습니다.
+
+
 ## 2026-11-16 남은 구현 상세 코드 — `026e31f` 기준
 
 - [추가 코드·남은 구현·적용 순서](remaining_design_026e31f/README.md)

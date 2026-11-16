@@ -187,8 +187,11 @@ def _recover(store, action, child):
         expected = child.get("result")
         locator = {"contract": "generated_finalizer_last_write_v1",
             "expected_child_result_sha256": digest(expected), "native_terminal_sha256": digest(terminal)}
+        original_completion = row["state"] == "settled" and "last_write_recovery" not in payload
         if row["state"] == "settled":
-            _require(payload.get("last_write_recovery") == locator and type(payload.get("result")) is dict)
+            _require(type(payload.get("result")) is dict)
+            if not original_completion:
+                _require(payload.get("last_write_recovery") == locator)
         else:
             _require("result" not in payload and "last_write_recovery" not in payload)
         reopened = _recorded_reopen(bridge, reopened_row, selection, grant, terminal)
@@ -198,11 +201,35 @@ def _recover(store, action, child):
             "native_terminal": terminal, "terminal_ref": "native-parent:"+job_id+":"+digest(terminal),
             "selection_sha256": digest(selection), "parent_record": deepcopy(payload),
             "reopened_project_receipt_ref": "generated-selected-reopen:"+action.action_id+":"+digest(reopened),
-            "result": {"reopen": reopened, "generated_delivery": delivery}}
+            "result": (deepcopy(payload["result"]) if original_completion else
+                       {"reopen": reopened, "generated_delivery": delivery})}
         # The installed original-record reader reauthenticates semantics,
         # observers, consumers and export artifacts before pure file completion.
         from .generated_delivery_completion import authenticate_delivery
-        finished = authenticate_delivery(store, action, source, read_only=False)
+        finished = authenticate_delivery(store, action, source, read_only=original_completion)
+        if original_completion:
+            # The normal producer already committed its signed result and files.
+            # Authenticate those exact bytes and update only the stopped child.
+            # No recovery marker or replacement parent result is fabricated.
+            recorded = payload["result"]
+            expected_status = "completed" if finished["outcome"] == "verified" else "blocked"
+            expected_reason = (None if finished["outcome"] == "verified" else
+                "GENERATED_FINAL_QUALITY_FAILED" if finished["outcome"] == "quality_failed" else
+                "GENERATED_FINALIZER_FULL_SEMANTIC_READBACK_REQUIRED")
+            _require(recorded.get("status") == expected_status
+                     and recorded.get("reason_code") == expected_reason
+                     and recorded.get("effect_state") == "applied"
+                     and recorded.get("postcondition_state") == "passed"
+                     and recorded.get("native_started") is True
+                     and recorded.get("semantic_source_sha256") == digest(payload["delivery"]["collected"])
+                     and _same(recorded.get("reopen"), reopened)
+                     and _same(recorded.get("generated_delivery"), finished)
+                     and _same(recorded.get("native_call_budget"), {
+                         "contract": CONTRACT, "parent_job_id": job_id,
+                         "limit": action.native_reservation, "used_confirmed": terminal["used"],
+                         "remaining_confirmed": action.native_reservation-terminal["used"],
+                         "state": "ready", "pending_request_id": None}))
+            return store.jobs.reconcile_generated_finalizer(job_id, expected, deepcopy(recorded))
         result = {"status": "completed" if finished["outcome"] == "verified" else "blocked",
             "effect_state": "applied", "postcondition_state": "passed", "native_started": True,
             "reason_code": None if finished["outcome"] == "verified" else

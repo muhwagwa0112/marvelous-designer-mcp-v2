@@ -85,8 +85,10 @@ def authorize_generated_finalizer_operation(session, operation, binding):
     effects = set(binding["effects"])
     if operation["capability_id"] in READS and not effects - {"scene_read"}:
         return True
-    from ..generated_delivery_completion import approved_export_operation, approved_semantic_operation
-    if approved_export_operation(session, operation, binding) or approved_semantic_operation(session, operation, binding):
+    from ..generated_delivery_completion import approved_export_operation, approved_semantic_operation, approved_observation_operation
+    if (approved_export_operation(session, operation, binding)
+            or approved_semantic_operation(session, operation, binding)
+            or approved_observation_operation(session, operation, binding)):
         return True
     if grant["generated_output_plan"]["status"] != "ready":
         raise ValueError("GENERATED_FINALIZER_OUTPUT_SOURCE_UNAVAILABLE")

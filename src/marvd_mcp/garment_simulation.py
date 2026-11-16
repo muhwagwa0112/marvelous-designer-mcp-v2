@@ -52,9 +52,8 @@ class OwnedSimulationSource:
         context.require(context.session)
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 120:
             raise ValueError("GARMENT_SIMULATION_TIMEOUT_INVALID")
-        if (runtime_manifest.get("md_build") != "2026.1.149.58486"
-                or runtime_manifest.get("python_abi") != "cpython-311"):
-            raise ValueError("GARMENT_SIMULATION_RUNTIME_UNQUALIFIED")
+        from .simulation_completion import require_simulation_control
+        require_simulation_control(context.session, runtime_manifest)
         fingerprint = runtime_fingerprint(runtime_manifest)
         if not fingerprint:
             raise ValueError("GARMENT_SIMULATION_RUNTIME_UNOBSERVED")

@@ -55,6 +55,14 @@ _SIGNATURES = {
     ("pattern_api", "ImportPatternJSON"): (
         "BooleanSuccess", ("ImportPatternJSON(arg0: str) -> bool",),
     ),
+    # Exact signatures in policy-preparation-probe-runtime.json. A true bool
+    # alone establishes neither file bytes nor pattern/seam semantics.
+    ("pattern_api", "ExportPatternJSON"): (
+        "BooleanSuccess", ("ExportPatternJSON(arg0: str) -> bool",),
+    ),
+    ("pattern_api", "ExportPatternCPX"): (
+        "BooleanSuccess", ("ExportPatternCPX(arg0: str) -> bool",),
+    ),
     # Scalar SDK status only. Whole-scene readback is separately unavailable;
     # the native raw exchange entry quarantines these calls after entry.
     ("pattern_api", "ImportPatternCPX"): (

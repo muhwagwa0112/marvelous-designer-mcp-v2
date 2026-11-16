@@ -100,14 +100,52 @@ def validate_output_plan(serialized, checksum, selection, *, native_bindings=Non
         expected_id = str(uuid5(NAMESPACE_URL, "marvd:generated-final-export:"+selection["finalize_action_id"]+":"+format))
         from .artifacts.paths import relative_name
         _require(row["export_id"] == expected_id and relative_name(row["filename"]) == row["filename"]
-                 and row["operation"]["args"][0] == str(root/("export-"+expected_id)/row["filename"]),
+                 and _entry_path(row) == str(root/("export-"+expected_id)/row["filename"]),
                  "GENERATED_FINAL_EXPORT_PATH_CHANGED")
-    for row in [*plan["exports"].values(), *plan["semantic_reads"]]:
+        if row.get("delivery_kind") == "derived_mesh_v1":
+            from .generated_derived_delivery import validate_derived_entry
+            validate_derived_entry(row, plan, selection, root=root)
+    native_rows = [row for row in plan["exports"].values() if row.get("delivery_kind") != "derived_mesh_v1"]
+    for row in [*native_rows, *plan["semantic_reads"], *plan.get("observation_operations", []),
+                *([plan["derived_seed"]] if "derived_seed" in plan else [])]:
         binding = (native_bindings or {}).get(row["operation"]["capability_id"])
         _require(type(binding) is dict and digest(binding) == row["native_binding_sha256"]
                  and binding.get("runtime_fingerprint") == runtime_fingerprint,
                  "GENERATED_FINAL_EXPORT_BINDING_CHANGED")
     return plan
+
+
+def _entry_path(entry):
+    return entry["artifact_path"] if entry.get("delivery_kind") == "derived_mesh_v1" else entry["operation"]["args"][0]
+
+
+def _entry_intent(entry):
+    return entry if entry.get("delivery_kind") == "derived_mesh_v1" else entry["operation"]
+
+
+def bind_observation_operations(prepared, operations, native_bindings):
+    """Freeze exact file-writing observations separately from scene_read."""
+    from .shared.call_binding import normalize_call
+    plan = prepared.plan()
+    _require(type(operations) in {list, tuple} and len(operations) <= 1024,
+             "GENERATED_FINITE_OBSERVATION_WRITES_REQUIRED")
+    rows = []
+    for operation in operations:
+        _require(operation.get("kind") == "api" and (operation.get("module"), operation.get("function"))
+                 in {("pattern_api", "ExportPatternJSON"), ("export_api", "ExportOBJW")},
+                 "GENERATED_EXACT_OBSERVATION_EXPORT_REQUIRED")
+        binding = native_bindings.get(operation.get("capability_id"))
+        _require(type(binding) is dict and not set(binding["effects"]) & {"destructive", "external"}
+                 and binding["runtime_fingerprint"] == plan["runtime_fingerprint"],
+                 "GENERATED_OBSERVATION_BINDING_REQUIRED")
+        path = checked_path(Path(operation["args"][0]), (Path(plan["output_root"]),), must_exist=False)
+        _require(path.is_absolute(), "GENERATED_OBSERVATION_PATH_REQUIRED")
+        rows.append({"operation":normalize_call(operation,binding),"native_binding_sha256":digest(binding)})
+    _require(len({digest(row) for row in rows}) == len(rows), "GENERATED_DUPLICATE_OBSERVATION_OPERATION")
+    plan["observation_operations"] = rows
+    if "derived_seed" in plan:
+        _require(plan["derived_seed"] in rows, "GENERATED_DERIVED_SEED_NOT_APPROVED")
+    return PreparedOutputs(canonical_bytes(plan).decode("utf-8"),prepared.profiles,prepared.bindings)
 
 
 def prepare_outputs(selection, output_profile, *, profiles, bindings,
@@ -302,7 +340,8 @@ def approved_export_operation(session, operation, binding):
     _require(digest(plan) == grant.get("generated_output_plan_sha256"),
              "GENERATED_FINAL_OUTPUT_PLAN_CHANGED")
     matches = [row for row in plan["exports"].values()
-               if row["operation"]["capability_id"] == operation["capability_id"]
+               if row.get("delivery_kind") != "derived_mesh_v1"
+               and row["operation"]["capability_id"] == operation["capability_id"]
                and canonical_bytes(normalize_call(row["operation"], binding))
                    == canonical_bytes(operation)]
     if len(matches) != 1:
@@ -328,6 +367,26 @@ def approved_semantic_operation(session, operation, binding):
     _require(len(matches) == 1 and set(binding["effects"]) == {"scene_read"}
              and digest(binding) == matches[0]["native_binding_sha256"],
              "GENERATED_FINALIZER_SEMANTIC_READ_CHANGED")
+    _require_selected_reopen(session, grant)
+    return True
+
+
+def approved_observation_operation(session, operation, binding):
+    from .shared.call_binding import normalize_call
+    from .workorder.generated_finalizer_policy import validated_grant
+    grant = validated_grant(session)
+    if grant is None:
+        return False
+    plan = grant["generated_output_plan"]
+    rows = [row for row in plan.get("observation_operations", [])
+            if row["operation"]["capability_id"] == operation["capability_id"]
+            and canonical_bytes(normalize_call(row["operation"], binding)) == canonical_bytes(operation)]
+    if not rows:
+        return False
+    _require(len(rows) == 1 and digest(binding) == rows[0]["native_binding_sha256"]
+             and (operation.get("module"), operation.get("function")) in {
+                 ("pattern_api", "ExportPatternJSON"), ("export_api", "ExportOBJW")},
+             "GENERATED_OBSERVATION_OPERATION_CHANGED")
     _require_selected_reopen(session, grant)
     return True
 
@@ -469,15 +528,19 @@ def execute_delivery(session, stages, lease, selection, prepared, collected, *, 
             if format in rows:
                 raise GeneratedDeliveryUnknown("GENERATED_DELIVERY_OBSERVE_EXISTING_OUTPUT")
             rows[format] = {"state": "entering", "export_id": entry["export_id"],
-                "operation_sha256": digest(entry["operation"]), "profile_sha256": entry["profile_sha256"]}
+                "operation_sha256": digest(_entry_intent(entry)), "profile_sha256": entry["profile_sha256"]}
         update_parent(session, grant, enter)
-        raw = run_frozen_export(session, stages, lease, selection, prepared, format, catalogue,
-            inspectors=adapters.get("inspectors", {}),
-            quality_observer=_observer(session, grant, format, "output", adapters["quality_observer"]),
-            garment_quality_observer=_observer(session, grant, format, "garment", adapters["garment_quality_observer"]),
-            consumer=_consumer(session, grant, format, adapters["consumer"], borrowed) if plan["require_consumer"] else None,
-            approved_source_roots=adapters.get("approved_source_roots", ()),
-            protected_paths=adapters.get("protected_paths", ()), timeout=timeout)
+        options = {"inspectors":adapters.get("inspectors", {}),
+            "quality_observer":_observer(session, grant, format, "output", adapters["quality_observer"]),
+            "garment_quality_observer":_observer(session, grant, format, "garment", adapters["garment_quality_observer"]),
+            "consumer":_consumer(session, grant, format, adapters["consumer"], borrowed) if plan["require_consumer"] else None,
+            "approved_source_roots":adapters.get("approved_source_roots", ()),
+            "protected_paths":adapters.get("protected_paths", ()), "timeout":timeout}
+        if entry.get("delivery_kind") == "derived_mesh_v1":
+            from .generated_derived_delivery import run_derived_export
+            raw = run_derived_export(session, selection, prepared, format, observed, **options)
+        else:
+            raw = run_frozen_export(session, stages, lease, selection, prepared, format, catalogue, **options)
         exports[format] = raw
         unknown = raw.get("effect_state") == "unknown"
         def settle(payload):
@@ -566,7 +629,10 @@ def finish_delivery_files(selection, prepared, delivery, reopened, *, read_only=
         "semantics": deepcopy(delivery["semantics"]), "garment_quality": deepcopy(delivery["garment_quality"]),
         "outputs": {format: {"files": deepcopy(row["verification"]["files"]),
             "quality": deepcopy(row["quality"]), "garment_quality": deepcopy(row["garment_quality"]),
-            "native_request_id": row["native_result"]["request_id"]} for format, row in exports.items()},
+            **({"external_receipt":deepcopy(row["external_receipt"]),
+                "source_slice_sha256":row["source_slice_sha256"],"evidence_origin":row["evidence_origin"]}
+               if row.get("delivery_kind") == "derived_mesh_v1" else
+               {"native_request_id":row["native_result"]["request_id"]})} for format, row in exports.items()},
         "delivery_manifests": manifests, "consumer_comparison_refs": comparisons}
     return {**delivery, "outcome": "verified", "delivery_manifests": manifests,
             "consumer_comparison_refs": comparisons,
@@ -856,7 +922,7 @@ def _authenticate_consumers(plan, progress, exports):
                  and observation.get("consumer_id") == plan["consumer_id"]
                  and consumer["expectation_sha256"] == digest(context.get("consumer_expectation")),
                  "GENERATED_FINAL_CONSUMER_SOURCE_CHANGED")
-        primary = file_record(checked_path(Path(entry["operation"]["args"][0]),
+        primary = file_record(checked_path(Path(_entry_path(entry)),
             (Path(plan["output_root"]),)), InspectionLimits())
         _require(canonical_bytes(primary) == canonical_bytes(consumer["input"]),
                  "GENERATED_FINAL_CONSUMER_INPUT_CHANGED")
@@ -925,6 +991,8 @@ def authenticate_delivery(store, action, source, *, read_only=True):
         with bridge.job({"job_id": source["job_id"], "policy_grant": parent["policy_grant"]}):
             prepared = bind_semantic_reads(collector.prepare_outputs(session, selection),
                 collector.semantic_operations(session, selection), bridge.bindings)
+            prepared = bind_observation_operations(prepared,
+                collector.observation_operations(session, selection), bridge.bindings)
         _require(prepared.plan_json == child["request"]["generated_output_plan"],
                  "GENERATED_FINAL_OUTPUT_PLAN_INSTALLED_SOURCE_CHANGED")
         pairs = _original_stage_receipts(bridge, source, selection)
@@ -954,10 +1022,14 @@ def authenticate_delivery(store, action, source, *, read_only=True):
             entry = plan["exports"][format]
             _require(output["state"] == "settled" and canonical_bytes(output["result"]) == canonical_bytes(exported)
                      and output["export_id"] == entry["export_id"]
-                     and output["operation_sha256"] == digest(entry["operation"])
+                     and output["operation_sha256"] == digest(_entry_intent(entry))
                      and output["profile_sha256"] == entry["profile_sha256"],
                      "GENERATED_FINAL_EXPORT_UNKNOWN_OBSERVE_ONLY")
-            if exported.get("complete") is True:
+            if entry.get("delivery_kind") == "derived_mesh_v1":
+                from .generated_derived_delivery import authenticate_derived_export
+                with bridge.job({"job_id":source["job_id"], "policy_grant":parent["policy_grant"]}):
+                    authenticate_derived_export(session, selection, plan, format, exported, retained, collected)
+            elif exported.get("complete") is True:
                 _read_authenticated_export(store, action, format=format, _source=source)
             else:
                 # A known measured failure still needs its original SDK result;
@@ -972,7 +1044,7 @@ def authenticate_delivery(store, action, source, *, read_only=True):
             _require(observers["garment"]["inputs"]["output_observation_sha256"] == _stream_digest(observers["output"]["result"])
                      and canonical_bytes(observers["garment"]["result"]) == canonical_bytes(exported["garment_quality"]),
                      "GENERATED_FINAL_OBSERVER_INPUT_CHANGED")
-            primary = str(Path(plan["exports"][format]["operation"]["args"][0]).resolve())
+            primary = str(Path(_entry_path(plan["exports"][format])).resolve())
             output_observer = observers["output"]
             profile = prepared.profiles[format]
             _require(digest(output_observer["inputs"]["context"]["profile"]) == plan["exports"][format]["profile_sha256"],
@@ -985,6 +1057,11 @@ def authenticate_delivery(store, action, source, *, read_only=True):
                 mesh["coordinate_space"] = "canonical_mm"
                 _require(canonical_bytes(_mesh_input(mesh)) == canonical_bytes(output_observer["inputs"]["mesh"]),
                          "GENERATED_FINAL_OBSERVER_GEOMETRY_CHANGED")
+                decoded = output_observer["result"].get("geometry")
+                if decoded is not None:
+                    _require(decoded.get("artifact", {}).get("sha256") == mesh["artifact"]["sha256"],
+                             "GENERATED_FINAL_OBSERVER_DECODED_ARTIFACT_CHANGED")
+                    mesh = decoded
             else:
                 mesh = output_observer["result"].get("geometry", {})
                 _require(output_observer["inputs"]["mesh"] is None,
