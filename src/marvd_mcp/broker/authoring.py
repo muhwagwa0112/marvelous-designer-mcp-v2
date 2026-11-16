@@ -76,6 +76,13 @@ def observe_authoring(root, pid):
     try:
         observed = engine.workflow("authoring_context", pid=pid, risk=Risk.READ_ONLY, timeout=20)
         if observed.get("status") != "ok" or observed.get("authenticated_response") is not True:
+            if observed.get("authenticated_response") is True:
+                # Keep the signed failure's locator and actual native cause.
+                # An older resident dispatcher can be connected yet lack this
+                # workflow; that is different from an unconfirmed transport.
+                detail = observed.get("reason_code") or observed.get("error") or observed.get("status")
+                raise ValueError("AUTHORING_CONTEXT_UNAVAILABLE: request_id="
+                    + str(observed.get("request_id")) + "; native=" + str(detail)[:512])
             raise ValueError("AUTHORING_CONTEXT_UNAVAILABLE")
         value = observed.get("result") or {}
         if (value.get("mutation_ownership_contract") != "authoring_v1"
@@ -136,6 +143,10 @@ def register_authoring_session(intent, approval_receipt, observed_instance, *, s
                      "document_epoch": actual["document_epoch"], "owner_generation": generation,
                      "allowed_operations": allowed, "allowed_output_roots": scope["output_roots"],
                      "expires_at": receipt["expires_at"], "runtime_root": str(root), "mutation": True}
+            from ..shared.calibration_scope import has_installed_calibration_operation, bind_calibration_intent
+            if has_installed_calibration_operation(intent["plan"]):
+                bind_calibration_intent(connection, intent=intent, approval_receipt=receipt,
+                                        observed=actual, grant_id=grant["grant_id"])
             connection.execute("INSERT INTO authoring_sessions VALUES(?,?,?,?,?,0)",
                                (grant["grant_id"], intent["intent_id"], receipt["policy_id"],
                                 canonical_json_bytes(receipt).decode(), canonical_json_bytes(grant).decode()))

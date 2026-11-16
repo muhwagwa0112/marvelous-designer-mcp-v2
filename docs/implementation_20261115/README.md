@@ -13,7 +13,29 @@
 - [scripts/capture_garment_host.py](../../scripts/capture_garment_host.py): 기존 읽기 전용 MCP 6요청을 한 번씩 수집하는 실행 코드.
 - [자동화 코드 초안](host_unblock_code/AUTOMATION_PATCH_DESIGN.md), [품질 코드 초안](host_unblock_code/QUALITY_PATCH_DESIGN.md), [안정성 코드 초안](host_unblock_code/STABILITY_PATCH_DESIGN.md).
 
-수집기는 저장소에 추가했으며, 세 런타임 개선안은 **적용 전 코드 초안**입니다. 실제 MD 교정·소유 process·전체 복원 source를 확보하거나 현재 blocked 상태를 해소한 것으로 표시하지 않습니다.
+세 설계 문서는 작성 당시의 코드 초안입니다. 아래 런타임 진입점을 추가했으며, 실제 MD 교정·소유 process·전체 복원 source 확보와 구분합니다.
+
+### 교정 및 관측 런타임 진입점
+
+새 public MCP tool이나 job kind 없이 기존 ordinary authoring 경로를 사용합니다. host 담당 코드는 [`calibration.py`](../../src/marvd_mcp/calibration.py)의 함수를 순서대로 호출합니다.
+
+연결 상태 `idle`만으로 해당 dispatcher가 최신 ordinary authoring 계약을 지원한다고 판단하지 않습니다. 실제 signed `authoring_context`와 `calibration_case_contract`가 필요합니다. 이전 dispatcher가 `Unknown workflow: authoring_context`를 반환하면 클라이언트의 `AUTHORING_CONTEXT_UNAVAILABLE`에 원본 request ID와 native 원인을 보존합니다. 전용 환경에 현재 dispatcher와 shared 모듈을 함께 설치·활성화한 후 진행합니다.
+
+1. 전용 Windows 환경에서 기존 launcher가 기록한 실제 `launch_attempt_id`와 활성 ordinary dispatcher를 확보합니다. `install_disposable_calibration_host()`는 현재 process·startup document·설치 source·새 출력 경로에 대한 정확한 기존 confirmation을 요구합니다. 기존 사용자 문서를 새 교정 문서로 바꾸거나 launcher guard를 해제하지 않습니다.
+2. `acquire_calibration_lease()`로 stable intent에 묶인 rectangle lease를 발행하고 `submit_rectangle2d_calibration()`로 제출합니다. 한 launch attempt에는 rectangle specimen을 한 번만 발행합니다. 실제 raw 호출 10개와 admission/최종 관측을 포함하는 job 예산은 최대 64개입니다.
+3. 확정된 rectangle request 이후 [`observe_ordinary_export_options()`](../../src/marvd_mcp/host_export_options.py)로 실제 `ImportExportOption` descriptor·타입·기본값을 읽습니다. descriptor 관측만으로 weld 의미나 물리 단위가 확인되지는 않습니다.
+4. 모든 사용 가능 export 필드의 값을 명시해 `acquire_export_calibration_lease()`와 별도 stable intent를 발행하고 `submit_raw_obj_calibration()`로 exact `ExportOBJW`를 한 번 제출합니다. `observe_raw_obj_calibration()`는 기존 artifact authority로 원본 signed request·receipt·파일을 재인증하여 읽습니다.
+
+`input_required` 응답은 기존 정확한 confirmation 절차를 사용합니다. 재호출 시 intent를 유지합니다. 제출·native entry 후 결과가 unknown이면 journal을 관측하며 새 intent/lease로 재실행하지 않습니다. lease의 `claimed`는 성공 표시가 아닙니다. 실제 kernel/process/document/source 관측, final plan·grant bind와 native entry/lease claim은 각 기존 transaction에서 결합됩니다.
+
+측정·복원 source의 내부 API와 범위:
+
+- [`host_measurement_capture.py`](../../src/marvd_mcp/host_measurement_capture.py)는 실제 raw getter·옵션·OBJ를 수집합니다. ordinary protocol 2 export를 v3 acquisition으로 바꾸지 않습니다.
+- `GarmentMeasurementObserver(joint_config=...)`는 독립적으로 확인된 target scope를 사용해 한 OBJ의 전체 face를 garment/avatar로 분할합니다. 품질 판정 범위는 해당 직렬화 artifact이며 live atomic capture가 아닙니다.
+- [`NativeContourUVQualificationSource(...).install()`](../../src/marvd_mcp/host_uv_qualification.py)은 실제 native contour·vt 경계의 유일 affine, 별도 검증점과 coverage를 계산해 UV rest observer에 연결합니다. 현재 straight single-contour만 지원하며, 정확한 build의 독립 단위·UV calibration이 먼저 필요합니다. grainline은 별도 설치된 angle calibration이 필요합니다.
+- [`NativeOwnedProjectStateSource`](../../src/marvd_mcp/native_owned_project_state.py)는 관측 가능한 native 입력을 읽고 `rebind_patterns()`로 실제 패턴 binding을 갱신합니다. 숨은 소재/texture·seam/fold·trim/graphic·독립 3D vertex correspondence는 여전히 unobserved이며, 전체 qualification과 full restore는 거절합니다.
+
+`.237` 교정 record와 production source factory/route는 추가하지 않았습니다. 전용 host의 실제 교정과 독립 reference, 필수 전체 보존 facet이 확보되어야 후속 생산 경로를 설치할 수 있습니다.
 
 ## 최신 구현과 후속 작업
 

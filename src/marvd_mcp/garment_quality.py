@@ -122,6 +122,67 @@ def validate_profile(profile):
     return rules
 
 
+def require_joint_serialized_geometry(observation):
+    """Check a producer-admitted joint partition, never authenticate caller JSON.
+
+    Production callers must first use measurement.admits on the original
+    acquisition. These checks preserve its file/sample/selection lineage during
+    pure evaluation; they do not establish native atomicity or live authority.
+    """
+    from .garment_sample_identity import require_same_artifact_sample
+    from .shared.codec import digest
+
+    samples = observation["sample_identities"]
+    require_same_artifact_sample(samples["garment"], samples["avatar"])
+    sample = samples["garment"]
+    artifact = sample["artifact"]
+    if (sample["target_binding"].get("target_kind") != "joint"
+            or sample["target_binding"].get("scope") != "signed_export_options"
+            or observation.get("measurement_profiles") != {"joint": sample["export_profile_sha256"]}
+            or observation["artifacts"]["garment"] != artifact
+            or observation["artifacts"]["avatar"] != artifact):
+        raise ValueError("JOINT_ARTIFACT_BINDING_MISMATCH")
+    proof = observation.get("joint_role_partition") or {}
+    selection = observation.get("native_selection")
+    if (type(selection) is not dict or set(selection) != {"garment", "avatar"}
+            or proof.get("route") != "installed_obj_role_scopes_v1"
+            or proof.get("artifact_sha256") != artifact["sha256"]
+            or proof.get("sample_id") != sample["sample_id"]
+            or not proof.get("source_receipts")
+            or proof.get("selection_binding_sha256") != digest(selection)):
+        raise ValueError("JOINT_ROLE_PARTITION_UNQUALIFIED")
+    role_faces = proof.get("source_face_indices_by_role") or {}
+    garment_faces, avatar_faces = role_faces.get("garment"), role_faces.get("avatar")
+    count = proof.get("source_face_count")
+    if (type(count) is not int or count <= 0 or set(role_faces) != {"garment", "avatar"}
+            or type(garment_faces) is not list or type(avatar_faces) is not list
+            or not garment_faces or not avatar_faces
+            or any(type(i) is not int or not 0 <= i < count for i in garment_faces + avatar_faces)
+            or len(garment_faces) + len(avatar_faces) != count
+            or len(set(garment_faces + avatar_faces)) != count):
+        raise ValueError("JOINT_ROLE_FACE_PARTITION_INCOMPLETE")
+    for role, meshes in (("garment", observation["garments"]),
+                         ("avatar", {observation["avatar"]["target_id"]: observation["avatar"]})):
+        selected = selection[role]
+        if (selected.get("mapping_route") != "qualified_native_obj_scopes"
+                or selected.get("coverage") != "entire_export_faces"
+                or not selected.get("selection_validation_receipts")
+                or not selected.get("unwelded_validation_receipts")
+                or {target["target_id"] for target in selected["targets"] if target["selected"]}
+                   != set(meshes)):
+            raise ValueError("JOINT_ROLE_PARTITION_UNQUALIFIED")
+        allowed, seen = set(role_faces[role]), set()
+        for target_id, mesh in meshes.items():
+            indices = mesh.get("source_face_indices")
+            if (mesh.get("source_artifact") != artifact or mesh.get("target_id") != target_id
+                    or type(indices) is not list or len(indices) != len(mesh["faces"])
+                    or any(type(i) is not int or i not in allowed for i in indices)
+                    or len(set(indices)) != len(indices) or seen.intersection(indices)):
+                raise ValueError("JOINT_ROLE_MESH_BINDING_MISMATCH")
+            seen.update(indices)
+    return artifact
+
+
 def _artifact_provenance(observation):
     """Validate serialized garment geometry scope, without asserting native time."""
     from .garment_sample_identity import validate_artifact_sample
@@ -129,14 +190,18 @@ def _artifact_provenance(observation):
         return False
     try:
         sample = validate_artifact_sample(observation["sample_identities"]["garment"])
+        target_kind = sample["target_binding"].get("target_kind")
+        if target_kind == "joint":
+            require_joint_serialized_geometry(observation)
+        elif target_kind != "garment":
+            return False
         return (observation.get("claim_scope") == "serialized_artifact_geometry"
             and observation.get("live_repair_authority") is False
             and observation.get("native_atomic_capture_verified") is False
             and sample["document_instance"] == observation["document_instance"]
             and sample["document_instance"]["document_id"] == observation.get("document_id")
             and sample["artifact"] == observation["artifacts"]["garment"]
-            and sample["export_profile_sha256"] == observation["measurement_profiles"]["garment"]
-            and sample["target_binding"].get("target_kind") == "garment"
+            and sample["export_profile_sha256"] == observation["measurement_profiles"][target_kind]
             and bool(observation.get("garments"))
             and all(mesh.get("source_artifact") == sample["artifact"]
                     for mesh in observation["garments"].values()))
@@ -343,9 +408,7 @@ def evaluate(observation, profile=None):
         region = rule.get("region") if rule else None
         try:
             if observation.get("observation_contract") == "garment_artifact_observation_v2":
-                # This acquisition path exports roles separately. Neither an
-                # unchanged counter nor byte equality establishes one capture.
-                raise ValueError("SEPARATE_EXPORTS_ARE_NOT_ONE_ARTIFACT_SAMPLE")
+                require_joint_serialized_geometry(observation)
             focused = _region_faces(observation, region) if region is not None else None
             clearance = measure_surface_clearance(garments, avatar, focused_faces=focused)
             count = sum(map(len, focused.values())) if focused is not None else total_faces

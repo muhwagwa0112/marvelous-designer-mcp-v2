@@ -768,6 +768,7 @@ class Engine:
                 "list_graphic_styles",
                 "pattern_bounds_3d",
                 "observe_pattern_binding",
+                "observe_export_options_readonly_v1",
                 "qt_snapshot",
                 "qt_animation_state",
                 "qt_action_state",

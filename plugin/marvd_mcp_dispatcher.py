@@ -336,6 +336,8 @@ def _authoring_observation():
         "semantic_grainline_contract": grainline_contract,
         "semantic_arrangement_contract": arrangement_contract,
         "material_inventory_contract": material_inventory_contract,
+        "calibration_case_contract": _shared_module("calibration_cases").descriptor(
+            _guarded_import("pattern_api")),
         "scene": _scene_snapshot(),
     }
 
@@ -760,6 +762,32 @@ def _simulate_for(kwargs: dict[str, Any]) -> dict[str, Any]:
 def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
     if name == "authoring_context":
         return _authoring_observation()
+    if name == "observe_export_options_readonly_v1":
+        helper = _shared_module("calibration_options")
+        counter = _dispatch_state().get("native_call_budget")
+        if counter is None or counter.limit != helper.CALL_LIMIT:
+            raise NativeInputError("EXPORT_OPTION_FINITE_BUDGET_REQUIRED")
+        types = importlib.import_module(OPTION_MODULE)
+        fields = _shared_module("native_dto").public_data_fields(types.ImportExportOption)
+        def construct():
+            # Scope collection also spends calls. Reserve after its fresh read,
+            # immediately before constructing and reading the DTO.
+            counter.ensure(len(fields) + 1)
+            return _guarded_import(OPTION_MODULE).ImportExportOption()
+        def field_get(value, field):
+            _assert_authoring_epoch()
+            counter.debit()
+            _dispatch_state()["dispatch_native_entered"] = True
+            return getattr(value, field)
+        def current_scope():
+            return _shared_module("calibration_scope").document_scope(_authoring_observation())
+        return helper.observe(kwargs, types,
+            construct=construct,
+            field_get=field_get, scope_observer=current_scope)
+    if name == "calibration_rectangle_2d_v1":
+        return _shared_module("calibration_cases").rectangle2d_v1(
+            kwargs, _guarded_import("pattern_api"),
+            claim=_dispatch_state().get("active_calibration_claim"))
     if name == "observe_pattern_binding":
         return _shared_module("native_pattern_binding").observe(
             kwargs, _guarded_import("pattern_api"),
@@ -1217,6 +1245,7 @@ def _ordinary_export_artifacts(request, returned):
 
 
 def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
+    _dispatch_state().pop("active_calibration_claim", None)
     started = perf_counter()
     claimed = _claim_request(allow_legacy=allow_legacy)
     if claimed is None:
@@ -1289,7 +1318,7 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             observation = _authoring_observation()
             if observation["mutation_ownership_contract"] != "authoring_v1":
                 raise NativeInputError("AUTHORING_OWNERSHIP_CONTRACT_UNAVAILABLE")
-            _shared_module("authoring_scope").admit_native(
+            _dispatch_state()["active_calibration_claim"] = _shared_module("authoring_scope").admit_native(
                 request, instance=_dispatch_state()["instance"],
                 observation=observation, runtime_root=STATE_ROOT,
             )
@@ -1384,6 +1413,18 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                     native_started=response.get("native_started", bool(_dispatch_state().get("dispatch_native_entered"))),
                 )
                 response.update(normalized)
+                if (operation.get("workflow") in {"calibration_rectangle_2d_v1", "observe_export_options_readonly_v1"}
+                        and type(value) is dict and value.get("native_started") is True
+                        and _running_in_md()):
+                    response["evidence_origin"] = "md_native"
+                    response["native_execution"] = {
+                        "contract": ("ordinary_fixed_option_observation_v1"
+                            if operation.get("workflow") == "observe_export_options_readonly_v1"
+                            else "ordinary_fixed_calibration_v1"),
+                        "operation_sha256": _shared_module("codec").digest(operation),
+                        "source_case_sha256": value.get("source_case_sha256"),
+                        "lease_id": value.get("lease_id"),
+                    }
                 if request.get("risk") == "read_only":
                     response.update(changed=False, effect_state="none")
                     if operation.get("workflow") == "api_batch":
@@ -1437,6 +1478,7 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             response["reason_code"] = error.reason_code
         response["warnings"].append(traceback.format_exc(limit=8)[-12000:])
     finally:
+        _dispatch_state().pop("active_calibration_claim", None)
         _dispatch_state().pop("active_authoring_context", None)
         try:
             budget_requested = "_native_call_budget" in operation.get("kwargs", {})

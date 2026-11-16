@@ -31,6 +31,7 @@ READ_WORKFLOWS = frozenset({
     "list_fabrics", "arrangement_context", "list_graphic_styles", "pattern_bounds_3d",
     "qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta",
     "observe_pattern_binding", "observe_semantic_arrangement", "observe_material_inventory",
+    "observe_export_options_readonly_v1",
 })
 
 
@@ -152,6 +153,7 @@ def admit_native(request, *, instance, observation, root=None, runtime_root=None
     db = Path(root or authority_root()) / "jobs.sqlite3"
     connection = sqlite3.connect(str(db), timeout=2, isolation_level=None)
     connection.row_factory = sqlite3.Row
+    calibration_claim = None
     try:
         connection.execute("BEGIN IMMEDIATE")
         session = connection.execute("SELECT * FROM authoring_sessions WHERE grant_id=?", (context["grant_id"],)).fetchone()
@@ -242,6 +244,21 @@ def admit_native(request, *, instance, observation, root=None, runtime_root=None
         risk_order = {"read_only": 0, "mutating": 1, "destructive": 2, "external": 3}
         if risk_order.get(request["risk"], 99) > risk_order.get(grant["risk"], -1):
             raise ValueError("AUTHORING_RISK_OUTSIDE_GRANT")
+        from .calibration_scope import (has_installed_calibration_operation,
+            claim_native_calibration_scope, claim_native_export_scope)
+        if has_installed_calibration_operation(plan):
+            if operation.get("workflow") == "calibration_rectangle_2d_v1":
+                calibration_claim = claim_native_calibration_scope(
+                    connection, request=request, plan=plan, grant=grant, instance=instance,
+                    observation=observation, runtime_root=runtime_root)
+            elif (plan.get("calibration", {}).get("probe_id") == "raw_obj_export_v1"
+                  and operation.get("module") == "export_api"
+                  and operation.get("function") == "ExportOBJW"):
+                calibration_claim = claim_native_export_scope(
+                    connection, request=request, plan=plan, grant=grant, instance=instance,
+                    observation=observation, runtime_root=runtime_root)
+            elif operation.get("workflow") != "authoring_context":
+                raise ValueError("CALIBRATION_EXACT_FIXED_OPERATION_REQUIRED")
         connection.execute("UPDATE authoring_owners SET state='executing',active_request=? WHERE instance_key=? AND state='idle'", (request["request_id"], digest(instance)))
         connection.execute("UPDATE authoring_dispatches SET state='entered',entered_at=?,version=version+1 WHERE id=?", (time.time(), row["id"]))
         connection.execute("COMMIT")
@@ -251,6 +268,7 @@ def admit_native(request, *, instance, observation, root=None, runtime_root=None
         raise
     finally:
         connection.close()
+    return calibration_claim
 
 
 def install_input_epoch(state):

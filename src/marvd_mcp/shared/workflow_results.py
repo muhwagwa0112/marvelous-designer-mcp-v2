@@ -10,8 +10,10 @@ AUTHORING_RESULTS = frozenset({
     "pattern_bounds_3d",
     "new_project", "open_project", "commit_pattern_draft",
     "create_semantic_pattern", "semantic_sew", "set_semantic_grainline", "arrange_semantic_pattern",
+    "calibration_rectangle_2d_v1",
 })
-REGISTERED_WORKFLOWS = AUTHORING_RESULTS | {"api_batch", "simulate_for", "authoring_context"}
+REGISTERED_WORKFLOWS = AUTHORING_RESULTS | {"api_batch", "simulate_for", "authoring_context",
+                                          "observe_export_options_readonly_v1"}
 OBSERVATION_RESULTS = frozenset({"observe_pattern_binding", "observe_semantic_arrangement", "observe_material_inventory"})
 REGISTERED_WORKFLOWS |= OBSERVATION_RESULTS
 _STATUS = {"ok", "error", "unknown_outcome", "precondition_failed",
@@ -35,7 +37,19 @@ def normalize_workflow_result(workflow, payload, *, native_started):
         out.update(status="unknown_outcome", effect_state="unknown",
                    reason_code="WORKFLOW_RESULT_INVALID", error="Expected workflow result object")
         return out
-    if workflow == "authoring_context":
+    if workflow == "observe_export_options_readonly_v1":
+        valid = (payload.get("status") == "ok" and payload.get("changed") is False
+                 and payload.get("effect_state") == "none"
+                 and payload.get("postcondition_state") == "passed"
+                 and payload.get("contract") == "raw_export_option_observation_v1"
+                 and type(payload.get("document_scope")) is dict
+                 and type(payload.get("observed_option_types")) is dict
+                 and type(payload.get("descriptor_fields")) is list)
+        out.update(status="ok" if valid else "precondition_failed", effect_state="none", changed=False,
+                   postcondition_state="passed" if valid else "unavailable",
+                   success_scope="raw_export_option_fields_readback" if valid else "not_executed",
+                   reason_code=None if valid else "EXPORT_OPTION_OBSERVATION_UNCONFIRMED")
+    elif workflow == "authoring_context":
         # Native readback, not an arbitrary dictionary's claimed status. Missing
         # scene fields (including a budget interrupted read) cannot admit a writer.
         scene = payload.get("scene")
@@ -97,6 +111,27 @@ def normalize_workflow_result(workflow, payload, *, native_started):
             out["status"] = "error"
         if out["status"] == "interrupted":
             out["status"] = "unknown_outcome" if out["effect_state"] == "unknown" else "error"
+        if workflow == "calibration_rectangle_2d_v1" and out["status"] == "ok":
+            import math
+            from .codec import digest
+            lengths = payload.get("raw_segment_lengths")
+            valid = (
+                payload.get("native_started") is True
+                and payload.get("effect_state") == "applied" and payload.get("changed") is True
+                and payload.get("postcondition_state") == "passed"
+                and payload.get("success_scope") == "disposable_rectangle_raw_readback"
+                and payload.get("physical_unit_qualified") is False
+                and payload.get("coordinate_unit") == "native_unqualified"
+                and type(payload.get("pattern_index")) is int and payload["pattern_index"] == 0
+                and type(payload.get("raw_pattern_input")) is str and bool(payload["raw_pattern_input"])
+                and payload.get("raw_pattern_input_sha256") == digest(payload["raw_pattern_input"])
+                and type(lengths) is list and len(lengths) == 4
+                and all(type(value) in (int, float) and math.isfinite(value) and value > 0
+                        for value in lengths)
+            )
+            if not valid:
+                out.update(status="unknown_outcome", effect_state="unknown",
+                           postcondition_state="unavailable", reason_code="CALIBRATION_READBACK_UNCONFIRMED")
         if out["status"] == "ok" and payload.get("evidence") in {
             "outline_point_readback", "catalog_readback"
         }:

@@ -369,8 +369,20 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE INDEX IF NOT EXISTS documents_identity ON documents(document_id);
 """
 
-AUTHORING_SCHEMA_VERSION = 2
+AUTHORING_SCHEMA_VERSION = 3
 AUTHORING_SCHEMA = """
+CREATE TABLE IF NOT EXISTS calibration_hosts (
+    host_id TEXT PRIMARY KEY, policy_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS calibration_leases (
+    lease_id TEXT PRIMARY KEY, state TEXT NOT NULL, payload_json TEXT NOT NULL,
+    intent_id TEXT NOT NULL UNIQUE, plan_sha256 TEXT, grant_id TEXT,
+    request_id TEXT UNIQUE, result_json TEXT,
+    predecessor_request_id TEXT, probe_id TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS calibration_export_predecessor
+    ON calibration_leases(predecessor_request_id,probe_id)
+    WHERE predecessor_request_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS authoring_sessions (
     grant_id TEXT PRIMARY KEY, intent_id TEXT NOT NULL UNIQUE, policy_id TEXT NOT NULL,
     approval_json TEXT NOT NULL, grant_json TEXT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
@@ -864,6 +876,8 @@ class JobStore:
                     "WHERE id=? AND version=?",
                     (state, self.clock(), attempt_id, expected_version),
                 )
+                from ..shared.calibration_scope import settle_calibration_lease
+                settle_calibration_lease(connection, request_id=request_id, projection=projection)
                 if state == "cancelled":
                     result = {
                         "status": "cancelled", "job_state": "cancelled",

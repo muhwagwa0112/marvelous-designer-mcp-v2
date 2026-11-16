@@ -79,16 +79,17 @@ class GarmentMeasurementObserver:
     native target catalogue, explicit selected/unselected targets, an exact mapping route and independent selection /
     unwelded validation receipts. No public payload can supply this object.
 
-    Native exports cover the full per-role catalogue. Mapping routes are all faces of one observed native target, or independently
-    qualified exact native OBJ object/group scopes. Role comes from the separate
-    native export target options; OBJ labels never decide garment/avatar roles.
+    Native exports cover the full catalogue. Separate exports support all faces
+    of one observed native target or qualified exact OBJ scopes. A joint export
+    requires independently qualified native scopes across both role catalogues;
+    OBJ labels alone never decide garment/avatar roles.
     An installed ``qualification_observer(context)`` can renew these current
     native observations. V2 admits serialized geometry only, without fabricating
     native epochs or merging separate role exports. UV rest uses a separately
     qualified same-file face-corner source; seam relations stay independent.
     """
 
-    def __init__(self, session, *, garment_config, avatar_config,
+    def __init__(self, session, *, garment_config=None, avatar_config=None, joint_config=None,
                  qualification: ObservedSnapshot | None = None,
                  qualification_observer=None,
                  limits: InspectionLimits = InspectionLimits()):
@@ -96,7 +97,11 @@ class GarmentMeasurementObserver:
         _require(qualification_observer is None or callable(qualification_observer),
                  "MEASUREMENT_INSTALLED_QUALIFICATION_SOURCE_REQUIRED")
         self.qualification_observer = qualification_observer
-        self.configs = {"garment": deepcopy(garment_config), "avatar": deepcopy(avatar_config)}
+        self.joint_config = deepcopy(joint_config)
+        self.configs = ({"joint": self.joint_config} if joint_config is not None else
+                        {"garment": deepcopy(garment_config), "avatar": deepcopy(avatar_config)})
+        _require(all(type(config) is dict for config in self.configs.values()),
+                 "MEASUREMENT_EXPORT_CONFIG_REQUIRED")
         self.profiles, self.bindings = {}, {}
         self.records = []
         self.rest_source = None
@@ -106,7 +111,8 @@ class GarmentMeasurementObserver:
             profile = profile_from_mapping(config["profile"])
             _require(profile.format == "obj" and profile.required_level != "presence"
                      and profile.quality is None, "MEASUREMENT_STRUCTURED_OBJ_PROFILE_REQUIRED")
-            required = {"bExportGarment": role == "garment", "bExportAvatar": role == "avatar",
+            required = {"bExportGarment": role in {"garment", "joint"},
+                        "bExportAvatar": role in {"avatar", "joint"},
                         "bThin": True, "bSingleObject": False, "bIncludeHiddenObject": True,
                         "bIncludeInnerShape": False, "bUseInifinteSeams": False,
                         "bUnifiedUVCoordinates": False, "bCreateUnifiedTexture": False}
@@ -233,6 +239,8 @@ class GarmentMeasurementObserver:
             _require(value.get("claim_scope") == "serialized_artifact_geometry"
                      and value.get("live_repair_authority") is False,
                      "MEASUREMENT_ARTIFACT_CLAIM_REQUIRED")
+        _require(self.joint_config is None or contract == "thin_unwelded_measurement_v2",
+                 "MEASUREMENT_JOINT_ARTIFACT_CONTRACT_REQUIRED")
         self._active_measurement_contract = contract
         snapshot, scope = self.current_scope(context)
         _require(canonical_bytes(value.get("scope")) == canonical_bytes(scope),
@@ -299,15 +307,31 @@ class GarmentMeasurementObserver:
                              and (item["object"] or item["groups"]) for item in scopes)
                          and len({digest(item) for item in scopes}) == len(scopes),
                          "MEASUREMENT_FACE_TARGET_MAPPING_UNAVAILABLE")
-            _require(self.bindings[role].runtime_fingerprint == scope["runtime_fingerprint"],
+            export_role = "joint" if self.joint_config is not None else role
+            _require(self.bindings[export_role].runtime_fingerprint == scope["runtime_fingerprint"],
                      "MEASUREMENT_EXPORT_BINDING_STALE")
-            declared = self.profiles[role].coordinates
+            declared = self.profiles[export_role].coordinates
             _require(declared.unit == coordinates["units"]
                      and declared.meters_per_unit == {"mm": 0.001, "cm": 0.01, "m": 1}[coordinates["units"]],
                      "MEASUREMENT_QUALIFIED_EXPORT_UNITS_CHANGED")
             roots = tuple(Path(path).resolve() for path in self.session.bridge.output_roots)
-            checked_path(Path(self.configs[role]["output_root"]).resolve(), roots)
+            checked_path(Path(self.configs[export_role]["output_root"]).resolve(), roots)
+        if self.joint_config is not None:
+            self._joint_targets(roles)
         return snapshot, scope, coordinates, roles, value
+
+    @staticmethod
+    def _joint_targets(roles):
+        _require(all(roles[role]["mapping_route"] == "qualified_native_obj_scopes"
+                     for role in ("garment", "avatar")),
+                 "JOINT_NATIVE_ROLE_SCOPE_MAPPING_REQUIRED")
+        tagged = [(role, target) for role in ("garment", "avatar")
+                  for target in roles[role]["targets"]]
+        _require(len({target["target_id"] for _, target in tagged}) == len(tagged),
+                 "JOINT_TARGET_ID_COLLISION")
+        _require(len({canonical_bytes(target["obj_scope"]) for _, target in tagged}) == len(tagged),
+                 "JOINT_NATIVE_SCOPE_AMBIGUOUS")
+        return tagged
 
     @staticmethod
     def _partition(mesh, coordinates, selection):
@@ -368,13 +392,49 @@ class GarmentMeasurementObserver:
             result[target_id] = part
         return result
 
+    def _partition_joint(self, sample, coordinates, roles, avatar_ref):
+        """Partition every original face once before sharing this acquisition."""
+        mesh = sample.evidence["mesh"]
+        tagged = self._joint_targets(roles)
+        lookup = {canonical_bytes(target["obj_scope"]): role for role, target in tagged}
+        face_roles = {"garment": [], "avatar": []}
+        _require(len(mesh["face_scopes"]) == len(mesh["faces"]),
+                 "JOINT_FACE_SCOPE_COVERAGE_INCOMPLETE")
+        for index, scope in enumerate(mesh["face_scopes"]):
+            key = canonical_bytes({"object": scope["object"], "groups": scope["groups"]})
+            _require(key in lookup, "JOINT_EXPORTED_FACE_TARGET_UNRESOLVED")
+            face_roles[lookup[key]].append(index)
+        _require(all(face_roles.values()), "JOINT_ROLE_MISSING")
+        parts = self._partition(mesh, coordinates, {
+            "mapping_route": "qualified_native_obj_scopes",
+            "targets": [target for _, target in tagged]})
+        garments = {target["target_id"]: parts[target["target_id"]]
+                    for role, target in tagged if role == "garment" and target["selected"]}
+        _require(garments and {target["target_id"] for role, target in tagged
+                             if role == "avatar" and target["selected"]} == {avatar_ref},
+                 "JOINT_SELECTED_TARGETS_INVALID")
+        _require(all(part.get("source_artifact") == mesh["artifact"] for part in parts.values()),
+                 "JOINT_PARTITION_SOURCE_ARTIFACT_MISMATCH")
+        proof = {"route": "installed_obj_role_scopes_v1",
+                 "artifact_sha256": mesh["artifact"]["sha256"],
+                 "sample_id": sample.evidence["sample_identity"]["sample_id"],
+                 "selection_binding_sha256": digest(roles),
+                 "source_face_count": len(mesh["faces"]),
+                 "source_face_indices_by_role": face_roles,
+                 "source_receipts": [
+                     *(receipt for selected in roles.values() for field in (
+                         "selection_validation_receipts", "unwelded_validation_receipts")
+                       for receipt in selected[field]),
+                     sample.evidence["export_request"]]}
+        return garments, parts[avatar_ref], proof
+
     def observe(self, context, *, expected_panels, avatar_ref, phase_key="simulation_quality", timeout=120):
         self._admitted_observation, self._admitted_sha256 = None, None
         snapshot, scope, coordinates, roles, qualification = self._preflight(context, expected_panels, avatar_ref)
         borrowed = _BorrowedSession(self.session, context, phase_key)
         observers, samples = {}, {}
         try:
-            for role in ("garment", "avatar"):
+            for role in self.configs:
                 context.require(self.session)
                 borrowed.role = role
                 profile, config = self.profiles[role], self.configs[role]
@@ -402,8 +462,16 @@ class GarmentMeasurementObserver:
                 _require(read_obj_geometry(Path(artifact["path"]), limits=self.limits,
                                           require_uv=self.profiles[role].require_uv) == evidence["mesh"],
                          "MEASUREMENT_EXPORT_GEOMETRY_CHANGED")
-            garment = self._partition(samples["garment"].evidence["mesh"], coordinates, roles["garment"])
-            avatar = self._partition(samples["avatar"].evidence["mesh"], coordinates, roles["avatar"])[avatar_ref]
+            joint_partition = None
+            if self.joint_config is not None:
+                garment, avatar, joint_partition = self._partition_joint(
+                    samples["joint"], coordinates, roles, avatar_ref)
+                # Only the authenticated, complete role partition admits sharing
+                # one acquisition. Never mint new sample IDs for these roles.
+                samples = {role: samples["joint"] for role in ("garment", "avatar")}
+            else:
+                garment = self._partition(samples["garment"].evidence["mesh"], coordinates, roles["garment"])
+                avatar = self._partition(samples["avatar"].evidence["mesh"], coordinates, roles["avatar"])[avatar_ref]
             _require(canonical_bytes(self.current_scope(context)[1]) == canonical_bytes(scope),
                      "MEASUREMENT_DOCUMENT_OR_MESH_CHANGED_DURING_EXPORT")
             result = {"garments": garment, "avatar": avatar, "avatar_required": True,
@@ -429,8 +497,8 @@ class GarmentMeasurementObserver:
                     "remaining": ["REST_CORRESPONDENCE_UNAVAILABLE", "SEAM_BOUNDARY_REST_MAPPING_UNAVAILABLE"],
                     "native_persistent_vertex_ids_verified": False}
             if self._artifact_scope():
-                # Separate signed role exports remain separate acquisitions. A
-                # common managed scope is not a physical simultaneous sample.
+                # A joint file proves serialized geometry only. It never
+                # upgrades native simultaneity or live repair authority.
                 result.update(observation_contract="garment_artifact_observation_v2",
                     claim_scope="serialized_artifact_geometry", live_repair_authority=False,
                     native_atomic_capture_verified=False,
@@ -440,6 +508,11 @@ class GarmentMeasurementObserver:
                                        for role, sample in samples.items()},
                     joint_role_capture={"verified": False,
                         "reason_code": "SEPARATE_EXPORTS_ARE_NOT_ONE_ARTIFACT_SAMPLE"})
+                if joint_partition is not None:
+                    result["joint_role_partition"] = joint_partition
+                    result["joint_role_capture"] = {
+                        "verified": True, "scope": "same_serialized_artifact",
+                        "native_atomic_capture_verified": False}
             self._admitted_sha256 = _geometry_evidence_digest(result, self.limits)
             context.require(self.session)
             self._admitted_observation = result

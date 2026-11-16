@@ -88,7 +88,7 @@ class NativeObjGeometryObserver:
         calibration_reference=None,
     ):
         self.session, self.export, self.limits = session, export, limits
-        require(target_kind in {"garment", "avatar"}, "SIMULATION_GEOMETRY_TARGET_KIND_INVALID")
+        require(target_kind in {"garment", "avatar", "joint"}, "SIMULATION_GEOMETRY_TARGET_KIND_INVALID")
         self.target_kind, self.calibration_reference = target_kind, calibration_reference
         self.calibration = None
         self.config = deepcopy(profile_config)
@@ -98,8 +98,8 @@ class NativeObjGeometryObserver:
             "SIMULATION_GEOMETRY_STRUCTURED_OBJ_REQUIRED",
         )
         require(
-            self.profile.options.get("bExportGarment") is (target_kind == "garment")
-            and self.profile.options.get("bExportAvatar") is (target_kind == "avatar"),
+            self.profile.options.get("bExportGarment") is (target_kind in {"garment", "joint"})
+            and self.profile.options.get("bExportAvatar") is (target_kind in {"avatar", "joint"}),
             "SIMULATION_GEOMETRY_GARMENT_SCOPE_REQUIRED",
         )
         values = dict(self.config["binding"])
