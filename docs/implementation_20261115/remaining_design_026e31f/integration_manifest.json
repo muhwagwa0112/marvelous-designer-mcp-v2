@@ -1,0 +1,323 @@
+{
+  "contract": "md_completion_source_assembly_v1",
+  "baseline_commit": "026e31f8820a857d6b0e48cdf31cbda2c1ef10bd",
+  "base_files": [
+    {
+      "path": "plugin/marvd_mcp_dispatcher.py",
+      "blob_sha": "7d4e0c31c6339a51718a2da7a49d9585fc611c95"
+    },
+    {
+      "path": "scripts/install_background_bridge.py",
+      "blob_sha": "ffcd1fe352375f4e4c447097b748e6c9514dae51"
+    },
+    {
+      "path": "src/marvd_mcp/artifacts/consumer.py",
+      "blob_sha": "48832a39b413981fc93ddd1ab80fc9e3827797ff"
+    },
+    {
+      "path": "src/marvd_mcp/artifacts/verification.py",
+      "blob_sha": "65d30ec771202e627a89b8103192e7e22339c5a8"
+    },
+    {
+      "path": "src/marvd_mcp/bootstrap.py",
+      "blob_sha": "770ea123652789778fe3e8de9886d7a75774066d"
+    },
+    {
+      "path": "src/marvd_mcp/broker/generated_finalizer.py",
+      "blob_sha": "2ad33aed7c52582a41f24fa9659bece60f0039df"
+    },
+    {
+      "path": "src/marvd_mcp/broker/worker.py",
+      "blob_sha": "ffaa462e89be778d6bdd7b412512aa87080f4d28"
+    },
+    {
+      "path": "src/marvd_mcp/garment_quality.py",
+      "blob_sha": "126794ccf76dbd1a45f3427d1c86906b265f8d92"
+    },
+    {
+      "path": "src/marvd_mcp/garment_seam_quality.py",
+      "blob_sha": "15868244da3dbc50d00b0942adf0027ed7e55cff"
+    },
+    {
+      "path": "src/marvd_mcp/garment_simulation.py",
+      "blob_sha": "96365792ad23e48cb8072e8c286ce1655b94bbab"
+    },
+    {
+      "path": "src/marvd_mcp/generated_delivery_completion.py",
+      "blob_sha": "c65548a153a70860601ba333553100520f0ea3ff"
+    },
+    {
+      "path": "src/marvd_mcp/generated_finalizer_resume.py",
+      "blob_sha": "c06c8525173a0720f71ea01ac46fa1f6b701053c"
+    },
+    {
+      "path": "src/marvd_mcp/generated_finalizer_source.py",
+      "blob_sha": "89061df9e21789cf15a6aa0f0429051c8d06135f"
+    },
+    {
+      "path": "src/marvd_mcp/generated_scope.py",
+      "blob_sha": "ff6f9654ad4cd8812d3987b879ca13ac5c01a6ac"
+    },
+    {
+      "path": "src/marvd_mcp/native_garment.py",
+      "blob_sha": "4c5b90e02a7346efaeb542b0f144e866b065eae7"
+    },
+    {
+      "path": "src/marvd_mcp/native_generated_candidates.py",
+      "blob_sha": "0c217d6d9fe73f4d83b57811f987571b072db8c1"
+    },
+    {
+      "path": "src/marvd_mcp/native_runtime.py",
+      "blob_sha": "509c6fb0190cc2f5d058abc66be19eea5359909e"
+    },
+    {
+      "path": "src/marvd_mcp/output_quality.py",
+      "blob_sha": "afcab4a70fddb1434d09730f0e5ebb3991bf9c11"
+    },
+    {
+      "path": "src/marvd_mcp/shared/build_qualification.py",
+      "blob_sha": "80a236091cd7b0d9e026cac16d404aab59d0d23f"
+    },
+    {
+      "path": "src/marvd_mcp/windows_md_launch.py",
+      "blob_sha": "2c87bee19b6c512845e2f2c5ee38754661ddb976"
+    },
+    {
+      "path": "src/marvd_mcp/workflows/garment.py",
+      "blob_sha": "0f1e246feb15073065729fe3d1db4c8af83687a5"
+    },
+    {
+      "path": "src/marvd_mcp/workorder/generated_finalizer_policy.py",
+      "blob_sha": "d65895dc1a1c45069bfcabaabe2c928078e242e1"
+    },
+    {
+      "path": "src/marvd_mcp/workorder/native_garment_policy.py",
+      "blob_sha": "570e75053702c59a5866aa20d7048aa3fd8ffd2f"
+    }
+  ],
+  "modules": [
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/calibration_journey.py",
+      "target": "src/marvd_mcp/calibration_journey.py",
+      "sha256": "235ebbc66e89b4c1a87cafb3ab608a4ef81de49dc3322ba175e1a5b9e9ba080a"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/feature_program_builder.py",
+      "target": "src/marvd_mcp/feature_program_builder.py",
+      "sha256": "3cb0506adcd77205e51008b8eafe9162d1661d90437b3a31f41aa51c6e2e9537"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_acquisition.py",
+      "target": "src/marvd_mcp/generated_acquisition.py",
+      "sha256": "3c738cce167ec8e0d43a54ed5843cfdfb480f4c7ce6055f5d84f99fc01f8b505"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_acquisition_policy.py",
+      "target": "src/marvd_mcp/workorder/generated_acquisition_policy.py",
+      "sha256": "297e8798c1b4b9fe0100f9bbb9e1742fc9d118189ccb0e9e94d0af9dfe3e0efc"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_consumer_sources.py",
+      "target": "src/marvd_mcp/generated_consumer_sources.py",
+      "sha256": "5dbf7f04b9ce6fc8f3ce6fc9554b3917fe0f641b9cedcdd47cb0890004dfd2be"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_derived_delivery.py",
+      "target": "src/marvd_mcp/generated_derived_delivery.py",
+      "sha256": "8e0a25cfa34b423b4fde2791a657d87574eeae3edd4260892591b2f35ba1ebd4"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_feature_import.py",
+      "target": "src/marvd_mcp/generated_feature_import.py",
+      "sha256": "f765005b09e5a3ea7345d981f0b19547e7d8dd5cbc45e9e892e05dd4b1b4ac3c"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_finalizer_seams.py",
+      "target": "src/marvd_mcp/generated_finalizer_seams.py",
+      "sha256": "d7f32dd84b874dd51bbedc6b7a8bb88d5fc46ed1d353adb44578ed49a5d84b3f"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_journey.py",
+      "target": "src/marvd_mcp/generated_journey.py",
+      "sha256": "a0fa78bd880c3910fd530363e6c0e5f6ba56c42628dd69bbb003c86f5db34897"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_mesh_worker.py",
+      "target": "src/marvd_mcp/generated_mesh_worker.py",
+      "sha256": "7b145a45e4a40fdcd3a59a0df0a56e83ee7ac0530a94f4f3ff01e35cbda256c4"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_observation_provider.py",
+      "target": "src/marvd_mcp/generated_observation_provider.py",
+      "sha256": "48b834a3b7fab59171c85d020c32b5d0d52c7c4a99d038883077154e613c49cb"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_output_quality.py",
+      "target": "src/marvd_mcp/generated_output_quality.py",
+      "sha256": "b2b47d91067810600acb569b7ec3182b82d43e9b23a59c25b2c7ff0113fd5cca"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_output_sources.py",
+      "target": "src/marvd_mcp/generated_output_sources.py",
+      "sha256": "5d71d5f69a748b3a6647bd1c02fd470b7f5f16f0579c6c28e4d262d972b3db18"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_phase_factory.py",
+      "target": "src/marvd_mcp/generated_phase_factory.py",
+      "sha256": "8ac962dccbddb97ca3fd5acbf75f5017b100156c8adf23ab07b6ad67b99eb6e6"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_preparation.py",
+      "target": "src/marvd_mcp/generated_preparation.py",
+      "sha256": "43187348b766ec41bd15d59822aeb6b0e554afd990e7135e111bc240167a15a5"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_readback_programs.py",
+      "target": "src/marvd_mcp/generated_readback_programs.py",
+      "sha256": "ddc250152560912dfd3cae080d5d40452d0a59d25dada81edc8c8eef790cc5db"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_surface_bounds.py",
+      "target": "src/marvd_mcp/generated_surface_bounds.py",
+      "sha256": "ee1ba066121c765e4c07e9b76e295ead367516a0a97c426bc110c04ed0cdfe25"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_texture_readback.py",
+      "target": "src/marvd_mcp/generated_texture_readback.py",
+      "sha256": "67d3e937dc1f3f005dcfd35135ac201e6320cccc4dd449f3c5160d95f4d119a0"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/generated_uv_transfer.py",
+      "target": "src/marvd_mcp/generated_uv_transfer.py",
+      "sha256": "613f4b755653e00e1b551831b9aa1a15b6637cbebb2c176240cafc87d40358fb"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/installed_bundle_builder.py",
+      "target": "src/marvd_mcp/installed_bundle_builder.py",
+      "sha256": "9f90a265bb0579136249671868bd56a1ab554aa3650167576b176b33d6bd8189"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/installed_measurement_provider.py",
+      "target": "src/marvd_mcp/installed_measurement_provider.py",
+      "sha256": "946e0101ae450ee67abc310e36a15b73322d490a92c09917dfac34ee68020db9"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/production_route.py",
+      "target": "src/marvd_mcp/production_route.py",
+      "sha256": "24f849a70b633c9116aa12e3930277ba39560757c0d8a02f2bcc54394b822b03"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/qualified_phase_program.py",
+      "target": "src/marvd_mcp/qualified_phase_program.py",
+      "sha256": "731daca5b6fc73669af72b77dbfaab77ac61890171cd869f556d8327fbd61ebf"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/sampled_design_input.py",
+      "target": "src/marvd_mcp/sampled_design_input.py",
+      "sha256": "b6b1f0c51e5511cf87bac81474bb37026f81e471bbd1f0c060a8e4249f884eb6"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/semantic_calibration.py",
+      "target": "src/marvd_mcp/semantic_calibration.py",
+      "sha256": "900eceda979b46824437fe89b3daea082b486198a89518b9bb24256e2f8a7bd7"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/semantic_phase_handlers.py",
+      "target": "src/marvd_mcp/semantic_phase_handlers.py",
+      "sha256": "8474d70ba089c662c3d8eaa06b93ee85cca7e0c5652b00ea9df366a8229a165e"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/simulation_completion.py",
+      "target": "src/marvd_mcp/simulation_completion.py",
+      "sha256": "e7b8ab9f3204ebac4f655df14487ccff5bb48425148df8953aea256de0b405b6"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/proposals/blender_host_input_capture.py",
+      "target": "src/marvd_mcp/blender_host_input_capture.py",
+      "sha256": "99b26799056cdff5d3d288900ae333eb97d9dcfc0b02937de51df5966f8d134e"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/proposals/exact_native_curve.py",
+      "target": "src/marvd_mcp/exact_native_curve.py",
+      "sha256": "9d61987663e7a500bdf4489fb24eaac15c4350505c3f8dae8d69c7c38db2a332"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/proposals/generated_installation_inputs.py",
+      "target": "src/marvd_mcp/generated_installation_inputs.py",
+      "sha256": "68711c0cc8b0608400479058c27b66eba29917b055e8b34719c731e68110710d"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/proposals/host_input_candidates.py",
+      "target": "src/marvd_mcp/host_input_candidates.py",
+      "sha256": "4bb47161438f4a9614c78656a20289da57eb22dee15e8279d2fc5e46294e9724"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/proposals/measured_arrangement.py",
+      "target": "src/marvd_mcp/measured_arrangement.py",
+      "sha256": "fbb79475620835b964fe1247663046dec20757095db1f0de5382999221a5a385"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/proposals/opaque_project_fork.py",
+      "target": "src/marvd_mcp/opaque_project_fork.py",
+      "sha256": "f220f57826152431deeef6d6801cfcd1ef645c3290e0c85f53739f1cd391ba21"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/proposals/run_completion_batch.py",
+      "target": "scripts/run_completion_batch.py",
+      "sha256": "a077c6ab53c93056cf59ca9a1185e6875cf18799eb9a1428674743fa02effa30"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/proposals/run_completion_server.py",
+      "target": "scripts/run_completion_server.py",
+      "sha256": "037b37bb744e3f742b8310d4762bfa6802916b11b0812d7467527a2d29fe7133"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/proposals/seam_relation_fixtures.py",
+      "target": "src/marvd_mcp/seam_relation_fixtures.py",
+      "sha256": "a47791f6cf4a3b704270eeb16c9de8993e11b069316c04a5e3383b1e74ba7b51"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/proposals/seam_source_capture.py",
+      "target": "src/marvd_mcp/seam_source_capture.py",
+      "sha256": "3f2ca02668f98c80b9f38c84bc5517c1a6011e7cb83b6f2baff5af7f5c229487"
+    }
+  ],
+  "patches": [
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/patches/01_normal_settled_finalizer.patch",
+      "sha256": "1ef970ba90bb5a44277d557376ebaace28fb242bef367d1329443a2d7b44774e"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/patches/02_acquisition_native_admission.patch",
+      "sha256": "2a2621a5401eec78f973a7663fa32fe44cf17570119a1ebfd16ef5f6883062ef"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/patches/03_owned_launch_intent.patch",
+      "sha256": "2ce3b9e6f580d3fab88d57437d44afb123f051c3d988d7eb78cb24027f5c9b41"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/patches/04_candidate_phases_and_simulation.patch",
+      "sha256": "5b0f7330ec9f5cac5c15ef6f494211e861e604d35dd025311f8c8a53210640a3"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/patches/05_installed_routes_and_import_lineage.patch",
+      "sha256": "7145ea5975d51d9810d33bd53abcd99e3c4cc80c2da80c0cdbd238d56b730604"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/patches/06_concrete_finalizer_and_derived_delivery.patch",
+      "sha256": "bd6e117858f059c3d2ef701506f9d72af2b14db0173b604e68b50287ba881b32"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/patches/07_pattern_json_native_artifact.patch",
+      "sha256": "de5c85b221d7b2c4438de1f8ca7b5dd11d1f4009211e494aaf8a5c42dc4a5ea8"
+    },
+    {
+      "source": "docs/implementation_20261115/completion_journey_137431e/proposals/output_quality_uv_index.patch",
+      "sha256": "e606b6cb271ab270a416fdbe0f26cd174b78b1369cb040549434ac0617b206bb"
+    },
+    {
+      "source": "docs/implementation_20261115/remaining_design_026e31f/patches/08_generated_installation_and_discovery.patch",
+      "sha256": "52adcfa68e6f5f9620d78a7af8e1637efc210f1787d6760fcbf21527d14b1d7f"
+    }
+  ]
+}

@@ -1,5 +1,7 @@
 # 최종 완성까지의 구현 패키지 — `137431e7` 기준
 
+> **2026-11-16 후속 상세 코드:** [remaining_design_026e31f](../remaining_design_026e31f/README.md)를 먼저 읽으세요. 소스 조립·설치 profile·actual host asset·SDK 진단·고급 기하/보존 코드를 추가했습니다. current SDK의 `ExportPatternJSON`/`ImportPatternJSON`은 공식 계약상 동작하지 않으므로 아래 JSON 경로를 그대로 current production 기능으로 해석하지 않습니다. 후속 [SDK 이관 설계](../remaining_design_026e31f/SDK_SEMANTICS.md)가 필요한 실제 schema와 함수별 변경을 지정합니다.
+
 **이 패키지는 생성 준비 → 실제 교정/설치 → 후보 모델 생성·품질 판정 → 별도 process 재개방 → 파생 메시/소비자 검증 → 최종 전달·중단 복구를 연결하는 적용 전 코드와 설계다.** 빈 provider interface와 “후속 구현 필요”라는 제목만으로 작업을 끝내지 않도록 source producer, concrete factory, 호출부 patch, 상태 저장과 원문 재인증까지 함께 준비했다.
 
 현재 repository source에 적용하거나 MD/Blender를 실행한 결과는 아니다. 기준 source는 [`137431e7efb9a5ce55d50d0724560c28587603ce`](https://github.com/muhwagwa0112/marvelous-designer-mcp-v2/commit/137431e7efb9a5ce55d50d0724560c28587603ce)이며 날짜는 2026-11-16이다. 이 문서의 구현·검증 범위를 실제 모델의 최종 합격과 구분한다.

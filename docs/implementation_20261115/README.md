@@ -1,5 +1,16 @@
 # Marvelous Designer MCP 구현 준비 명세
 
+## 2026-11-16 남은 구현 상세 코드 — `026e31f` 기준
+
+- [추가 코드·남은 구현·적용 순서](remaining_design_026e31f/README.md)
+- [소스 조립 manifest](remaining_design_026e31f/integration_manifest.json), [설치 입력·동일 source 실행](remaining_design_026e31f/INSTALLATION_AND_RUN.md)
+- [실제 avatar·rig/pose·material·좌표 입력 생산](remaining_design_026e31f/HOST_INPUTS.md)
+- [current SDK 원본 수집·CPX/feature 이관](remaining_design_026e31f/SDK_SEMANTICS.md)
+- [곡선·3D 배치·기존 프로젝트 보존](remaining_design_026e31f/ADVANCED_GEOMETRY_AND_PRESERVATION.md)
+
+새 Python 코드 11개와 installer/bootstrap patch를 추가했습니다. 이전 패키지와 합친 module 37개·patch 9개의 경로/hash/적용 순서를 manifest로 고정했습니다. current SDK에서 `ExportPatternJSON`과 `ImportPatternJSON`이 동작하지 않는다는 공식 계약을 반영하여 raw 자료 수집과 실제 decoder·feature 이관을 구별합니다. **적용 전 설계·코드이며 production 적용이나 실제 모델 합격을 뜻하지 않습니다.**
+
+
 ## 2026-11-16 최종 완성 여정 — `137431e7` 기준 적용 전 코드
 
 - [전체 연결·적용 순서·완료 조건](completion_journey_137431e/README.md)
