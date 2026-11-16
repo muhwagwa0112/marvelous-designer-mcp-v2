@@ -7,6 +7,13 @@
 - 최종 명세: v3
 - 검수: 모델링 품질·자동화·안정성 모두 `ACCEPT`, 열린 명세 blocker 0개
 
+## 2026-11-16 `8492311` 통합 이후 중단 수정 패키지
+
+- [적용 전 패치·코드와 확인 결과](stall_fix_8492311/README.md): 재개 결함 5건의 unified patch 2개(대상 source 8개), 교정·최종 전달을 완성하기 위한 제안 모듈 2개.
+- [자동화 재개](stall_fix_8492311/AUTOMATION_RESUME_FIX.md), [생성 후보 재개](stall_fix_8492311/GENERATED_RESUME_FIX.md), [교정 완료 경로](stall_fix_8492311/CALIBRATION_COMPLETION.md), [최종 전달 완료 경로](stall_fix_8492311/FINAL_DELIVERY_COMPLETION.md).
+
+기준은 `84923119dcfecac1ea2515849373c88a1650d5e8`입니다. 이 패키지는 **적용 전 준비 코드**이며, production 적용·Windows/MD 실행·최종 품질 합격을 뜻하지 않습니다. 아래의 과거 검수·구현 상태와 구분합니다.
+
 ## 2026-11-16 반복 중단 개선안 — 적용 전 코드
 
 - [통합 적용안과 검증 결과](resume_code_20261116/README.md): `3606e17` 기준 제안 모듈 7개, 상세 설계 문서 및 순수 계산 검증 사례.

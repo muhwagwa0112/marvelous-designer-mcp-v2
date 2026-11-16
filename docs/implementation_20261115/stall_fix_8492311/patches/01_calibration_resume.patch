@@ -1,0 +1,409 @@
+--- a/src/marvd_mcp/authoring_activation.py
++++ b/src/marvd_mcp/authoring_activation.py
+@@ -64,6 +64,13 @@
+         super().__init__(message)
+ 
+ 
++class AuthoringActivationUnconfirmed(ValueError):
++    """Only the physical admission guard raises this before grant issuance."""
++
++    def __init__(self):
++        super().__init__("AUTHORING_ACTIVATION_UNCONFIRMED")
++
++
+ def _physical(instance):
+     value = {key: instance.get(key) for key in ("pid", "process_start_time")}
+     if any(type(number) is not int or number <= 0 for number in value.values()):
+@@ -94,7 +101,7 @@
+     with _admission_lock(store, instance):
+         marker = _existing_activation(_activation_path(store, instance))
+         if marker is not None and marker.get("state") != "verified":
+-            raise ValueError("AUTHORING_ACTIVATION_UNCONFIRMED")
++            raise AuthoringActivationUnconfirmed()
+         yield
+ 
+ 
+@@ -167,8 +174,33 @@
+     return observed
+ 
+ 
++def reconcile_authoring_activation(engine, *, store, instance, refresh_registry=False):
++    """Observe a previous activation even when authoring_context now succeeds.
++
++    The saved locator is not authority: recover_authoring_context_once authenticates
++    the original failure and checks the live physical identity under its locks.
++    """
++    with _admission_lock(store, instance):
++        marker = _existing_activation(_activation_path(store, instance))
++        if marker is None:
++            return None
++        if marker.get("physical") != _physical(instance):
++            raise ValueError("AUTHORING_ACTIVATION_PHYSICAL_IDENTITY_CHANGED")
++        if marker.get("state") == "verified":
++            return {"state": "ready", "activation_performed": False}
++        failure_request_id = marker.get("failure_request_id")
++        if type(failure_request_id) is not str or not failure_request_id:
++            raise ValueError("AUTHORING_ACTIVATION_ORIGINAL_FAILURE_REQUIRED")
++    # Do not recursively acquire the physical mutex. The callee rechecks the
++    # marker under that mutex and can never deliver a menu in observe_only mode.
++    return recover_authoring_context_once(
++        engine, store=store, pid=instance["pid"], failure_request_id=failure_request_id,
++        refresh_registry=refresh_registry, observe_only=True,
++    )
++
++
+ def recover_authoring_context_once(
+-    engine, *, store, pid, failure_request_id, refresh_registry=False,
++    engine, *, store, pid, failure_request_id, refresh_registry=False, observe_only=False,
+ ):
+     """New internal recovery. At most one menu delivery per physical process.
+ 
+@@ -182,6 +214,8 @@
+         raise ValueError("AUTHORING_ORDINARY_RUNTIME_REQUIRED")
+     if type(refresh_registry) is not bool:
+         raise ValueError("AUTHORING_REGISTRY_REFRESH_ARGUMENT_INVALID")
++    if type(observe_only) is not bool:
++        raise ValueError("AUTHORING_ACTIVATION_OBSERVATION_ARGUMENT_INVALID")
+     root = _trusted_root(engine.context.state_root)
+     _require_service_contract(store)
+     observer = DispatcherClient.observer(root, pid=pid)
+@@ -214,6 +248,8 @@
+                 atomic_write_json(path, {**previous, "state": "verified", "observed": observed,
+                                          "observed_source": source})
+                 return {"state": "ready", "activation_performed": False, "observed": observed}
++            if observe_only:
++                raise ValueError("AUTHORING_ACTIVATION_MARKER_MISSING")
+             if pump["instance"] != instance:
+                 raise ValueError("AUTHORING_FAILURE_INSTANCE_STALE")
+             marker = {
+--- a/src/marvd_mcp/broker/authoring.py
++++ b/src/marvd_mcp/broker/authoring.py
+@@ -8,6 +8,7 @@
+ import hashlib
+ import time
+ import uuid
++from contextlib import contextmanager
+ from dataclasses import dataclass
+ from pathlib import Path
+ 
+@@ -102,6 +103,84 @@
+     from ..authoring_activation import authoring_admission
+     with authoring_admission(store, observed_instance):
+         return _register_authoring_session_locked(intent, approval_receipt, observed_instance, store=store)
++
++
++@contextmanager
++def calibration_not_submitted(store, *, intent_id, lease_id):
++    """Prove a still-acquired calibration intent never entered the durable issuer.
++
++    The caller may update its coordinator journal while these locks are held.
++    No authority row is reset, deleted or rewritten. This is not a retry grant.
++    The updated resident broker must use this same physical admission contract.
++    """
++    from ..authoring_activation import (
++        _require_no_owner, _require_service_contract, authoring_admission,
++    )
++    if str(uuid.UUID(intent_id)) != intent_id or str(uuid.UUID(lease_id)) != lease_id:
++        raise ValueError("CALIBRATION_NOT_SUBMITTED_IDENTITY_INVALID")
++    _require_service_contract(store)  # RPC before either local lock/transaction.
++    with store.connect() as connection:
++        initial = connection.execute(
++            "SELECT payload_json FROM calibration_leases WHERE lease_id=? AND intent_id=?",
++            (lease_id, intent_id),
++        ).fetchone()
++    if initial is None:
++        raise ValueError("CALIBRATION_NOT_SUBMITTED_LEASE_MISSING")
++    original = loads(initial["payload_json"])
++    with authoring_admission(store, original["instance"]):
++        _require_no_owner(store, original["instance"])
++        with store.connect() as connection:
++            connection.execute("BEGIN IMMEDIATE")
++            try:
++                row = connection.execute(
++                    "SELECT * FROM calibration_leases WHERE lease_id=? AND intent_id=?",
++                    (lease_id, intent_id),
++                ).fetchone()
++                if (row is None or row["state"] != "acquired"
++                        or digest(loads(row["payload_json"])) != digest(original)
++                        or any(row[key] is not None for key in
++                               ("plan_sha256", "grant_id", "request_id", "result_json"))):
++                    raise ValueError("CALIBRATION_NOT_SUBMITTED_LEASE_ALREADY_BOUND")
++                for table in ("authoring_intents", "authoring_parents", "authoring_sessions"):
++                    # Table identifiers are this fixed tuple, never caller input.
++                    if connection.execute(
++                        "SELECT 1 FROM " + table + " WHERE intent_id=?", (intent_id,),
++                    ).fetchone() is not None:
++                        raise ValueError("CALIBRATION_NOT_SUBMITTED_AUTHORITY_EXISTS:" + table)
++                # Existing issuers persist canonical UUIDs literally in canonical
++                # JSON. Filter candidates, then compare structured identities.
++                jobs = connection.execute(
++                    "SELECT request_json FROM jobs WHERE kind LIKE 'authoring.%' "
++                    "AND (instr(request_json, ?) > 0 OR instr(request_json, ?) > 0)",
++                    (intent_id, lease_id),
++                ).fetchall()
++                for job in jobs:
++                    request = loads(job["request_json"])
++                    metadata = request.get("plan", {}).get("calibration", {})
++                    if request.get("intent_id") == intent_id or metadata.get("lease_id") == lease_id:
++                        raise ValueError("CALIBRATION_NOT_SUBMITTED_JOB_EXISTS")
++                dispatches = connection.execute(
++                    "SELECT envelope_json FROM authoring_dispatches "
++                    "WHERE instr(envelope_json, ?) > 0 OR instr(envelope_json, ?) > 0",
++                    (intent_id, lease_id),
++                ).fetchall()
++                for dispatch in dispatches:
++                    envelope = loads(dispatch["envelope_json"])
++                    context = envelope.get("authoring_context") or {}
++                    kwargs = envelope.get("operation", {}).get("kwargs") or {}
++                    if context.get("intent_id") == intent_id or kwargs.get("lease_id") == lease_id:
++                        raise ValueError("CALIBRATION_NOT_SUBMITTED_DISPATCH_EXISTS")
++                # bind_calibration_intent commits acquired->bound with its grant;
++                # native entry requires that grant and a committed dispatch. No
++                # supported cleanup restores acquired or prunes those records.
++                yield {"state": "not_submitted", "intent_id": intent_id,
++                       "lease_id": lease_id, "lease_sha256": digest(original),
++                       "basis": "acquired_lease_without_grant_job_or_dispatch"}
++                connection.execute("COMMIT")
++            except Exception:
++                if connection.in_transaction:
++                    connection.execute("ROLLBACK")
++                raise
+ 
+ 
+ def _register_authoring_session_locked(intent, approval_receipt, observed_instance, *, store):
+--- a/src/marvd_mcp/broker/service.py
++++ b/src/marvd_mcp/broker/service.py
+@@ -239,14 +239,26 @@
+                                          max_bytes=response_limit)
+             if op == "authoring_submit":
+                 from .authoring import register_authoring_session, revoke_unsubmitted_grant, validate_request
++                from ..authoring_activation import AuthoringActivationUnconfirmed
+                 from .store import public_job_status
+                 kind, intent = args["kind"], args["request"]
+                 validate_request(kind, intent)
+                 existing = self.store.find_intent(intent["intent_id"], args.get("payload_sha256"))
+                 if existing is not None:
+                     return public_job_status(existing, max_bytes=response_limit)
+-                grant = register_authoring_session(intent, intent["approval_receipt"],
+-                    intent["approval_receipt"]["scope"]["instance"], store=self.store)
++                try:
++                    grant = register_authoring_session(intent, intent["approval_receipt"],
++                        intent["approval_receipt"]["scope"]["instance"], store=self.store)
++                except AuthoringActivationUnconfirmed as error:
++                    # This exact exception is raised before the issuer enters its
++                    # grant transaction. Generic args_invalid is never promoted.
++                    calibration = intent["plan"].get("calibration")
++                    lease_id = calibration.get("lease_id") if type(calibration) is dict else None
++                    return {"status": "rejected", "reason_code": str(error), "detail": str(error),
++                            "intent_id": intent["intent_id"],
++                            "lease_id": lease_id,
++                            "submission_state": "not_submitted", "admission_stage": "before_grant",
++                            "effect_state": "none", "native_started": False}
+                 try:
+                     if grant["grant_id"] != intent["grant_id"]:
+                         raise ValueError("AUTHORING_GRANT_ID_MISMATCH")
+--- a/src/marvd_mcp/calibration_resume.py
++++ b/src/marvd_mcp/calibration_resume.py
+@@ -13,7 +13,7 @@
+ from .atomic import atomic_write_json
+ from .authoring_activation import (
+     AuthoringContextUnavailable, UNKNOWN_CONTEXT_ERRORS,
+-    recover_authoring_context_once,
++    reconcile_authoring_activation, recover_authoring_context_once,
+ )
+ from .calibration import (
+     _runtime, _host,
+@@ -24,11 +24,13 @@
+ from .host_export_options_resume import (
+     observe_ordinary_export_options_once, restore_ordinary_export_options,
+ )
+-from .ipc import DispatcherClient
++from .ipc import DispatchPreparationError, DispatcherClient
+ from .lock import InterProcessLock
+ from .shared import calibration_cases as case
+ from .shared.calibration_scope import DEFAULT_EXPORT_JOB_CALLS
+ from .shared.codec import canonical_bytes, digest, loads, verify
++
++UNSUBMITTED_MARKERS = (None, "input_required", "not_submitted")
+ 
+ 
+ def _load_run(path, spec):
+@@ -104,7 +106,7 @@
+         return {"state": "observe_only", "intent_id": state["intents"][name],
+                 "lease_state": lease_row["state"],
+                 "reason_code": "CALIBRATION_LEASE_WITHOUT_LOCATED_PARENT"}
+-    if marker in (None, "input_required"):
++    if marker in UNSUBMITTED_MARKERS:
+         return None
+     answer = state.get("submission_results", {}).get(name, {})
+     known_none = (answer.get("native_started") is False
+@@ -114,6 +116,53 @@
+             "intent_id": state["intents"][name],
+             "reason_code": answer.get("reason_code") or "CALIBRATION_SUBMISSION_UNRESOLVED",
+             "submission_result": answer, "native_resubmission_performed": False}
++
++
++def _reconcilable_rejection(state, name, lease_row):
++    """A returned rejection may be inspected; this never proves non-submission."""
++    answer = state.get("submission_results", {}).get(name, {})
++    if (lease_row is None or lease_row["state"] != "acquired"
++            or state["submissions"].get(name) != "returned"
++            or answer.get("status") != "rejected" or answer.get("job_id") is not None):
++        return False
++    if answer.get("submission_state") == "not_submitted":
++        return (answer.get("reason_code") == "AUTHORING_ACTIVATION_UNCONFIRMED"
++                and answer.get("admission_stage") == "before_grant"
++                and answer.get("intent_id") == state["intents"][name]
++                and answer.get("lease_id") == lease_row["lease_id"]
++                and answer.get("native_started") is False
++                and answer.get("effect_state") == "none")
++    # 849 persisted the rejection but discarded its detail. Recover the fact
++    # of non-submission from authority, never infer the lost cause from this code.
++    return (answer.get("reason_code") == "args_invalid"
++            and answer.get("submission_state") is None
++            and answer.get("native_started") in (None, False)
++            and answer.get("effect_state") in (None, "none"))
++
++
++def _reconcile_not_submitted(path, state, name, lease_row, *, store, activation):
++    from .broker.authoring import calibration_not_submitted
++    if not _reconcilable_rejection(state, name, lease_row):
++        return None
++    if activation is None or activation.get("state") != "ready":
++        return {"state": "observe_only", "intent_id": state["intents"][name],
++                "reason_code": "CALIBRATION_REJECTION_ACTIVATION_UNRESOLVED",
++                "native_resubmission_performed": False}
++    try:
++        with calibration_not_submitted(
++            store, intent_id=state["intents"][name], lease_id=lease_row["lease_id"],
++        ) as evidence:
++            previous = dict(state["submission_results"][name])
++            state.setdefault("submission_reconciliations", []).append({
++                "stage": name, "previous_result": previous, "evidence": evidence,
++            })
++            state["submissions"][name] = "not_submitted"
++            atomic_write_json(path, state)
++    except ValueError as error:
++        return {"state": "observe_only", "intent_id": state["intents"][name],
++                "reason_code": "CALIBRATION_NOT_SUBMITTED_UNPROVEN", "error": str(error),
++                "native_resubmission_performed": False}
++    return None
+ 
+ 
+ def _pattern_evidence(root, store, row):
+@@ -187,7 +236,7 @@
+ 
+ def _submit_once(path, state, name, callback):
+     previous = state["submissions"].get(name)
+-    if previous not in (None, "input_required"):
++    if previous not in UNSUBMITTED_MARKERS:
+         return {"state": "observe_only", "intent_id": state["intents"][name],
+                 "reason_code": "CALIBRATION_SUBMISSION_UNRESOLVED",
+                 "native_resubmission_performed": False}
+@@ -203,7 +252,8 @@
+     )
+     state.setdefault("submission_results", {})[name] = {
+         key: answer.get(key) for key in
+-        ("status", "reason_code", "error", "native_started", "effect_state", "job_id")
++        ("status", "reason_code", "error", "detail", "native_started", "effect_state", "job_id",
++         "intent_id", "lease_id", "submission_state", "admission_stage")
+     }
+     atomic_write_json(path, state)
+     return answer
+@@ -246,7 +296,7 @@
+                     "production_qualification_verified": False}
+         export_lease = _lease(store, ids["export"], case.RAW_OBJ_PROBE_ID)
+         uncertain = _unsubmitted_or_uncertain(state, "export", export_lease)
+-        if uncertain is not None:
++        if uncertain is not None and not _reconcilable_rejection(state, "export", export_lease):
+             return uncertain
+ 
+         rectangle_job = store.find_intent(ids["rectangle"])
+@@ -260,7 +310,7 @@
+         else:
+             rectangle_lease = _lease(store, ids["rectangle"], specimen_probe)
+             uncertain = _unsubmitted_or_uncertain(state, "rectangle", rectangle_lease)
+-            if uncertain is not None:
++            if uncertain is not None and not _reconcilable_rejection(state, "rectangle", rectangle_lease):
+                 return uncertain
+ 
+         if state["host_id"] is None:
+@@ -302,9 +352,22 @@
+                 "note": "Existing host reinstall does not renew this policy; no new lease or intent was created.",
+             }
+ 
++        # Successful authoring_context reads do not reconcile a failed activation
++        # verification. Do that explicitly before any new lease/native submission.
++        activation = reconcile_authoring_activation(
++            engine, store=store, instance=policy["document_scope"]["instance"],
++            refresh_registry=refresh_registry,
++        )
++        for name, lease_row in (("export", export_lease), ("rectangle", rectangle_lease)):
++            unresolved = _reconcile_not_submitted(
++                path, state, name, lease_row, store=store, activation=activation,
++            )
++            if unresolved is not None:
++                return unresolved
++
+         if rectangle_job is None:
+             # If submission already entered, missing acknowledgement is observe-only.
+-            if state["submissions"].get("rectangle") not in (None, "input_required"):
++            if state["submissions"].get("rectangle") not in UNSUBMITTED_MARKERS:
+                 return {"state": "observe_only", "intent_id": ids["rectangle"],
+                         "reason_code": "CALIBRATION_SUBMISSION_UNRESOLVED"}
+             leased = acquire_calibration_lease(
+@@ -337,17 +400,27 @@
+                         "error": str(error), "native_resubmission_performed": False}
+         else:
+             if state["options_entering"]:
+-                return {"state": "blocked_not_submitted",
+-                        "reason_code": "EXPORT_OPTIONS_PREPARATION_NOT_PUBLISHED"}
++                # The existing helper must durably record a locator before its
++                # only submit_prepared call. No locator means no publication,
++                # including a crash before/during prepare_request in 849.
++                _persist(path, state, options_entering=False)
+             _persist(path, state, options_entering=True)
+ 
+             def record_prepared(request_id):
+                 _persist(path, state, options_request_id=request_id)
+ 
+-            observation = observe_ordinary_export_options_once(
+-                engine, pid=lease["instance"]["pid"], expected_scope=scope,
+-                record_prepared=record_prepared, timeout=30.0,
+-            )
++            try:
++                observation = observe_ordinary_export_options_once(
++                    engine, pid=lease["instance"]["pid"], expected_scope=scope,
++                    record_prepared=record_prepared, timeout=30.0,
++                )
++            except DispatchPreparationError as error:
++                _persist(path, state, options_entering=False,
++                         options_preparation_failure=error.result)
++                return {"state": "blocked_not_submitted",
++                        "reason_code": "EXPORT_OPTIONS_PREPARATION_NOT_PUBLISHED",
++                        "preparation_failure": error.result,
++                        "native_resubmission_performed": False}
+ 
+         from .host_export_options import authenticate_ordinary_export_options
+         from .calibration import _validated_export_options
+@@ -385,7 +458,7 @@
+         else:
+             validated_options(state["option_values"])
+ 
+-        if state["submissions"].get("export") not in (None, "input_required"):
++        if state["submissions"].get("export") not in UNSUBMITTED_MARKERS:
+             return {"state": "observe_only", "intent_id": ids["export"],
+                     "reason_code": "CALIBRATION_SUBMISSION_UNRESOLVED"}
+         leased = acquire_export_calibration_lease(
+--- a/src/marvd_mcp/host_export_options_resume.py
++++ b/src/marvd_mcp/host_export_options_resume.py
+@@ -30,6 +30,9 @@
+     if engine.context.mode != "windows_legacy" or engine.context.bridge is not None:
+         raise ValueError("EXPORT_OPTION_ORDINARY_RUNTIME_REQUIRED")
+     client = engine.context.dispatcher_factory(pid)
++    # A preparation retry must not repeat a UI bootstrap. Activation belongs to
++    # the separately guarded recovery entry; this read needs an existing pump.
++    client.bootstrap = None
+     operation = DispatchOperation(
+         kind="workflow", capability_id="workflow." + WORKFLOW,
+         workflow=WORKFLOW, module=None, function=None, args=[],
