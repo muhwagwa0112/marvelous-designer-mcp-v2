@@ -23,12 +23,18 @@ def build_calibration_binding(
     runtime: dict, *, profile_id: str, function: str = 'ExportOBJW', signature: str = SIGNATURE
 ) -> dict:
     """Reviewed calibration binding for one observed mesh exporter overload."""
-    if runtime.get('md_build') != '2026.1.149.58486' or runtime.get('python_abi') != 'cpython-311':
+    current_obj = runtime.get('md_build') == '2026.1.263.59265' and (function, signature) == (
+        'ExportOBJW',
+        SIGNATURE,
+    )
+    if (runtime.get('md_build') != '2026.1.149.58486' and not current_obj) or runtime.get(
+        'python_abi'
+    ) != 'cpython-311':
         raise ValueError('EXPORT_CALIBRATION_RUNTIME_UNSUPPORTED')
     fingerprint = runtime_fingerprint(runtime)
     functions = runtime.get('modules', {}).get('export_api', {}).get('functions', [])
-    actual = next((row for row in functions if row.get('name') == function), None)
-    if not fingerprint or actual is None or actual.get('signatures') != [signature]:
+    actual = [row for row in functions if row.get('name') == function]
+    if not fingerprint or len(actual) != 1 or actual[0].get('signatures') != [signature]:
         raise ValueError('EXPORT_CALIBRATION_SIGNATURE_UNRESOLVED')
     options = [
         row for row in runtime.get('option_types', []) if row.get('name') == 'ImportExportOption'
@@ -36,6 +42,19 @@ def build_calibration_binding(
     if len(options) != 1 or options[0].get('error') is not None:
         raise ValueError('EXPORT_CALIBRATION_OPTIONS_UNAVAILABLE')
     observed = {row['name']: row for row in options[0]['fields']}
+    if current_obj:
+        unavailable = observed.get('bExportAnimation', {})
+        if (
+            len(observed) != len(options[0]['fields'])
+            or unavailable.get('default_observed') is not False
+            or unavailable.get('error') != 'AttributeError'
+            or any(
+                type(observed.get(name, {}).get('value')).__name__ != kind
+                for name, kind in EXPORT_FIELD_TYPES.items()
+                if name != 'bExportAnimation'
+            )
+        ):
+            raise ValueError('EXPORT_CALIBRATION_OPTION_SCHEMA_CHANGED')
     fields = {
         name: kind
         for name, kind in EXPORT_FIELD_TYPES.items()
@@ -66,7 +85,9 @@ def build_calibration_binding(
         + ' calibration artifact only; unit/axes/animation-option semantics unqualified',
         'unavailable_documented_fields': sorted(missing),
         'source': 'https://developer.marvelousdesigner.com/optiontype.html',
-        'observed_signature_source': 'artifacts/host-fixtures/catalogfix-runtime-manifest.json',
+        'observed_signature_source': 'signed runtime manifest: ' + fingerprint
+        if current_obj
+        else 'artifacts/host-fixtures/catalogfix-runtime-manifest.json',
     }
     binding['contract_sha256'] = digest(binding)
     return binding

@@ -187,3 +187,49 @@ def test_unsealed_final_builder_refuses_candidate_fallback_before_bundle_creatio
             native_bindings={"workflow.scene_info": {"profile_id": "candidate"}},
         )
     assert list(tmp_path.iterdir()) == []
+
+
+def test_current_project_io_is_independent_of_readonly_and_checks_typed_load_options(tmp_path):
+    from marvd_mcp.adapters.project import ZPRJ_FIELDS
+    from marvd_mcp.contracts.builtins import PROJECT_IO_BUILD
+
+    runtime_data = complete_contract_runtime()
+    runtime_data["md_build"] = PROJECT_IO_BUILD
+    signatures = {
+        "GetPatternPieceName": "GetPatternPieceName(arg0: int) -> str",
+        "GetFabricIndexForPattern": "GetFabricIndexForPattern(arg0: int) -> int",
+        "ImportZprjW": "ImportZprjW(arg0: str, arg1: Marvelous::ImportZPRJOption) -> bool",
+        "ExportZPrjW": "ExportZPrjW(arg0: str, arg1: bool) -> str",
+    }
+    for module in runtime_data["modules"].values():
+        for row in module["functions"]:
+            if row["name"] in signatures:
+                row["signatures"] = [signatures[row["name"]]]
+    fields = [
+        dict(
+            name=name,
+            runtime_type=kind,
+            default_observed=True,
+            value=False if kind == "bool" else 0.0,
+        )
+        for name, kind in ZPRJ_FIELDS.items()
+    ]
+    runtime_data["option_types"] = [dict(name="ImportZPRJOption", error=None, fields=fields)]
+    result = policy.build_policy(runtime_data, tmp_path, missing_consumers())
+    save = result["bindings"]["api.export_api.ExportZPrjW"]
+    assert save["signature"] == signatures["ExportZPrjW"]
+    assert save["signature_adapter_id"] == "md2026.1.263.59265-cpython311-positional-v1"
+    assert save["paths"] == [dict(position=0, name="arg0", direction="output")]
+    assert result["bindings"]["api.import_api.ImportZprjW"]["option_fields"] == {
+        "ImportZPRJOption": ZPRJ_FIELDS
+    }
+    assert "project_archive" in result["domain_profiles"]["export"]
+    assert "api.pattern_api.SetPatternPieceName" not in result["bindings"]
+    fields[0]["value"] = "incorrect"
+    changed = policy.build_policy(runtime_data, tmp_path, missing_consumers())
+    assert "api.pattern_api.GetPatternPieceName" in changed["bindings"]
+    assert "workflow.save_project" not in changed["bindings"]
+    assert any(
+        r["reason_code"] == "PROJECT_LOAD_OPTION_SCHEMA_UNOBSERVED"
+        for r in changed["inventory"]["unresolved"]
+    )

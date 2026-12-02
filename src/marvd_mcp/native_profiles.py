@@ -35,7 +35,9 @@ def build_profile_bindings(
         "api.pattern_api.GetPatternPieceName",
         "api.fabric_api.GetFabricIndexForPattern",
     }
-    if profile_id != "core_readonly":
+    if profile_id == "project_io":
+        names = {"api.import_api.ImportZprjW", "api.export_api.ExportZPrjW"}
+    elif profile_id != "core_readonly":
         names |= {
             "api.pattern_api.SetPatternPieceName",
             "api.fabric_api.AssignFabricToPattern",
@@ -101,19 +103,41 @@ def build_profile_bindings(
         if name == "api.import_api.ImportZprjW":
             from .adapters.project import ZPRJ_FIELDS
 
+            if profile_id == "project_io":
+                options = [
+                    o for o in runtime["option_types"] if o.get("name") == "ImportZPRJOption"
+                ]
+                if (
+                    len(options) != 1
+                    or options[0].get("error")
+                    or len(options[0]["fields"]) != len(ZPRJ_FIELDS)
+                    or {
+                        f["name"]: f.get("runtime_type")
+                        for f in options[0]["fields"]
+                        if f.get("default_observed") is True
+                        and type(f.get("value")).__name__ == f.get("runtime_type")
+                    }
+                    != ZPRJ_FIELDS
+                ):
+                    raise ValueError("PROJECT_LOAD_OPTION_SCHEMA_UNOBSERVED")
+
             bindings[name].update(
                 option_fields={"ImportZPRJOption": ZPRJ_FIELDS},
                 invalidates_topology=True,
                 required_postconditions=["project_path_matches"],
                 postcondition_adapter="project_path_matches",
-                option_fields_provenance="official_api_types_reviewed_not_runtime_defaults",
+                option_fields_provenance="documented_and_runtime_typed"
+                if profile_id == "project_io"
+                else "official_api_types_reviewed_not_runtime_defaults",
                 workflow_postconditions="restored managed targets verified by WorkflowRunner",
             )
             bindings[name]["contract_sha256"] = digest(
                 {key: value for key, value in bindings[name].items() if key != "contract_sha256"}
             )
     workflows = ["list_patterns", "list_fabrics", "scene_info", "runtime_manifest"]
-    if profile_id != "core_readonly":
+    if profile_id == "project_io":
+        workflows = ["checkpoint", "save_project"]
+    elif profile_id != "core_readonly":
         workflows += ["checkpoint", "save_project"]
     for workflow in workflows:
         saving = workflow in {"checkpoint", "save_project"}

@@ -527,11 +527,24 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
         inventory.append(row)
         return results.get(name)
 
+    from marvd_mcp.contracts.builtins import PROJECT_IO_BUILD
+
+    current_project_io = runtime.get("md_build") == PROJECT_IO_BUILD
     attempt(
         "build_profile_bindings",
         "core_readonly",
-        lambda: builders.build_profile_bindings(official, runtime, profile_id="final"),
+        lambda: builders.build_profile_bindings(
+            official, runtime, profile_id="core_readonly" if current_project_io else "final"
+        ),
+        profile_id="core_readonly" if current_project_io else "final",
     )
+    if current_project_io:
+        attempt(
+            "project_io_bindings",
+            "export",
+            lambda: builders.build_profile_bindings(official, runtime, profile_id="project_io"),
+            profile_id="project_io",
+        )
     for name, domain in (
         ("fixture_bindings", "qualification"),
         ("geometry_probe_bindings", "recipe"),
@@ -713,7 +726,11 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
         shape="simulation",
     )
 
-    if "fixture_bindings" in results and "build_profile_bindings" in results:
+    if (
+        not current_project_io
+        and "fixture_bindings" in results
+        and "build_profile_bindings" in results
+    ):
         profiles["qualification"]["candidate"] = fixture_profile()
         entries = (fixture_assets or {}).get('fabric_assets', {}).get('entries', [])
         profiles['qualification']['candidate'].update(
@@ -729,7 +746,7 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
         }
     blender = consumers["consumers"]["blender"]
     addon = Path(blender["addon_path"]) if blender.get("addon_path") else None
-    if blender.get("state") == "found" and addon is not None:
+    if not current_project_io and blender.get("state") == "found" and addon is not None:
         general = attempt(
             "general_mesh_profiles",
             "export",
@@ -779,7 +796,9 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
                 "domain": "export",
                 "required": True,
                 "status": "unresolved",
-                "reason_code": "BLENDER_OR_FBX_INSPECTOR_UNAVAILABLE",
+                "reason_code": "BUILD_SPECIFIC_EXPORT_COORDINATE_CALIBRATION_REQUIRED"
+                if current_project_io
+                else "BLENDER_OR_FBX_INSPECTOR_UNAVAILABLE",
                 "required_profiles": ["obj_export", "fbx_export"],
                 "native_verified": False,
             }

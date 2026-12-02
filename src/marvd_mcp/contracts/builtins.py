@@ -139,6 +139,15 @@ _NATIVE_SIGNATURES = {
 }
 SIGNATURE_ADAPTER_ID = "md2026.1.149.58486-cpython311-positional-v1"
 SIGNATURE_ADAPTER_SOURCE = "artifacts/host-fixtures/current-runtime-manifest.json"
+PROJECT_IO_BUILD = "2026.1.263.59265"
+_PROJECT_IO_ALIASES = frozenset(
+    {
+        "api.fabric_api.GetFabricIndexForPattern",
+        "api.pattern_api.GetPatternPieceName",
+        "api.export_api.ExportZPrjW",
+        "api.import_api.ImportZprjW",
+    }
+)
 
 # These pairs qualify the already-installed animation roles, not additional
 # default builtin bindings. Observed on MD 2026.1.149.58486 / CPython 3.11.
@@ -166,8 +175,14 @@ _ANIMATION_SIGNATURE_PAIRS = {
 }
 
 
-def reviewed_signature_adapter(capability_id: str, documented: str, runtime: str) -> dict | None:
+def reviewed_signature_adapter(
+    capability_id: str, documented: str, runtime: str, *, md_build="2026.1.149.58486"
+) -> dict | None:
     """Look up code-owned approval; wire dictionaries cannot extend this table."""
+    if md_build != "2026.1.149.58486" and (
+        md_build != PROJECT_IO_BUILD or capability_id not in _PROJECT_IO_ALIASES
+    ):
+        return None
     animation = _ANIMATION_SIGNATURE_PAIRS.get(capability_id)
     native = animation[1] if animation else _NATIVE_SIGNATURES.get(capability_id)
     if native is None or signature_key(parse_signature(runtime)) != signature_key(
@@ -182,7 +197,7 @@ def reviewed_signature_adapter(capability_id: str, documented: str, runtime: str
         ) == signature_key(expected):
             observed = parse_signature(runtime)
             return {
-                "id": SIGNATURE_ADAPTER_ID,
+                "id": f"md{md_build}-cpython311-positional-v1",
                 "argument_aliases": tuple(
                     (a.name, b.name)
                     for a, b in zip(expected.parameters, observed.parameters, strict=False)
@@ -193,7 +208,9 @@ def reviewed_signature_adapter(capability_id: str, documented: str, runtime: str
                     if a.type.name != b.type.name
                 ),
                 "source": (
-                    'MD 2026.1.149.58486 native observation; '
+                    "MD .263 signed runtime manifest, request 4f695d04-2657-4b2b-9b83-559a9825ffa9"
+                    if md_build == PROJECT_IO_BUILD
+                    else 'MD 2026.1.149.58486 native observation; '
                     'https://developer.marvelousdesigner.com/list.html'
                     if animation
                     else SIGNATURE_ADAPTER_SOURCE
@@ -251,7 +268,7 @@ def reviewed_builtin_bindings(
         from .registry import runtime_fingerprint as fingerprint_of
 
         if (
-            runtime.get("md_build") != "2026.1.149.58486"
+            runtime.get("md_build") not in {"2026.1.149.58486", PROJECT_IO_BUILD}
             or runtime.get("python_abi") != "cpython-311"
             or fingerprint_of(runtime) != runtime_fingerprint
         ):
@@ -268,7 +285,9 @@ def reviewed_builtin_bindings(
             ]
             if len(signatures) != 1:
                 continue
-            adapter = reviewed_signature_adapter(capability, original.signature, signatures[0])
+            adapter = reviewed_signature_adapter(
+                capability, original.signature, signatures[0], md_build=runtime["md_build"]
+            )
             if adapter is None:
                 continue
             aliases = dict(adapter["argument_aliases"])

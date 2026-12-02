@@ -72,3 +72,23 @@ def test_another_missing_option_cannot_be_silently_omitted():
     ] = False
     with pytest.raises(ValueError, match='OPTION_SCHEMA_CHANGED'):
         build_calibration_binding(observed, profile_id='test-calibration')
+
+
+def test_current_runtime_admits_only_the_observed_obj_overload_and_typed_options():
+    observed = runtime()
+    observed["md_build"] = "2026.1.263.59265"
+    fields = observed["option_types"][0]["fields"]
+    for row in fields:
+        if row["name"] == "bExportAnimation":
+            row["error"] = "AttributeError"
+        else:
+            row["value"] = {"bool": False, "float": 0.0, "int": 0}[row["runtime_type"]]
+    binding = build_calibration_binding(observed, profile_id="test")
+    assert binding["signature"] == SIGNATURE and binding["unavailable_documented_fields"] == [
+        "bExportAnimation"
+    ]
+    with pytest.raises(ValueError, match="RUNTIME_UNSUPPORTED"):
+        build_calibration_binding(observed, profile_id="test", function="ExportFBXW")
+    fields[0]["value"] = "false"
+    with pytest.raises(ValueError, match="OPTION_SCHEMA_CHANGED"):
+        build_calibration_binding(observed, profile_id="test")

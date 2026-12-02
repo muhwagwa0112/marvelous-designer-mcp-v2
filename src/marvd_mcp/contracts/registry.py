@@ -134,6 +134,7 @@ def reconcile_contract(
     *,
     runtime_probed: bool = False,
     fingerprint: str | None = None,
+    md_build: str = "2026.1.149.58486",
     approved_bindings: tuple[ApprovedBinding, ...] = (),
     provenance: tuple[dict, ...] = (),
     verification: dict | None = None,
@@ -174,7 +175,7 @@ def reconcile_contract(
         from .builtins import reviewed_signature_adapter
 
         adapter = reviewed_signature_adapter(
-            capability_id, binding.documented_signature, binding.signature
+            capability_id, binding.documented_signature, binding.signature, md_build=md_build
         )
         if (
             adapter is None
@@ -362,6 +363,7 @@ class ContractRegistry:
                 observed.get(capability_id),
                 runtime_probed=probed,
                 fingerprint=fingerprint,
+                md_build=(runtime or {}).get("md_build"),
                 approved_bindings=approved.get(capability_id, ()),
                 provenance=provenance,
                 verification=(verification or {}).get(capability_id),
