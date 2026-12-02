@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -170,11 +171,17 @@ def junit_outcomes(path: Path, batch: list[str]) -> tuple[dict[str, set[str]], s
 
 
 def run_batches(
-    batches: list[list[str]], *, collected_nodes: set[str], timeout: int = BATCH_TIMEOUT_SECONDS
+    batches: list[list[str]],
+    *,
+    collected_nodes: set[str],
+    timeout: int = BATCH_TIMEOUT_SECONDS,
+    artifacts_dir: Path | None = None,
 ) -> dict:
     results = []
     executed, passed, failed = set(), set(), set()
     defects = []
+    if artifacts_dir is not None:
+        artifacts_dir.mkdir(parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as scratch:
         for index, batch in enumerate(batches):
             if not batch:
@@ -207,6 +214,10 @@ def run_batches(
             except subprocess.TimeoutExpired:
                 output, exit_code = f"BATCH_TIMEOUT:{timeout}s", None
 
+            if artifacts_dir is not None:
+                (artifacts_dir / f"batch-{index}.log").write_text(output, encoding="utf-8")
+                if report.is_file():
+                    shutil.copyfile(report, artifacts_dir / report.name)
             if exit_code != 0:
                 defects.append(f"BATCH_{index}_EXIT:{exit_code}")
             missing = sorted(set(batch) - observed.keys())
@@ -324,6 +335,11 @@ def main() -> int:
         action="store_true",
         help="run every test instead of the selected related ones",
     )
+    parser.add_argument(
+        "--test-artifacts",
+        type=Path,
+        help="Preserve each batch's JUnit XML and log in a new directory",
+    )
     parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
@@ -377,7 +393,9 @@ def main() -> int:
         collection = collection_smoke()
         collected_nodes = collection.pop("collected_nodes", set())
         collection["collected_count"] = len(collected_nodes)
-        run = run_batches(batches, collected_nodes=collected_nodes)
+        run = run_batches(
+            batches, collected_nodes=collected_nodes, artifacts_dir=args.test_artifacts
+        )
         tests = {
             "batches": run["batches"],
             "passed": run["passed"],
