@@ -74,7 +74,7 @@ def test_another_missing_option_cannot_be_silently_omitted():
         build_calibration_binding(observed, profile_id='test-calibration')
 
 
-def test_current_runtime_admits_only_the_observed_obj_overload_and_typed_options(
+def test_current_runtime_admits_only_measured_mesh_overloads_and_typed_options(
     tmp_path, monkeypatch
 ):
     from scripts.register_candidate import _general_mesh_profiles
@@ -93,6 +93,21 @@ def test_current_runtime_admits_only_the_observed_obj_overload_and_typed_options
     ]
     with pytest.raises(ValueError, match="RUNTIME_UNSUPPORTED"):
         build_calibration_binding(observed, profile_id="test", function="ExportFBXW")
+    from marvd_mcp.export_calibration import ALEMBIC_SIGNATURE, FBX_SIGNATURE
+
+    for name, signature in (("ExportFBXW", FBX_SIGNATURE), ("ExportAlembicW", ALEMBIC_SIGNATURE)):
+        with pytest.raises(ValueError, match="SIGNATURE_UNRESOLVED"):
+            build_calibration_binding(
+                observed, profile_id="test", function=name, signature=signature
+            )
+        observed["modules"]["export_api"]["functions"].append(
+            {"name": name, "signatures": [signature]}
+        )
+        measured = build_calibration_binding(
+            observed, profile_id="test", function=name, signature=signature
+        )
+        assert measured["signature"] == signature
+        assert measured["option_fields"] == binding["option_fields"]
     executable = tmp_path / "blender.exe"
     executable.write_bytes(b"unmeasured Blender build")
     with pytest.raises(ValueError, match="OBJ_CONSUMER_CALIBRATION_IDENTITY_CHANGED"):

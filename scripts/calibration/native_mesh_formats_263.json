@@ -1,0 +1,185 @@
+{
+  "md_build": "2026.1.263.59265",
+  "python_abi": "cpython-311",
+  "blender_sha256": "2157db89aa366f94a6c216078d1457ac0bd141532990c23e4e11ac7019418ed9",
+  "fbx_addon_sha256": "0ff89b33cb227db35e096ae8f39a7cb37f9df87445b524df9c9efdc84f03be33",
+  "cases": {
+    "FBX-sewn-fixture": {
+      "request_id": "00bf355f-9d61-4e3f-8a2e-252944cafde8",
+      "function": "ExportFBXW",
+      "signed_command_sha256": "30c9e888f80f5eb69a7a1a4551f039de486884aeada31835b1378f24e5cb5b40",
+      "signed_receipt_sha256": "b06e36bcda86ff314315034bf9de28a2f7a5a82e8e87869ad76d9282e0ea6b12",
+      "primary_sha256": "172db08e5cef2491cc30bee6d1135039dd05d5a37d3f7b85716132682e4d0cff",
+      "import_export_fields_sha256": "1de64f4903c06d93398abc119b79ee5637ef3e5cbcb32bd61df3423152505060",
+      "consumer_observation_sha256": "eec8190a026129fe0bdcdbe5d3bce671a1c6eae93e825e6d625ce44a2bb65a24",
+      "consumer_version": "4.5.8 LTS",
+      "consumer_state": "passed",
+      "mesh_count": 3,
+      "total_vertices": 281,
+      "structure": "passed",
+      "reference_state": "passed",
+      "references": [],
+      "structure_sha256": "4bc6f00aa544af0a47be8c0fa3222b4eb24c4fcf3d84d33898f15e80327dcdcb",
+      "native_bound_max_errors_m": {
+        "ShippingPanelA": 1.2348457346432018e-08,
+        "ShippingPanelB": 4.435757443299604e-08,
+        "Pattern_1340": 1.2505805955242982e-08
+      },
+      "native_bound_tolerance_m": 1e-06,
+      "native_bound_comparison_passed": true
+    },
+    "USD-sewn-fixture": {
+      "request_id": "e9936300-6400-4036-bec6-0b933b8b5be9",
+      "function": "ExportUSDW",
+      "signed_command_sha256": "a5772f94cefc0e3a9d493bf66822bb81a3f17151d5081eb68a5c21da52560b25",
+      "signed_receipt_sha256": "ec2c800beaef41e69acee4e5c1d0bfa1c4d6382a6b3f953dc52546612fb75092",
+      "primary_sha256": "91008bbc984b6d4e4a54453ae4a12994a954a7e26cc643754fc8b2131cf76b4c",
+      "import_export_fields_sha256": "a02022bce6d532e87af7bd02742f6da6be5b2893b08151295ec8513b04387f90",
+      "consumer_observation_sha256": "e9a4a41d4dbb2673caf301adfffcb74ddd065a62a36ce5f2367a943150cdce46",
+      "usd_fields_sha256": "dd02cb8562faf3cd20721ad9721658102a7bb56cd3b75397dcf16086e8625b81",
+      "consumer_version": "0.25.11",
+      "consumer_state": "passed",
+      "mesh_count": 3,
+      "total_vertices": 281,
+      "structure": "passed",
+      "reference_state": "passed",
+      "references": [],
+      "structure_sha256": "87f6cad69716dd443a5d678aa718db956f6793a9f8a95b2fff0347eaf64523a6",
+      "native_bound_max_errors_m": {
+        "Pattern_1340": 5.997520452494243e-09,
+        "ShippingPanelA": 1.2348457346432018e-08,
+        "ShippingPanelB": 4.435757443299604e-08
+      },
+      "native_bound_tolerance_m": 1e-06,
+      "native_bound_comparison_passed": true
+    },
+    "ABC-garment-sewn-fixture": {
+      "request_id": "d0c8c652-5039-4dc6-ba62-8ef43c21b8d3",
+      "function": "ExportAlembicW",
+      "signed_command_sha256": "da6ff7ceb9fe4ae4cf55c46073835fb7ea809b1f7fa1600a2b9bc2e46c416cdc",
+      "signed_receipt_sha256": "10d0d5fe5f9def7d5eb83b9edd780ab6b7293083c81862fe3fab6dd29b67be3b",
+      "primary_sha256": "5fe7b9807c5a0d4b952cb742f9e4e2b6c55a0ef456711966b6bddb81c07af388",
+      "import_export_fields_sha256": "1de64f4903c06d93398abc119b79ee5637ef3e5cbcb32bd61df3423152505060",
+      "consumer_observation_sha256": "0e4c19f2f8fd1fa42230619a524a0eeb0be6bee5dee7d7dbeee9226c5dbc0a16",
+      "scope": "static garment, merged mesh, 100-fold consumer unit discrepancy",
+      "meshes": [
+        {
+          "name": "cloth_parent",
+          "vertices": 281,
+          "polygons": 467,
+          "dimensions": [
+            0.010000228881835938,
+            23.311219334602356,
+            68.77315878868103
+          ],
+          "uv_layers": 1,
+          "materials": []
+        }
+      ],
+      "structure": "passed",
+      "reference_state": "passed",
+      "references": [],
+      "structure_sha256": "4182478d54648e4a9b3c50652c7f93e035b690184bc302c2bec9a0c701c62f25"
+    },
+    "FBX-unit-fixture": {
+      "request_id": "7423fa39-f6c6-4d88-996c-be9956724617",
+      "function": "ExportFBXW",
+      "signed_command_sha256": "e2435d63349bc3af71a7f6fd4bc18e9b281798ed9e49d17bdd0e0d965827c2c2",
+      "signed_receipt_sha256": "92cfaeab4cad6e34752f9e7781ae449932b7f05221333615607c1d5eb5b4efca",
+      "primary_sha256": "1152e312e3b12079d655bd0c882ef3e8b2783f5d67124766f828b1488ed4de8c",
+      "import_export_fields_sha256": "1de64f4903c06d93398abc119b79ee5637ef3e5cbcb32bd61df3423152505060",
+      "consumer_observation_sha256": "cacd9e3ee3328ec36eaafcfc8963ff0bcf20612fd006b48ee4ede0e5f03004d9",
+      "consumer_version": "4.5.8 LTS",
+      "consumer_state": "passed",
+      "mesh_count": 2,
+      "total_vertices": 156,
+      "native_bound_max_errors_m": {
+        "CanonicalUnit0": 2.9604644794289925e-08,
+        "CanonicalUnit1": 1.4703483600442268e-08
+      },
+      "native_bound_tolerance_m": 1e-06,
+      "native_bound_comparison_passed": true
+    },
+    "USD-unit-fixture": {
+      "request_id": "dafbd3bd-faae-4054-a30d-baad7fb51441",
+      "function": "ExportUSDW",
+      "signed_command_sha256": "2791a0e22eabfc67bc9e8371ab275c5d1e0943d22133cfc0e8e339f9ac0bb763",
+      "signed_receipt_sha256": "8ceabbe4357e423fb0ef20dd775f6d94d9eca71d58fdfcba5f6abc0aa37c35e5",
+      "primary_sha256": "52a3e29f6f79ff87ad678363d7b4857d9123227bacfebf00352d4c4fb3502c64",
+      "import_export_fields_sha256": "a02022bce6d532e87af7bd02742f6da6be5b2893b08151295ec8513b04387f90",
+      "consumer_observation_sha256": "f463ee8df934d85b33519628c214d5212809b8ba685f72f831fd3fc4ba068b1b",
+      "usd_fields_sha256": "dd02cb8562faf3cd20721ad9721658102a7bb56cd3b75397dcf16086e8625b81",
+      "consumer_version": "0.25.11",
+      "consumer_state": "passed",
+      "mesh_count": 2,
+      "total_vertices": 156,
+      "canonical_comparison": {
+        "errors": [],
+        "extents": [
+          {
+            "absolute_error": [
+              2.9802322387695312e-08,
+              1.4901161138336505e-09,
+              5.960464483090178e-09
+            ],
+            "actual_sorted_extents": [
+              2.9802322387695312e-08,
+              0.10000000149011612,
+              0.15000000596046448
+            ],
+            "expected_sorted_extents": [
+              0.0,
+              0.1,
+              0.15
+            ]
+          },
+          {
+            "absolute_error": [
+              2.9802322387695312e-08,
+              8.940696710757479e-09,
+              5.960464483090178e-09
+            ],
+            "actual_sorted_extents": [
+              2.9802322387695312e-08,
+              0.10000000894069672,
+              0.15000000596046448
+            ],
+            "expected_sorted_extents": [
+              0.0,
+              0.1,
+              0.15
+            ]
+          }
+        ],
+        "import_axes": null,
+        "material_scope": "slot_presence_only",
+        "materials_match": null,
+        "pair_separation": {
+          "axes_carrying_separation": [
+            0
+          ],
+          "centre_delta": [
+            0.20000000670552254,
+            0.0,
+            0.0
+          ],
+          "collapsed_axes": [
+            1,
+            2
+          ],
+          "expected_separation_mm": 0.2
+        },
+        "passed": true,
+        "scope": "units_and_relative_layout_axis_permutation_not_asserted",
+        "tolerance_mm": 0.001
+      },
+      "consumer_expectation_sha256": "ec6c63b56b3aafb837d2398868d004829a160ce38a7d756f5a549d95f0db68d7",
+      "native_bound_max_errors_m": {
+        "CanonicalUnit0": 5.960464483090178e-09,
+        "CanonicalUnit1": 8.940696710757479e-09
+      },
+      "native_bound_tolerance_m": 1e-06,
+      "native_bound_comparison_passed": true
+    }
+  }
+}

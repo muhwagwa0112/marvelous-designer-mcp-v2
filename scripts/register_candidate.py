@@ -223,7 +223,22 @@ def _fbx_unit_calibration_profile(runtime, blender_exe, fbx_addon, output_root):
     }
 
 
-def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
+def _current_mesh_measurements(runtime):
+    measured = json.loads(
+        Path(__file__)
+        .with_name('calibration')
+        .joinpath('native_mesh_formats_263.json')
+        .read_bytes()
+    )
+    if (runtime['md_build'], runtime['python_abi']) != (
+        measured['md_build'],
+        measured['python_abi'],
+    ):
+        raise ValueError('MESH_CALIBRATION_RUNTIME_CHANGED')
+    return measured
+
+
+def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root, *, current_fbx=False):
     """Non-fixture export profiles: explicit options, axes and measured scale.
 
     OBJ compares native pattern identities and the actual exported groups with
@@ -291,6 +306,53 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
             value['fbx_inspector'] = fbx_inspector
         return value
 
+    def fbx_entry(evidence_id):
+        return entry(
+            'fbx_export',
+            'fbx',
+            0.1,
+            evidence_id,
+            'garment.fbx',
+            False,
+            False,
+            {
+                'kind': 'blender_binary_fbx',
+                'executable': str(blender_exe),
+                'executable_sha256': sha256_file(blender_exe),
+                'addon_path': str(fbx_addon),
+                'addon_sha256': addon_digest(fbx_addon),
+                'timeout': 90.0,
+            },
+        )
+
+    if current_fbx:
+        from marvd_mcp.shared.codec import digest
+
+        native = build_calibration_binding(
+            runtime, profile_id='fbx_export', function='ExportFBXW', signature=FBX_SIGNATURE
+        )
+        measured = _current_mesh_measurements(runtime)
+        case = measured['cases']['FBX-sewn-fixture']
+        if not fbx_addon or not Path(fbx_addon).is_dir():
+            raise ValueError('FBX_INSPECTOR_UNAVAILABLE')
+        fbx = fbx_entry('md-.263-fbx-' + case['request_id'])
+        inspector = fbx['fbx_inspector']
+        if (
+            case['structure'] != 'passed'
+            or case['reference_state'] != 'passed'
+            or case['consumer_state'] != 'passed'
+            or case['native_bound_comparison_passed'] is not True
+            or inspector['executable_sha256'] != measured['blender_sha256']
+            or inspector['addon_sha256'] != measured['fbx_addon_sha256']
+            or digest(fbx['profile']['options']) != case['import_export_fields_sha256']
+        ):
+            raise ValueError('FBX_CONSUMER_CALIBRATION_IDENTITY_CHANGED')
+        fbx['binding']['option_fields'] = native['option_fields']
+        fbx['binding']['unavailable_field_evidence'] = {
+            'bExportAnimation': native['observed_signature_source'] + ': AttributeError'
+        }
+        return {'fbx_export': fbx}
+
     current_obj = runtime.get('md_build') == '2026.1.263.59265'
     evidence_id = (
         'md-.263-obj-9933aeb5-1399-4d3f-8aea-b95661eb1ad8'
@@ -350,23 +412,7 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
         return {'obj_export': obj}
     profiles = {
         'obj_export': obj,
-        'fbx_export': entry(
-            'fbx_export',
-            'fbx',
-            0.1,
-            'export-consumer-calibration-0ec519b8-fbx',
-            'garment.fbx',
-            False,
-            False,
-            {
-                'kind': 'blender_binary_fbx',
-                'executable': str(blender_exe),
-                'executable_sha256': sha256_file(blender_exe),
-                'addon_path': str(fbx_addon),
-                'addon_sha256': addon_digest(fbx_addon),
-                'timeout': 90.0,
-            },
-        ),
+        'fbx_export': fbx_entry('export-consumer-calibration-0ec519b8-fbx'),
         # The motion observation exports the avatar the host loaded, so it needs the reviewed
         # avatar scope (bExportAvatar true with bExportGarment false, the same pairing the
         # simulation silhouette profile requires) at the scale the FBX calibration measured.
@@ -425,7 +471,7 @@ def _usd_calibration_profile(runtime, output_root):
     mesh_fields = {
         name: kind for name, kind in EXPORT_FIELD_TYPES.items() if name != 'bExportAnimation'
     }
-    return {
+    value = {
         'profile': {
             'id': 'usd_export',
             'format': 'usd',
@@ -476,6 +522,30 @@ def _usd_calibration_profile(runtime, output_root):
         'consumer': {'kind': 'usd_mesh_extents'},
         'output_root': str(output_root),
     }
+    if runtime.get('md_build') == '2026.1.263.59265':
+        from marvd_mcp.shared.codec import digest
+
+        native = build_usd_calibration_binding(runtime, profile_id='usd_export')
+        measured = _current_mesh_measurements(runtime)['cases']['USD-unit-fixture']
+        profile = value['profile']
+        if (
+            measured['canonical_comparison']['passed'] is not True
+            or measured['consumer_state'] != 'passed'
+            or digest(profile['options']) != measured['import_export_fields_sha256']
+            or digest(profile['usd_options']) != measured['usd_fields_sha256']
+            or digest(profile['consumer_expectation']) != measured['consumer_expectation_sha256']
+        ):
+            raise ValueError('USD_CONSUMER_CALIBRATION_IDENTITY_CHANGED')
+        evidence = 'md-.263-usd-' + measured['request_id']
+        profile['coordinates']['evidence_id'] = evidence
+        value['binding'].update(
+            coordinate_evidence_id=evidence,
+            option_fields=native['option_fields'],
+            unavailable_field_evidence={
+                'bExportAnimation': native['observed_signature_source'] + ': AttributeError'
+            },
+        )
+    return value
 
 
 def _advanced_profiles(runtime):

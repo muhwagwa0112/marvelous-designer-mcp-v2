@@ -803,18 +803,21 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
                 "native_verified": False,
             }
         )
-    if current_project_io and blender.get("state") == "found":
-        inventory.append(
-            {
-                "id": "fbx_export_profile",
-                "domain": "export",
-                "required": True,
-                "status": "unresolved",
-                "reason_code": "FBX_FORMAT_AND_CONSUMER_CALIBRATION_REQUIRED",
-                "required_profiles": ["fbx_export"],
-                "native_verified": False,
-            }
+    if (
+        current_project_io
+        and blender.get("state") == "found"
+        and "api.export_api.ExportFBXW" in bindings
+    ):
+        fbx = attempt(
+            "fbx_export_profile",
+            "export",
+            lambda: builders._general_mesh_profiles(
+                runtime, Path(blender["executable"]), addon, outputs, current_fbx=True
+            ),
+            shape="profiles",
         )
+        if fbx:
+            profiles["export"]["fbx_export"] = fbx["fbx_export"]
     if "api.export_api.ExportUSDW" in bindings:
         usd = attempt(
             "usd_export_profile",

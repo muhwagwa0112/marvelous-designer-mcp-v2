@@ -13,36 +13,21 @@ from .shared.codec import canonical_bytes, digest, loads
 
 SIGNATURE = 'ExportOBJW(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]'
 FBX_SIGNATURE = 'ExportFBXW(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]'
+ALEMBIC_SIGNATURE = 'ExportAlembicW(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]'
 USD_SIGNATURE = (
     'ExportUSDW(arg0: str, arg1: Marvelous::ImportExportOption, '
     'arg2: Marvelous::ExportUSDOption) -> List[str]'
 )
 
 
-def build_calibration_binding(
-    runtime: dict, *, profile_id: str, function: str = 'ExportOBJW', signature: str = SIGNATURE
-) -> dict:
-    """Reviewed calibration binding for one observed mesh exporter overload."""
-    current_obj = runtime.get('md_build') == '2026.1.263.59265' and (function, signature) == (
-        'ExportOBJW',
-        SIGNATURE,
-    )
-    if (runtime.get('md_build') != '2026.1.149.58486' and not current_obj) or runtime.get(
-        'python_abi'
-    ) != 'cpython-311':
-        raise ValueError('EXPORT_CALIBRATION_RUNTIME_UNSUPPORTED')
-    fingerprint = runtime_fingerprint(runtime)
-    functions = runtime.get('modules', {}).get('export_api', {}).get('functions', [])
-    actual = [row for row in functions if row.get('name') == function]
-    if not fingerprint or len(actual) != 1 or actual[0].get('signatures') != [signature]:
-        raise ValueError('EXPORT_CALIBRATION_SIGNATURE_UNRESOLVED')
+def _mesh_fields(runtime, *, strict_types):
     options = [
         row for row in runtime.get('option_types', []) if row.get('name') == 'ImportExportOption'
     ]
     if len(options) != 1 or options[0].get('error') is not None:
         raise ValueError('EXPORT_CALIBRATION_OPTIONS_UNAVAILABLE')
     observed = {row['name']: row for row in options[0]['fields']}
-    if current_obj:
+    if strict_types:
         unavailable = observed.get('bExportAnimation', {})
         if (
             len(observed) != len(options[0]['fields'])
@@ -67,6 +52,28 @@ def build_calibration_binding(
     # requires investigation; there is no general omit-unavailable-options rule.
     if missing != {'bExportAnimation'}:
         raise ValueError('EXPORT_CALIBRATION_OPTION_SCHEMA_CHANGED')
+    return fields, missing
+
+
+def build_calibration_binding(
+    runtime: dict, *, profile_id: str, function: str = 'ExportOBJW', signature: str = SIGNATURE
+) -> dict:
+    """Reviewed calibration binding for one observed mesh exporter overload."""
+    current_mesh = runtime.get('md_build') == '2026.1.263.59265' and (function, signature) in {
+        ('ExportOBJW', SIGNATURE),
+        ('ExportFBXW', FBX_SIGNATURE),
+        ('ExportAlembicW', ALEMBIC_SIGNATURE),
+    }
+    if (runtime.get('md_build') != '2026.1.149.58486' and not current_mesh) or runtime.get(
+        'python_abi'
+    ) != 'cpython-311':
+        raise ValueError('EXPORT_CALIBRATION_RUNTIME_UNSUPPORTED')
+    fingerprint = runtime_fingerprint(runtime)
+    functions = runtime.get('modules', {}).get('export_api', {}).get('functions', [])
+    actual = [row for row in functions if row.get('name') == function]
+    if not fingerprint or len(actual) != 1 or actual[0].get('signatures') != [signature]:
+        raise ValueError('EXPORT_CALIBRATION_SIGNATURE_UNRESOLVED')
+    fields, missing = _mesh_fields(runtime, strict_types=current_mesh)
     binding = {
         'profile_id': profile_id,
         'kind': 'api',
@@ -86,7 +93,7 @@ def build_calibration_binding(
         'unavailable_documented_fields': sorted(missing),
         'source': 'https://developer.marvelousdesigner.com/optiontype.html',
         'observed_signature_source': 'signed runtime manifest: ' + fingerprint
-        if current_obj
+        if current_mesh
         else 'artifacts/host-fixtures/catalogfix-runtime-manifest.json',
     }
     binding['contract_sha256'] = digest(binding)
@@ -151,29 +158,17 @@ def build_usd_calibration_binding(runtime: dict, *, profile_id: str) -> dict:
     constructed value object gives each field its runtime type and default. A field whose
     observed type or default is missing keeps the binding unresolved instead of guessing.
     """
-    if runtime.get("md_build") != "2026.1.149.58486" or runtime.get("python_abi") != "cpython-311":
+    current_usd = runtime.get("md_build") == "2026.1.263.59265"
+    if (runtime.get("md_build") != "2026.1.149.58486" and not current_usd) or runtime.get(
+        "python_abi"
+    ) != "cpython-311":
         raise ValueError("EXPORT_CALIBRATION_RUNTIME_UNSUPPORTED")
     fingerprint = runtime_fingerprint(runtime)
     functions = runtime.get("modules", {}).get("export_api", {}).get("functions", [])
-    actual = next((row for row in functions if row.get("name") == "ExportUSDW"), None)
-    if not fingerprint or actual is None or actual.get("signatures") != [USD_SIGNATURE]:
+    actual = [row for row in functions if row.get("name") == "ExportUSDW"]
+    if not fingerprint or len(actual) != 1 or actual[0].get("signatures") != [USD_SIGNATURE]:
         raise ValueError("EXPORT_USD_SIGNATURE_UNRESOLVED")
-    options = [
-        row for row in runtime.get("option_types", []) if row.get("name") == "ImportExportOption"
-    ]
-    if len(options) != 1 or options[0].get("error") is not None:
-        raise ValueError("EXPORT_CALIBRATION_OPTIONS_UNAVAILABLE")
-    observed = {row["name"]: row for row in options[0]["fields"]}
-    fields = {
-        name: kind
-        for name, kind in EXPORT_FIELD_TYPES.items()
-        if name in observed
-        and observed[name].get("default_observed") is True
-        and observed[name].get("runtime_type") == kind
-    }
-    missing = set(EXPORT_FIELD_TYPES) - set(fields)
-    if missing != {"bExportAnimation"}:
-        raise ValueError("EXPORT_CALIBRATION_OPTION_SCHEMA_CHANGED")
+    fields, missing = _mesh_fields(runtime, strict_types=current_usd)
     probes = [
         row for row in runtime.get("usd_option_probe", []) if row.get("name") == "ExportUSDOption"
     ]
@@ -190,6 +185,14 @@ def build_usd_calibration_binding(runtime: dict, *, profile_id: str) -> dict:
         for name, kind in USD_FIELD_TYPES.items()
     ):
         raise ValueError("EXPORT_USD_OPTION_SCHEMA_CHANGED")
+    if current_usd and (
+        len(measured) != len(probes[0]['observed_fields'])
+        or any(
+            type(measured[name].get('value')).__name__ != kind
+            for name, kind in USD_FIELD_TYPES.items()
+        )
+    ):
+        raise ValueError('EXPORT_USD_OPTION_SCHEMA_CHANGED')
     binding = {
         "profile_id": profile_id,
         "kind": "api",
@@ -209,9 +212,13 @@ def build_usd_calibration_binding(runtime: dict, *, profile_id: str) -> dict:
             "the export unit/axis consumer mapping is unqualified"
         ),
         "unavailable_documented_fields": sorted(missing),
-        "usd_option_evidence": USD_OPTION_EVIDENCE,
+        "usd_option_evidence": "md-.263-usd-dafbd3bd-faae-4054-a30d-baad7fb51441"
+        if current_usd
+        else USD_OPTION_EVIDENCE,
         "source": "official option list plus the runtime usd option probe",
-        "observed_signature_source": "artifacts/host-fixtures/export-runtime-manifest.json",
+        "observed_signature_source": "signed runtime manifest: " + fingerprint
+        if current_usd
+        else "artifacts/host-fixtures/export-runtime-manifest.json",
     }
     binding["contract_sha256"] = digest(binding)
     return binding
