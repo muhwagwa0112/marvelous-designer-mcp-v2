@@ -7,7 +7,7 @@ INTERNAL_LINE_LENGTH_CAPABILITY = 'api.pattern_api.GetLineLength.internal'
 
 
 def internal_shape_bindings(runtime, *, profile_id):
-    bindings = geometry_probe_bindings(runtime, profile_id=profile_id)
+    bindings = geometry_probe_bindings(runtime, profile_id=profile_id, for_edit=True)
     internal_length = dict(bindings['api.pattern_api.GetLineLength'])
     internal_length.update(
         signature='GetLineLength(arg0: int, arg1: int, arg2: int) -> float',
