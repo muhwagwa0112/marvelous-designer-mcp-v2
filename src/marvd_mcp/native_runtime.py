@@ -914,6 +914,11 @@ class NativeSession:
             for key in ("kind", "module", "function", "workflow")
         ):
             raise ValueError("CONTRACT_UNRESOLVED")
+        qualification = binding.get("simulation_build_qualification")
+        if qualification is not None and (
+            qualification.get("executable_sha256") != self.instance.executable_identity
+        ):
+            raise ValueError("SIMULATION_CONTROL_EXECUTABLE_MISMATCH")
         return binding
 
     def call_recipe_operation(

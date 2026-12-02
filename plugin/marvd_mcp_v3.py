@@ -774,6 +774,12 @@ def _prepare_postcondition(
         adapter = required[0]
     if adapter is None:
         return None
+    qualification = binding.get("simulation_build_qualification")
+    if qualification is not None and (
+        not qualification.get("executable_sha256")
+        or qualification["executable_sha256"] != (helpers or {}).get("V3_EXECUTABLE_IDENTITY")
+    ):
+        raise ValueError("SIMULATION_CONTROL_EXECUTABLE_MISMATCH")
     if adapter == 'cpu_simulation_quality_matches':
         if (operation['kind'], operation['module'], operation['function']) != (
             'api',
@@ -786,6 +792,7 @@ def _prepare_postcondition(
         if (
             type(quality) is not int
             or quality not in (0, 1, 2)
+            or (qualification is not None and quality != 0)
             or type(mode) is not int
             or mode != 0
         ):
@@ -1477,6 +1484,14 @@ def _prepare_postcondition(
         maximum = binding.get("max_call_steps")
         if type(steps) is not int or steps < 1 or type(maximum) is not int or steps > maximum:
             raise ValueError("SIMULATION_STEP_BUDGET_INVALID")
+        if qualification is not None:
+            pair = _native_import("utility_api").GetSimulationQuality()
+            if (
+                type(pair) not in (tuple, list)
+                or len(pair) != 2
+                or any(type(value) is not int or value != 0 for value in pair)
+            ):
+                raise ValueError("SIMULATION_QUALITY_CPU_SCOPE_REQUIRED")
 
         def readback(value):
             return {
@@ -2982,6 +2997,7 @@ def main(
     # once in bootstrap, never as free work before a later accepted request.
     md_build = _bootstrap_build(actual)
     session["helpers"]["V3_MD_BUILD"] = md_build
+    session["helpers"]["V3_EXECUTABLE_IDENTITY"] = actual["executable_identity"]
     session["helpers"]["V3_BUNDLE_ID"] = bundle_id
     # Runtime contracts identify executable plugin code independently of the
     # binding/config data built FROM that runtime observation (no hash cycle).

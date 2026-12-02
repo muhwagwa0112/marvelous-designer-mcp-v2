@@ -5,6 +5,12 @@ from dataclasses import asdict
 from .adapters.simulation import NativeBindingMap, simulation_role_binding
 from .contracts import ContractRegistry, reviewed_builtin_bindings, runtime_fingerprint
 from .shared.codec import digest
+from .simulation_quality import (
+    GETTER,
+    MEASURED_BUILD,
+    build_simulation_quality_bindings,
+    measured_cpu_control,
+)
 
 
 def bounded_simulation_binding(
@@ -12,7 +18,13 @@ def bounded_simulation_binding(
 ) -> dict:
     if type(max_call_steps) is not int or not 1 <= max_call_steps <= 256:
         raise ValueError('SIMULATION_CALL_STEP_LIMIT_INVALID')
-    if runtime.get('md_build') != '2026.1.149.58486' or runtime.get('python_abi') != 'cpython-311':
+    measured = runtime.get('md_build') == MEASURED_BUILD
+    record = measured_cpu_control(runtime) if measured else None
+    if record:
+        max_call_steps = min(max_call_steps, record['calibration']['max_call_steps'])
+    elif (
+        runtime.get('md_build') != '2026.1.149.58486' or runtime.get('python_abi') != 'cpython-311'
+    ):
         raise ValueError('SIMULATION_RUNTIME_UNQUALIFIED')
     fingerprint = runtime_fingerprint(runtime)
     if fingerprint is None:
@@ -59,10 +71,17 @@ def bounded_simulation_binding(
     binding = simulation_role_binding(
         {'api.utility_api.Simulate': binding}, max_call_steps=max_call_steps
     )
+    if record:
+        binding['simulation_build_qualification'] = record['binding']
     binding['contract_sha256'] = digest(
         {key: value for key, value in binding.items() if key != 'contract_sha256'}
     )
     bindings = {'api.utility_api.Simulate': binding}
+    if record:
+        from .simulation_inspection import simulation_observation_bindings
+
+        bindings[GETTER] = simulation_observation_bindings(runtime, profile_id=profile_id)[GETTER]
+        bindings.update(build_simulation_quality_bindings(runtime, bindings, profile_id=profile_id))
     roles = {
         'simulate': {
             'capability_id': 'api.utility_api.Simulate',

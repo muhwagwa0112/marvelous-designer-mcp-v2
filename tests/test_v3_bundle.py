@@ -297,6 +297,37 @@ def plugin(monkeypatch):
     return module
 
 
+def test_measured_solver_requires_exact_process_and_current_cpu_pair(plugin, monkeypatch):
+    from types import SimpleNamespace
+
+    from marvd_mcp.simulation_quality import MEASURED_EXECUTABLE
+
+    binding = {
+        "postcondition_adapter": "fixed_steps_completed",
+        "max_call_steps": 1,
+        "simulation_build_qualification": {"executable_sha256": MEASURED_EXECUTABLE},
+    }
+    operation = {
+        "kind": "api",
+        "module": "utility_api",
+        "function": "Simulate",
+        "args": [1],
+        "kwargs": {},
+    }
+    helper = {"V3_EXECUTABLE_IDENTITY": MEASURED_EXECUTABLE}
+    with pytest.raises(ValueError, match="SIMULATION_CONTROL_EXECUTABLE_MISMATCH"):
+        plugin._prepare_postcondition(operation, binding, {}, helpers={})
+    api = SimpleNamespace(GetSimulationQuality=lambda: (0, 1))
+    monkeypatch.setattr(plugin, "_native_import", lambda name: api)
+    with pytest.raises(ValueError, match="SIMULATION_QUALITY_CPU_SCOPE_REQUIRED"):
+        plugin._prepare_postcondition(operation, binding, {}, helpers=helper)
+    api.GetSimulationQuality = lambda: (0, 0)
+    check = plugin._prepare_postcondition(operation, binding, {}, helpers=helper)
+    assert check(True)["observation"]["completed_steps"] == 1
+    with pytest.raises(ValueError, match="SIMULATION_STEP_BUDGET_INVALID"):
+        plugin._prepare_postcondition(dict(operation, args=[2]), binding, {}, helpers=helper)
+
+
 def _journal(deployment, *, operation, binding):
     identity = InstanceIdentity.from_mapping(_identity())
     database = StateDatabase(

@@ -67,10 +67,19 @@ class NativeBindingMap:
                     if not (
                         manifest is official_manifest
                         and len(signatures) == 1
-                        and runtime_manifest.get("md_build") == "2026.1.149.58486"
                         and runtime_manifest.get("python_abi") == "cpython-311"
+                        and (
+                            runtime_manifest.get("md_build") == "2026.1.149.58486"
+                            or (
+                                mapping["capability_id"] == "api.utility_api.Simulate"
+                                and binding.get("simulation_build_qualification")
+                            )
+                        )
                         and reviewed_signature_adapter(
-                            mapping["capability_id"], signatures[0], signature.raw
+                            mapping["capability_id"],
+                            signatures[0],
+                            signature.raw,
+                            md_build=runtime_manifest.get("md_build"),
                         )
                     ):
                         raise SimulationError("OFFICIAL_RUNTIME_SIGNATURE_MISMATCH")

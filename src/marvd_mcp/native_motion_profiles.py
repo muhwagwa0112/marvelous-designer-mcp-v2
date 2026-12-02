@@ -12,10 +12,11 @@ def install_external_motion_profiles(runtime, bindings, profiles):
     from .static_avatar_import import install_static_avatar_profile
 
     install_static_avatar_profile(runtime, bindings, profiles)
-    from .simulation_quality import GETTER, build_simulation_quality_bindings
+    from .simulation_quality import GETTER, SETTER, build_simulation_quality_bindings
 
     if GETTER in bindings:
-        bindings.update(build_simulation_quality_bindings(runtime, bindings))
+        profile_id = bindings.get(SETTER, {}).get('profile_id', 'final-candidate')
+        bindings.update(build_simulation_quality_bindings(runtime, bindings, profile_id=profile_id))
     fingerprint = runtime_fingerprint(runtime)
     for module, function, signature, adapter, effects, preconditions in (
         (
