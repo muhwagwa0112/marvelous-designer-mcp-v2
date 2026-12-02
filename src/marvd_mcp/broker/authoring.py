@@ -570,7 +570,9 @@ def _native_budget_settlement(envelope, receipt, context, plan):
     }
 
 
-def authenticated_settlement(envelope, receipt, context, *, secret, plan=None):
+def authenticated_settlement(
+    envelope, receipt, context, *, secret, plan=None, observe_saved_file=False
+):
     if not verify_mapping(receipt, secret):
         raise ValueError("AUTHORING_RECEIPT_SIGNATURE_INVALID")
     for key in (
@@ -590,6 +592,21 @@ def authenticated_settlement(envelope, receipt, context, *, secret, plan=None):
     from ..shared.workflow_results import project_workflow_result
 
     result = project_workflow_result(envelope["operation"].get("workflow"), receipt)
+    if (
+        observe_saved_file
+        and envelope["operation"].get("workflow") in {"checkpoint", "save_project"}
+        and result.get("status") == "ok"
+    ):
+        path = Path(envelope["operation"]["kwargs"]["path"])
+        output = receipt.get("result")
+        try:
+            present = path.is_file() and path.stat().st_size > 0
+        except OSError:
+            present = False
+        if isinstance(output, dict) and output.get("path") == str(path) and present:
+            result = {**result, "effect_state": "applied", "postcondition_state": "passed"}
+        else:
+            result = {**result, "status": "error", "postcondition_state": "failed"}
     payload = result.get("result") or {}
     prefix = list(context["confirmed_prefix"])
     next_index = context["slice_start"]
@@ -841,24 +858,9 @@ def wire_context(job, attempt):
 
 
 def _receipt_projection(envelope, receipt, context, *, secret, plan=None):
-    result = authenticated_settlement(envelope, receipt, context, secret=secret, plan=plan)
-    operation = envelope["operation"]
-    if (
-        operation.get("workflow") in {"checkpoint", "save_project"}
-        and receipt.get("status") == "ok"
-    ):
-        output = receipt.get("result") or {}
-        path = Path(operation["kwargs"]["path"])
-        if output.get("path") != str(path) or not path.is_file() or path.stat().st_size == 0:
-            result.update(status="error", postcondition_state="failed")
-        else:
-            result.update(effect_state="applied", postcondition_state="passed")
-            result["result"] = {
-                **result["result"],
-                "effect_state": "applied",
-                "postcondition_state": "passed",
-            }
-    return result
+    return authenticated_settlement(
+        envelope, receipt, context, secret=secret, plan=plan, observe_saved_file=True
+    )
 
 
 def _continue_or_finish(job, attempt, *, store):

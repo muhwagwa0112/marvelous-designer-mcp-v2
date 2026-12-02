@@ -765,3 +765,46 @@ def test_actual_authoring_runner_continues_partial_and_late_receipt_without_repl
     assert all(row["explicit_id"] is True and type(row["index"]) is int for row in rows)
     assert parent["result"]["result"]["executed"] == 2
     assert authority.store.status(child_id)["state"] == "completed"
+
+
+@pytest.mark.parametrize("workflow", ["checkpoint", "save_project"])
+def test_broker_confirms_saved_file_before_projecting_stage(tmp_path, workflow):
+    path = tmp_path / "saved.zprj"
+    operation = {
+        "kind": "workflow",
+        "workflow": workflow,
+        "capability_id": "workflow." + workflow,
+        "kwargs": {"path": str(path)},
+    }
+    plan = {"stage_ids": ["save"], "operations": [operation]}
+    context = {"confirmed_prefix": [], "slice_start": 0, "slice_end": 1, "carry": {}}
+    envelope = signed({"request_id": "save-file", "operation": operation})
+    receipt = signed(
+        {
+            "request_id": "save-file",
+            "capability_id": operation["capability_id"],
+            "status": "ok",
+            "native_started": True,
+            "result": {"path": str(path)},
+        }
+    )
+
+    def project():
+        return authoring._receipt_projection(envelope, receipt, context, secret=SECRET, plan=plan)
+
+    for data in (None, b"", b"saved project"):
+        if data is not None:
+            path.write_bytes(data)
+        result = project()
+        if not data:
+            assert result["status"] == "error"
+            assert result["next_index"] == 0
+            assert not result["confirmed_prefix"]
+        else:
+            assert result["postcondition_state"] == "passed"
+            (row,) = result["confirmed_prefix"]
+            assert (row["stage_id"], row["operation_index"], row["result_state"]) == (
+                "save",
+                0,
+                "confirmed",
+            )
