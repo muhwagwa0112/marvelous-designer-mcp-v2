@@ -1,5 +1,6 @@
 """Bounded real callback/codec/parser tests; native transport is explicitly scripted."""
 
+import sys
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -47,12 +48,7 @@ def sdk(plugin, monkeypatch, arrays):
         buffer.extend(next(values))
 
     api = SimpleNamespace(GetClothPositions=getter)
-    original = plugin.importlib.import_module
-    monkeypatch.setattr(
-        plugin.importlib,
-        'import_module',
-        lambda name, *a, **k: api if name == 'utility_api' else original(name, *a, **k),
-    )
+    monkeypatch.setitem(sys.modules, 'utility_api', api)
     return api, calls
 
 

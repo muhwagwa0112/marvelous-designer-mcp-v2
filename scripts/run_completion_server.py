@@ -4,8 +4,9 @@ Select this assembled checkout's server code explicitly. Arguments are the
 existing server.main CLI, including --deployment and --runtime qualified.
 This does not modify the Python environment or the MCP client's configuration.
 """
-from pathlib import Path
+
 import sys
+from pathlib import Path
 
 
 def main():
@@ -15,6 +16,7 @@ def main():
         raise RuntimeError("ASSEMBLED_COMPLETION_SOURCE_REQUIRED")
     sys.path[:0] = [str(source), str(repository)]
     from marvd_mcp import server
+
     if not Path(server.__file__).resolve().is_relative_to(source):
         raise RuntimeError("COMPLETION_SERVER_SOURCE_MISMATCH")
     server.main()

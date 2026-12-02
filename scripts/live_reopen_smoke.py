@@ -10,6 +10,7 @@ from typing import Any
 from PIL import Image, ImageStat
 
 from marvd_mcp.atomic import atomic_write_json, sha256_file
+from marvd_mcp.bootstrap import create_windows_runtime
 from marvd_mcp.config import EVIDENCE_DIR, REPO_ROOT
 from marvd_mcp.engine import Engine
 from marvd_mcp.process import select_instance, window_responsive
@@ -34,7 +35,14 @@ def main() -> None:
     pid = int(instance["pid"])
     if not window_responsive(pid):
         raise RuntimeError("Marvelous Designer is not responsive")
-    engine = Engine()
+    engine = Engine(create_windows_runtime())
+    try:
+        exercise_reopen(engine, pid, project)
+    finally:
+        engine.close()
+
+
+def exercise_reopen(engine: Engine, pid: int, project: Path) -> None:
     store = CapabilityVerificationStore()
     baseline = require_ok(
         "baseline pattern count",
@@ -111,18 +119,18 @@ def main() -> None:
                 "variance": stats.var,
             }
     finally:
-        cleanup = engine.api_invoke("utility_api", "NewProject", [], pid=pid, timeout=60)
-        if cleanup.get("status") == "input_required":
-            cleanup = engine.api_invoke(
-                "utility_api",
-                "NewProject",
-                [],
-                pid=pid,
-                timeout=60,
-                confirmation_token=cleanup["confirmation_token"],
-            )
-        results["cleanup"] = cleanup
         if transaction_id:
+            cleanup = engine.api_invoke("utility_api", "NewProject", [], pid=pid, timeout=60)
+            if cleanup.get("status") == "input_required":
+                cleanup = engine.api_invoke(
+                    "utility_api",
+                    "NewProject",
+                    [],
+                    pid=pid,
+                    timeout=60,
+                    confirmation_token=cleanup["confirmation_token"],
+                )
+            results["cleanup"] = cleanup
             results["transaction_commit"] = engine.transaction_commit(transaction_id)
 
     require_ok("cleanup", results["cleanup"])
@@ -161,7 +169,7 @@ def main() -> None:
                 "receipt": str(receipt),
                 "sha256": sha256_file(receipt),
                 "artifact_dir": str(artifact_dir),
-                "coverage": Engine().registry.coverage(),
+                "coverage": engine.registry.coverage(),
             },
             ensure_ascii=False,
             indent=2,

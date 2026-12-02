@@ -70,11 +70,16 @@ def test_pumps_of_exited_processes_are_removed(tmp_path, monkeypatch):
 
 def test_missing_state_root_is_harmless(tmp_path):
     assert maintenance.prune_state(tmp_path / "absent") == {
-        "responses": 0, "history": 0, "stale_queue": 0, "pumps": 0
+        "responses": 0,
+        "history": 0,
+        "stale_queue": 0,
+        "pumps": 0,
     }
 
 
-def test_unknown_journal_receipt_and_checkpoint_survive_but_completed_are_pruned(tmp_path, monkeypatch):
+def test_unknown_journal_receipt_and_checkpoint_survive_but_completed_are_pruned(
+    tmp_path, monkeypatch
+):
     from marvd_mcp.bootstrap import create_offline_runtime
     from marvd_mcp.broker.store import JobStore
     from marvd_mcp.engine import Engine
@@ -101,25 +106,56 @@ def test_unknown_journal_receipt_and_checkpoint_survive_but_completed_are_pruned
         ("completed", completed, "completed", "confirmed", "settled"),
     ):
         request_id = label + "-request"
-        job = store.submit_intent("authoring.operation", {
-            "runtime_root": str(root), "plan": {"checkpoint_path": str(path)}
-        }, intent_id=label)
+        job = store.submit_intent(
+            "authoring.operation",
+            {"runtime_root": str(root), "plan": {"checkpoint_path": str(path)}},
+            intent_id=label,
+        )
         with store.connect() as connection:
             connection.execute("UPDATE jobs SET state=? WHERE id=?", (job_state, job["job_id"]))
-            connection.execute("""INSERT INTO authoring_attempts
+            connection.execute(
+                """INSERT INTO authoring_attempts
                 (id,parent_job_id,job_id,stage_id,context_json,state,created_at)
-                VALUES(?,?,?,?,?,?,?)""", (label + "-attempt", job["job_id"], job["job_id"],
-                "stage", json.dumps({"checkpoint_id": str(path)}), attempt_state, time.time() - week))
-            connection.execute("""INSERT INTO authoring_dispatches
+                VALUES(?,?,?,?,?,?,?)""",
+                (
+                    label + "-attempt",
+                    job["job_id"],
+                    job["job_id"],
+                    "stage",
+                    json.dumps({"checkpoint_id": str(path)}),
+                    attempt_state,
+                    time.time() - week,
+                ),
+            )
+            connection.execute(
+                """INSERT INTO authoring_dispatches
                 (id,attempt_id,request_id,request_sha256,envelope_json,state,prepared_at)
-                VALUES(?,?,?,?,?,?,?)""", (label + "-dispatch", label + "-attempt", request_id,
-                "a" * 64, json.dumps({"request_id": request_id}), dispatch_state, time.time() - week))
+                VALUES(?,?,?,?,?,?,?)""",
+                (
+                    label + "-dispatch",
+                    label + "-attempt",
+                    request_id,
+                    "a" * 64,
+                    json.dumps({"request_id": request_id}),
+                    dispatch_state,
+                    time.time() - week,
+                ),
+            )
         for name in ("responses", "transport_requests"):
-            write(root / name / f"{request_id}.json", {"status": "unknown_outcome" if label == "unknown" else "ok"}, week)
+            write(
+                root / name / f"{request_id}.json",
+                {"status": "unknown_outcome" if label == "unknown" else "ok"},
+                week,
+            )
     # An active job belonging to another runtime cannot pin this runtime's old output.
-    store.submit_intent("authoring.operation", {
-        "runtime_root": str(tmp_path / "other-runtime"), "plan": {"checkpoint_path": str(completed)}
-    }, intent_id="other-runtime")
+    store.submit_intent(
+        "authoring.operation",
+        {
+            "runtime_root": str(tmp_path / "other-runtime"),
+            "plan": {"checkpoint_path": str(completed)},
+        },
+        intent_id="other-runtime",
+    )
     assert not (root / "transport_pending").exists()
     database_stamp = store.path.stat().st_mtime_ns
     result = maintenance.prune_state(root)

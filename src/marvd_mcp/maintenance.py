@@ -75,9 +75,11 @@ def broker_recovery_protections(runtime_root: Path) -> RecoveryProtections | Non
                 path = Path(value)
                 checkpoints.add((path if path.is_absolute() else runtime_root / path).resolve())
 
-        with contextlib.closing(sqlite3.connect(
-            database.as_uri() + "?mode=ro", uri=True, timeout=1.0, isolation_level=None
-        )) as connection:
+        with contextlib.closing(
+            sqlite3.connect(
+                database.as_uri() + "?mode=ro", uri=True, timeout=1.0, isolation_level=None
+            )
+        ) as connection:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA query_only=ON")
             connection.execute("BEGIN")
@@ -86,7 +88,8 @@ def broker_recovery_protections(runtime_root: Path) -> RecoveryProtections | Non
             ).fetchone()
             if version is None or version[0] > AUTHORING_SCHEMA_VERSION:
                 raise ValueError("RECOVERY_SCHEMA_UNSUPPORTED")
-            jobs = connection.execute("""
+            jobs = connection.execute(
+                """
                 SELECT j.id,j.request_json,j.result_json FROM jobs j
                 WHERE j.kind LIKE 'authoring.%' AND (
                     j.state NOT IN ('completed','failed','cancelled') OR EXISTS (
@@ -97,20 +100,25 @@ def broker_recovery_protections(runtime_root: Path) -> RecoveryProtections | Non
                         )
                     )
                 ) LIMIT ?
-            """, (maximum + 1,)).fetchall()
+            """,
+                (maximum + 1,),
+            ).fetchall()
             if len(jobs) > maximum:
                 raise ValueError("RECOVERY_JOB_LIMIT")
             total = 0
             for row in jobs:
                 request = json.loads(row["request_json"])
-                if not isinstance(request, dict) or not isinstance(request.get("runtime_root"), str):
+                if not isinstance(request, dict) or not isinstance(
+                    request.get("runtime_root"), str
+                ):
                     raise ValueError("RECOVERY_RUNTIME_IDENTITY_MISSING")
                 if os.path.normcase(str(Path(request["runtime_root"]).resolve())) != runtime_key:
                     continue
                 references(request)
                 references(json.loads(row["result_json"]) if row["result_json"] else None)
                 attempts = connection.execute(
-                    "SELECT id,context_json FROM authoring_attempts WHERE parent_job_id=? OR job_id=? LIMIT ?",
+                    'SELECT id,context_json FROM authoring_attempts WHERE parent_job_id=? OR'
+                    ' job_id=? LIMIT ?',
                     (row["id"], row["id"], maximum + 1),
                 ).fetchall()
                 total += len(attempts)
@@ -119,7 +127,8 @@ def broker_recovery_protections(runtime_root: Path) -> RecoveryProtections | Non
                 for attempt in attempts:
                     references(json.loads(attempt["context_json"]))
                     dispatches = connection.execute(
-                        "SELECT request_id,envelope_json FROM authoring_dispatches WHERE attempt_id=? LIMIT ?",
+                        'SELECT request_id,envelope_json FROM authoring_dispatches WHERE '
+                        'attempt_id=? LIMIT ?',
                         (attempt["id"], maximum + 1),
                     ).fetchall()
                     total += len(dispatches)

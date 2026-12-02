@@ -31,6 +31,7 @@ class InstanceCoordinator:
         now = self.database.clock()
         with self.database.transaction() as db:
             from ..shared.generated_worker_fence import require_runtime_not_fenced
+
             require_runtime_not_fenced(db, instance)
             if db.execute(
                 'SELECT 1 FROM retired_instances WHERE instance_key=?', (instance.key,)
@@ -73,6 +74,7 @@ class InstanceCoordinator:
         strict_uuid(owner_token)
         if active:
             from ..shared.generated_worker_fence import require_runtime_not_fenced
+
             require_runtime_not_fenced(db, instance)
         row = db.execute(
             "SELECT * FROM writers WHERE instance_key=? AND owner_token=?",

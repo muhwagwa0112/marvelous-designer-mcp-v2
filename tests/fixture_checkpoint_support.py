@@ -7,6 +7,7 @@ stores, checkpoint capture and durable registration remain real.
 import hashlib
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -64,18 +65,8 @@ class FixtureCheckpointTransport:
             GetFabricInfo=lambda index: json.dumps(self.properties[session.fabrics[index]['name']]),
         )
         utility = SimpleNamespace(GetProjectFilePathW=lambda: self.active_path)
-        original = self.plugin.importlib.import_module
-        monkeypatch.setattr(
-            self.plugin.importlib,
-            'import_module',
-            lambda name, *a, **k: (
-                fabric
-                if name == 'fabric_api'
-                else utility
-                if name == 'utility_api'
-                else original(name, *a, **k)
-            ),
-        )
+        monkeypatch.setitem(sys.modules, 'fabric_api', fabric)
+        monkeypatch.setitem(sys.modules, 'utility_api', utility)
         self.fabric = fabric
 
     def emit(self, operation, callback, guard=None):

@@ -3,18 +3,18 @@
 No native capability is guessed here. A server-installed runtime supplies observed
 defects, parameter readbacks, deterministic constraints and owned checkpoints.
 """
+
 from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Callable
 
 from .adapters.simulation import completed_step_count, settled_result
 from .garment_quality import validate_profile
 from .shared.codec import digest
-
 
 CAUSE_PARAMETERS = {
     "missing_seam": {"seam_partner", "seam_range", "seam_direction"},
@@ -41,9 +41,14 @@ def diagnose(spec, observation, history=()):
         failures[cause] = 0 if attempt.get("accepted") else failures.get(cause, 0) + 1
     defects = []
     for defect in observation.get("defects", []):
-        if (not isinstance(defect, dict) or defect.get("cause") not in CAUSE_PARAMETERS
-                or not defect.get("source_receipts") or not defect.get("region")
-                or not defect.get("expected_metric") or failures.get(defect["cause"], 0) >= 3):
+        if (
+            not isinstance(defect, dict)
+            or defect.get("cause") not in CAUSE_PARAMETERS
+            or not defect.get("source_receipts")
+            or not defect.get("region")
+            or not defect.get("expected_metric")
+            or failures.get(defect["cause"], 0) >= 3
+        ):
             continue
         defects.append(deepcopy(defect))
     return defects
@@ -72,11 +77,21 @@ def plan_repair(defect, allowed_parameters, budget):
         target = max(low, min(high, current + math.copysign(step, target - current)))
         if target == current:
             continue
-        return {"status": "planned", "cause": defect["cause"], "region": defect["region"],
-                "expected_metric": defect["expected_metric"], "source_receipts": defect["source_receipts"],
-                "change": {"panel_id": key[0], "parameter": key[1], "before": current,
-                           "after": target, "family": candidate["family"]},
-                "constraints": deepcopy(defect.get("constraints", []))}
+        return {
+            "status": "planned",
+            "cause": defect["cause"],
+            "region": defect["region"],
+            "expected_metric": defect["expected_metric"],
+            "source_receipts": defect["source_receipts"],
+            "change": {
+                "panel_id": key[0],
+                "parameter": key[1],
+                "before": current,
+                "after": target,
+                "family": candidate["family"],
+            },
+            "constraints": deepcopy(defect.get("constraints", [])),
+        }
     return {"status": "no_repair", "reason_code": "NO_CAUSAL_PARAMETER_WITHIN_BOUNDS"}
 
 
@@ -84,30 +99,38 @@ def _quality_values(quality, profile):
     if quality.get("quality_profile") != profile or quality.get("errors"):
         return None
     rows = quality.get("metrics")
-    if (type(rows) is not list or any(type(item) is not dict or type(item.get("name")) is not str
-                                     for item in rows)):
+    if type(rows) is not list or any(
+        type(item) is not dict or type(item.get("name")) is not str for item in rows
+    ):
         return None
     values = {item["name"]: item for item in rows}
     if len(values) != len(rows):
         return None
-    required = {name: rule for name, rule in validate_profile(profile).items()
-                if rule.get("required", True)}
+    required = {
+        name: rule for name, rule in validate_profile(profile).items() if rule.get("required", True)
+    }
     if not required:
         return None
     output = {}
     for name, rule in required.items():
         metric = values.get(name, {})
-        if (metric.get("availability") != "observed" or metric.get("verdict") not in {"pass", "fail"}
-                or not metric.get("source_receipts") or metric.get("threshold") != rule
-                or metric.get("unit") != rule["unit"] or metric.get("region") != rule.get("region")
-                or type(metric.get("coverage")) not in (int, float)
-                or not math.isfinite(metric["coverage"]) or not 0 <= metric["coverage"] <= 1
-                or metric["coverage"] < rule.get("minimum_coverage", 1)
-                or type(metric.get("value")) not in (int, float) or not math.isfinite(metric["value"])):
+        if (
+            metric.get("availability") != "observed"
+            or metric.get("verdict") not in {"pass", "fail"}
+            or not metric.get("source_receipts")
+            or metric.get("threshold") != rule
+            or metric.get("unit") != rule["unit"]
+            or metric.get("region") != rule.get("region")
+            or type(metric.get("coverage")) not in (int, float)
+            or not math.isfinite(metric["coverage"])
+            or not 0 <= metric["coverage"] <= 1
+            or metric["coverage"] < rule.get("minimum_coverage", 1)
+            or type(metric.get("value")) not in (int, float)
+            or not math.isfinite(metric["value"])
+        ):
             return None
         value = _number(metric.get("value"))
-        output[name] = max(rule.get("min", -math.inf) - value, 0,
-                           value - rule.get("max", math.inf))
+        output[name] = max(rule.get("min", -math.inf) - value, 0, value - rule.get("max", math.inf))
     return output
 
 
@@ -118,8 +141,12 @@ def accept_candidate(before_quality, after_quality, locked_profile, *, minimum_i
     if before is None or after is None:
         return {"accepted": False, "known": False, "reason_code": "REPAIR_QUALITY_UNOBSERVED"}
     if any(after[name] > before[name] for name in before):
-        return {"accepted": False, "known": True, "regression": True,
-                "reason_code": "REQUIRED_METRIC_REGRESSION"}
+        return {
+            "accepted": False,
+            "known": True,
+            "regression": True,
+            "reason_code": "REQUIRED_METRIC_REGRESSION",
+        }
     if isinstance(minimum_improvement, dict):
         limits = {name: _number(minimum_improvement.get(name, 0)) for name in before}
         if set(minimum_improvement) - set(before) or any(v < 0 for v in limits.values()):
@@ -130,8 +157,13 @@ def accept_candidate(before_quality, after_quality, locked_profile, *, minimum_i
         raise ValueError("REPAIR_IMPROVEMENT_REQUIRES_PER_METRIC_UNITS")
     improvement = {name: before[name] - after[name] for name in before}
     accepted = any(improvement[name] > limits[name] for name in before)
-    return {"accepted": accepted, "known": True, "regression": False,
-            "improvement": improvement, "reason_code": None if accepted else "REPAIR_NO_IMPROVEMENT"}
+    return {
+        "accepted": accepted,
+        "known": True,
+        "regression": False,
+        "improvement": improvement,
+        "reason_code": None if accepted else "REPAIR_NO_IMPROVEMENT",
+    }
 
 
 @dataclass(frozen=True)
@@ -150,6 +182,7 @@ class AdaptiveRuntime:
     native_call_count is the cumulative accepted parent-job count, including
     preparation stages within that job; it must not restart at phase entry.
     """
+
     source: object
     observe: Callable
     simulate_slice: Callable
@@ -161,20 +194,40 @@ class AdaptiveRuntime:
     native_call_count: Callable
 
 
-def run_adaptive(runtime, spec, *, convergence, slice_steps, max_steps,
-                 minimum_improvement=0, cancel=lambda: False, clock=time.monotonic):
+def run_adaptive(
+    runtime,
+    spec,
+    *,
+    convergence,
+    slice_steps,
+    max_steps,
+    minimum_improvement=0,
+    cancel=lambda: False,
+    clock=time.monotonic,
+):
     """Observe after each completed slice, then repair only qualified causal defects."""
     from .settling_observation import ConvergenceTracker
+
     if not isinstance(runtime, AdaptiveRuntime):
         raise ValueError("TRUSTED_ADAPTIVE_RUNTIME_REQUIRED")
-    spec = spec.model_dump(mode="json", exclude_none=True) if hasattr(spec, "model_dump") else deepcopy(spec)
+    spec = (
+        spec.model_dump(mode="json", exclude_none=True)
+        if hasattr(spec, "model_dump")
+        else deepcopy(spec)
+    )
     profile = deepcopy(spec["quality_profile"])
     validate_profile(profile)
     profile_hash = digest(profile)
     budget = spec["budget"]
-    if (type(slice_steps) is not int or type(max_steps) is not int
-            or not 0 < slice_steps <= max_steps or type(budget["native_calls"]) is not int
-            or type(budget["repairs"]) is not int or budget["native_calls"] < 1 or budget["repairs"] < 0):
+    if (
+        type(slice_steps) is not int
+        or type(max_steps) is not int
+        or not 0 < slice_steps <= max_steps
+        or type(budget["native_calls"]) is not int
+        or type(budget["repairs"]) is not int
+        or budget["native_calls"] < 1
+        or budget["repairs"] < 0
+    ):
         raise ValueError("ADAPTIVE_BUDGET_INVALID")
     deadline = clock() + _number(budget["seconds"])
     start_calls = runtime.native_call_count()
@@ -182,10 +235,19 @@ def run_adaptive(runtime, spec, *, convergence, slice_steps, max_steps,
         raise ValueError("ADAPTIVE_CALL_ACCOUNTING_INVALID")
     last_calls = start_calls
     tracker = ConvergenceTracker(convergence)
-    report = {"status": "running", "effect_state": "none", "postcondition_state": "not_checked",
-              "quality_state": "unknown", "converged": None, "completed_steps": 0,
-              "repairs": [], "slices": [], "quality_profile_sha256": profile_hash,
-              "best_checkpoint": None, "reason_code": None}
+    report = {
+        "status": "running",
+        "effect_state": "none",
+        "postcondition_state": "not_checked",
+        "quality_state": "unknown",
+        "converged": None,
+        "completed_steps": 0,
+        "repairs": [],
+        "slices": [],
+        "quality_profile_sha256": profile_hash,
+        "best_checkpoint": None,
+        "reason_code": None,
+    }
 
     def remaining():
         nonlocal last_calls
@@ -260,12 +322,18 @@ def run_adaptive(runtime, spec, *, convergence, slice_steps, max_steps,
             convergence_result = tracker.append(after)
             if convergence_result["converged"] is None:
                 raise ValueError(convergence_result["reason_code"])
-            report["slices"].append({"receipt": result, "convergence": convergence_result,
-                                     "quality_state": after["quality"].get("quality_state")})
+            report["slices"].append(
+                {
+                    "receipt": result,
+                    "convergence": convergence_result,
+                    "quality_state": after["quality"].get("quality_state"),
+                }
+            )
             report["converged"] = convergence_result["converged"]
             report["quality_state"] = after["quality"].get("quality_state", "unknown")
-            comparison = accept_candidate(best, after["quality"], profile,
-                                          minimum_improvement=minimum_improvement)
+            comparison = accept_candidate(
+                best, after["quality"], profile, minimum_improvement=minimum_improvement
+            )
             if not comparison["known"]:
                 report["quality_state"] = "unknown"
                 raise ValueError("ADAPTIVE_QUALITY_UNOBSERVED")
@@ -286,8 +354,11 @@ def run_adaptive(runtime, spec, *, convergence, slice_steps, max_steps,
                 continue
             if repair_count >= budget["repairs"]:
                 raise ValueError("REPAIR_BUDGET_EXHAUSTED")
-            plan = plan_repair(defects[0], spec["repair_parameters"],
-                               {"repairs": budget["repairs"] - repair_count, "native_calls": remaining()})
+            plan = plan_repair(
+                defects[0],
+                spec["repair_parameters"],
+                {"repairs": budget["repairs"] - repair_count, "native_calls": remaining()},
+            )
             if plan["status"] != "planned":
                 raise ValueError(plan["reason_code"])
             plan["rollback_checkpoint"] = deepcopy(report["best_checkpoint"])
@@ -296,8 +367,12 @@ def run_adaptive(runtime, spec, *, convergence, slice_steps, max_steps,
             changed = mutate(runtime.apply_repair, plan)
             repair_count += 1
             candidate = observe()
-            decision = accept_candidate(after["quality"], candidate["quality"], profile,
-                                        minimum_improvement=minimum_improvement)
+            decision = accept_candidate(
+                after["quality"],
+                candidate["quality"],
+                profile,
+                minimum_improvement=minimum_improvement,
+            )
             report["repairs"].append({**plan, **decision, "receipt": changed})
             if not decision["known"]:
                 raise ValueError("REPAIR_QUALITY_UNOBSERVED")
@@ -323,7 +398,10 @@ def run_adaptive(runtime, spec, *, convergence, slice_steps, max_steps,
     except Exception as error:
         if getattr(error, "native_outcome_unknown", False):
             report["effect_state"] = "unknown"
-        report.update(status="unknown_outcome" if report["effect_state"] == "unknown" else "interrupted",
-                      reason_code=str(error), postcondition_state="not_checked")
+        report.update(
+            status="unknown_outcome" if report["effect_state"] == "unknown" else "interrupted",
+            reason_code=str(error),
+            postcondition_state="not_checked",
+        )
         # No catch-all restore: unknown native results and lost ownership forbid it.
         return report

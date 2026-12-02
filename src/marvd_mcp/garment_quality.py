@@ -4,6 +4,7 @@ Native/export adapters own provenance admission. This module checks the admitted
 receipt scope, mesh lineage and finite values before deriving physical metrics.
 Missing observations remain nullable, and computation budgets never imply clearance.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -25,10 +26,14 @@ def _vector(value, count):
 
 
 def topology_digest(mesh):
-    return hashlib.sha256(json.dumps(
-        {"vertex_count": len(mesh["vertices"]), "faces": mesh["faces"]},
-        sort_keys=True, separators=(",", ":"), allow_nan=False,
-    ).encode()).hexdigest()
+    return hashlib.sha256(
+        json.dumps(
+            {"vertex_count": len(mesh["vertices"]), "faces": mesh["faces"]},
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        ).encode()
+    ).hexdigest()
 
 
 def triangle_strain(rest2d, current3d, grainline):
@@ -57,10 +62,13 @@ def triangle_strain(rest2d, current3d, grainline):
     nu, nv = math.sqrt(sum(x * x for x in u)), math.sqrt(sum(x * x for x in v))
     if nu <= 1e-12 or nv <= 1e-12:
         raise ValueError("DEFORMED_TRIANGLE_SINGULAR")
-    cosine = sum(x * y for x, y in zip(u, v)) / (nu * nv)
-    result = {"warp_strain": nu - 1, "weft_strain": nv - 1,
-              "shear_deg": 90 - math.degrees(math.acos(max(-1, min(1, cosine)))),
-              "rest_area_mm2": abs(det) / 2}
+    cosine = sum(x * y for x, y in zip(u, v, strict=False)) / (nu * nv)
+    result = {
+        "warp_strain": nu - 1,
+        "weft_strain": nv - 1,
+        "shear_deg": 90 - math.degrees(math.acos(max(-1, min(1, cosine)))),
+        "rest_area_mm2": abs(det) / 2,
+    }
     if not all(math.isfinite(x) for x in result.values()):
         raise ValueError("DERIVED_NUMBER_NONFINITE")
     return result
@@ -90,19 +98,39 @@ def validate_profile(profile):
     rules = profile.get("metrics")
     if not isinstance(rules, dict) or not rules:
         raise ValueError("QUALITY_PROFILE_METRICS_REQUIRED")
-    rules = {name: {key: value for key, value in rule.items() if value is not None}
-             if isinstance(rule, dict) else rule for name, rule in rules.items()}
+    rules = {
+        name: {key: value for key, value in rule.items() if value is not None}
+        if isinstance(rule, dict)
+        else rule
+        for name, rule in rules.items()
+    }
     for name, rule in rules.items():
-        if not isinstance(name, str) or not isinstance(rule, dict) or set(rule) - {
-            "unit", "min", "max", "required", "minimum_coverage", "region", "sample_min", "sample_max", "measurement",
-        }:
+        if (
+            not isinstance(name, str)
+            or not isinstance(rule, dict)
+            or set(rule)
+            - {
+                "unit",
+                "min",
+                "max",
+                "required",
+                "minimum_coverage",
+                "region",
+                "sample_min",
+                "sample_max",
+                "measurement",
+            }
+        ):
             raise ValueError("QUALITY_METRIC_RULE_INVALID")
         if type(rule.get("required", True)) is not bool or not isinstance(rule.get("unit"), str):
             raise ValueError("QUALITY_METRIC_RULE_INVALID")
-        if rule.get("region") is not None and (type(rule["region"]) is not str or not rule["region"]):
+        if rule.get("region") is not None and (
+            type(rule["region"]) is not str or not rule["region"]
+        ):
             raise ValueError("QUALITY_METRIC_REGION_INVALID")
         if "measurement" in rule:
             from .garment_fit import validate_measurement
+
             validate_measurement(rule["measurement"])
             if not name.startswith("fit.") or rule["unit"] != "mm":
                 raise ValueError("FIT_METRIC_NAME_AND_MM_UNIT_REQUIRED")
@@ -136,48 +164,68 @@ def require_joint_serialized_geometry(observation):
     require_same_artifact_sample(samples["garment"], samples["avatar"])
     sample = samples["garment"]
     artifact = sample["artifact"]
-    if (sample["target_binding"].get("target_kind") != "joint"
-            or sample["target_binding"].get("scope") != "signed_export_options"
-            or observation.get("measurement_profiles") != {"joint": sample["export_profile_sha256"]}
-            or observation["artifacts"]["garment"] != artifact
-            or observation["artifacts"]["avatar"] != artifact):
+    if (
+        sample["target_binding"].get("target_kind") != "joint"
+        or sample["target_binding"].get("scope") != "signed_export_options"
+        or observation.get("measurement_profiles") != {"joint": sample["export_profile_sha256"]}
+        or observation["artifacts"]["garment"] != artifact
+        or observation["artifacts"]["avatar"] != artifact
+    ):
         raise ValueError("JOINT_ARTIFACT_BINDING_MISMATCH")
     proof = observation.get("joint_role_partition") or {}
     selection = observation.get("native_selection")
-    if (type(selection) is not dict or set(selection) != {"garment", "avatar"}
-            or proof.get("route") != "installed_obj_role_scopes_v1"
-            or proof.get("artifact_sha256") != artifact["sha256"]
-            or proof.get("sample_id") != sample["sample_id"]
-            or not proof.get("source_receipts")
-            or proof.get("selection_binding_sha256") != digest(selection)):
+    if (
+        type(selection) is not dict
+        or set(selection) != {"garment", "avatar"}
+        or proof.get("route") != "installed_obj_role_scopes_v1"
+        or proof.get("artifact_sha256") != artifact["sha256"]
+        or proof.get("sample_id") != sample["sample_id"]
+        or not proof.get("source_receipts")
+        or proof.get("selection_binding_sha256") != digest(selection)
+    ):
         raise ValueError("JOINT_ROLE_PARTITION_UNQUALIFIED")
     role_faces = proof.get("source_face_indices_by_role") or {}
     garment_faces, avatar_faces = role_faces.get("garment"), role_faces.get("avatar")
     count = proof.get("source_face_count")
-    if (type(count) is not int or count <= 0 or set(role_faces) != {"garment", "avatar"}
-            or type(garment_faces) is not list or type(avatar_faces) is not list
-            or not garment_faces or not avatar_faces
-            or any(type(i) is not int or not 0 <= i < count for i in garment_faces + avatar_faces)
-            or len(garment_faces) + len(avatar_faces) != count
-            or len(set(garment_faces + avatar_faces)) != count):
+    if (
+        type(count) is not int
+        or count <= 0
+        or set(role_faces) != {"garment", "avatar"}
+        or type(garment_faces) is not list
+        or type(avatar_faces) is not list
+        or not garment_faces
+        or not avatar_faces
+        or any(type(i) is not int or not 0 <= i < count for i in garment_faces + avatar_faces)
+        or len(garment_faces) + len(avatar_faces) != count
+        or len(set(garment_faces + avatar_faces)) != count
+    ):
         raise ValueError("JOINT_ROLE_FACE_PARTITION_INCOMPLETE")
-    for role, meshes in (("garment", observation["garments"]),
-                         ("avatar", {observation["avatar"]["target_id"]: observation["avatar"]})):
+    for role, meshes in (
+        ("garment", observation["garments"]),
+        ("avatar", {observation["avatar"]["target_id"]: observation["avatar"]}),
+    ):
         selected = selection[role]
-        if (selected.get("mapping_route") != "qualified_native_obj_scopes"
-                or selected.get("coverage") != "entire_export_faces"
-                or not selected.get("selection_validation_receipts")
-                or not selected.get("unwelded_validation_receipts")
-                or {target["target_id"] for target in selected["targets"] if target["selected"]}
-                   != set(meshes)):
+        if (
+            selected.get("mapping_route") != "qualified_native_obj_scopes"
+            or selected.get("coverage") != "entire_export_faces"
+            or not selected.get("selection_validation_receipts")
+            or not selected.get("unwelded_validation_receipts")
+            or {target["target_id"] for target in selected["targets"] if target["selected"]}
+            != set(meshes)
+        ):
             raise ValueError("JOINT_ROLE_PARTITION_UNQUALIFIED")
         allowed, seen = set(role_faces[role]), set()
         for target_id, mesh in meshes.items():
             indices = mesh.get("source_face_indices")
-            if (mesh.get("source_artifact") != artifact or mesh.get("target_id") != target_id
-                    or type(indices) is not list or len(indices) != len(mesh["faces"])
-                    or any(type(i) is not int or i not in allowed for i in indices)
-                    or len(set(indices)) != len(indices) or seen.intersection(indices)):
+            if (
+                mesh.get("source_artifact") != artifact
+                or mesh.get("target_id") != target_id
+                or type(indices) is not list
+                or len(indices) != len(mesh["faces"])
+                or any(type(i) is not int or i not in allowed for i in indices)
+                or len(set(indices)) != len(indices)
+                or seen.intersection(indices)
+            ):
                 raise ValueError("JOINT_ROLE_MESH_BINDING_MISMATCH")
             seen.update(indices)
     return artifact
@@ -186,6 +234,7 @@ def require_joint_serialized_geometry(observation):
 def _artifact_provenance(observation):
     """Validate serialized garment geometry scope, without asserting native time."""
     from .garment_sample_identity import validate_artifact_sample
+
     if observation.get("observation_contract") != "garment_artifact_observation_v2":
         return False
     try:
@@ -195,7 +244,8 @@ def _artifact_provenance(observation):
             require_joint_serialized_geometry(observation)
         elif target_kind != "garment":
             return False
-        return (observation.get("claim_scope") == "serialized_artifact_geometry"
+        return (
+            observation.get("claim_scope") == "serialized_artifact_geometry"
             and observation.get("live_repair_authority") is False
             and observation.get("native_atomic_capture_verified") is False
             and sample["document_instance"] == observation["document_instance"]
@@ -203,43 +253,83 @@ def _artifact_provenance(observation):
             and sample["artifact"] == observation["artifacts"]["garment"]
             and sample["export_profile_sha256"] == observation["measurement_profiles"][target_kind]
             and bool(observation.get("garments"))
-            and all(mesh.get("source_artifact") == sample["artifact"]
-                    for mesh in observation["garments"].values()))
+            and all(
+                mesh.get("source_artifact") == sample["artifact"]
+                for mesh in observation["garments"].values()
+            )
+        )
     except (ValueError, TypeError, KeyError):
         return False
 
 
-def _metric(name, value, unit, observation, rule=None, *, sample_count=0, coverage=0,
-            method="unavailable", reason=None, availability=None, region=None):
+def _metric(
+    name,
+    value,
+    unit,
+    observation,
+    rule=None,
+    *,
+    sample_count=0,
+    coverage=0,
+    method="unavailable",
+    reason=None,
+    availability=None,
+    region=None,
+):
     rule = rule or {}
     available = value is not None and type(value) in (int, float) and math.isfinite(value)
-    availability = availability or ("observed" if available else "invalid" if value is not None else "unavailable")
+    availability = availability or (
+        "observed" if available else "invalid" if value is not None else "unavailable"
+    )
     if not available:
         value = None
-    valid = (available and sample_count > 0 and coverage >= rule.get("minimum_coverage", 1)
-             and bool(observation.get("source_receipts"))
-             and (_artifact_provenance(observation) if observation.get("observation_contract")
-                  == "garment_artifact_observation_v2" else
-                  type(observation.get("document_epoch")) is int
-                  and type(observation.get("mesh_epoch")) is int)
-             and observation.get("identity_verified") is True
-             and (rule.get("region") is None or rule["region"] == region))
+    valid = (
+        available
+        and sample_count > 0
+        and coverage >= rule.get("minimum_coverage", 1)
+        and bool(observation.get("source_receipts"))
+        and (
+            _artifact_provenance(observation)
+            if observation.get("observation_contract") == "garment_artifact_observation_v2"
+            else type(observation.get("document_epoch")) is int
+            and type(observation.get("mesh_epoch")) is int
+        )
+        and observation.get("identity_verified") is True
+        and (rule.get("region") is None or rule["region"] == region)
+    )
     verdict = "unknown"
     if valid and rule and rule.get("unit") == unit:
-        verdict = "pass" if rule.get("min", -math.inf) <= value <= rule.get("max", math.inf) else "fail"
+        verdict = (
+            "pass" if rule.get("min", -math.inf) <= value <= rule.get("max", math.inf) else "fail"
+        )
     elif available and not reason:
-        reason = ("QUALITY_THRESHOLD_REQUIRED" if not rule else "METRIC_UNIT_MISMATCH"
-                  if rule.get("unit") != unit else "METRIC_REGION_UNOBSERVED"
-                  if rule.get("region") is not None and rule["region"] != region else
-                  "OBSERVATION_PROVENANCE_OR_COVERAGE_MISSING")
-    return {"name": name, "value": value, "unit": unit, "availability": availability,
-            "sample_count": sample_count, "coverage": coverage, "method": method,
-            "source_receipts": observation.get("source_receipts", []),
-            "document_epoch": observation.get("document_epoch"),
-            "mesh_epoch": observation.get("mesh_epoch"), "region": region,
-            "threshold": rule or None, "verdict": verdict, "reason_code": reason,
-            "claim_scope": observation.get("claim_scope", "legacy_epoch_bound_observation"),
-            "live_repair_authority": observation.get("live_repair_authority") is True}
+        reason = (
+            "QUALITY_THRESHOLD_REQUIRED"
+            if not rule
+            else "METRIC_UNIT_MISMATCH"
+            if rule.get("unit") != unit
+            else "METRIC_REGION_UNOBSERVED"
+            if rule.get("region") is not None and rule["region"] != region
+            else "OBSERVATION_PROVENANCE_OR_COVERAGE_MISSING"
+        )
+    return {
+        "name": name,
+        "value": value,
+        "unit": unit,
+        "availability": availability,
+        "sample_count": sample_count,
+        "coverage": coverage,
+        "method": method,
+        "source_receipts": observation.get("source_receipts", []),
+        "document_epoch": observation.get("document_epoch"),
+        "mesh_epoch": observation.get("mesh_epoch"),
+        "region": region,
+        "threshold": rule or None,
+        "verdict": verdict,
+        "reason_code": reason,
+        "claim_scope": observation.get("claim_scope", "legacy_epoch_bound_observation"),
+        "live_repair_authority": observation.get("live_repair_authority") is True,
+    }
 
 
 def acquire_rest_correspondence(observation):
@@ -248,31 +338,44 @@ def acquire_rest_correspondence(observation):
     if not isinstance(rest, dict):
         return None, "REST_CORRESPONDENCE_UNAVAILABLE"
     routes = {"native_face_corner", "verified_planar_capture", "qualified_unpacked_uv"}
-    if (rest.get("route") not in routes or not rest.get("validation_receipts")
-            or not rest.get("build_key") or rest.get("build_key") != observation.get("build_key")
-            or rest.get("source_semantics_verified") is not True):
+    if (
+        rest.get("route") not in routes
+        or not rest.get("validation_receipts")
+        or not rest.get("build_key")
+        or rest.get("build_key") != observation.get("build_key")
+        or rest.get("source_semantics_verified") is not True
+    ):
         return None, "REST_ROUTE_UNQUALIFIED"
     artifact_scope = observation.get("observation_contract") == "garment_artifact_observation_v2"
-    if artifact_scope and (not _artifact_provenance(observation)
-            or rest.get("observation_contract") != "garment_artifact_rest_v2"
-            or rest.get("sample_id") != observation["sample_identities"]["garment"]["sample_id"]
-            or rest.get("document_instance") != observation.get("document_instance")
-            or rest.get("claim_scope") != "serialized_artifact_geometry"):
+    if artifact_scope and (
+        not _artifact_provenance(observation)
+        or rest.get("observation_contract") != "garment_artifact_rest_v2"
+        or rest.get("sample_id") != observation["sample_identities"]["garment"]["sample_id"]
+        or rest.get("document_instance") != observation.get("document_instance")
+        or rest.get("claim_scope") != "serialized_artifact_geometry"
+    ):
         return None, "REST_ACQUISITION_BINDING_REQUIRED"
-    for key in (("document_id",) if artifact_scope else ("document_epoch", "mesh_epoch", "document_id")):
+    for key in (
+        ("document_id",) if artifact_scope else ("document_epoch", "mesh_epoch", "document_id")
+    ):
         if rest.get(key) is None or rest[key] != observation.get(key):
             return None, "REST_CORRESPONDENCE_STALE"
     panels = rest.get("panels")
     garments = observation.get("garments", {})
     if not isinstance(panels, dict) or set(panels) != set(garments):
         return None, "REST_PANEL_CORRESPONDENCE_INVALID"
-    if rest["route"] == "verified_planar_capture" and rest.get("vertex_order_retention_verified") is not True:
+    if (
+        rest["route"] == "verified_planar_capture"
+        and rest.get("vertex_order_retention_verified") is not True
+    ):
         return None, "VERTEX_ORDER_RETENTION_UNVERIFIED"
     if rest["route"] == "qualified_unpacked_uv" and not rest.get("transform_validation_receipts"):
         return None, "UV_REST_TRANSFORM_UNVERIFIED"
     if rest.get("claim_scope") == "serialized_artifact_geometry" and (
-            not rest.get("source_artifact_sha256") or rest.get("source_artifact_sha256")
-            != observation.get("artifacts", {}).get("garment", {}).get("sha256")):
+        not rest.get("source_artifact_sha256")
+        or rest.get("source_artifact_sha256")
+        != observation.get("artifacts", {}).get("garment", {}).get("sha256")
+    ):
         return None, "REST_SOURCE_ARTIFACT_CHANGED"
     for name, mesh in garments.items():
         bound = panels[name]
@@ -281,8 +384,9 @@ def acquire_rest_correspondence(observation):
         if bound.get("topology_sha256") != topology_digest(mesh):
             return None, "REST_TOPOLOGY_CHANGED"
         if rest.get("claim_scope") == "serialized_artifact_geometry" and (
-                bound.get("source_artifact_sha256") != rest["source_artifact_sha256"]
-                or mesh.get("source_artifact", {}).get("sha256") != rest["source_artifact_sha256"]):
+            bound.get("source_artifact_sha256") != rest["source_artifact_sha256"]
+            or mesh.get("source_artifact", {}).get("sha256") != rest["source_artifact_sha256"]
+        ):
             return None, "REST_SOURCE_ARTIFACT_CHANGED"
         corners = bound.get("face_rest2d")
         if not isinstance(corners, list) or len(corners) != len(mesh["faces"]):
@@ -293,8 +397,12 @@ def acquire_rest_correspondence(observation):
 def _region_faces(observation, region):
     """Only source-observed semantic regions can narrow a required metric."""
     binding = observation.get("region_correspondence")
-    if (type(binding) is not dict or binding.get("route") != "semantic_face_regions_v1"
-            or binding.get("source_semantics_verified") is not True or not binding.get("validation_receipts")):
+    if (
+        type(binding) is not dict
+        or binding.get("route") != "semantic_face_regions_v1"
+        or binding.get("source_semantics_verified") is not True
+        or not binding.get("validation_receipts")
+    ):
         raise ValueError("METRIC_REGION_UNOBSERVED")
     for key in ("document_id", "document_epoch", "mesh_epoch", "build_key"):
         if observation.get(key) is None or binding.get(key) != observation[key]:
@@ -308,13 +416,20 @@ def _region_faces(observation, region):
     selected = {}
     for panel, row in entry.items():
         mesh = observation["garments"].get(panel)
-        if (type(mesh) is not dict or type(row) is not dict
-                or row.get("topology_sha256") != topology_digest(mesh)):
+        if (
+            type(mesh) is not dict
+            or type(row) is not dict
+            or row.get("topology_sha256") != topology_digest(mesh)
+        ):
             raise ValueError("METRIC_REGION_PANEL_TOPOLOGY_CHANGED")
         indices = row.get("face_indices")
-        if (type(indices) is not list or not indices or len(indices) > len(mesh["faces"])
-                or any(type(i) is not int or not 0 <= i < len(mesh["faces"]) for i in indices)
-                or len(set(indices)) != len(indices)):
+        if (
+            type(indices) is not list
+            or not indices
+            or len(indices) > len(mesh["faces"])
+            or any(type(i) is not int or not 0 <= i < len(mesh["faces"]) for i in indices)
+            or len(set(indices)) != len(indices)
+        ):
             raise ValueError("METRIC_REGION_FACE_MAPPING_INVALID")
         selected[panel] = set(indices)
     return selected
@@ -345,19 +460,26 @@ def evaluate(observation, profile=None):
         for name, mesh in garments.items():
             for index, face in enumerate(mesh["faces"]):
                 try:
-                    if len(face) != 3 or any(type(v) is not int or not 0 <= v < len(mesh["vertices"]) for v in face):
+                    if len(face) != 3 or any(
+                        type(v) is not int or not 0 <= v < len(mesh["vertices"]) for v in face
+                    ):
                         raise ValueError("TRIANGLE_INDEX_INVALID")
                     grain = mesh.get("grainline")
-                    result = triangle_strain(rest["panels"][name]["face_rest2d"][index],
-                                             [mesh["vertices"][v] for v in face], grain)
+                    result = triangle_strain(
+                        rest["panels"][name]["face_rest2d"][index],
+                        [mesh["vertices"][v] for v in face],
+                        grain,
+                    )
                     valid_faces += 1
                     details.setdefault("strain_faces", {}).setdefault(name, []).append(
-                        {"face": index, **result})
+                        {"face": index, **result}
+                    )
                     for key in ("warp_strain", "weft_strain", "shear_deg"):
                         samples[key].append((result[key], result["rest_area_mm2"]))
                 except (ValueError, TypeError, IndexError, KeyError) as error:
-                    details.setdefault("invalid_strain_faces", []).append({"panel": name, "face": index,
-                                                                           "reason_code": str(error)})
+                    details.setdefault("invalid_strain_faces", []).append(
+                        {"panel": name, "face": index, "reason_code": str(error)}
+                    )
     coverage = valid_faces / total_faces if total_faces else 0
     region_samples = {}
 
@@ -368,23 +490,43 @@ def evaluate(observation, profile=None):
         if region not in region_samples:
             try:
                 selected = _region_faces(observation, region)
-                rows = [face for panel, faces in selected.items()
-                        for face in details.get("strain_faces", {}).get(panel, []) if face["face"] in faces]
+                rows = [
+                    face
+                    for panel, faces in selected.items()
+                    for face in details.get("strain_faces", {}).get(panel, [])
+                    if face["face"] in faces
+                ]
                 total = sum(len(faces) for faces in selected.values())
                 region_samples[region] = (rows, total, rest_reason)
             except (ValueError, TypeError, KeyError, AttributeError) as error:
                 region_samples[region] = ([], 0, str(error) or "METRIC_REGION_UNOBSERVED")
         rows, total, reason = region_samples[region]
-        return ([(row[key], row["rest_area_mm2"]) for row in rows], len(rows),
-                len(rows)/total if total else 0, reason, region)
+        return (
+            [(row[key], row["rest_area_mm2"]) for row in rows],
+            len(rows),
+            len(rows) / total if total else 0,
+            reason,
+            region,
+        )
 
     for key, unit in (("warp_strain", "ratio"), ("weft_strain", "ratio"), ("shear_deg", "deg")):
         for quantile in (0.5, 0.95):
-            name = key + ("_p50" if quantile == .5 else "_p95")
+            name = key + ("_p50" if quantile == 0.5 else "_p95")
             selected, count, covered, reason, region = strain_samples(key, rules.get(name))
-            metrics.append(_metric(name, weighted_quantile(selected, quantile), unit, observation,
-                                   rules.get(name), sample_count=count, coverage=covered,
-                                   method="rest_area_weighted_deformation_gradient", reason=reason, region=region))
+            metrics.append(
+                _metric(
+                    name,
+                    weighted_quantile(selected, quantile),
+                    unit,
+                    observation,
+                    rules.get(name),
+                    sample_count=count,
+                    coverage=covered,
+                    method="rest_area_weighted_deformation_gradient",
+                    reason=reason,
+                    region=region,
+                )
+            )
         name = key + "_exceedance_area_pct"
         rule = rules.get(name, {})
         selected, count, covered, reason, region = strain_samples(key, rule)
@@ -392,24 +534,42 @@ def evaluate(observation, profile=None):
         if selected and ("sample_min" in rule or "sample_max" in rule):
             weight_scale = max(weight for _, weight in selected)
             total = math.fsum(weight / weight_scale for _, weight in selected)
-            exceeded = math.fsum(weight / weight_scale for sample, weight in selected
-                                if sample < rule.get("sample_min", -math.inf)
-                                or sample > rule.get("sample_max", math.inf))
+            exceeded = math.fsum(
+                weight / weight_scale
+                for sample, weight in selected
+                if sample < rule.get("sample_min", -math.inf)
+                or sample > rule.get("sample_max", math.inf)
+            )
             value = 100 * exceeded / total
         if rule:
-            metrics.append(_metric(name, value, "%", observation, rule,
-                                   sample_count=count, coverage=covered,
-                                   method="rest_area_weighted_threshold_exceedance",
-                                   reason=reason if reason else
-                                   "SAMPLE_THRESHOLD_REQUIRED" if value is None else None, region=region))
+            metrics.append(
+                _metric(
+                    name,
+                    value,
+                    "%",
+                    observation,
+                    rule,
+                    sample_count=count,
+                    coverage=covered,
+                    method="rest_area_weighted_threshold_exceedance",
+                    reason=reason
+                    if reason
+                    else "SAMPLE_THRESHOLD_REQUIRED"
+                    if value is None
+                    else None,
+                    region=region,
+                )
+            )
     if garments and avatar:
         from .geometry.surface_clearance import measure_surface_clearance
+
         rule = rules.get("thin_surface_collision")
         region = rule.get("region") if rule else None
         try:
             if observation.get("observation_contract") == "garment_artifact_observation_v2":
                 if observation.get("derived_avatar_reference"):
                     from .generated_output_quality import require_derived_avatar_reference
+
                     require_derived_avatar_reference(observation)
                 else:
                     require_joint_serialized_geometry(observation)
@@ -421,13 +581,23 @@ def evaluate(observation, profile=None):
             count = 0
         details["thin_surface_clearance"] = clearance
         value = None if clearance["clear"] is None else (0.0 if clearance["clear"] else 1.0)
-        metrics.append(_metric("thin_surface_collision", value, "boolean", observation,
-                               rule, sample_count=count,
-                               coverage=1 if value is not None else 0,
-                               method="bvh_triangle_intersection_closed_avatar_containment",
-                               reason=clearance.get("reason_code"), region=region))
+        metrics.append(
+            _metric(
+                "thin_surface_collision",
+                value,
+                "boolean",
+                observation,
+                rule,
+                sample_count=count,
+                coverage=1 if value is not None else 0,
+                method="bvh_triangle_intersection_closed_avatar_containment",
+                reason=clearance.get("reason_code"),
+                region=region,
+            )
+        )
     if garments:
         from .geometry.surface_clearance import measure_partition_self_collision
+
         rule = rules.get("self_collision")
         region = rule.get("region") if rule else None
         try:
@@ -439,53 +609,114 @@ def evaluate(observation, profile=None):
             count = 0
         details["self_collision"] = report
         value = None if report["clear"] is None else (0.0 if report["clear"] else 1.0)
-        metrics.append(_metric("self_collision", value, "boolean", observation,
-                               rule, sample_count=count,
-                               coverage=1 if value is not None else 0,
-                               method="bvh_nonadjacent_triangle_intersection",
-                               reason=report.get("reason_code") if value is None else None, region=region))
+        metrics.append(
+            _metric(
+                "self_collision",
+                value,
+                "boolean",
+                observation,
+                rule,
+                sample_count=count,
+                coverage=1 if value is not None else 0,
+                method="bvh_nonadjacent_triangle_intersection",
+                reason=report.get("reason_code") if value is None else None,
+                region=region,
+            )
+        )
     seam_reports = {}
     for name, field in (("seam_gap_max_mm", "max_mm"), ("seam_gap_rms_mm", "rms_mm")):
         if name not in rules:
             continue
         from .garment_seam_quality import measure_seam_gaps
+
         region = rules[name].get("region")
         if region not in seam_reports:
             seam_reports[region] = measure_seam_gaps(observation, region=region)
         report = seam_reports[region]
         details.setdefault("seam_gaps", {})[region or "all"] = report
-        metrics.append(_metric(name, report[field], "mm", observation, rules[name],
-                               sample_count=report["sample_count"], coverage=report["coverage"],
-                               method="semantic_partner_piecewise_linear_rest_arc_distance",
-                               reason=report["reason_code"], region=region))
+        metrics.append(
+            _metric(
+                name,
+                report[field],
+                "mm",
+                observation,
+                rules[name],
+                sample_count=report["sample_count"],
+                coverage=report["coverage"],
+                method="semantic_partner_piecewise_linear_rest_arc_distance",
+                reason=report["reason_code"],
+                region=region,
+            )
+        )
     for name, rule in rules.items():
         if "measurement" in rule:
             from .garment_fit import measure_surface_dimension
-            report = measure_surface_dimension(observation, rule["measurement"], region=rule.get("region"))
+
+            report = measure_surface_dimension(
+                observation, rule["measurement"], region=rule.get("region")
+            )
             details.setdefault("surface_dimensions", {})[name] = report
-            metrics.append(_metric(name, report["value"], "mm", observation, rule,
-                                   sample_count=report["sample_count"], coverage=report["coverage"],
-                                   method=report["method"], reason=report["reason_code"], region=rule.get("region")))
+            metrics.append(
+                _metric(
+                    name,
+                    report["value"],
+                    "mm",
+                    observation,
+                    rule,
+                    sample_count=report["sample_count"],
+                    coverage=report["coverage"],
+                    method=report["method"],
+                    reason=report["reason_code"],
+                    region=rule.get("region"),
+                )
+            )
         if name not in {metric["name"] for metric in metrics}:
-            metrics.append(_metric(name, None, rule["unit"], observation, rule,
-                                   reason="METRIC_OBSERVATION_UNAVAILABLE"))
-    required = [metric for metric in metrics if metric["name"] in rules and
-                rules[metric["name"]].get("required", True)]
-    state = "fail" if errors or any(metric["verdict"] == "fail" for metric in required) else (
-        "pass" if required and all(metric["verdict"] == "pass" for metric in required) else "unknown")
-    return {"schema_version": 1, "quality_state": state, "metrics": metrics, "errors": errors,
-            "observations": details, "quality_profile": profile,
-            "claim_scope": observation.get("claim_scope", "legacy_epoch_bound_observation"),
-            "live_repair_authority": observation.get("live_repair_authority") is True,
-            "reason_code": None if state == "pass" else "QUALITY_REQUIREMENTS_UNSATISFIED"}
+            metrics.append(
+                _metric(
+                    name,
+                    None,
+                    rule["unit"],
+                    observation,
+                    rule,
+                    reason="METRIC_OBSERVATION_UNAVAILABLE",
+                )
+            )
+    required = [
+        metric
+        for metric in metrics
+        if metric["name"] in rules and rules[metric["name"]].get("required", True)
+    ]
+    state = (
+        "fail"
+        if errors or any(metric["verdict"] == "fail" for metric in required)
+        else (
+            "pass"
+            if required and all(metric["verdict"] == "pass" for metric in required)
+            else "unknown"
+        )
+    )
+    return {
+        "schema_version": 1,
+        "quality_state": state,
+        "metrics": metrics,
+        "errors": errors,
+        "observations": details,
+        "quality_profile": profile,
+        "claim_scope": observation.get("claim_scope", "legacy_epoch_bound_observation"),
+        "live_repair_authority": observation.get("live_repair_authority") is True,
+        "reason_code": None if state == "pass" else "QUALITY_REQUIREMENTS_UNSATISFIED",
+    }
 
 
 def observe_obj(path, *, coordinate_provenance, face_roles):
     """Use the existing bounded OBJ reader; role admission needs exact exported face IDs."""
     from .artifacts.mesh_observation import read_obj_geometry
+
     geometry = read_obj_geometry(path)
     vertices = canonical_vertices(geometry["vertices"], coordinate_provenance)
-    if not isinstance(face_roles, dict) or set(face_roles) != {str(i) for i in range(len(geometry["faces"]))}:
+    if not isinstance(face_roles, dict) or set(face_roles) != {
+        str(i) for i in range(len(geometry["faces"]))
+    }:
         raise ValueError("EXPLICIT_FACE_ROLE_BINDING_REQUIRED")
     groups = defaultdict(list)
     for index, face in enumerate(geometry["faces"]):
@@ -526,9 +757,11 @@ def section_contours(vertices, faces, *, axis, coordinate_mm, max_faces=250000):
     points = [_vector(v, 3) for v in vertices]
     adjacency, positions, segments = defaultdict(set), {}, {}
     for face in faces:
-        if (len(face) != 3
-                or any(type(i) is not int or not 0 <= i < len(points) for i in face)
-                or len(set(face)) != 3):
+        if (
+            len(face) != 3
+            or any(type(i) is not int or not 0 <= i < len(points) for i in face)
+            or len(set(face)) != 3
+        ):
             raise ValueError("TRIANGLE_INDEX_INVALID")
         triangle = [points[i] for i in face]
         signed = [p[axis] - coordinate_mm for p in triangle]
@@ -546,8 +779,9 @@ def section_contours(vertices, faces, *, axis, coordinate_mm, max_faces=250000):
                 if b < a:
                     a, b, da, db = b, a, db, da
                 t = da / (da - db)
-                p = tuple(coordinate_mm if k == axis else a[k] + t * (b[k] - a[k])
-                          for k in range(3))
+                p = tuple(
+                    coordinate_mm if k == axis else a[k] + t * (b[k] - a[k]) for k in range(3)
+                )
                 hits[p] = p
         if len(hits) == 1:
             continue  # A plane tangent at one vertex has zero section length.
@@ -560,8 +794,9 @@ def section_contours(vertices, faces, *, axis, coordinate_mm, max_faces=250000):
                 on_plane_edge = tuple(sorted(face[i] for i, d in enumerate(signed) if d == 0))
                 # Two adjacent faces may share an edge in the section plane.
                 # Coincident surfaces with separate topology are ambiguous.
-                if segment in segments and (len(on_plane_edge) != 2
-                        or segments[segment] != on_plane_edge):
+                if segment in segments and (
+                    len(on_plane_edge) != 2 or segments[segment] != on_plane_edge
+                ):
                     raise ValueError("SECTION_COINCIDENT_SURFACES_UNRESOLVED")
                 segments[segment] = on_plane_edge
                 positions.update(hits)
@@ -583,9 +818,14 @@ def section_contours(vertices, faces, *, axis, coordinate_mm, max_faces=250000):
             following = sorted(adjacency[current] - ({previous} if previous else set()))[0]
             previous, current = current, following
         rows = [positions[k] for k in ordered]
-        length = sum(math.dist(a, b) for a, b in zip(rows, rows[1:] + rows[:1]))
-        contours.append({"points_mm": rows, "circumference_mm": length,
-                         "centroid_mm": [sum(p[k] for p in rows) / len(rows) for k in range(3)]})
+        length = sum(math.dist(a, b) for a, b in zip(rows, rows[1:] + rows[:1], strict=False))
+        contours.append(
+            {
+                "points_mm": rows,
+                "circumference_mm": length,
+                "centroid_mm": [sum(p[k] for p in rows) / len(rows) for k in range(3)],
+            }
+        )
     return sorted(contours, key=lambda item: item["centroid_mm"])
 
 
@@ -607,10 +847,18 @@ def evaluate_avatar_measurements(mesh, request):
     output = {}
     landmarks = request.get("landmarks_mm", {})
     for name, rule in requested.items():
-        row = {"measurement_id": name, "value": None, "unit": "mm", "availability": "unavailable",
-               "coverage": 0, "confidence": None, "method": rule.get("kind"),
-               "avatar_ref": target, "source_receipts": request.get("source_receipts", []),
-               "reason_code": None}
+        row = {
+            "measurement_id": name,
+            "value": None,
+            "unit": "mm",
+            "availability": "unavailable",
+            "coverage": 0,
+            "confidence": None,
+            "method": rule.get("kind"),
+            "avatar_ref": target,
+            "source_receipts": request.get("source_receipts", []),
+            "reason_code": None,
+        }
         try:
             kind = rule.get("kind")
             if kind == "height":
@@ -627,10 +875,15 @@ def evaluate_avatar_measurements(mesh, request):
                     row["method"] = "declared_template_fraction_triangle_section"
                 else:
                     axis = rule["axis"]
-                    coordinate = (landmarks[rule["landmark"]][axis] if "landmark" in rule
-                                  else rule["coordinate_mm"])
+                    coordinate = (
+                        landmarks[rule["landmark"]][axis]
+                        if "landmark" in rule
+                        else rule["coordinate_mm"]
+                    )
                     row["method"] = "landmark_triangle_section"
-                contours = section_contours(vertices, mesh["faces"], axis=axis, coordinate_mm=coordinate)
+                contours = section_contours(
+                    vertices, mesh["faces"], axis=axis, coordinate_mm=coordinate
+                )
                 selector = rule.get("contour_index")
                 if len(contours) != 1 and selector is None:
                     raise ValueError("SECTION_COMPONENT_SELECTOR_REQUIRED")
@@ -638,19 +891,29 @@ def evaluate_avatar_measurements(mesh, request):
                 if type(selector) is not int or not 0 <= selector < len(contours):
                     raise ValueError("SECTION_COMPONENT_SELECTOR_INVALID")
                 value = contours[selector]["circumference_mm"]
-                row.update(contour_count=len(contours), selected_contour=selector,
-                           section=contours[selector])
+                row.update(
+                    contour_count=len(contours),
+                    selected_contour=selector,
+                    section=contours[selector],
+                )
             else:
                 raise ValueError("MEASUREMENT_METHOD_UNAVAILABLE")
             value = _finite(value)
             if value <= 0:
                 raise ValueError("MEASUREMENT_NONPOSITIVE")
-            row.update(value=value, availability="observed", coverage=1,
-                       confidence=rule.get("confidence"))
+            row.update(
+                value=value, availability="observed", coverage=1, confidence=rule.get("confidence")
+            )
         except (ValueError, KeyError, TypeError, IndexError) as error:
             row["reason_code"] = str(error)
         output[name] = row
-    return {"schema_version": 1, "avatar_ref": target, "coordinate_provenance": request["coordinate_provenance"],
-            "landmarks_mm": landmarks,
-            "measurements": output, "missing_measurements": [name for name, row in output.items()
-                                                             if row["availability"] != "observed"]}
+    return {
+        "schema_version": 1,
+        "avatar_ref": target,
+        "coordinate_provenance": request["coordinate_provenance"],
+        "landmarks_mm": landmarks,
+        "measurements": output,
+        "missing_measurements": [
+            name for name, row in output.items() if row["availability"] != "observed"
+        ],
+    }

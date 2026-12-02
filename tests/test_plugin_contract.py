@@ -58,6 +58,7 @@ def test_pattern_draft_commit_is_allowlisted_and_verifies_real_count():
     source = PLUGIN.read_text(encoding="utf-8")
     assert 'name == "commit_pattern_draft"' in source
     assert "CreatePatternWithPoints" in source
-    assert "CreateInternalShapeWithPoints" in source
-    assert "AddSeamlinePairGroup" in source
-    assert "Pattern count mismatch" in source
+    assert "DRAFT_INTERNAL_NATIVE_BINDING_READBACK_REQUIRED" in source
+    assert "DRAFT_SEAM_NATIVE_BINDING_READBACK_REQUIRED" in source
+    assert "DRAFT_CREATED_PATTERN_COUNT_OR_IDENTITY_MISMATCH" in source
+    assert "DRAFT_CREATED_NAME_READBACK_MISMATCH" in source

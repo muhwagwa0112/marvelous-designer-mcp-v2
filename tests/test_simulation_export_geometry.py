@@ -173,8 +173,11 @@ def setup(tmp_path, monkeypatch):
 
 def test_real_export_queue_parser_complete_geometry_and_no_physical_promotion(setup):
     from copy import deepcopy
+
     from marvd_mcp.garment_sample_identity import (
-        require_same_artifact_sample, same_artifact_sample, validate_artifact_sample,
+        require_same_artifact_sample,
+        same_artifact_sample,
+        validate_artifact_sample,
     )
 
     session, observer = setup
@@ -198,18 +201,29 @@ def test_real_export_queue_parser_complete_geometry_and_no_physical_promotion(se
     assert identity['document_instance'] == sample.evidence['scope']['document_instance']
     assert identity['document_instance']['native_document_lifetime_verified'] is False
     generation = identity['correspondence_generation']
-    assert generation['generation'] == 0 and generation['scope'] == 'managed_correspondence_invalidation'
-    assert generation['physical_mesh_epoch_verified'] is False and generation['complete_remesh_detection'] is False
+    assert (
+        generation['generation'] == 0
+        and generation['scope'] == 'managed_correspondence_invalidation'
+    )
+    assert (
+        generation['physical_mesh_epoch_verified'] is False
+        and generation['complete_remesh_detection'] is False
+    )
     assert identity['claim_scope'] == 'serialized_artifact_geometry'
     assert identity['capture_consistency'] == 'unqualified'
-    assert identity['native_atomic_capture_verified'] is False and identity['native_revision'] is None
+    assert (
+        identity['native_atomic_capture_verified'] is False and identity['native_revision'] is None
+    )
     assert identity['live_repair_authority'] is False
     assert same_artifact_sample(identity, deepcopy(identity))
     second = observer(None)
     other = second.evidence['sample_identity']
     assert len(session.calls) == 2
     assert other['artifact']['sha256'] == identity['artifact']['sha256']
-    assert other['acquisition_id'] != identity['acquisition_id'] and other['sample_id'] != identity['sample_id']
+    assert (
+        other['acquisition_id'] != identity['acquisition_id']
+        and other['sample_id'] != identity['sample_id']
+    )
     assert not same_artifact_sample(identity, other)
     with pytest.raises(ValueError, match='SEPARATE_EXPORTS_ARE_NOT_ONE_ARTIFACT_SAMPLE'):
         require_same_artifact_sample(identity, other)
@@ -217,9 +231,12 @@ def test_real_export_queue_parser_complete_geometry_and_no_physical_promotion(se
         validate_artifact_sample({'schema_version': 1, 'sample_id': identity['sample_id']})
 
 
-def test_parent_measurement_stage_refuses_missing_qualification_and_scripted_native_spoof(tmp_path, monkeypatch):
+def test_parent_measurement_stage_refuses_missing_qualification_and_scripted_native_spoof(
+    tmp_path, monkeypatch
+):
     """Negative real queue/export integration; the SDK and qualification are scripted."""
     from copy import deepcopy
+
     from marvd_mcp.garment_observation import GarmentMeasurementObserver
     from marvd_mcp.garment_quality import canonical_vertices
     from marvd_mcp.shared.codec import digest
@@ -228,13 +245,31 @@ def test_parent_measurement_stage_refuses_missing_qualification_and_scripted_nat
     session = Session(tmp_path)
     # A mislabeled host object must not upgrade the authenticated scripted result.
     session.evidence_origin = 'md_native'
-    snapshot = {'document_id': session.document_id, 'instance': session.instance.to_dict(),
-        'runtime_fingerprint': 'a' * 64, 'provenance': 'native_observation',
-        'topology_epoch': 0, 'document_epoch': 3, 'mesh_epoch': 2, 'fabrics': [],
-        'patterns': [{'ref': 'native-panel', 'index': 0, 'name': 'AvatarMisleadingName', 'resolution': 'resolved'}],
-        'avatars': [{'ref': 'native-avatar', 'index': 0, 'name': 'avatar', 'resolution': 'resolved'}]}
+    snapshot = {
+        'document_id': session.document_id,
+        'instance': session.instance.to_dict(),
+        'runtime_fingerprint': 'a' * 64,
+        'provenance': 'native_observation',
+        'topology_epoch': 0,
+        'document_epoch': 3,
+        'mesh_epoch': 2,
+        'fabrics': [],
+        'patterns': [
+            {
+                'ref': 'native-panel',
+                'index': 0,
+                'name': 'AvatarMisleadingName',
+                'resolution': 'resolved',
+            }
+        ],
+        'avatars': [
+            {'ref': 'native-avatar', 'index': 0, 'name': 'avatar', 'resolution': 'resolved'}
+        ],
+    }
     monkeypatch.setattr(session, 'inspect', lambda: ObservedSnapshot(deepcopy(snapshot), session))
-    monkeypatch.setattr(session, 'writer', lambda: (_ for _ in ()).throw(AssertionError('nested writer')))
+    monkeypatch.setattr(
+        session, 'writer', lambda: (_ for _ in ()).throw(AssertionError('nested writer'))
+    )
     stage_calls = []
 
     def stage_call(key, operation, **options):
@@ -242,40 +277,83 @@ def test_parent_measurement_stage_refuses_missing_qualification_and_scripted_nat
         stage_calls.append(key)
         return session.call(operation, **options)
 
-    context = StageExecutionContext(session, SimpleNamespace(call=stage_call), object(), {'valid': True}, (),
-        {'operations': [], 'effect_state': 'none'}, (digest(snapshot['instance']), session.document_id),
-        indices={'panel': 0})
+    context = StageExecutionContext(
+        session,
+        SimpleNamespace(call=stage_call),
+        object(),
+        {'valid': True},
+        (),
+        {'operations': [], 'effect_state': 'none'},
+        (digest(snapshot['instance']), session.document_id),
+        indices={'panel': 0},
+    )
     configs = {}
     for role in ('garment', 'avatar'):
         config = deepcopy(session.config)
         config['profile']['coordinates']['unit'] = 'mm'
-        config['profile']['options'].update(bExportGarment=role == 'garment', bExportAvatar=role == 'avatar',
-                                           bIncludeHiddenObject=True)
+        config['profile']['options'].update(
+            bExportGarment=role == 'garment',
+            bExportAvatar=role == 'avatar',
+            bIncludeHiddenObject=True,
+        )
         configs[role] = config
-    observer = GarmentMeasurementObserver(session, garment_config=configs['garment'], avatar_config=configs['avatar'])
+    observer = GarmentMeasurementObserver(
+        session, garment_config=configs['garment'], avatar_config=configs['avatar']
+    )
     job = SimpleNamespace(recipe_runner=SimpleNamespace(session=session))
-    plan = SimpleNamespace(plan_id='negative-stage', spec=SimpleNamespace(
-        panels=[SimpleNamespace(id='panel')], avatar_ref='avatar'))
+    plan = SimpleNamespace(
+        plan_id='negative-stage',
+        spec=SimpleNamespace(panels=[SimpleNamespace(id='panel')], avatar_ref='avatar'),
+    )
     missing = observer.phase_handler(job, plan, context)
     assert missing['reason_code'] == 'MEASUREMENT_COORDINATE_AND_SELECTION_QUALIFICATION_REQUIRED'
-    assert missing['effect_state'] == 'none' and missing['native_started'] is False and not session.calls
+    assert (
+        missing['effect_state'] == 'none'
+        and missing['native_started'] is False
+        and not session.calls
+    )
     _, scope = observer._snapshot(context)
     # This shape is deliberately supplied by test code, never an installed qualifier.
     witness = [{'evidence_id': 'negative-test-not-physical-qualification'}]
-    qualification = {'contract': 'thin_unwelded_measurement_v1', 'scope': scope,
+    qualification = {
+        'contract': 'thin_unwelded_measurement_v1',
+        'scope': scope,
         'profiles': {role: digest(config) for role, config in configs.items()},
-        'evidence_id': 'negative-test', 'validation_receipts': witness,
-        'coordinates': {'route': 'independent_meter_reference_3d', 'units': 'mm',
+        'evidence_id': 'negative-test',
+        'validation_receipts': witness,
+        'coordinates': {
+            'route': 'independent_meter_reference_3d',
+            'units': 'mm',
             'axis_transform': [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
-            'basis': 'right_handed_x_right_y_forward_z_up', 'physical_units_verified': True,
-            'axis_basis_verified': True, 'evidence_id': 'negative-test', 'validation_receipts': witness},
-        'roles': {role: {'targets': [{'target_id': target, 'native_ref': native,
-            'native_index': 0, 'native_name': name, 'selected': True}], 'mapping_route': 'whole_single_native_target',
-            'native_export_scope': 'full_native_role_catalog',
-            'coverage': 'entire_export_faces', 'selection_validation_receipts': witness,
-            'unwelded_validation_receipts': witness} for role, target, native, name in (
+            'basis': 'right_handed_x_right_y_forward_z_up',
+            'physical_units_verified': True,
+            'axis_basis_verified': True,
+            'evidence_id': 'negative-test',
+            'validation_receipts': witness,
+        },
+        'roles': {
+            role: {
+                'targets': [
+                    {
+                        'target_id': target,
+                        'native_ref': native,
+                        'native_index': 0,
+                        'native_name': name,
+                        'selected': True,
+                    }
+                ],
+                'mapping_route': 'whole_single_native_target',
+                'native_export_scope': 'full_native_role_catalog',
+                'coverage': 'entire_export_faces',
+                'selection_validation_receipts': witness,
+                'unwelded_validation_receipts': witness,
+            }
+            for role, target, native, name in (
                 ('garment', 'panel', 'native-panel', 'AvatarMisleadingName'),
-                ('avatar', 'avatar', 'native-avatar', 'avatar'))}}
+                ('avatar', 'avatar', 'native-avatar', 'avatar'),
+            )
+        },
+    }
     observer.qualification = ObservedSnapshot(qualification, session)
     rejected = observer.phase_handler(job, plan, context)
     assert rejected['reason_code'] == 'MEASUREMENT_AUTHENTICATED_NATIVE_EVIDENCE_REQUIRED'
@@ -295,20 +373,43 @@ def test_parent_measurement_stage_refuses_missing_qualification_and_scripted_nat
     # Pure partitioning of parsed test bytes does not establish native authority.
     # Misleading labels still follow the explicit qualified mapping, not prefixes.
     path = tmp_path / 'partition-input.obj'
-    path.write_text('o AvatarMisleadingName\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'
-                    'o GarmentMisleadingName\nv 2 0 0\nv 3 0 0\nv 2 1 0\nf 4 5 6\n')
-    selection = {'mapping_route': 'qualified_native_obj_scopes', 'targets': [
-        {'target_id': 'panel', 'selected': True,
-         'obj_scope': {'object': 'AvatarMisleadingName', 'groups': []}},
-        {'target_id': 'unselected', 'selected': False,
-         'obj_scope': {'object': 'GarmentMisleadingName', 'groups': []}}]}
-    coordinates = {**qualification['coordinates'], 'units': 'cm',
-                   'axis_transform': [[1, 0, 0], [0, 0, 1], [0, 1, 0]]}
+    path.write_text(
+        'o AvatarMisleadingName\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n'
+        'o GarmentMisleadingName\nv 2 0 0\nv 3 0 0\nv 2 1 0\nf 4 5 6\n'
+    )
+    selection = {
+        'mapping_route': 'qualified_native_obj_scopes',
+        'targets': [
+            {
+                'target_id': 'panel',
+                'selected': True,
+                'obj_scope': {'object': 'AvatarMisleadingName', 'groups': []},
+            },
+            {
+                'target_id': 'unselected',
+                'selected': False,
+                'obj_scope': {'object': 'GarmentMisleadingName', 'groups': []},
+            },
+        ],
+    }
+    coordinates = {
+        **qualification['coordinates'],
+        'units': 'cm',
+        'axis_transform': [[1, 0, 0], [0, 0, 1], [0, 1, 0]],
+    }
     partitions = observer._partition(read_obj_geometry(path), coordinates, selection)
     assert set(partitions) == {'panel'} and partitions['panel']['source_face_indices'] == [0]
     assert partitions['panel']['vertices'] == [[0, 0, 0], [10, 0, 0], [0, 0, 10]]
-    assert canonical_vertices(partitions['panel']['vertices'], partitions['panel']['coordinate_provenance']) == partitions['panel']['vertices']
-    assert partitions['panel']['index_scope'] == 'single_export_indices_not_temporal_or_rest_correspondence'
+    assert (
+        canonical_vertices(
+            partitions['panel']['vertices'], partitions['panel']['coordinate_provenance']
+        )
+        == partitions['panel']['vertices']
+    )
+    assert (
+        partitions['panel']['index_scope']
+        == 'single_export_indices_not_temporal_or_rest_correspondence'
+    )
     assert observer.admits(partitions) is False
     assert observer.admits({'identity_verified': True}) is False
 

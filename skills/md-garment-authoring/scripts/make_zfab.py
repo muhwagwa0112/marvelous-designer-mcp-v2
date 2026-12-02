@@ -27,12 +27,24 @@ import sys
 import zipfile
 from pathlib import Path
 
-BEND = ('fBuK', 'fBvK', 'fBhK', 'fBLeftShearK', 'fBuK_v2', 'fBvK_v2', 'fBLeftShearK_v2',
-        'fBRightShearK_v2')
+BEND = (
+    'fBuK',
+    'fBvK',
+    'fBhK',
+    'fBLeftShearK',
+    'fBuK_v2',
+    'fBvK_v2',
+    'fBLeftShearK_v2',
+    'fBRightShearK_v2',
+)
 STRETCH = ('fSuK', 'fSvK', 'fHK', 'fLeftShearK', 'fLeftShearK_v2', 'fRightShearK_v2')
-BUCKLING = ('fBucklingStiffnessU', 'fBucklingStiffnessV', 'fBucklingStiffnessH',
-            'fBucklingStiffnessLeftShear')
-BUCKLING_RATIO = ('fBuLR', 'fBvLR', 'fBhLR', 'fBLeftShearLR')   # 0.3 in every preset
+BUCKLING = (
+    'fBucklingStiffnessU',
+    'fBucklingStiffnessV',
+    'fBucklingStiffnessH',
+    'fBucklingStiffnessLeftShear',
+)
+BUCKLING_RATIO = ('fBuLR', 'fBvLR', 'fBhLR', 'fBLeftShearLR')  # 0.3 in every preset
 OTHER = ('fThickness', 'fDensity', 'fFriction', 'fIDS')
 PHYSICS = BEND + STRETCH + BUCKLING + BUCKLING_RATIO + OTHER
 
@@ -54,7 +66,7 @@ def read(data: bytes) -> dict:
     for key in PHYSICS:
         pos = _positions(data, key)
         if pos:
-            vals[key] = struct.unpack('<f', data[pos[0]:pos[0] + 4])[0]
+            vals[key] = struct.unpack('<f', data[pos[0] : pos[0] + 4])[0]
     return vals
 
 
@@ -65,7 +77,7 @@ def edit(data: bytes, values: dict) -> bytes:
         if not pos:
             raise KeyError(f'{key} not present in this fabric')
         for p in pos:
-            out[p:p + 4] = struct.pack('<f', value)
+            out[p : p + 4] = struct.pack('<f', value)
     return bytes(out)
 
 
@@ -73,11 +85,11 @@ def _fab(path):
     raw = Path(path).read_bytes()
     zin = zipfile.ZipFile(path)
     name = next(n for n in zin.namelist() if n.endswith('.fab'))
-    return raw[:raw.find(b'PK\x03\x04')], zin, name
+    return raw[: raw.find(b'PK\x03\x04')], zin, name
 
 
 def write(src, dst, values):
-    prefix, zin, fab = _fab(src)              # MD prepends a header before the zip; keep it
+    prefix, zin, fab = _fab(src)  # MD prepends a header before the zip; keep it
     Path(dst).parent.mkdir(parents=True, exist_ok=True)
     with open(dst, 'wb') as fh:
         fh.write(prefix)

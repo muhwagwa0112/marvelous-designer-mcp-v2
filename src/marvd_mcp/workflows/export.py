@@ -56,8 +56,9 @@ class ExportRunner:
     """
 
     @staticmethod
-    def observe_ordinary_obj(authority, profile, binding, *, runtime_fingerprint,
-                             request_id, expected_scope):
+    def observe_ordinary_obj(
+        authority, profile, binding, *, runtime_fingerprint, request_id, expected_scope
+    ):
         """Read an existing ordinary export using its own signed broker authority.
 
         Installed code supplies profile/binding; public wire payloads cannot
@@ -65,8 +66,10 @@ class ExportRunner:
         fixture session or queue receipt identity.
         """
         from ..ordinary_export_observation import OrdinaryObjExportObserver
-        return OrdinaryObjExportObserver(authority, profile, binding,
-            runtime_fingerprint=runtime_fingerprint).observe(request_id, expected_scope=expected_scope)
+
+        return OrdinaryObjExportObserver(
+            authority, profile, binding, runtime_fingerprint=runtime_fingerprint
+        ).observe(request_id, expected_scope=expected_scope)
 
     def __init__(
         self,
@@ -333,11 +336,15 @@ class ExportRunner:
                 record["verification"] = verification
                 record["artifact_complete"] = verification.get("artifact_complete", False)
                 record["quality"] = verification.get("quality")
-                record["quality_complete"] = (verification.get("quality") or {}).get("complete", False)
+                record["quality_complete"] = (verification.get("quality") or {}).get(
+                    "complete", False
+                )
                 if self.garment_quality_observer is not None:
                     record["garment_quality"] = verification.get("garment_quality")
-                    record["quality_complete"] = (record["quality_complete"]
-                        and (record["garment_quality"] or {}).get("quality_state") == "pass")
+                    record["quality_complete"] = (
+                        record["quality_complete"]
+                        and (record["garment_quality"] or {}).get("quality_state") == "pass"
+                    )
                 record["consumer_state"] = verification["levels"]["consumer"]
                 for original in originals:
                     checked_path(Path(original["path"]), (Path(original["path"]).parent,))
@@ -365,9 +372,13 @@ class ExportRunner:
                     limits=self.limits,
                 )
                 record.update(
-                    status="completed", complete=True, completion_manifest=str(completion),
+                    status="completed",
+                    complete=True,
+                    completion_manifest=str(completion),
                     production_ready=record["quality_complete"],
-                    success_scope="profile_quality_verified" if record["quality_complete"] else "artifact_bundle_verified",
+                    success_scope="profile_quality_verified"
+                    if record["quality_complete"]
+                    else "artifact_bundle_verified",
                 )
         except Exception as exc:
             # No retries and no deletion/promotion of partial artifacts.

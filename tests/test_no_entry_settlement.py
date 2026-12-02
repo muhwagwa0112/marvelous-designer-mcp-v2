@@ -202,11 +202,11 @@ def test_signed_nonfinal_or_effectful_answers_stay_unknown(tmp_path, axis, value
 @pytest.mark.parametrize(
     "field,value",
     [
-        ("job_id", str(uuid4())),
+        pytest.param("job_id", str(uuid4()), id="wrong-job"),
         ("epoch", 2),
-        ("plugin_nonce", str(uuid4())),
+        pytest.param("plugin_nonce", str(uuid4()), id="wrong-plugin-nonce"),
         ("physical_instance_key", "b" * 64),
-        ("permit_id", str(uuid4())),
+        pytest.param("permit_id", str(uuid4()), id="wrong-permit"),
     ],
 )
 def test_correctly_signed_wrong_scope_is_refused(tmp_path, field, value):

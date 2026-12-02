@@ -159,11 +159,16 @@ def contour(points: tuple[TypedPoint, ...], *, closed: bool, unit: str = "mm"):
     for index, edge in enumerate(segments(points, closed=closed)):
         if edge["kind"] not in {"line", "cubic"}:
             raise GeometryError("CURVE_HOST_SAMPLING_REQUIRED")
-        edges.append(Segment(
-            str(index), Point(*edge["from"]), Point(*edge["to"]),
-            () if edge["kind"] == "line" else
-            (Point(*edge["control1"]), Point(*edge["control2"])),
-        ))
+        edges.append(
+            Segment(
+                str(index),
+                Point(*edge["from"]),
+                Point(*edge["to"]),
+                ()
+                if edge["kind"] == "line"
+                else (Point(*edge["control1"]), Point(*edge["control2"])),
+            )
+        )
     return Contour(tuple(edges), unit, closed)
 
 

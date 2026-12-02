@@ -190,14 +190,13 @@ class NativeSeamEnd:
                 raise GeometryError("SEAM_INTERVAL_INVALID")
         elif self.interval_availability == "observed":
             raise GeometryError("SEAM_INTERVAL_UNOBSERVED")
-        if self.raw_shape_interval is not None:
-            if (
-                type(self.raw_shape_interval) is not tuple
-                or len(self.raw_shape_interval) != 2
-                or any(not 0 <= finite(value) <= 1 for value in self.raw_shape_interval)
-                or type(self.raw_traversal_forward) is not bool
-            ):
-                raise GeometryError("SEAM_RAW_INTERVAL_INVALID")
+        if self.raw_shape_interval is not None and (
+            type(self.raw_shape_interval) is not tuple
+            or len(self.raw_shape_interval) != 2
+            or any(not 0 <= finite(value) <= 1 for value in self.raw_shape_interval)
+            or type(self.raw_traversal_forward) is not bool
+        ):
+            raise GeometryError("SEAM_RAW_INTERVAL_INVALID")
 
     @property
     def address(self):
@@ -262,7 +261,9 @@ def _same_pair(
             and all(abs(a - b) <= 1e-6 for a, b in zip(left[1], right[1], strict=True))
         )
 
-    return (same(left, first) and same(right, second)) or (same(left, second) and same(right, first))
+    return (same(left, first) and same(right, second)) or (
+        same(left, second) and same(right, first)
+    )
 
 
 @dataclass(frozen=True)
@@ -416,7 +417,15 @@ def compile_sewing(
                 raise GeometryError("DUPLICATE_SEAM_DIRECTION_OR_MULTIPLICITY_CONFLICT")
             reused = duplicates[0].id
     return CompiledSewing(
-        a, b, args, overload, mismatch, policy.intent, policy.duplicate_policy, reused, existing,
+        a,
+        b,
+        args,
+        overload,
+        mismatch,
+        policy.intent,
+        policy.duplicate_policy,
+        reused,
+        existing,
         "AddSeamlinePairGroupPartial" if partial else "AddSeamlinePairGroup",
         "ZeroSuccess" if partial else contract.return_rule,
     )

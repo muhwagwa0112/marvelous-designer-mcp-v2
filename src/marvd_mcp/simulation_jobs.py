@@ -91,16 +91,28 @@ def _slice(engine, pid, progress, timeout, sliced):
         # untrusted evidence and must never advance or restart the solver.
         if type(done) is not int or not 0 <= done <= remaining:
             if result.get("status") not in {"precondition_failed", "unavailable_dependency"}:
-                result = {**result, "status": "unknown_outcome", "effect_state": "unknown",
-                          "reason_code": "SIMULATION_PROGRESS_INVALID"}
+                result = {
+                    **result,
+                    "status": "unknown_outcome",
+                    "effect_state": "unknown",
+                    "reason_code": "SIMULATION_PROGRESS_INVALID",
+                }
             return result, 0, False, True
         if value.get("ok") is True and done == 0:
-            result = {**result, "status": "error", "effect_state": "unknown",
-                      "reason_code": "SIMULATION_NO_PROGRESS"}
+            result = {
+                **result,
+                "status": "error",
+                "effect_state": "unknown",
+                "reason_code": "SIMULATION_NO_PROGRESS",
+            }
             return result, 0, False, True
         if type(value.get("ok")) is not bool:
-            result = {**result, "status": "unknown_outcome", "effect_state": "unknown",
-                      "reason_code": "SIMULATION_PROGRESS_INVALID"}
+            result = {
+                **result,
+                "status": "unknown_outcome",
+                "effect_state": "unknown",
+                "reason_code": "SIMULATION_PROGRESS_INVALID",
+            }
             return result, 0, False, True
         # A failed slice can still contain a confirmed prefix; it is preserved
         # without replaying the unconfirmed final native call.
@@ -128,9 +140,13 @@ def _run(engine, job_id, pid, started, timeout):
             if checkpoint.get("status") != "ok":
                 engine.jobs.complete(
                     job_id,
-                    {**progress, "status": "error", "effect_state": "none",
-                     "reason_code": "SIMULATION_CHECKPOINT_FAILED",
-                     "error": checkpoint.get("error")},
+                    {
+                        **progress,
+                        "status": "error",
+                        "effect_state": "none",
+                        "reason_code": "SIMULATION_CHECKPOINT_FAILED",
+                        "error": checkpoint.get("error"),
+                    },
                 )
                 return
         while progress["completed_steps"] < progress["requested_steps"]:
@@ -163,11 +179,16 @@ def _run(engine, job_id, pid, started, timeout):
             progress["native_result"] = result
             request_id = result.get("request_id")
             if request_id and request_id in credited_requests:
-                engine.jobs.complete(job_id, {
-                    **progress, "status": "unknown_outcome", "effect_state": "unknown",
-                    "pending_chunk_steps": pending,
-                    "reason_code": "SIMULATION_DUPLICATE_RECEIPT",
-                })
+                engine.jobs.complete(
+                    job_id,
+                    {
+                        **progress,
+                        "status": "unknown_outcome",
+                        "effect_state": "unknown",
+                        "pending_chunk_steps": pending,
+                        "reason_code": "SIMULATION_DUPLICATE_RECEIPT",
+                    },
+                )
                 return
             value = result.get("result") if isinstance(result.get("result"), dict) else {}
             if "viewport_refresh" in result or "viewport_refresh" in value:
@@ -200,11 +221,17 @@ def _run(engine, job_id, pid, started, timeout):
                 )
                 return
             pending = 0
-        engine.jobs.complete(job_id, {
-            **progress, "status": "ok", "effect_state": "applied",
-            "phase": "completed_steps", "success_scope": "native_solver_steps_returned",
-            "remaining_steps": 0,
-        })
+        engine.jobs.complete(
+            job_id,
+            {
+                **progress,
+                "status": "ok",
+                "effect_state": "applied",
+                "phase": "completed_steps",
+                "success_scope": "native_solver_steps_returned",
+                "remaining_steps": 0,
+            },
+        )
     except Exception as error:
         engine.jobs.complete(
             job_id,

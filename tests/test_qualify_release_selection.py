@@ -12,9 +12,57 @@ from marvd_mcp.qualification.closure import ClosureCache, static_closure  # noqa
 from scripts.qualify_release import (  # noqa: E402
     batched_union,
     compute_candidate_changes,
+    current_case_results,
     execution_batches,
     select_tests_for_changes,
 )
+
+
+def test_gate_attributes_real_pytest_results_and_requires_all_witnesses(tmp_path, monkeypatch):
+    from scripts import qualify_release as gate
+
+    monkeypatch.setattr(gate, "REPO", tmp_path)
+    tests = tmp_path / "tests"
+    tests.mkdir()
+    (tests / "test_complete.py").write_text("def test_ok(): pass\n")
+    (tests / "test_partial.py").write_text(
+        "import pytest\ndef test_ok(): pass\ndef test_skip(): pytest.skip('missing fixture')\n"
+    )
+    (tests / "test_failure.py").write_text(
+        "class TestExample:\n    def test_bad(self): assert False\n"
+    )
+    batch = ["tests/test_complete.py", "tests/test_partial.py", "tests/test_failure.py"]
+    collected = gate.collection_smoke()["collected_nodes"]
+    run = gate.run_batches([[name] for name in batch], collected_nodes=collected)
+    assert not run["passed"]
+    assert run["executed"] == sorted(batch)
+    assert run["passed_files"] == [batch[0]]
+    assert run["failed"] == [batch[2]]
+    assert run["batches"][1]["skipped_files"] == [batch[1]]
+    assert run["batches"][2]["failed_nodes"] == [batch[2] + "::TestExample::test_bad"]
+    assert current_case_results(
+        {"complete": {batch[0]}, "partial": set(batch[:2]), "broken": set(batch)},
+        set(run["passed_files"]),
+        set(run["failed"]),
+    ) == {"complete": "passed", "broken": "failed"}
+
+    missing_node = batch[0] + "::test_disappeared"
+    incomplete = gate.run_batches([[batch[0]]], collected_nodes=collected | {missing_node})
+    assert not incomplete["passed"] and not incomplete["passed_files"]
+    assert incomplete["batches"][0]["missing_nodes"] == [missing_node]
+
+
+def test_gate_timeout_never_counts_as_execution(monkeypatch):
+    from scripts import qualify_release as gate
+
+    def timeout(command, **kwargs):
+        raise gate.subprocess.TimeoutExpired(command, timeout=1)
+
+    monkeypatch.setattr(gate.subprocess, "run", timeout)
+    file = "tests/test_unfinished.py"
+    run = gate.run_batches([[file]], collected_nodes={file + "::test_work"})
+    assert run["executed"] == run["passed_files"] == []
+    assert not run["passed"] and run["batches"][0]["missing_files"] == [file]
 
 
 def all_test_files() -> list[str]:
@@ -25,7 +73,7 @@ def test_a_source_change_selects_only_the_tests_that_execute_it():
     selected = select_tests_for_changes({"src/marvd_mcp/broker/store.py": "changed"}, root=REPO)
     assert "tests/test_broker_control_plane.py" in selected
     assert "tests/test_broker_service.py" in selected
-    assert "tests/test_consumer_observation.py" not in selected
+    assert "tests/test_dependency_closure.py" not in selected
     assert all(name.startswith("tests/test_") for name in selected)
     assert "tests/test_advanced_runtime.py" in all_test_files()  # no permanent exclusion
 
@@ -35,9 +83,11 @@ def test_unrelated_or_empty_changes_select_nothing():
     selected = select_tests_for_changes({"docs/architecture.md": "changed"}, root=REPO)
     # A flagged closure cannot prove independence, so exactly those tests are selected; a test with
     # a complete closure that does not touch the change stays out.
-    assert "tests/test_consumer_observation.py" not in selected
+    assert static_closure(REPO / "tests/test_consumer_observation.py", root=REPO).incomplete
+    assert "tests/test_consumer_observation.py" in selected
     assert "tests/test_dependency_closure.py" not in selected
-    assert all(static_closure(REPO / name, root=REPO).incomplete for name in selected)
+    verification_cache = ClosureCache()
+    assert all(verification_cache.get(REPO / name, REPO).incomplete for name in selected)
     assert set(selected) <= set(all_test_files())
 
 

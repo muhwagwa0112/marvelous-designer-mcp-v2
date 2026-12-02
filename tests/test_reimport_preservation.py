@@ -24,7 +24,9 @@ from md_draft import _import_json, restore_fabrics  # noqa: E402
 
 
 def panel():
-    return SimpleNamespace(name="Front", index=3, child={"dart": 5}, internals=[("dart", [], False)])
+    return SimpleNamespace(
+        name="Front", index=3, child={"dart": 5}, internals=[("dart", [], False)]
+    )
 
 
 def test_unavailable_preservation_refuses_import_before_any_native_call(tmp_path):
@@ -53,8 +55,9 @@ def test_reimport_discards_stale_indices_and_rebinds_all_after_verified_restore(
     class Adapter(ReimportPreservationAdapter):
         async def prepare(self, md, document, panels, fabrics):
             events.append("capture")
-            return PreparedReimport("plan", "doc", 1, 1, digest(document), "checkpoint",
-                                    PRESERVATION_SCOPES, "a" * 64)
+            return PreparedReimport(
+                "plan", "doc", 1, 1, digest(document), "checkpoint", PRESERVATION_SCOPES, "a" * 64
+            )
 
         async def guard(self, md, prepared):
             events.append("guard")
@@ -63,8 +66,14 @@ def test_reimport_discards_stale_indices_and_rebinds_all_after_verified_restore(
             events.append("restore")
             assert source.index is None and source.child == {}
             return VerifiedReimport(
-                "doc", 2, 2, {name: "passed" for name in PRESERVATION_SCOPES},
-                {"Front": 7}, {"Front": {"dart": 9}}, {"shell": 4}, "a" * 64,
+                "doc",
+                2,
+                2,
+                {name: "passed" for name in PRESERVATION_SCOPES},
+                {"Front": 7},
+                {"Front": {"dart": 9}},
+                {"shell": 4},
+                "a" * 64,
             )
 
     async def api(module, function, path, **kwargs):
@@ -93,10 +102,16 @@ def test_semantic_rebind_requires_unique_name_and_source_signature():
 
 def test_fold_binding_rejects_nearest_wrong_or_ambiguous_shape():
     def shape(offset):
-        return {"LineList": [{"PointList": [
-            {"Position": {"x": offset, "y": 0}},
-            {"Position": {"x": offset + 10, "y": 0}},
-        ]}]}
+        return {
+            "LineList": [
+                {
+                    "PointList": [
+                        {"Position": {"x": offset, "y": 0}},
+                        {"Position": {"x": offset + 10, "y": 0}},
+                    ]
+                }
+            ]
+        }
 
     expected = [(0, 0), (10, 0)]
     good = shape(0)

@@ -14,16 +14,25 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import make_zfab as mz  # noqa: E402
 
-COLUMNS = [('bend weft', 'fBuK_v2', 'fBuK'), ('bend warp', 'fBvK_v2', 'fBvK'), ('bend bias', 'fBLeftShearK_v2', 'fBhK'),
-           ('stretch weft', 'fSuK', None), ('stretch warp', 'fSvK', None), ('shear', 'fLeftShearK_v2', 'fLeftShearK'),
-           ('buckling ratio', 'fBuLR', None), ('buckling stiff', 'fBucklingStiffnessU', None),
-           ('density g/m2', 'fDensity', None), ('thick mm', 'fThickness', None), ('friction', 'fFriction', None),
-           ('damping', 'fIDS', None)]
+COLUMNS = [
+    ('bend weft', 'fBuK_v2', 'fBuK'),
+    ('bend warp', 'fBvK_v2', 'fBvK'),
+    ('bend bias', 'fBLeftShearK_v2', 'fBhK'),
+    ('stretch weft', 'fSuK', None),
+    ('stretch warp', 'fSvK', None),
+    ('shear', 'fLeftShearK_v2', 'fLeftShearK'),
+    ('buckling ratio', 'fBuLR', None),
+    ('buckling stiff', 'fBucklingStiffnessU', None),
+    ('density g/m2', 'fDensity', None),
+    ('thick mm', 'fThickness', None),
+    ('friction', 'fFriction', None),
+    ('damping', 'fIDS', None),
+]
 
 
 def first(data, key):
     pos = mz._positions(data, key)
-    return struct.unpack('<f', data[pos[0]:pos[0] + 4])[0] if pos else None
+    return struct.unpack('<f', data[pos[0] : pos[0] + 4])[0] if pos else None
 
 
 def row(path):
@@ -51,8 +60,11 @@ def fmt(v):
 
 
 def main():
-    folder = Path(sys.argv[1] if len(sys.argv) > 1 else
-                  'C:/Users/Public/Documents/MarvelousDesigner/New Assets/Fabric')
+    folder = Path(
+        sys.argv[1]
+        if len(sys.argv) > 1
+        else 'C:/Users/Public/Documents/MarvelousDesigner/New Assets/Fabric'
+    )
     print('| preset | ' + ' | '.join(c[0] for c in COLUMNS) + ' |')
     print('|---' * (len(COLUMNS) + 1) + '|')
     for p in sorted(folder.glob('*.zfab')):

@@ -98,13 +98,15 @@ def test_straight_lines_stay_straight():
 
 
 def test_closed_codec_preserves_closing_cubic_controls():
-    points = typed_points([
-        {"PointType": STRAIGHT, "Position": {"x": 0, "y": 0}},
-        {"PointType": STRAIGHT, "Position": {"x": 100, "y": 0}},
-        {"PointType": STRAIGHT, "Position": {"x": 100, "y": 100}},
-        {"PointType": BEZIER, "Position": {"x": 0, "y": 150}},
-        {"PointType": BEZIER, "Position": {"x": -50, "y": 50}},
-    ])
+    points = typed_points(
+        [
+            {"PointType": STRAIGHT, "Position": {"x": 0, "y": 0}},
+            {"PointType": STRAIGHT, "Position": {"x": 100, "y": 0}},
+            {"PointType": STRAIGHT, "Position": {"x": 100, "y": 100}},
+            {"PointType": BEZIER, "Position": {"x": 0, "y": 150}},
+            {"PointType": BEZIER, "Position": {"x": -50, "y": 50}},
+        ]
+    )
     compiled = segments(points, closed=True)
     assert len(compiled) == 3 and compiled[-1]["kind"] == "cubic"
     assert compiled[-1]["to"] == [0.0, 0.0]

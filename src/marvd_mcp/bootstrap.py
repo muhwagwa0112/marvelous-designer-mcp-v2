@@ -19,10 +19,10 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
         raise RuntimeError("Windows runtime requires Windows; use offline planning explicitly")
     from .config import STATE_ROOT
     from .ipc import DispatcherClient
-    from .process import dependency_status, find_md_instances, launch_md, select_instance
-    from .security import load_or_create_secret
     from .ordinary_garment import OrdinaryGarmentAuthoringFactory
     from .ordinary_garment_phases import OrdinaryGarmentPhaseFactory
+    from .process import dependency_status, find_md_instances, launch_md, select_instance
+    from .security import load_or_create_secret
 
     root = Path(state_root or STATE_ROOT)
     # Selecting MD scans every process and reads MD's environment; doing that once per call
@@ -77,8 +77,10 @@ def create_windows_runtime(state_root: Path | None = None) -> RuntimeContext:
         state_root=root,
         output_roots=(root / "artifacts",),
         mode="windows_legacy",
-        domain_factories={"garment_authoring": OrdinaryGarmentAuthoringFactory(),
-                          "ordinary_garment_phases": OrdinaryGarmentPhaseFactory()},
+        domain_factories={
+            "garment_authoring": OrdinaryGarmentAuthoringFactory(),
+            "ordinary_garment_phases": OrdinaryGarmentPhaseFactory(),
+        },
         dispatcher_factory=dispatcher_factory,
         ui_factory=ui_factory,
         instances=find_md_instances,
@@ -107,10 +109,13 @@ def create_v3_runtime(
     )
     from .generated_finalizer_source import build_installed_finalizer_sources
 
-    bridge.observation_adapters["generated_finalizer_sources_v1"] = build_installed_finalizer_sources(bridge)
+    bridge.observation_adapters["generated_finalizer_sources_v1"] = (
+        build_installed_finalizer_sources(bridge)
+    )
     if bridge.domain_profiles.get("generated_finalizer"):
-        from .installed_generated_bundle import GENERATED_BUNDLE
         from .generated_journey import install_generated_journey
+        from .installed_generated_bundle import GENERATED_BUNDLE
+
         install_generated_journey(bridge, installed_bundle=GENERATED_BUNDLE)
     from .domain_runtime import build_domain_factories
 

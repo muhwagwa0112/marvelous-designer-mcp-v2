@@ -6,6 +6,7 @@ of its writer. Legacy databases without this table retain their old behavior;
 generated disposition must separately verify that the loaded bundle contains
 this entry check before installing a fence or terminating a worker.
 """
+
 from .codec import digest
 from .protocol import InstanceIdentity
 
@@ -18,8 +19,7 @@ def physical_key(instance):
     value = instance.to_dict() if type(instance) is InstanceIdentity else instance
     value = InstanceIdentity.from_mapping(value).to_dict()
     # A new plugin nonce cannot make the same still-running process admissible.
-    return digest({key: value[key] for key in
-                   ("pid", "process_created_at", "executable_identity")})
+    return digest({key: value[key] for key in ("pid", "process_created_at", "executable_identity")})
 
 
 def require_runtime_not_fenced(db, instance):
@@ -31,7 +31,7 @@ def require_runtime_not_fenced(db, instance):
     if table[0] != "table":
         raise ValueError("GENERATED_RUNTIME_FENCE_SCHEMA_INVALID")
     columns = {row[1] for row in db.execute("PRAGMA table_info(generated_runtime_fences)")}
-    if not _COLUMNS <= columns:
+    if not columns >= _COLUMNS:
         raise ValueError("GENERATED_RUNTIME_FENCE_SCHEMA_INVALID")
     if db.execute("SELECT 1 FROM generated_runtime_fences WHERE physical_key=?", (key,)).fetchone():
         raise ValueError("GENERATED_WORKER_FENCED")

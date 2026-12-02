@@ -16,8 +16,16 @@ from pathlib import Path
 from .named_pipe import MAX_FRAME_BYTES, BrokerUnavailable, FrameRejected, call
 from .service import SCHEMA_VERSION, broker_ready, clear_descriptor, read_descriptor
 from .store import (
-    DEFAULT_EVENT_LIMIT, MAX_STATUS_WAIT_MS, MAX_SUBMIT_WAIT_MS, READ_FIELDS, RESULT_CHUNK_BYTES,
-    TERMINAL_STATES, JobStore, _bounded_int, _selection, broker_root,
+    DEFAULT_EVENT_LIMIT,
+    MAX_STATUS_WAIT_MS,
+    MAX_SUBMIT_WAIT_MS,
+    READ_FIELDS,
+    RESULT_CHUNK_BYTES,
+    TERMINAL_STATES,
+    JobStore,
+    _bounded_int,
+    _selection,
+    broker_root,
 )
 
 AUTOSTART_ENV = "MARVD_BROKER_AUTOSTART"
@@ -169,7 +177,12 @@ class BrokerClient:
         return answer
 
     def submit(
-        self, kind: str, request: dict, *, job_id: str | None = None, wait_ms: int = 0,
+        self,
+        kind: str,
+        request: dict,
+        *,
+        job_id: str | None = None,
+        wait_ms: int = 0,
     ) -> dict:
         _bounded_int(wait_ms, 0, MAX_SUBMIT_WAIT_MS, "JOB_WAIT_INVALID")
         args: dict = {"kind": kind, "request": request}
@@ -183,21 +196,35 @@ class BrokerClient:
         store = JobStore(self.root)
         if wait_ms:
             return store.wait_for_terminal(
-                identifier, wait_ms=wait_ms, max_bytes=self.max_frame_bytes,
+                identifier,
+                wait_ms=wait_ms,
+                max_bytes=self.max_frame_bytes,
                 fields=list(READ_FIELDS) if kind == "domain.read" else None,
             )
-        if "version" not in answer or any(key in answer for key in ("request", "result", "settled_receipts")):
+        if "version" not in answer or any(
+            key in answer for key in ("request", "result", "settled_receipts")
+        ):
             return store.public_status(identifier, max_bytes=self.max_frame_bytes)
         return answer
 
     def status(
-        self, job_id: str, *, wait_ms: int = 0, after_version: int | None = None,
-        detail: str = "summary", fields: list[str] | None = None,
+        self,
+        job_id: str,
+        *,
+        wait_ms: int = 0,
+        after_version: int | None = None,
+        detail: str = "summary",
+        fields: list[str] | None = None,
         steps: list[int] | None = None,
     ) -> dict:
         return self.control(
-            "status", job_id=job_id, wait_ms=wait_ms, after_version=after_version,
-            detail=detail, fields=fields, steps=steps,
+            "status",
+            job_id=job_id,
+            wait_ms=wait_ms,
+            after_version=after_version,
+            detail=detail,
+            fields=fields,
+            steps=steps,
         )
 
     def result(
@@ -214,7 +241,11 @@ class BrokerClient:
         )
 
     def events(
-        self, job_id: str, *, after: int = 0, limit: int = DEFAULT_EVENT_LIMIT,
+        self,
+        job_id: str,
+        *,
+        after: int = 0,
+        limit: int = DEFAULT_EVENT_LIMIT,
         cursor: int | None = None,
     ) -> dict:
         return self.control("events", job_id=job_id, after=after, limit=limit, cursor=cursor)
@@ -243,7 +274,9 @@ class BrokerClient:
         if op == "status":
             if set(args) - {"job_id", "wait_ms", "after_version", "detail", "fields", "steps"}:
                 raise ValueError("JOB_STATUS_ARGUMENT_INVALID")
-            wait_ms = _bounded_int(args.get("wait_ms", 0), 0, MAX_STATUS_WAIT_MS, "JOB_WAIT_INVALID")
+            wait_ms = _bounded_int(
+                args.get("wait_ms", 0), 0, MAX_STATUS_WAIT_MS, "JOB_WAIT_INVALID"
+            )
             if args.get("after_version") is not None:
                 _bounded_int(args["after_version"], 0, 2**63 - 1, "JOB_VERSION_INVALID")
             _selection(args.get("detail", "summary"), args.get("fields"), args.get("steps"))
@@ -266,8 +299,10 @@ class BrokerClient:
             try:
                 answer = self.request(op, wire_args, ensure=False)
                 if (
-                    op == "status" and answer.get("job_id")
-                    and args.get("wait_ms", 0) and args.get("after_version") is None
+                    op == "status"
+                    and answer.get("job_id")
+                    and args.get("wait_ms", 0)
+                    and args.get("after_version") is None
                     and answer.get("state") not in TERMINAL_STATES
                     and type(answer.get("version")) is int
                 ):
@@ -279,18 +314,29 @@ class BrokerClient:
                 # never resubmit work or repeat a cancellation to recover a reply.
                 if op in {"status", "cancel"} and (
                     answer.get("reason_code") in {"response_too_large", "frame_too_large"}
-                    or (answer.get("job_id") and (
-                        "version" not in answer
-                        or any(key in answer for key in ("request", "result", "settled_receipts"))
-                        or (op == "status" and answer.get("unchanged") and args.get("wait_ms", 0))
-                    ))
+                    or (
+                        answer.get("job_id")
+                        and (
+                            "version" not in answer
+                            or any(
+                                key in answer for key in ("request", "result", "settled_receipts")
+                            )
+                            or (
+                                op == "status"
+                                and answer.get("unchanged")
+                                and args.get("wait_ms", 0)
+                            )
+                        )
+                    )
                 ):
                     return local_status()
                 legacy_events = op == "events" and (
                     answer.get("reason_code") in {"response_too_large", "frame_too_large"}
                     or ("events" in answer and "next_cursor" not in answer)
                 )
-                if not legacy_events and not (op == "result" and answer.get("reason_code") == "op_unknown"):
+                if not legacy_events and not (
+                    op == "result" and answer.get("reason_code") == "op_unknown"
+                ):
                     return answer
             except BrokerUnavailable:
                 if op == "cancel":

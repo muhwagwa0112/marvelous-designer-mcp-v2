@@ -4,10 +4,10 @@ import json
 from datetime import UTC, datetime
 
 from marvd_mcp.atomic import atomic_write_json, read_json, sha256_file
+from marvd_mcp.bootstrap import create_windows_runtime
 from marvd_mcp.config import EVIDENCE_DIR, RUNTIME_UI_CATALOG_PATH, VERIFICATION_PATH
-from marvd_mcp.engine import Engine
 from marvd_mcp.process import select_instance, window_responsive
-from marvd_mcp.server import md_ui_catalog
+from marvd_mcp.server import create_server
 from marvd_mcp.verification import CapabilityVerificationStore
 
 
@@ -23,7 +23,15 @@ def main() -> None:
     if not window_responsive(pid):
         raise RuntimeError("Marvelous Designer window is not responsive before the live smoke")
 
-    engine = Engine()
+    server = create_server(create_windows_runtime())
+    try:
+        _exercise(server.marvd_exports, instance, pid)
+    finally:
+        server.close()
+
+
+def _exercise(exports, instance, pid):
+    engine = exports.engine
     results: dict[str, dict] = {}
     transaction_id = None
     created_index = None
@@ -120,7 +128,7 @@ def main() -> None:
         )
         transaction_id = None
 
-        ui_catalog = md_ui_catalog(pid=pid, persist=True, include_menus=True)
+        ui_catalog = exports.md_ui_catalog(pid=pid, persist=True, include_menus=True)
         if not ui_catalog.get("persisted") or not ui_catalog.get("controls"):
             raise RuntimeError("Runtime UI catalog was not persisted")
         results["ui_catalog"] = {
@@ -199,7 +207,7 @@ def main() -> None:
                 "status": "ok",
                 "receipt": str(receipt_path),
                 "sha256": sha256_file(receipt_path),
-                "coverage": Engine().registry.coverage(),
+                "coverage": engine.registry.coverage(),
             },
             ensure_ascii=False,
             indent=2,

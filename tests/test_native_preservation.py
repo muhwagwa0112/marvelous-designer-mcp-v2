@@ -6,49 +6,107 @@ from types import SimpleNamespace
 import pytest
 
 from marvd_mcp.contracts.registry import runtime_fingerprint
-from marvd_mcp.native_preservation import NativePreservationStateAdapter, _SIGNATURES
+from marvd_mcp.native_preservation import _SIGNATURES, NativePreservationStateAdapter
 from marvd_mcp.reimport_preservation import PreservationUnavailable, capture_diagnostics
 from marvd_mcp.scene.snapshots import ObservedSnapshot
 from marvd_mcp.shared.codec import NativeCodec, digest
 
 
 def adapter_boundary():
-    runtime = {"md_build": "2026.1.149.58486", "python_abi": "cpython-311",
-               "plugin_hash": "installed-source", "option_types": [], "modules": {}}
+    runtime = {
+        "md_build": "2026.1.149.58486",
+        "python_abi": "cpython-311",
+        "plugin_hash": "installed-source",
+        "option_types": [],
+        "modules": {},
+    }
     for (module, name), signature in _SIGNATURES.items():
         runtime["modules"].setdefault(module, {"functions": []})["functions"].append(
-            {"name": name, "signatures": [signature]})
+            {"name": name, "signatures": [signature]}
+        )
     fingerprint = runtime_fingerprint(runtime)
-    state = {"order": ["Front", "Back"], "layers": {"Front": 2, "Back": 4},
-             "assignments": {"Front": 0, "Back": 0}, "material": {"styleChipList": [{"color": "red"}]},
-             "writes": [], "journal": []}
+    state = {
+        "order": ["Front", "Back"],
+        "layers": {"Front": 2, "Back": 4},
+        "assignments": {"Front": 0, "Back": 0},
+        "material": {"styleChipList": [{"color": "red"}]},
+        "writes": [],
+        "journal": [],
+    }
 
     class Session:
         _runtime_snapshot = runtime
-        instance = SimpleNamespace(executable_identity="97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de")
+        instance = SimpleNamespace(
+            executable_identity="97854b7ca3a79f075e3ba2ed7fffde517cf9de983baff80b4a53afd003b878de"
+        )
 
         def binding(self, op):
             key = op["module"], op["function"]
-            return {"signature": _SIGNATURES[key], "runtime_fingerprint": fingerprint,
-                    "return_rule": "VoidReadback" if key[1] == "SetPatternLayer" else "GetterValue",
-                    "required_postconditions": ["pattern_layer_matches"]}
+            return {
+                "signature": _SIGNATURES[key],
+                "runtime_fingerprint": fingerprint,
+                "return_rule": "VoidReadback" if key[1] == "SetPatternLayer" else "GetterValue",
+                "required_postconditions": ["pattern_layer_matches"],
+            }
 
         def inspect(self):
             patterns = []
             for index, name in enumerate(state["order"]):
-                information = {"Pattern InputInformation": [{"Pattern index": index, "Pattern name": name,
-                    "Children Information": [{"Children shape count": 1},
-                        {"Shape type": "Base Line", "Shape index": "0",
-                         "PointList": [{"Point count": 2},
-                            {"Point index": 0, "Point positionX": len(name), "Point positionY": 0},
-                            {"Point index": 1, "Point positionX": len(name), "Point positionY": 10}],
-                         "LineList": [{"Line count": 1},
-                            {"Line index": 0, "Line type": "Straight type", "Line length": 10}]}]}]}
-                patterns.append({"index": index, "name": name, "information": information,
-                                 "fabric_index": state["assignments"][name], "resolution": "resolved"})
-            return ObservedSnapshot({"instance": {"pid": 1}, "document_id": "doc",
-                "runtime_fingerprint": fingerprint, "patterns": patterns,
-                "fabrics": [{"index": 0, "name": "Cotton"}]}, self)
+                information = {
+                    "Pattern InputInformation": [
+                        {
+                            "Pattern index": index,
+                            "Pattern name": name,
+                            "Children Information": [
+                                {"Children shape count": 1},
+                                {
+                                    "Shape type": "Base Line",
+                                    "Shape index": "0",
+                                    "PointList": [
+                                        {"Point count": 2},
+                                        {
+                                            "Point index": 0,
+                                            "Point positionX": len(name),
+                                            "Point positionY": 0,
+                                        },
+                                        {
+                                            "Point index": 1,
+                                            "Point positionX": len(name),
+                                            "Point positionY": 10,
+                                        },
+                                    ],
+                                    "LineList": [
+                                        {"Line count": 1},
+                                        {
+                                            "Line index": 0,
+                                            "Line type": "Straight type",
+                                            "Line length": 10,
+                                        },
+                                    ],
+                                },
+                            ],
+                        }
+                    ]
+                }
+                patterns.append(
+                    {
+                        "index": index,
+                        "name": name,
+                        "information": information,
+                        "fabric_index": state["assignments"][name],
+                        "resolution": "resolved",
+                    }
+                )
+            return ObservedSnapshot(
+                {
+                    "instance": {"pid": 1},
+                    "document_id": "doc",
+                    "runtime_fingerprint": fingerprint,
+                    "patterns": patterns,
+                    "fabrics": [{"index": 0, "name": "Cotton"}],
+                },
+                self,
+            )
 
         def target_guard(self, row, snapshot):
             return {"pattern": {"index": row["index"], "name": row["name"]}}
@@ -76,17 +134,27 @@ def adapter_boundary():
                 value = state["layers"][name]
             else:
                 value = state["assignments"][name]
-        return {"transport_state": "responded", "api_outcome": "success",
-                "postcondition_state": "passed", "effect_state": "applied" if fn == "SetPatternLayer" else "none",
-                "result": NativeCodec().encode(value)}
+        return {
+            "transport_state": "responded",
+            "api_outcome": "success",
+            "postcondition_state": "passed",
+            "effect_state": "applied" if fn == "SetPatternLayer" else "none",
+            "result": NativeCodec().encode(value),
+        }
 
-    context = SimpleNamespace(session=session, writer_lease=object(), checkpoint={"valid": True},
-                              stages=SimpleNamespace(execution_id="parent", call=call),
-                              identity=(digest({"pid": 1}), "doc"), require=lambda s: None, record={})
+    context = SimpleNamespace(
+        session=session,
+        writer_lease=object(),
+        checkpoint={"valid": True},
+        stages=SimpleNamespace(execution_id="parent", call=call),
+        identity=(digest({"pid": 1}), "doc"),
+        require=lambda s: None,
+        record={},
+    )
     return NativePreservationStateAdapter(context), state
 
 
-def test_partial_layer_restore_rebinds_indices_and_refuses_material_or_assignment_loss_before_write():
+def test_partial_layer_restore_rebinds_indices_and_refuses_material_or_assignment_loss():
     adapter, state = adapter_boundary()
     captured = adapter.capture()
     state["order"].reverse()

@@ -118,8 +118,10 @@ class Seg:
             return [{'kind': 'crossing', 't': max(0.0, min(1.0, t))}] if 0 <= t <= 1 else []
         d, c = v[0], 3 * (v[1] - v[0])
         b, a = 3 * (v[2] - 2 * v[1] + v[0]), v[3] - 3 * v[2] + 3 * v[1] - v[0]
+
         def f(t):
             return ((a * t + b) * t + c) * t + d
+
         critical = []
         if abs(a) <= eps:
             if abs(b) > eps:
@@ -226,11 +228,17 @@ class Panel:
 
     def _contour(self):
         from marvd_mcp.geometry.model import Contour, Point, Segment
+
         return Contour(
-            segments=tuple(Segment(id=str(i), start=Point(*s.p0), end=Point(*s.p3),
-                                   controls=() if s.kind == 'line' else
-                                   (Point(*s.c1), Point(*s.c2)))
-                           for i, s in enumerate(self.segs())),
+            segments=tuple(
+                Segment(
+                    id=str(i),
+                    start=Point(*s.p0),
+                    end=Point(*s.p3),
+                    controls=() if s.kind == 'line' else (Point(*s.c1), Point(*s.c2)),
+                )
+                for i, s in enumerate(self.segs())
+            ),
             closed=True,
             unit='mm',
         )
@@ -238,13 +246,19 @@ class Panel:
     def area(self):
         # Use the core polynomial Green integral, preserving the actual Bezier.
         from marvd_mcp.geometry.outline import signed_area as curve_area
+
         return curve_area(self._contour())
 
     def bounds(self):
         from marvd_mcp.geometry.outline import segment_bounds
+
         bounds = [segment_bounds(edge) for edge in self._contour().segments]
-        return (min(b[0] for b in bounds), min(b[1] for b in bounds),
-                max(b[2] for b in bounds), max(b[3] for b in bounds))
+        return (
+            min(b[0] for b in bounds),
+            min(b[1] for b in bounds),
+            max(b[2] for b in bounds),
+            max(b[3] for b in bounds),
+        )
 
     def edge_length(self, edge):
         return self.seg(edge).length()
@@ -379,8 +393,9 @@ def _cut(p, axis, value, low_name, high_name, low_edge, high_edge):
         hits = s.intersections(axis, value)
         if any(hit['kind'] == 'overlap' for hit in hits):
             raise ValueError(f'{p.name}: cut overlaps an outline edge')
-        ts = [hit['t'] for hit in hits
-              if hit['kind'] == 'crossing' and 1e-10 < hit['t'] < 1 - 1e-10]
+        ts = [
+            hit['t'] for hit in hits if hit['kind'] == 'crossing' and 1e-10 < hit['t'] < 1 - 1e-10
+        ]
         pieces, rest, used = [], s, 0.0
         for t in ts:
             local = (t - used) / (1 - used)
@@ -391,8 +406,7 @@ def _cut(p, axis, value, low_name, high_name, low_edge, high_edge):
         for q in pieces:
             # A tangent exactly at the midpoint does not move the whole edge to
             # the opposite half plane. Pick the most separated interior sample.
-            mid = max((q.point(t)[axis] for t in (0.25, 0.5, 0.75)),
-                      key=lambda x: abs(x - value))
+            mid = max((q.point(t)[axis] for t in (0.25, 0.5, 0.75)), key=lambda x: abs(x - value))
             parts.append((q, 'lo' if mid < value else 'hi'))
     sides = {}
     if {side for _, side in parts} != {'lo', 'hi'}:
@@ -426,8 +440,9 @@ def _cut(p, axis, value, low_name, high_name, low_edge, high_edge):
             extra=dict(p.extra),
         )
     before_area = p.area()
-    if not math.isclose(sides['lo'].area() + sides['hi'].area(), before_area,
-                        rel_tol=1e-9, abs_tol=1e-6):
+    if not math.isclose(
+        sides['lo'].area() + sides['hi'].area(), before_area, rel_tol=1e-9, abs_tol=1e-6
+    ):
         raise ValueError(f'{p.name}: cut did not preserve the Bezier area')
     return sides['lo'], sides['hi']
 
@@ -554,7 +569,9 @@ def check_seams(seams, tol=0.02, allow=()):
         if ranges:
             (sa, ta), (sb, tb) = ranges
             if not (0 <= sa < ta <= 1 and 0 <= sb < tb <= 1):
-                raise ValueError(f'{a.name}:{ea} / {b.name}:{eb}: ranges must be 0 <= start < end <= 1')
+                raise ValueError(
+                    f'{a.name}:{ea} / {b.name}:{eb}: ranges must be 0 <= start < end <= 1'
+                )
             la, lb = la * (ta - sa), lb * (tb - sb)
         key = {(a.name, str(ea)), (b.name, str(eb))}
         if key & {(n, str(e)) for n, e in allow}:

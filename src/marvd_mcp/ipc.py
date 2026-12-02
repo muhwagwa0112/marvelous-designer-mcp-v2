@@ -8,8 +8,8 @@ import os
 import time
 import uuid
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +42,7 @@ class DispatchPreparationError(RuntimeError):
         super().__init__(result["error"])
         self.result = result
 
+
 _DIALOG_CACHE: dict[tuple[int, bool], tuple[float, list[dict[str, Any]]]] = {}
 _DIALOG_CACHE_SECONDS = 5.0
 
@@ -69,6 +70,20 @@ def _dialogs_of(pid: int | None, *, detail: bool = False) -> list[dict[str, Any]
         dialogs = []
     _DIALOG_CACHE[key] = (now, dialogs)
     return dialogs
+
+
+def _modal_refusal(pid):
+    dialogs = _dialogs_of(pid)
+    titles = ", ".join(repr(row["title"]) for row in dialogs if row.get("title"))
+    error = "MD_MODAL_DIALOG_OPEN: Marvelous Designer is showing a modal dialog"
+    if titles:
+        error += f" ({titles})"
+    return {
+        "error": error + ". Close the dialog in MD before submitting.",
+        "transport_state": "modal_dialog",
+        "reason_code": "MD_MODAL_DIALOG_OPEN",
+        "dialogs": dialogs,
+    }
 
 
 def _dialog_action(dialogs: list[dict[str, Any]]) -> str:
@@ -571,8 +586,13 @@ class DispatcherClient:
         raise TimeoutError("Resident dispatcher pump bootstrap timed out")
 
     def prepare_request(
-        self, operation: DispatchOperation, risk: Risk, *, ownership_context=None,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS, confirmation_token=None,
+        self,
+        operation: DispatchOperation,
+        risk: Risk,
+        *,
+        ownership_context=None,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        confirmation_token=None,
         expected_scene_fingerprint=None,
     ) -> PreparedDispatch:
         """Resolve the physical pump and sign once; never publish native work."""
@@ -581,31 +601,56 @@ class DispatcherClient:
         if isinstance(timeout, bool) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("Timeout must be positive and finite")
         request_id = str(uuid.uuid4())
-        deadline = time.monotonic() + timeout
+        started = time.monotonic()
+        deadline = started + timeout
 
         def refuse(error, **fields):
-            raise DispatchPreparationError({
-                "status": "precondition_failed", "request_id": request_id,
-                "capability_id": operation.capability_id,
-                "route": "python_api" if operation.kind == "api" else "workflow",
-                "changed": False, "native_started": False, "effect_state": "none",
-                "result": None, "error": error, **fields,
-            })
+            raise DispatchPreparationError(
+                {
+                    "status": "precondition_failed",
+                    "request_id": request_id,
+                    "capability_id": operation.capability_id,
+                    "route": "python_api" if operation.kind == "api" else "workflow",
+                    "changed": False,
+                    "native_started": False,
+                    "effect_state": "none",
+                    "result": None,
+                    "duration_ms": int((time.monotonic() - started) * 1000),
+                    "error": error,
+                    **fields,
+                }
+            )
 
-        pending = [row for row in self.pending()
-                   if row["transport_state"] not in {"target_exited", "target_replaced"}]
+        pending = [
+            row
+            for row in self.pending()
+            if row["transport_state"] not in {"target_exited", "target_replaced"}
+        ]
         if pending:
-            refuse("NATIVE_BUSY: observe unsettled requests before fresh dispatch",
-                   transport_state="native_busy", pending_request_ids=[r["request_id"] for r in pending])
+            refuse(
+                "NATIVE_BUSY: observe unsettled requests before fresh dispatch",
+                transport_state="native_busy",
+                pending_request_ids=[r["request_id"] for r in pending],
+            )
         if self._process_state(self.pid, None) == "exited":
-            refuse("TARGET_EXITED: target process is no longer running", transport_state="target_exited")
+            refuse(
+                "TARGET_EXITED: target process is no longer running",
+                transport_state="target_exited",
+            )
         request = DispatchRequest(
-            request_id=request_id, session_id=self.session_id, target_pid=self.pid,
-            deadline_at=datetime.now(UTC) + timedelta(seconds=timeout), operation=operation,
-            risk=risk, confirmation_token=confirmation_token,
+            request_id=request_id,
+            session_id=self.session_id,
+            target_pid=self.pid,
+            deadline_at=datetime.now(UTC) + timedelta(seconds=timeout),
+            operation=operation,
+            risk=risk,
+            confirmation_token=confirmation_token,
             expected_scene_fingerprint=expected_scene_fingerprint,
-            **({"authoring_context_version": 1, "authoring_context": ownership_context}
-               if ownership_context is not None else {}),
+            **(
+                {"authoring_context_version": 1, "authoring_context": ownership_context}
+                if ownership_context is not None
+                else {}
+            ),
         )
         payload = request.model_dump(mode="json", exclude_none=False)
         if ownership_context is None:
@@ -618,33 +663,45 @@ class DispatcherClient:
             try:
                 pump = self._ensure_pump(request_id, deadline)
                 if pump.get("busy"):
-                    pump = self._wait_not_busy(pump, min(0.5, max(0, deadline-time.monotonic())))
+                    pump = self._wait_not_busy(pump, min(0.5, max(0, deadline - time.monotonic())))
             except Exception as error:
                 refuse(f"Pump bootstrap failed: {type(error).__name__}: {error}")
             if pump.get("busy"):
-                refuse("NATIVE_BUSY: the authenticated dispatcher is executing", transport_state="native_busy")
+                refuse(
+                    "NATIVE_BUSY: the authenticated dispatcher is executing",
+                    transport_state="native_busy",
+                )
             if pump.get("modal"):
-                refuse("MD_MODAL_DIALOG_OPEN: close the MD dialog before submitting",
-                       transport_state="modal_dialog", reason_code="MD_MODAL_DIALOG_OPEN")
+                refuse(**_modal_refusal(self.pid))
             payload["target_instance"] = pump["instance"]
         if time.monotonic() >= deadline:
             refuse("Deadline expired before preparation")
         json.dumps(payload, allow_nan=False)
         payload["signature"] = sign_mapping(payload, self.secret)
         from .atomic import canonical_json_bytes
+
         encoded = canonical_json_bytes(payload)
         if len(encoded) > MAX_REQUEST_BYTES:
             refuse("Request exceeds dispatcher size limit")
         return PreparedDispatch(encoded)
 
     def submit(
-        self, operation: DispatchOperation, risk: Risk, *, timeout=DEFAULT_TIMEOUT_SECONDS,
-        confirmation_token=None, expected_scene_fingerprint=None, ownership_context=None,
+        self,
+        operation: DispatchOperation,
+        risk: Risk,
+        *,
+        timeout=DEFAULT_TIMEOUT_SECONDS,
+        confirmation_token=None,
+        expected_scene_fingerprint=None,
+        ownership_context=None,
         journal_dispatch_id=None,
     ) -> dict[str, Any]:
         try:
             prepared = self.prepare_request(
-                operation, risk, timeout=timeout, confirmation_token=confirmation_token,
+                operation,
+                risk,
+                timeout=timeout,
+                confirmation_token=confirmation_token,
                 expected_scene_fingerprint=expected_scene_fingerprint,
                 ownership_context=ownership_context,
             )
@@ -722,14 +779,18 @@ class DispatcherClient:
                 return outcome("AUTHORING_JOURNAL_REQUIRED", False)
             from .broker.store import JobStore
             from .shared.codec import digest
+
             journal = JobStore()
             with journal.connect() as connection:
                 row = connection.execute(
                     "SELECT * FROM authoring_dispatches WHERE id=?", (journal_dispatch_id,)
                 ).fetchone()
-            if (row is None or row["state"] != "prepared"
-                    or row["request_id"] != request_id
-                    or row["request_sha256"] != digest(payload)):
+            if (
+                row is None
+                or row["state"] != "prepared"
+                or row["request_id"] != request_id
+                or row["request_sha256"] != digest(payload)
+            ):
                 return outcome("AUTHORING_JOURNAL_MISMATCH", False)
         elif journal_dispatch_id is not None:
             return outcome("AUTHORING_CONTEXT_REQUIRED", False)
@@ -776,20 +837,9 @@ class DispatcherClient:
                     if pump.get("modal"):
                         # MD drains nothing while a modal dialog is open; publishing now would
                         # only wait out the whole timeout and leave an unsettled request.
-                        dialogs = _dialogs_of(self.pid)
-                        titles = ", ".join(
-                            repr(d.get("title", "")) for d in dialogs if d.get("title")
-                        )
-                        result = outcome(
-                            "MD_MODAL_DIALOG_OPEN: Marvelous Designer is showing a modal dialog"
-                            + (f" ({titles})" if titles else "")
-                            + "; nothing was sent. Ask the user to close it in MD, then retry.",
-                            False,
-                        )
-                        result["transport_state"] = "modal_dialog"
-                        result["reason_code"] = "MD_MODAL_DIALOG_OPEN"
-                        if dialogs:
-                            result["dialogs"] = dialogs
+                        fields = _modal_refusal(self.pid)
+                        result = outcome(fields["error"], False)
+                        result.update(fields)
                         return result
                 if len(json.dumps(payload, ensure_ascii=False).encode("utf-8")) > MAX_REQUEST_BYTES:
                     return outcome("Request exceeds dispatcher size limit", False)
@@ -802,7 +852,9 @@ class DispatcherClient:
                 try:
                     atomic_write_json(staged_path, payload)
                     if journal is not None:
-                        journal.mark_dispatch(journal_dispatch_id, "publishing", expected_version=row["version"])
+                        journal.mark_dispatch(
+                            journal_dispatch_id, "publishing", expected_version=row["version"]
+                        )
                     self._write_phase(payload, "publishing")
                     # No fallible cleanup follows this commit inside the try. If replace
                     # raises, this request was never made visible to the native queue.
@@ -825,9 +877,13 @@ class DispatcherClient:
                     # If this write fails the signed publishing marker remains uncertain;
                     # never re-publish to try to repair the journal.
                     try:
-                        journal.mark_dispatch(journal_dispatch_id, "published", expected_version=row["version"] + 1)
+                        journal.mark_dispatch(
+                            journal_dispatch_id, "published", expected_version=row["version"] + 1
+                        )
                     except Exception as error:
-                        return outcome(f"Publication journal uncertain: {type(error).__name__}", True)
+                        return outcome(
+                            f"Publication journal uncertain: {type(error).__name__}", True
+                        )
                 try:
                     if self.trigger is not None:
                         self.trigger(request_id)

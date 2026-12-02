@@ -99,13 +99,17 @@ async def build_garment(md, name):
     await seam_coverage(md, pieces)
     groups = await garment_groups(md, pieces)
     if len(groups) > 1:
-        print(f'WARNING {name}: pieces form {len(groups)} unconnected groups '
-              f'{[g[:3] for g in groups]} - a missing seam, unless a part is meant to be loose',
-              flush=True)
+        print(
+            f'WARNING {name}: pieces form {len(groups)} unconnected groups '
+            f'{[g[:3] for g in groups]} - a missing seam, unless a part is meant to be loose',
+            flush=True,
+        )
     if hasattr(mod, 'finish'):
         await mod.finish(md, pieces)
-    layout = {p.name: {'index': p.index, 'offset': p.offset, 'edges': [e[0] for e in p.edges]}
-              for p in pieces}
+    layout = {
+        p.name: {'index': p.index, 'offset': p.offset, 'edges': [e[0] for e in p.edges]}
+        for p in pieces
+    }
     (WORK / 'layout').mkdir(exist_ok=True)
     (WORK / 'layout' / f'{name}.json').write_text(json.dumps(layout, indent=1), encoding='utf-8')
     print('BUILT', name, len(pieces), 'pieces', len(seams), 'seams', flush=True)
@@ -133,25 +137,46 @@ async def main(md):
             i += 1
         elif key in ('freeze', 'unfreeze'):
             wanted = prefixes_of(rest)
-            n = await for_patterns(md, lambda name: name.startswith(wanted), 'pattern_api',
-                                   'SetPatternFreeze', key == 'freeze')
+            n = await for_patterns(
+                md,
+                lambda name: name.startswith(wanted),
+                'pattern_api',
+                'SetPatternFreeze',
+                key == 'freeze',
+            )
             print(key.upper(), rest, n, flush=True)
         elif key in ('strengthen', 'unstrengthen'):
             wanted = prefixes_of(rest)
-            n = await for_patterns(md, lambda name: name.startswith(wanted), 'pattern_api',
-                                   'SetPatternStrengthen', key == 'strengthen')
+            n = await for_patterns(
+                md,
+                lambda name: name.startswith(wanted),
+                'pattern_api',
+                'SetPatternStrengthen',
+                key == 'strengthen',
+            )
             print(key.upper(), rest, n, flush=True)
         elif key == 'solidify':
-            n = await for_patterns(md, lambda name: rest in name, 'pattern_api',
-                                   'SetPatternPieceSolidify', True)
+            n = await for_patterns(
+                md, lambda name: rest in name, 'pattern_api', 'SetPatternPieceSolidify', True
+            )
             print('SOLIDIFY', rest, n, flush=True)
         elif key == 'shrink':
             group, width, *height = rest.split(':')
             wanted = prefixes_of(group)
-            await for_patterns(md, lambda name: name.startswith(wanted), 'pattern_api',
-                               'SetWidthShrinkagePercentage', float(width))
-            await for_patterns(md, lambda name: name.startswith(wanted), 'pattern_api',
-                               'SetHeightShrinkagePercentage', float(height[0] if height else 100))
+            await for_patterns(
+                md,
+                lambda name: name.startswith(wanted),
+                'pattern_api',
+                'SetWidthShrinkagePercentage',
+                float(width),
+            )
+            await for_patterns(
+                md,
+                lambda name: name.startswith(wanted),
+                'pattern_api',
+                'SetHeightShrinkagePercentage',
+                float(height[0] if height else 100),
+            )
             print('SHRINK', rest, flush=True)
         elif key == 'delete':
             wanted = prefixes_of(rest)
@@ -171,8 +196,10 @@ async def main(md):
             group, schedule = rest.split(':', 1)
             wanted = prefixes_of(group)
             idx = [v for n, v in (await md.patterns()).items() if n.startswith(wanted)]
-            plan = [tuple(float(x) if j == 0 else int(x) for j, x in enumerate(s.split('/')))
-                    for s in schedule.split(',')]
+            plan = [
+                tuple(float(x) if j == 0 else int(x) for j, x in enumerate(s.split('/')))
+                for s in schedule.split(',')
+            ]
             await refine(md, idx, schedule=plan)
         elif key == 'bounds':
             for name, b in (await md.bounds(rest)).items():
@@ -183,8 +210,10 @@ async def main(md):
         elif key == 'qa':
             result = await qa(md, rest)
             if result.get('quality_state') != 'pass':
-                raise RuntimeError('Quality requirements are not satisfied: ' +
-                                   str(result.get('quality_state', 'unknown')))
+                raise RuntimeError(
+                    'Quality requirements are not satisfied: '
+                    + str(result.get('quality_state', 'unknown'))
+                )
         else:
             await build_garment(md, step)
 

@@ -11,10 +11,10 @@ from pydantic import ValidationError
 
 from .atomic import atomic_write_json, read_json
 from .config import DRAFTS_DIR
-from .models import DraftPanel, DraftPoint, PatternDraftV1
 from .geometry.curve_codec import BEZIER, POLYLINE, STRAIGHT, TypedPoint, contour
 from .geometry.model import GeometryError, GeometryTolerance, Point
 from .geometry.outline import arc_length, flatten, segment_bounds, validate_path
+from .models import DraftPanel, DraftPoint, PatternDraftV1
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 MAX_IMAGE_BYTES = 25 * 1024 * 1024
@@ -66,18 +66,23 @@ def polygon_area(points: list[tuple[float, float]]) -> float:
 
 def validate_panel(panel: DraftPanel) -> list[str]:
     try:
-        span = max(max(p.x for p in panel.outline) - min(p.x for p in panel.outline),
-                   max(p.y for p in panel.outline) - min(p.y for p in panel.outline), 1e-6)
-        tolerance = GeometryTolerance(length_mm=span * 1e-9, area_mm2=span * span * 1e-9,
-                                      curve_validation_mm=span * 1e-5)
+        span = max(
+            max(p.x for p in panel.outline) - min(p.x for p in panel.outline),
+            max(p.y for p in panel.outline) - min(p.y for p in panel.outline),
+            1e-6,
+        )
+        tolerance = GeometryTolerance(
+            length_mm=span * 1e-9, area_mm2=span * span * 1e-9, curve_validation_mm=span * 1e-5
+        )
         validate_path(_logical(panel.outline, closed=True), tolerance=tolerance)
         for line in panel.internal_lines:
             validate_path(_logical(line.points, closed=line.closed), tolerance=tolerance)
         return []
     except GeometryError as error:
-        message = {"ZERO_AREA": "outline area is zero",
-                   "SELF_INTERSECTION_OR_TOUCH": "outline self-intersects"}.get(
-                       error.reason_code, error.reason_code)
+        message = {
+            "ZERO_AREA": "outline area is zero",
+            "SELF_INTERSECTION_OR_TOUCH": "outline self-intersects",
+        }.get(error.reason_code, error.reason_code)
         return [f"{panel.id}: {message}"]
 
 
@@ -113,14 +118,20 @@ def validate_draft(draft: PatternDraftV1) -> list[str]:
         if seam.allowed_length_ratio is not None:
             lo, hi = seam.allowed_length_ratio
             if not (math.isfinite(lo) and math.isfinite(hi) and 0 < lo <= hi):
-                errors.append(f"{seam.name}: allowed_length_ratio must be positive finite [min,max]")
+                errors.append(
+                    f"{seam.name}: allowed_length_ratio must be positive finite [min,max]"
+                )
     return errors
 
 
 def _bounds(points: list[DraftPoint]) -> tuple[float, float, float, float]:
     bounds = [segment_bounds(segment) for segment in _logical(points).segments]
-    return (min(b[0] for b in bounds), min(b[1] for b in bounds),
-            max(b[2] for b in bounds), max(b[3] for b in bounds))
+    return (
+        min(b[0] for b in bounds),
+        min(b[1] for b in bounds),
+        max(b[2] for b in bounds),
+        max(b[3] for b in bounds),
+    )
 
 
 def _measurement_width(panel: DraftPanel, measurements: dict[str, float]) -> float:
@@ -129,7 +140,9 @@ def _measurement_width(panel: DraftPanel, measurements: dict[str, float]) -> flo
     if panel.body_anchor == "free":
         raise ValueError(f"{panel.id}: free panels require target_width_mm")
     if panel.body_anchor == "shoulder":
-        raise ValueError(f"{panel.id}: shoulder requires an explicit target_width_mm or measurement constraint")
+        raise ValueError(
+            f"{panel.id}: shoulder requires an explicit target_width_mm or measurement constraint"
+        )
     key = f"{panel.body_anchor}_mm"
     return measurements[key] * panel.circumference_fraction * (1.0 + EASE[panel.ease_class])
 
@@ -244,12 +257,18 @@ def scale_draft(draft: PatternDraftV1, measurements: dict[str, float]) -> dict[s
         # 0.002 mm is the two arc-length approximation bounds, not design ease.
         numerical = 0.002 / min(lengths)
         if ratio < lo - numerical or ratio > hi + numerical:
-            raise ValueError(f"{seam.name}: seam length mismatch; ratio {ratio:.6g} outside [{lo}, {hi}]")
+            raise ValueError(
+                f"{seam.name}: seam length mismatch; ratio {ratio:.6g} outside [{lo}, {hi}]"
+            )
     scaled["curve_contract"] = "logical_line_cubic_v1"
     scaled["requires_curve_binding"] = any(
         point[2] != 0 for panel in panels for point in panel["points"]
-    ) or any(point[2] != 0 for panel in panels for line in panel["internal_lines"]
-             for point in line["points"])
+    ) or any(
+        point[2] != 0
+        for panel in panels
+        for line in panel["internal_lines"]
+        for point in line["points"]
+    )
     return scaled
 
 
@@ -365,13 +384,21 @@ class PatternDraftStore:
         directory = self._dir(draft_id)
         paths_by_panel = []
         for panel in scaled["panels"]:
-            paths_by_panel.append((
-                _scaled_logical(panel["points"]),
-                [_scaled_logical(line["points"], closed=line["closed"])
-                 for line in panel["internal_lines"]],
-            ))
-        all_bounds = [segment_bounds(edge) for outline, internals in paths_by_panel
-                      for path in (outline, *internals) for edge in path.segments]
+            paths_by_panel.append(
+                (
+                    _scaled_logical(panel["points"]),
+                    [
+                        _scaled_logical(line["points"], closed=line["closed"])
+                        for line in panel["internal_lines"]
+                    ],
+                )
+            )
+        all_bounds = [
+            segment_bounds(edge)
+            for outline, internals in paths_by_panel
+            for path in (outline, *internals)
+            for edge in path.segments
+        ]
         min_x, min_y = min(b[0] for b in all_bounds), min(b[1] for b in all_bounds)
         max_x, max_y = max(b[2] for b in all_bounds), max(b[3] for b in all_bounds)
         padding_mm = 10.0
@@ -386,6 +413,7 @@ class PatternDraftStore:
             def pair(point):
                 x, y = project((point.x, point.y))
                 return f"{x:.6f},{y:.6f}"
+
             commands = ["M " + pair(path.segments[0].start)]
             for edge in path.segments:
                 if edge.controls:
@@ -399,15 +427,17 @@ class PatternDraftStore:
         def raster_points(path):
             points = [point for edge in path.segments for point in flatten(edge, 0.05)[:-1]]
             points.append(path.segments[-1].end)
-            return [(x * scale, y * scale) for x, y in
-                    (project((point.x, point.y)) for point in points)]
+            return [
+                (x * scale, y * scale) for x, y in (project((point.x, point.y)) for point in points)
+            ]
 
         svg_path = directory / "preview.svg"
         paths = []
         for panel, (outline, internals) in zip(scaled["panels"], paths_by_panel, strict=True):
             stroke = "#d97706" if float(panel["confidence"]) < 0.6 else "black"
             paths.append(
-                f'<path d="{svg_path_data(outline)}" fill="none" stroke="{stroke}" stroke-width="1" />'
+                f'<path d="{svg_path_data(outline)}" fill="none" '
+                f'stroke="{stroke}" stroke-width="1" />'
             )
             for path in internals:
                 paths.append(

@@ -60,6 +60,7 @@ def analyze_output_path(
     if function == "ConvertPatternJSONToCPX":
         # arg0 is the source JSON, never the output destination.
         from .shared.pattern_exchange import raw_exchange_paths
+
         try:
             destination = raw_exchange_paths(function, args, kwargs)[1]
         except ValueError as error:
@@ -70,7 +71,8 @@ def analyze_output_path(
     else:
         candidates = [item for item in args if isinstance(item, str)]
         candidates.extend(
-            value for key, value in kwargs.items()
+            value
+            for key, value in kwargs.items()
             if isinstance(value, str) and ("path" in key.lower() or "file" in key.lower())
         )
     if not candidates:

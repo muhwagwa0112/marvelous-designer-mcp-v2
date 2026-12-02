@@ -1,9 +1,9 @@
 """Registration must not require or create generated-batch approval authority."""
 
+import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import unittest
 
 from marvd_mcp.generated_acquisition import InstalledGeneratedAcquisitionSource
 
@@ -19,7 +19,7 @@ class GeneratedAcquisitionRegistrationTests(unittest.TestCase):
             self.assertFalse(bridge.root.exists())
             self.assertFalse(bridge.authority_root.exists())
             with self.assertRaises(FileNotFoundError) as missing:
-                source.store
+                _ = source.store
             self.assertEqual(Path(missing.exception.filename), bridge.root / "secret.bin")
             self.assertFalse((bridge.root / "secret.bin").exists())
 

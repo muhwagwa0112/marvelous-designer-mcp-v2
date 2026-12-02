@@ -42,7 +42,9 @@ def client(root):
 def test_modal_dialog_fails_fast_without_publishing(tmp_path, alive, monkeypatch):
     target = client(tmp_path)
     target._ensure_pump = lambda request_id, deadline: {
-        "instance": INSTANCE, "busy": False, "modal": True,
+        "instance": INSTANCE,
+        "busy": False,
+        "modal": True,
     }
     monkeypatch.setattr(ipc, "_dialogs_of", lambda pid, detail=False: [{"title": "Warning"}])
     result = target.submit(MUTATE, Risk.MUTATING, timeout=30)
@@ -58,7 +60,11 @@ def test_a_busy_flag_that_clears_does_not_refuse(tmp_path, alive, monkeypatch):
     target = client(tmp_path)
     target._ensure_pump = lambda request_id, deadline: {"instance": INSTANCE, "busy": True}
     reads = iter([{"instance": INSTANCE, "busy": True}, {"instance": INSTANCE, "busy": False}])
-    monkeypatch.setattr(DispatcherClient, "_read_pump", lambda self: next(reads, None))
+    monkeypatch.setattr(
+        DispatcherClient,
+        "_read_pump",
+        lambda self: next(reads, {"instance": INSTANCE, "busy": False}),
+    )
     monkeypatch.setattr(pump_protocol, "wake_pump", lambda info: True)
     result = target.submit(MUTATE, Risk.MUTATING, timeout=0.3)
     # Published and then unanswered (no MD here), instead of refused as NATIVE_BUSY.

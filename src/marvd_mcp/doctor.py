@@ -278,9 +278,12 @@ def report(deployment_path: Path | None = None) -> dict[str, Any]:
     from .marshalling import audit_marshalling_contract
 
     engine = Engine(create_windows_runtime())
-    status = engine.status()
+    try:
+        status = engine.status(details=True)
+        coverage = engine.registry.coverage()
+    finally:
+        engine.close()
     verification = read_json(VERIFICATION_PATH, {}) or {}
-    coverage = engine.registry.coverage()
     marshalling = audit_marshalling_contract()
     from .install import _codex_command
 
@@ -308,22 +311,30 @@ def report(deployment_path: Path | None = None) -> dict[str, Any]:
         ),
     }
     dispatcher_registered = bool(status.get("result", {}).get("dispatcher", {}).get("registered"))
-    expected_python = str(Path(sys.executable).resolve())
 
-    def is_v2_server(value: dict[str, Any]) -> bool:
-        if value["exit_code"] != 0:
-            return False
-        configured = json.loads(value["stdout"])
+    def is_v2_server(configured: dict[str, Any]) -> bool:
         transport = configured.get("transport", {})
-        command = str(Path(transport.get("command", "")).resolve())
-        return command == expected_python and transport.get("args") == ["-m", "marvd_mcp"]
+        command = transport.get("command")
+        return (
+            configured.get("enabled") is not False
+            and transport.get("type") in {None, "stdio"}
+            and isinstance(command, str)
+            and Path(command).is_absolute()
+            and Path(command).resolve() == Path(sys.executable).resolve()
+            and transport.get("args")
+            in (["-m", "marvd_mcp"], ["-m", "marvd_mcp", "--runtime", "authoring"])
+        )
 
-    main_configured = is_v2_server(main)
-    shadow_configured = is_v2_server(shadow)
-    active_mcp = (
-        "marvelous-designer"
-        if main_configured
-        else ("marvelous-designer-v2" if shadow_configured else None)
+    registered = _codex_command("mcp", "list", "--json", check=False)
+    entries = json.loads(registered.stdout) if registered.returncode == 0 else []
+    names = {row["name"] for row in entries if is_v2_server(row)}
+    active_mcp = next(
+        (
+            name
+            for name in ("marvelous-designer", "marvelous-designer-v2", *sorted(names))
+            if name in names
+        ),
+        None,
     )
     operational_ready = all(
         (

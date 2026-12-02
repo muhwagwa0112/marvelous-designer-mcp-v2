@@ -70,9 +70,15 @@ def build_static_avatar_profile(runtime, *, profile_id='static_obj'):
     options = [
         row for row in runtime.get('option_types', ()) if row.get('name') == 'ImportExportOption'
     ]
-    observed = (
-        {row.get('name'): row for row in options[0].get('fields', ())} if len(options) == 1 else {}
+    fields = options[0].get('fields') if len(options) == 1 else None
+    # Ordinary discovery lists descriptor names without constructing the DTO.
+    # Preserve which fields exist, but require independent typed observations.
+    if isinstance(fields, list) and all(isinstance(item, str) for item in fields):
+        fields = [{'name': name} for name in fields]
+    valid_fields = isinstance(fields, list) and all(
+        isinstance(row, dict) and isinstance(row.get('name'), str) for row in fields
     )
+    observed = {row['name']: row for row in fields} if valid_fields else {}
     missing = [
         name
         for name, kind in _ESSENTIAL.items()
@@ -88,7 +94,7 @@ def build_static_avatar_profile(runtime, *, profile_id='static_obj'):
         'unprobed_fields': [name for name in missing if name not in observed],
         'field_observations': {name: deepcopy(observed.get(name)) for name in missing},
     }
-    if len(options) != 1 or len(observed) != len(options[0].get('fields', ())):
+    if not valid_fields or len(observed) != len(fields):
         return {**base, 'reason_code': 'STATIC_OBJ_IMPORT_OPTION_SCHEMA_CHANGED'}
     if len(functions) != 1 or functions[0].get('signatures') != [SIGNATURE]:
         return {**base, 'reason_code': 'STATIC_OBJ_IMPORT_SIGNATURE_UNOBSERVED'}

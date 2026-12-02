@@ -99,3 +99,35 @@ def grant_mutation(tmp_path):
         }
 
     return _grant
+
+
+@pytest.fixture
+def simulation_contract(monkeypatch):
+    """Install an in-memory exact-build record for a synthetic SDK."""
+    from marvd_mcp.shared import build_qualification as builds
+    from marvd_mcp.shared.codec import canonical_bytes
+    from marvd_mcp.simulation_completion import CONTROL_SIGNATURES
+
+    def install(session, runtime):
+        record = builds.InstalledBuildContract(
+            "garment_simulation_control_v1",
+            session.instance.to_dict()["executable_identity"],
+            runtime["md_build"],
+            runtime["python_abi"],
+            builds.DISPATCHER_VERSION,
+            builds.SOURCE_VERSION,
+            builds.signature_rows(builds.runtime_signatures(runtime, CONTROL_SIGNATURES)),
+            canonical_bytes(
+                {
+                    "execution_model": "synchronous_bounded_cpu_chunks",
+                    "quality_pairs": [[2, 0]],
+                    "max_call_steps": 10,
+                    "validation_receipts": ["offline-test-fixture"],
+                }
+            ).decode(),
+            "offline-test-fixture",
+        )
+        records = (*builds.installed_build_contracts(), record)
+        monkeypatch.setattr(builds, "installed_build_contracts", lambda: records)
+
+    return install

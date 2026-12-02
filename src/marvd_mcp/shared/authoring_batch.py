@@ -134,9 +134,7 @@ def _validate_expect(expect):
         raise ValueError("expect must contain known, non-empty conditions")
     if "equals" in expect and set(expect) != {"equals"}:
         raise ValueError("equals must be the only expectation condition")
-    if "type" in expect and (
-        type(expect["type"]) is not str or expect["type"] not in _TYPES
-    ):
+    if "type" in expect and (type(expect["type"]) is not str or expect["type"] not in _TYPES):
         raise ValueError("unknown expect type " + str(expect["type"]))
     if "min" in expect:
         if not _finite_number(expect["min"]):
@@ -154,7 +152,9 @@ def _equal(left, right):
     if isinstance(left, bool) or isinstance(right, bool):
         return type(left) is type(right) and left == right
     if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
-        return len(left) == len(right) and all(_equal(a, b) for a, b in zip(left, right))
+        return len(left) == len(right) and all(
+            _equal(a, b) for a, b in zip(left, right, strict=False)
+        )
     if isinstance(left, dict) and isinstance(right, dict):
         return left.keys() == right.keys() and all(_equal(left[k], right[k]) for k in left)
     return left == right
@@ -175,12 +175,7 @@ def _check(expect, value):
             return False
         if isinstance(value, float) and not math.isfinite(value):
             return False
-    if "min" in expect and (
-        not _finite_number(value)
-        or value < expect["min"]
-    ):
-        return False
-    return True
+    return not ("min" in expect and (not _finite_number(value) or value < expect["min"]))
 
 
 @dataclass(frozen=True)
@@ -192,7 +187,6 @@ class CompiledBatch:
 def compile_batch(calls, return_contracts=None):
     """Validate the whole graph before native entry; contracts come from trusted code."""
     canonical_bytes(calls)
-
 
     if not isinstance(calls, list) or not calls:
         raise ValueError("calls must be a non-empty list")
@@ -227,6 +221,7 @@ def compile_batch(calls, return_contracts=None):
     contracts = return_contracts or {}
     if not isinstance(contracts, dict) or set(contracts) - seen:
         raise ValueError("return_contracts must map known call ids to trusted rules")
+
     def check_known_shape(value):
         if isinstance(value, list):
             for child in value:
@@ -235,7 +230,10 @@ def compile_batch(calls, return_contracts=None):
             if "$ref" in value and "key" in value:
                 rule = contracts.get(value["$ref"])
                 if rule in {
-                    "BooleanSuccess", "NonNegativeIndex", "NonEmptyPath", "ZeroSuccess",
+                    "BooleanSuccess",
+                    "NonNegativeIndex",
+                    "NonEmptyPath",
+                    "ZeroSuccess",
                     "VoidReadback",
                 }:
                     raise ValueError("$ref key cannot index a known scalar return")
@@ -275,7 +273,13 @@ def _carry(calls, start, values):
 
 
 def execute(
-    kwargs, invoke, serialize, clock=time.monotonic, *, return_contracts=None, evaluate_return=None,
+    kwargs,
+    invoke,
+    serialize,
+    clock=time.monotonic,
+    *,
+    return_contracts=None,
+    evaluate_return=None,
     verify_return=None,
 ):
     """invoke(operation) runs one native call; serialize(value) makes it JSON-safe."""
@@ -346,18 +350,26 @@ def execute(
             if cid in contracts:
                 evaluation = evaluate_return(value, contracts[cid])
                 outcome = (
-                    evaluation.get("api_outcome") if isinstance(evaluation, dict)
+                    evaluation.get("api_outcome")
+                    if isinstance(evaluation, dict)
                     else evaluation.api_outcome
                 )
                 code = (
-                    evaluation.get("reason_code") if isinstance(evaluation, dict)
+                    evaluation.get("reason_code")
+                    if isinstance(evaluation, dict)
                     else evaluation.reason_code
                 )
                 if outcome == "unknown" and code == "READBACK_REQUIRED" and verify_return:
                     try:
                         post = verify_return(
-                            {"module": call["module"], "function": call["function"],
-                             "args": args, "kwargs": kw}, value, contracts[cid]
+                            {
+                                "module": call["module"],
+                                "function": call["function"],
+                                "args": args,
+                                "kwargs": kw,
+                            },
+                            value,
+                            contracts[cid],
                         )
                     except Exception as error:
                         post = {"state": "unavailable", "error": str(error)}
@@ -394,11 +406,7 @@ def execute(
                 failed_at = i
             if stop_on_error or unknown_return:
                 break
-        if (
-            budget_ms is not None
-            and i + 1 < len(calls)
-            and (clock() - started) * 1000 >= budget_ms
-        ):
+        if budget_ms is not None and i + 1 < len(calls) and (clock() - started) * 1000 >= budget_ms:
             carry = _carry(calls, i + 1, values)
             if carry is not None:
                 carry = {key: serialize(value) for key, value in carry.items()}
@@ -416,7 +424,9 @@ def execute(
                 failed_at = i
             break
     out = {
-        "status": "unknown_outcome" if unknown_return else "partial"
+        "status": "unknown_outcome"
+        if unknown_return
+        else "partial"
         if next_index is not None
         else "failed"
         if failed_at is not None
@@ -436,7 +446,9 @@ def execute(
         out["effect_state"] = "unknown"
         out["postcondition_state"] = "not_checked"
     elif contracts and len(contracts) == len(calls):
-        out["effect_state"] = "applied" if attempted and failed_at is None else "partial" if attempted else "none"
+        out["effect_state"] = (
+            "applied" if attempted and failed_at is None else "partial" if attempted else "none"
+        )
         out["postcondition_state"] = "passed" if failed_at is None else "failed"
     if next_index is not None:
         out["next_index"] = next_index

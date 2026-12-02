@@ -15,6 +15,8 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -132,56 +134,130 @@ def collection_smoke(*, timeout: int = BATCH_TIMEOUT_SECONDS) -> dict:
         "command": command,
         "exit_code": completed.returncode,
         "errors": errors,
+        "collected_nodes": {
+            line.split("::", 1)[0].replace("\\", "/") + "::" + line.split("::", 1)[1]
+            for line in completed.stdout.splitlines()
+            if re.match(r"^tests[/\\]test_[^/\\]+\.py::", line)
+        },
         "reason_code": None if completed.returncode == 0 else "COLLECTION_ERROR",
         "tail": output.strip().splitlines()[-5:],
     }
 
 
-def run_batches(batches: list[list[str]], *, timeout: int = BATCH_TIMEOUT_SECONDS) -> dict:
-    """Run each physical batch; the union of executed tests is returned for verification."""
+def junit_outcomes(path: Path, batch: list[str]) -> tuple[dict[str, set[str]], set[str], list[str]]:
+    """Attribute observed test cases to selected files using pytest's JUnit file attribute."""
+    outcomes: dict[str, set[str]] = {}
+    nodes = set()
+    failures: list[str] = []
+    for case in ET.parse(path).iter("testcase"):
+        name = (case.get("file") or "").replace("\\", "/")
+        if name not in batch:
+            raise ValueError(f"UNATTRIBUTED_TESTCASE:{case.get('name')}")
+        module = name[:-3].replace("/", ".")
+        classname = case.get("classname", "")
+        owner = classname.removeprefix(module).strip(".").replace(".", "::")
+        node = "::".join(part for part in (name, owner, case.get("name")) if part)
+        nodes.add(node)
+        if case.find("failure") is not None or case.find("error") is not None:
+            state = "failed"
+            failures.append(node)
+        elif case.find("skipped") is not None:
+            state = "skipped"
+        else:
+            state = "passed"
+        outcomes.setdefault(name, set()).add(state)
+    return outcomes, nodes, failures
+
+
+def run_batches(
+    batches: list[list[str]], *, collected_nodes: set[str], timeout: int = BATCH_TIMEOUT_SECONDS
+) -> dict:
     results = []
-    executed: list[str] = []
-    failed: list[str] = []
-    for index, batch in enumerate(batches):
-        if not batch:
-            continue
-        command = [sys.executable, "-m", "pytest", *batch, "-q"]
-        try:
-            completed = subprocess.run(
-                command, cwd=REPO, capture_output=True, text=True, timeout=timeout
+    executed, passed, failed = set(), set(), set()
+    defects = []
+    with tempfile.TemporaryDirectory() as scratch:
+        for index, batch in enumerate(batches):
+            if not batch:
+                continue
+            report = Path(scratch) / f"batch-{index}.xml"
+            command = [
+                sys.executable,
+                "-m",
+                "pytest",
+                *batch,
+                "-q",
+                "-o",
+                "junit_family=legacy",
+                "--maxfail=0",
+                f"--junitxml={report}",
+            ]
+            observed: dict[str, set[str]] = {}
+            nodes: set[str] = set()
+            failed_nodes: list[str] = []
+            try:
+                completed = subprocess.run(
+                    command, cwd=REPO, capture_output=True, text=True, timeout=timeout
+                )
+                output = completed.stdout + completed.stderr
+                exit_code = completed.returncode
+                try:
+                    observed, nodes, failed_nodes = junit_outcomes(report, batch)
+                except (OSError, ET.ParseError, ValueError) as error:
+                    defects.append(f"BATCH_{index}_JUNIT_INVALID:{error}")
+            except subprocess.TimeoutExpired:
+                output, exit_code = f"BATCH_TIMEOUT:{timeout}s", None
+
+            if exit_code != 0:
+                defects.append(f"BATCH_{index}_EXIT:{exit_code}")
+            missing = sorted(set(batch) - observed.keys())
+            if missing:
+                defects.append(f"BATCH_{index}_UNOBSERVED:" + ",".join(missing))
+            expected = {node for node in collected_nodes if node.partition("::")[0] in batch}
+            absent_nodes = sorted(expected - nodes)
+            if absent_nodes:
+                defects.append(f"BATCH_{index}_MISSING_TESTS:{len(absent_nodes)}")
+            complete_files = {node.partition("::")[0] for node in expected}
+            complete_files.difference_update(node.partition("::")[0] for node in absent_nodes)
+            # Only a completed batch can establish that every selected item in a file ran.
+            if exit_code == 0:
+                passed.update(name for name in complete_files if observed.get(name) == {"passed"})
+            executed.update(observed)
+            failed.update(name for name, states in observed.items() if "failed" in states)
+            summary = next(
+                (
+                    line.strip()
+                    for line in reversed(output.splitlines())
+                    if re.search(r"\d+ (passed|failed|error|skipped)", line)
+                ),
+                "",
             )
-            output = completed.stdout + completed.stderr
-            exit_code = completed.returncode
-        except subprocess.TimeoutExpired:
-            output, exit_code = f"BATCH_TIMEOUT:{timeout}s", None
-        summary = next(
-            (
-                line.strip()
-                for line in reversed(output.splitlines())
-                if re.search(r"\d+ (passed|failed|error)", line)
-            ),
-            "",
-        )
-        failed.extend(sorted(set(re.findall(r"^FAILED ([\w/.:]+)", output, flags=re.MULTILINE))))
-        executed.extend(batch)
-        results.append(
-            {
-                "index": index,
-                "tests": batch,
-                "exit_code": exit_code,
-                "summary": summary,
-                "tail": output.strip().splitlines()[-5:],
-            }
-        )
+            results.append(
+                {
+                    "index": index,
+                    "tests": batch,
+                    "exit_code": exit_code,
+                    "summary": summary,
+                    "observed": sorted(observed),
+                    "failed_nodes": failed_nodes,
+                    "skipped_files": sorted(
+                        name for name, states in observed.items() if "skipped" in states
+                    ),
+                    "missing_files": missing,
+                    "missing_nodes": absent_nodes,
+                    "tail": output.strip().splitlines()[-5:],
+                }
+            )
     return {
         "batches": results,
-        "executed": executed,
-        "failed": failed,
-        "passed": bool(results) and all(row["exit_code"] == 0 for row in results),
+        "executed": sorted(executed),
+        "passed_files": sorted(passed),
+        "failed": sorted(failed),
+        "defects": defects,
+        "passed": bool(results) and not defects and not failed,
     }
 
 
-def build_case_catalog(*, mapping_path: Path | None = None) -> dict[str, dict]:
+def build_case_catalog(*, mapping_path: Path) -> dict[str, dict]:
     """92 legacy AC plus the 20 LR cases, with their layer preserved."""
     catalog = {
         str(case["id"]): {"layer": str(case.get("level", "unknown"))}
@@ -189,23 +265,16 @@ def build_case_catalog(*, mapping_path: Path | None = None) -> dict[str, dict]:
             REPO / "src/marvd_mcp/data" / "work_order_acceptance_cases.json"
         )
     }
-    package_mapping = mapping_path or (
-        REPO
-        / "artifacts"
-        / "closed-decisions-20260922"
-        / "MD_MCP_Closed_Decisions_Work_Order_20260922"
-        / "data"
-        / "LEGACY_CASE_MAPPING.json"
-    )
-    if package_mapping.is_file():
-        payload = json.loads(package_mapping.read_text(encoding="utf-8"))
-        for row in payload.get("cases") or []:
-            catalog.setdefault(str(row["id"]), {"layer": str(row.get("level", "unknown"))})
-        for row in payload.get("lr_cases") or []:
-            catalog.setdefault(str(row["id"]), {"layer": str(row.get("level") or LR_CASE_LEVEL)})
-        for case_id, entry in catalog.items():
-            if case_id.startswith("LR"):
-                entry["layer"] = LR_CASE_LEVEL
+    payload = json.loads(mapping_path.read_text(encoding="utf-8"))
+    lr_ids = {str(row["id"]) for row in payload.get("lr_cases") or []}
+    expected = {f"LR{number:02d}" for number in range(1, 21)}
+    if lr_ids != expected:
+        raise ValueError(
+            f"work-order LR case mapping incomplete or unexpected: {sorted(lr_ids ^ expected)}"
+        )
+    for row in payload.get("cases") or []:
+        catalog.setdefault(str(row["id"]), {"layer": str(row.get("level", "unknown"))})
+    catalog.update({case_id: {"layer": LR_CASE_LEVEL} for case_id in lr_ids})
     return catalog
 
 
@@ -217,7 +286,7 @@ def current_case_results(
     for case_id, tests in case_tests.items():
         if tests & failed:
             results[case_id] = "failed"
-        elif tests & passed:
+        elif tests and tests <= passed:
             results[case_id] = "passed"
     return results
 
@@ -232,6 +301,23 @@ def main() -> int:
     )
     parser.add_argument("--implementation-start-sha", default=IMPLEMENTATION_START_SHA)
     parser.add_argument("--changed-path", action="append", default=[])
+    parser.add_argument(
+        "--case-mapping",
+        type=Path,
+        default=REPO
+        / "artifacts"
+        / "closed-decisions-20260922"
+        / "MD_MCP_Closed_Decisions_Work_Order_20260922"
+        / "data"
+        / "LEGACY_CASE_MAPPING.json",
+        help="legacy and LR case catalog from the work order",
+    )
+    parser.add_argument(
+        "--evidence-source-root",
+        type=Path,
+        default=REPO,
+        help="original checkout root recorded in evidence artifacts",
+    )
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument(
         "--full-suite",
@@ -241,6 +327,14 @@ def main() -> int:
     parser.add_argument("--batch-size", type=int, default=BATCH_SIZE)
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
+    for option, path in (("--case-mapping", args.case_mapping), ("--conditions", args.conditions)):
+        if not path.is_file():
+            parser.error(f"{option} file not found: {path}")
+    try:
+        catalog = build_case_catalog(mapping_path=args.case_mapping)
+        conditions = ConditionRegistry(args.conditions).case_conditions()
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.error(f"invalid work-order input: {error}")
 
     changes = compute_candidate_changes(
         implementation_start_sha=args.implementation_start_sha, explicit_paths=args.changed_path
@@ -261,29 +355,42 @@ def main() -> int:
         "closure_cache": {"hits": cache.hits, "misses": cache.misses},
     }
 
-    registry = args.conditions if args.conditions.is_file() else None
-    conditions = ConditionRegistry(registry).case_conditions() if registry else {}
-    records = load_records(args.evidence_dir) if args.evidence_dir.is_dir() else []
-    case_tests = load_case_tests(args.evidence_dir) if args.evidence_dir.is_dir() else {}
+    records = (
+        load_records(args.evidence_dir, source_root=args.evidence_source_root)
+        if args.evidence_dir.is_dir()
+        else []
+    )
+    case_tests = (
+        load_case_tests(args.evidence_dir, source_root=args.evidence_source_root)
+        if args.evidence_dir.is_dir()
+        else {}
+    )
     applicability = evaluate_applicability(records, changes=changes, conditions=conditions)
 
     if args.skip_tests:
         tests = {"skipped": True}
         collection = {"skipped": True}
-        executed: list[str] = []
+        passed_files: list[str] = []
+        defects: list[str] = []
         failed: list[str] = []
     else:
         collection = collection_smoke()
-        run = run_batches(batches)
+        collected_nodes = collection.pop("collected_nodes", set())
+        collection["collected_count"] = len(collected_nodes)
+        run = run_batches(batches, collected_nodes=collected_nodes)
         tests = {
             "batches": run["batches"],
             "passed": run["passed"],
             "failed": run["failed"],
             "executed_count": len(run["executed"]),
+            "passed_files": run["passed_files"],
+            "defects": run["defects"],
         }
-        executed, failed = run["executed"], run["failed"]
+        passed_files, failed = run["passed_files"], run["failed"]
+        defects = list(run["defects"])
+        if collection["exit_code"] != 0:
+            defects.append(collection["reason_code"])
 
-    catalog = build_case_catalog()
     profile_map = dict(PROFILE_CASES)
     profile_map["package"] = sorted(
         case for case, row in catalog.items() if row["layer"] == "package"
@@ -294,9 +401,9 @@ def main() -> int:
         required_case_ids=required,
         case_catalog=catalog,
         evidence_applicability=applicability,
-        current_run_results=current_case_results(case_tests, set(executed), set(failed)),
+        current_run_results=current_case_results(case_tests, set(passed_files), set(failed)),
         selected_test_failures=failed,
-        contract_defects=[row["reason_code"] for row in (collection.get("errors") or [])],
+        contract_defects=defects,
         environment={"auth": "unknown", "host": "observed"},
         profile_map=profile_map,
     )
@@ -345,7 +452,7 @@ def main() -> int:
             ensure_ascii=False,
         )
     )
-    failures = bool(collection.get("errors")) or (tests.get("passed") is False)
+    failures = bool(defects) or (tests.get("passed") is False)
     return 1 if failures else 0
 
 

@@ -172,6 +172,15 @@ only authenticated process exit, fencing, revocation and artifact exclusion
 permit the next approved candidate. Resume creates no new disposal permit and
 does not resubmit termination or the original native/consumer operation.
 
+With the wheel installed, use `marvd-mcp-batch` to resume a previously approved
+run from the deployment that owns its journal. Pass its original run and profile
+IDs. Use `--max-wait-seconds 0` for a single advancement without waiting for a
+running child.
+
+```powershell
+marvd-mcp-batch --deployment C:/MD/worker/deployment.json --run-id <run-uuid> --profile-id <profile-id> --allow-local-edits
+```
+
 The installed `create_semantic_pattern` workflow accepts one named straight outer
 contour, proves a fresh native index before naming it, and reads back its actual
 geometry and edge addresses. `observe_pattern_binding` can refresh those semantic
@@ -370,6 +379,12 @@ least four independently labelled native-corner/joint-OBJ texture-index pairs.
 Reference points are reconstructed from those distances; supplied `points_mm`
 cannot replace them. `reference_import_operation` prepares the existing typed
 `ImportOBJW` call for the deterministic reference input but does not submit it.
+For an ordinary Windows host, pass `runtime_root`, `expected_scope`,
+`manifest_request_id` from the runtime discovery, and `options_request_id` from
+the fixed option observation. The builder reads both signed originals, checks
+the process instance and runtime generation, and checks the option values
+against the approved document scope. Pass the same two request IDs to
+`submit_reference_import_job` with the approved native-call limit.
 `capture_ui_readings` and `numeric_ui_reading` preserve actual selected control
 text and screenshot sources without treating them as signed native evidence.
 The result contains candidate record fields, joint configs/profile hashes and
@@ -971,7 +986,7 @@ uv run marvd-mcp-doctor --strict
 ```
 
 Tests run against a throwaway state root seeded with the recorded MD 2026.1.149 runtime
-manifest (`tests/conftest.py`), never the live `%LOCALAPPDATA%\MarvD\MCP2`; set
+manifest (`tests/conftest.py`), never the live `%LOCALAPPDATA%\MarvD\MCP\v2`; set
 `MARVD_TEST_LIVE_STATE=1` to use the real root on purpose.
 
 ## Install beside the legacy server

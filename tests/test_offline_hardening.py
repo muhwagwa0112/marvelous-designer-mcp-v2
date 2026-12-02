@@ -34,7 +34,10 @@ def plugin(tmp_path, monkeypatch):
     assert isinstance(tree.body[-1], ast.Expr) and isinstance(tree.body[-1].value, ast.Call)
     assert tree.body[-1].value.func.id == "main"
     tree.body.pop()
-    namespace = {"__name__": "offline_dispatcher"}
+    namespace = {
+        "__name__": "offline_dispatcher",
+        "__file__": str(ROOT / "plugin/marvd_mcp_dispatcher.py"),
+    }
     exec(compile(tree, "dispatcher-under-test", "exec"), namespace)
     return namespace
 

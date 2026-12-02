@@ -76,9 +76,7 @@ def test_a_module_slip_gets_a_hint_and_no_probe(engine, monkeypatch):
 
 def test_no_probe_when_a_runtime_manifest_exists(engine, monkeypatch):
     engine._save_runtime_manifest({"modules": {}}, None)
-    monkeypatch.setattr(
-        engine, "workflow", lambda *a, **k: pytest.fail("must not probe again")
-    )
+    monkeypatch.setattr(engine, "workflow", lambda *a, **k: pytest.fail("must not probe again"))
     assert engine.api_invoke("pattern_api", "NoSuchFunctionC", [])["status"] == (
         "precondition_failed"
     )
@@ -87,12 +85,22 @@ def test_no_probe_when_a_runtime_manifest_exists(engine, monkeypatch):
 def test_stale_catalog_reprobes_once_per_runtime_generation(engine, monkeypatch):
     from marvd_mcp.runtime_catalog import stamp_manifest
 
-    identity = {"pid": 4242, "process_start_time": 10, "md_build": "2026.1",
-                "plugin_session": "a", "plugin_build": "b", "wrapper_schema": 1,
-                "official_catalog_sha256": "c"}
+    identity = {
+        "pid": 4242,
+        "process_start_time": 10,
+        "md_build": "2026.1",
+        "plugin_session": "a",
+        "plugin_build": "b",
+        "wrapper_schema": 1,
+        "official_catalog_sha256": "c",
+    }
     monkeypatch.setattr(engine, "_runtime_manifest_identity", lambda pid: dict(identity))
-    engine.registry.save_runtime(stamp_manifest({"modules": {"pattern_api": {
-        "functions": [{"name": "OldOnly", "signatures": []}]} }}, identity))
+    engine.registry.save_runtime(
+        stamp_manifest(
+            {"modules": {"pattern_api": {"functions": [{"name": "OldOnly", "signatures": []}]}}},
+            identity,
+        )
+    )
     probes = []
 
     def failed_probe(*args, **kwargs):
@@ -106,9 +114,13 @@ def test_stale_catalog_reprobes_once_per_runtime_generation(engine, monkeypatch)
     assert not engine._ensure_runtime_manifest(4242)
     with pytest.raises(LookupError):
         engine.registry.get("api.pattern_api.OldOnly")
-    for key, value in (("md_build", "2026.2"), ("plugin_session", "next"),
-                       ("plugin_build", "next"), ("wrapper_schema", 2),
-                       ("official_catalog_sha256", "next")):
+    for key, value in (
+        ("md_build", "2026.2"),
+        ("plugin_session", "next"),
+        ("plugin_build", "next"),
+        ("wrapper_schema", 2),
+        ("official_catalog_sha256", "next"),
+    ):
         identity[key] = value
         assert not engine._ensure_runtime_manifest(4242)
         assert not engine._ensure_runtime_manifest(4242)
@@ -255,8 +267,9 @@ def test_a_call_that_cannot_get_md_in_time_sends_nothing(engine):
 
         out = {}
         worker = threading.Thread(
-            target=lambda: out.update(engine.api_invoke("pattern_api", "GetPatternCount", [],
-                                                        timeout=0.1))
+            target=lambda: out.update(
+                engine.api_invoke("pattern_api", "GetPatternCount", [], timeout=0.1)
+            )
         )
         worker.start()
         worker.join(5)

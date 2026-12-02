@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import os
 import math
+import os
 from collections.abc import Callable
 from pathlib import Path
 
@@ -317,8 +317,11 @@ def verify_bundle(
             report["consumer"] = observation
             report["levels"]["consumer"] = observation["state"]
         if required_level == "consumer" and consumer is None:
-            report["consumer"] = {"state": "unavailable", "consumer_id": consumer_id,
-                                  "reason_code": "CONSUMER_UNAVAILABLE"}
+            report["consumer"] = {
+                "state": "unavailable",
+                "consumer_id": consumer_id,
+                "reason_code": "CONSUMER_UNAVAILABLE",
+            }
             report["levels"]["consumer"] = "unavailable"
         if required_level == "consumer" and report["levels"]["consumer"] != "passed":
             report["issues"].append({"level": "consumer", "reason_code": "CONSUMER_UNVERIFIED"})
@@ -340,7 +343,9 @@ def verify_bundle(
 
             mesh = read_obj_geometry(expected[0], limits=limits)
             current = records[expected[0]]
-            if any(mesh["artifact"][key] != current[key] for key in ("sha256", "bytes", "mtime_ns")):
+            if any(
+                mesh["artifact"][key] != current[key] for key in ("sha256", "bytes", "mtime_ns")
+            ):
                 raise ExportError("OUTPUT_QUALITY_ARTIFACT_CHANGED")
             mapping = (consumer_context or {}).get("profile", {}).get("coordinates", {})
             scale = mapping.get("meters_per_unit")
@@ -349,39 +354,69 @@ def verify_bundle(
             mesh["vertices"] = [[x * scale * 1000 for x in point] for point in mesh["vertices"]]
             mesh["coordinate_space"] = "canonical_mm"
             if quality_observer is not None:
-                observation = quality_observer(mesh, {**(consumer_context or {}), "verification": report})
+                observation = quality_observer(
+                    mesh, {**(consumer_context or {}), "verification": report}
+                )
                 if not isinstance(observation, dict):
                     raise ExportError("OUTPUT_QUALITY_OBSERVER_INVALID")
                 decoded = observation.get("geometry")
                 if decoded is not None:
-                    if (not isinstance(decoded, dict) or decoded.get("artifact", {}).get("sha256")
-                            != records[expected[0]]["sha256"] or decoded.get("coordinate_space") != "canonical_mm"):
+                    if (
+                        not isinstance(decoded, dict)
+                        or decoded.get("artifact", {}).get("sha256")
+                        != records[expected[0]]["sha256"]
+                        or decoded.get("coordinate_space") != "canonical_mm"
+                    ):
                         raise ExportError("OUTPUT_QUALITY_ARTIFACT_CHANGED")
                     mesh = decoded
-        elif quality_profile is not None and quality_observer is not None and report["artifact_complete"]:
+        elif (
+            quality_profile is not None
+            and quality_observer is not None
+            and report["artifact_complete"]
+        ):
             # Trusted format adapter must bind decoded geometry to the actual primary hash.
-            observation = quality_observer(None, {**(consumer_context or {}), "verification": report})
+            observation = quality_observer(
+                None, {**(consumer_context or {}), "verification": report}
+            )
             if not isinstance(observation, dict):
                 raise ExportError("OUTPUT_QUALITY_OBSERVER_INVALID")
             mesh = observation.get("geometry", {})
             if mesh.get("artifact", {}).get("sha256") != records[expected[0]]["sha256"]:
                 raise ExportError("OUTPUT_QUALITY_ARTIFACT_CHANGED")
-        report["quality"] = evaluate_output(mesh, quality_profile, observation=observation, verification=report)
+        report["quality"] = evaluate_output(
+            mesh, quality_profile, observation=observation, verification=report
+        )
         if garment_quality_observer is not None:
             # Installed delivery code evaluates the same decoded primary file;
             # this report is part of verification before a manifest can exist.
             garment_quality = garment_quality_observer(mesh, observation, consumer_context or {})
-            if type(garment_quality) is not dict or garment_quality.get("quality_state") not in {"pass", "fail", "unknown"}:
+            if type(garment_quality) is not dict or garment_quality.get("quality_state") not in {
+                "pass",
+                "fail",
+                "unknown",
+            }:
                 raise ExportError("GARMENT_FINAL_QUALITY_OBSERVER_INVALID")
             report["garment_quality"] = garment_quality
             if garment_quality["quality_state"] != "pass":
                 report["complete"] = False
-                report["issues"].append({"level": "quality", "reason_code": "GARMENT_FINAL_QUALITY_FAILED"
-                    if garment_quality["quality_state"] == "fail" else "GARMENT_FINAL_QUALITY_UNAVAILABLE"})
+                report["issues"].append(
+                    {
+                        "level": "quality",
+                        "reason_code": "GARMENT_FINAL_QUALITY_FAILED"
+                        if garment_quality["quality_state"] == "fail"
+                        else "GARMENT_FINAL_QUALITY_UNAVAILABLE",
+                    }
+                )
         if quality_profile is not None and not report["quality"]["complete"]:
             report["complete"] = False
-            report["issues"].append({"level": "quality", "reason_code": "OUTPUT_QUALITY_UNVERIFIED"
-                                     if report["quality"]["state"] == "unverified" else "OUTPUT_QUALITY_FAILED"})
+            report["issues"].append(
+                {
+                    "level": "quality",
+                    "reason_code": "OUTPUT_QUALITY_UNVERIFIED"
+                    if report["quality"]["state"] == "unverified"
+                    else "OUTPUT_QUALITY_FAILED",
+                }
+            )
     except (ExportError, OSError, UnicodeError, ValueError) as exc:
         report["levels"][active_level] = "failed"
         report["issues"].append(

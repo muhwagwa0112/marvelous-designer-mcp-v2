@@ -129,7 +129,8 @@ def submit_domain_job(
         return {"status": "precondition_failed", "reason_code": str(error)}
     state = job.get("state")
     return {
-        "status": state if state in {"completed", "failed", "cancelled", "unknown"}
+        "status": state
+        if state in {"completed", "failed", "cancelled", "unknown"}
         else "submitted",
         "job": job,
         "job_id": job.get("job_id"),

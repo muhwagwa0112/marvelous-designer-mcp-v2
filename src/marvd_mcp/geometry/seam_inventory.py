@@ -27,8 +27,8 @@ from uuid import uuid4
 
 from ..adapters.md2026_geometry import _index, _object, _rows
 from ..adapters.sewing import NativeSeamEnd, NativeSeamObservation, SeamInventory
-from ..shared.codec import NativeCodec, digest
 from ..shared import build_qualification as builds
+from ..shared.codec import NativeCodec, digest
 from ..shared.native_semantic_sewing import inventory_backend
 from .model import GeometryError, Point, finite
 from .outline import distance
@@ -121,13 +121,19 @@ class SeamInventoryObserver:
         # a deprecated exporter (or read addressing first) just to discover that
         # a different executable has no qualified relation observation source.
         runtime = getattr(session, "_runtime_snapshot", None) or {}
-        identity = session.instance.to_dict() if hasattr(session.instance, "to_dict") else session.instance
+        identity = (
+            session.instance.to_dict() if hasattr(session.instance, "to_dict") else session.instance
+        )
         try:
-            return inventory_backend(executable_sha256=identity.get("executable_identity"),
-                md_build=runtime.get("md_build"), python_abi=runtime.get("python_abi"),
-                signatures=builds.runtime_signatures(runtime,
-                    {("pattern_api", name) for name in builds.SEAM_JSON_SIGNATURES}),
-                source=runtime.get("build_source_contract"))
+            return inventory_backend(
+                executable_sha256=identity.get("executable_identity"),
+                md_build=runtime.get("md_build"),
+                python_abi=runtime.get("python_abi"),
+                signatures=builds.runtime_signatures(
+                    runtime, {("pattern_api", name) for name in builds.SEAM_JSON_SIGNATURES}
+                ),
+                source=runtime.get("build_source_contract"),
+            )
         except (ValueError, TypeError, AttributeError) as error:
             reason = str(error)
             if not reason.startswith("SEAM_RELATION_BACKEND_"):
@@ -334,9 +340,14 @@ class SeamInventoryObserver:
         if any(value is None for value in raw):
             return None, "unavailable", None, None
         lines = (
-            shape.base_lines if child_index is None else next(
-                (group for group in shape.internal_lines
-                 if any(item.identifier == line.identifier for item in group)),
+            shape.base_lines
+            if child_index is None
+            else next(
+                (
+                    group
+                    for group in shape.internal_lines
+                    if any(item.identifier == line.identifier for item in group)
+                ),
                 (),
             )
         )
@@ -346,8 +357,11 @@ class SeamInventoryObserver:
         for item in lines:
             child, segment, _ = self._line_target(entry, item)
             edges = [
-                edge for group in entry.children if group.child_index == child
-                for edge in group.edges if edge.segment_index == segment
+                edge
+                for group in entry.children
+                if group.child_index == child
+                for edge in group.edges
+                if edge.segment_index == segment
             ]
             if len(edges) != 1 or finite(edges[0].length_mm) <= 0:
                 return None, "unavailable", raw, raw[1] > raw[0]
@@ -425,11 +439,18 @@ class SeamInventoryObserver:
                 interval, availability, raw, traversal = self._interval(
                     entry, shape, line, end, child_index, native_forward
                 )
-                ends.append(NativeSeamEnd(
-                    entry.pattern_index, child_index, segment_index,
-                    end.direction if native_forward else not end.direction,
-                    interval, availability, raw, traversal,
-                ))
+                ends.append(
+                    NativeSeamEnd(
+                        entry.pattern_index,
+                        child_index,
+                        segment_index,
+                        end.direction if native_forward else not end.direction,
+                        interval,
+                        availability,
+                        raw,
+                        traversal,
+                    )
+                )
             records.append(NativeSeamObservation(seam.name, ends[0], ends[1]))
         return SeamInventory(
             session,

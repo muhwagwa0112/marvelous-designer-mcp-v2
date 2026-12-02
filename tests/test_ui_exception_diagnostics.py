@@ -79,6 +79,7 @@ def test_generic_nested_exception_survives_worker_parent_and_read_failure(monkey
         bridge=SimpleNamespace(deployment={'sidecar_path': 'unused'}, secret=b'test'),
         instance=SimpleNamespace(pid=1),
         ui=SimpleNamespace(invoke_dispatcher=lambda request_id: calls.append(request_id) or reply),
+        current_native_budget=None,
         wake_evidence=None,
         operation=NativeSession.operation,
     )

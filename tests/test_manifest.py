@@ -22,13 +22,19 @@ def test_official_manifest_has_bundled_surface_and_scoped_exchange_refresh():
         "rest_api",
     }
     functions = {row["name"]: row for row in manifest["modules"]["pattern_api"]["functions"]}
-    exchange = {"ExportPatternJSON", "ImportPatternJSON", "ExportPatternCPX",
-                "ImportPatternCPX", "ConvertPatternJSONToCPX"}
+    exchange = {
+        "ExportPatternJSON",
+        "ImportPatternJSON",
+        "ExportPatternCPX",
+        "ImportPatternCPX",
+        "ConvertPatternJSONToCPX",
+    }
     refresh = manifest["partial_updates"][0]
     assert set(refresh["capability_ids"]) == {f"api.pattern_api.{name}" for name in exchange}
     assert manifest["fetched_at"] != refresh["collected_at"]
     assert functions["ConvertPatternJSONToCPX"]["signatures"] == [
-        "ConvertPatternJSONToCPX ( _jsonPath : str, _cpxPath : str ) -> bool"]
+        "ConvertPatternJSONToCPX ( _jsonPath : str, _cpxPath : str ) -> bool"
+    ]
     for name in exchange:
         assert functions[name]["provenance"][0]["collected_at"] == refresh["collected_at"]
     assert "Deprecated" in functions["ExportPatternJSON"]["doc"]
@@ -68,13 +74,26 @@ def test_risk_and_domain_inference_are_conservative():
 
 
 def test_runtime_presence_is_distinct_from_contract_and_effect(tmp_path):
-    registry = CapabilityRegistry(runtime_path=tmp_path / "runtime.json",
-                                  runtime_ui_path=tmp_path / "runtime-ui.json",
-                                  verification_root=tmp_path)
-    registry.save_runtime({"modules": {"pattern_api": {"functions": [
-        {"name": "GetPatternCount", "signatures": ["GetPatternCount() -> int"]},
-        {"name": "OpaqueRuntimeFunction", "signatures": ["OpaqueRuntimeFunction() -> object"]},
-    ]}}})
+    registry = CapabilityRegistry(
+        runtime_path=tmp_path / "runtime.json",
+        runtime_ui_path=tmp_path / "runtime-ui.json",
+        verification_root=tmp_path,
+    )
+    registry.save_runtime(
+        {
+            "modules": {
+                "pattern_api": {
+                    "functions": [
+                        {"name": "GetPatternCount", "signatures": ["GetPatternCount() -> int"]},
+                        {
+                            "name": "OpaqueRuntimeFunction",
+                            "signatures": ["OpaqueRuntimeFunction() -> object"],
+                        },
+                    ]
+                }
+            }
+        }
+    )
     known = registry.get("api.pattern_api.GetPatternCount")
     opaque = registry.get("api.pattern_api.OpaqueRuntimeFunction")
     assert known.documented and known.present and known.contract_checked

@@ -1,6 +1,6 @@
 """Cancellation must release only owners whose native work is conclusively settled."""
-import pytest
 
+import pytest
 from test_authoring_runtime import LocalAuthority
 
 
@@ -19,7 +19,9 @@ def test_cancel_releases_idle_owner_only_without_unsettled_dispatch(tmp_path, mo
             receipt = settled["dispatches"][-1]["receipt"]
     result = authority.store.cancel(authority.parent)
     with authority.store.connect() as connection:
-        owner = connection.execute("SELECT * FROM authoring_owners WHERE grant_id='grant'").fetchone()
+        owner = connection.execute(
+            "SELECT * FROM authoring_owners WHERE grant_id='grant'"
+        ).fetchone()
     assert result["cancel_requested"] is True
     if phase == "unsettled":
         assert result["state"] == "running" and owner["state"] == "idle"

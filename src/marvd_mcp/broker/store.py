@@ -13,6 +13,7 @@ import os
 import sqlite3
 import time
 import uuid
+from contextlib import closing
 from itertools import islice
 from pathlib import Path
 
@@ -29,25 +30,86 @@ MAX_EVENT_LIMIT = 200
 SUMMARY_BYTES = 8 * 1024
 SELECTED_BYTES = 24 * 1024
 RESULT_FIELDS = (
-    "status", "reason_code", "reason", "error", "effect_state", "api_outcome",
-    "postcondition_state", "native_started", "execution_state", "applied", "changed",
-    "quality_state", "delivery_state", "production_ready", "artifact_complete", "success_scope",
-    "completed_steps", "failed_steps", "total_steps", "calls", "counts", "path",
-    "output_path", "artifact_path", "format", "artifacts", "cancelled",
-    "budget_exceeded", "duration_ms", "request_id", "document_id", "error_message",
-    "plan_status", "phase", "mutations", "inspection_status", "native_call_budget",
+    "status",
+    "reason_code",
+    "reason",
+    "error",
+    "effect_state",
+    "api_outcome",
+    "postcondition_state",
+    "native_started",
+    "execution_state",
+    "applied",
+    "changed",
+    "quality_state",
+    "delivery_state",
+    "production_ready",
+    "artifact_complete",
+    "success_scope",
+    "completed_steps",
+    "failed_steps",
+    "total_steps",
+    "calls",
+    "counts",
+    "path",
+    "output_path",
+    "artifact_path",
+    "format",
+    "artifacts",
+    "cancelled",
+    "budget_exceeded",
+    "duration_ms",
+    "request_id",
+    "document_id",
+    "error_message",
+    "plan_status",
+    "phase",
+    "mutations",
+    "inspection_status",
+    "native_call_budget",
 )
 STEP_FIELDS = ("index", "id", "step_id", *RESULT_FIELDS)
 READ_FIELDS = (
-    "value", "values", "scene", "snapshot", "patterns", "fabrics", "geometry",
-    "simulation", "result", "observation", "field_errors", "pattern_ref", "pattern",
-    "internal", "mesh_counts", "metrics", "inputs", "plan_id", "plan_path",
-    "unit_binding", "internal_records", "correlation", "pattern_index",
-    "raw_mesh_count_by_type", "avatar_count", "avatar_names", "avatar_properties",
-    "arrangement_points", "pattern_arrangements", "simulation_quality_raw",
-    "animation_frames_raw", "scope", "sewing_verified", "placement_verified",
-    "collision_verified", "recorded_cache_verified", "target_correlation_verified",
-    "mesh_semantics_verified", "native_persistent_ids_verified", "retopology_applied_verified",
+    "value",
+    "values",
+    "scene",
+    "snapshot",
+    "patterns",
+    "fabrics",
+    "geometry",
+    "simulation",
+    "result",
+    "observation",
+    "field_errors",
+    "pattern_ref",
+    "pattern",
+    "internal",
+    "mesh_counts",
+    "metrics",
+    "inputs",
+    "plan_id",
+    "plan_path",
+    "unit_binding",
+    "internal_records",
+    "correlation",
+    "pattern_index",
+    "raw_mesh_count_by_type",
+    "avatar_count",
+    "avatar_names",
+    "avatar_properties",
+    "arrangement_points",
+    "pattern_arrangements",
+    "simulation_quality_raw",
+    "animation_frames_raw",
+    "scope",
+    "sewing_verified",
+    "placement_verified",
+    "collision_verified",
+    "recorded_cache_verified",
+    "target_correlation_verified",
+    "mesh_semantics_verified",
+    "native_persistent_ids_verified",
+    "retopology_applied_verified",
 )
 SELECTED_FIELDS = (*RESULT_FIELDS, *READ_FIELDS)
 
@@ -62,12 +124,14 @@ def _selection(detail: str, fields, steps) -> tuple[list[str], list[int]]:
     if detail not in ("summary", "selected"):
         raise ValueError("JOB_DETAIL_INVALID")
     if fields is not None and (
-        type(fields) is not list or len(fields) > len(SELECTED_FIELDS)
+        type(fields) is not list
+        or len(fields) > len(SELECTED_FIELDS)
         or any(type(field) is not str or field not in SELECTED_FIELDS for field in fields)
     ):
         raise ValueError("JOB_FIELDS_INVALID")
     if steps is not None and (
-        type(steps) is not list or len(steps) > 20
+        type(steps) is not list
+        or len(steps) > 20
         or any(type(step) is not int or step < 0 for step in steps)
     ):
         raise ValueError("JOB_STEPS_INVALID")
@@ -78,7 +142,8 @@ def _selection(detail: str, fields, steps) -> tuple[list[str], list[int]]:
 
 def _lifetime() -> dict:
     return {
-        "job_backend": "broker", "survives_disconnect": True,
+        "job_backend": "broker",
+        "survives_disconnect": True,
         "poll_tool": "md_broker_status",
     }
 
@@ -136,17 +201,28 @@ def _project_fields(value, fields) -> dict:
                 answer.setdefault("truncated_fields", []).append(key)
         elif key == "counts" and type(item) is dict:
             answer[key] = {
-                name[:80]: count for name, count in islice(item.items(), 20)
+                name[:80]: count
+                for name, count in islice(item.items(), 20)
                 if type(name) is str and type(count) in (int, float)
             }
         elif key == "native_call_budget" and type(item) is dict:
-            answer[key] = _project_fields(item, (
-                "contract", "enforced", "scope", "limit", "used", "remaining",
-                "prepare_discovery_included"))
+            answer[key] = _project_fields(
+                item,
+                (
+                    "contract",
+                    "enforced",
+                    "scope",
+                    "limit",
+                    "used",
+                    "remaining",
+                    "prepare_discovery_included",
+                ),
+            )
         elif key == "artifacts" and type(item) is list:
             answer[key] = [
                 _project_fields(artifact, ("path", "output_path", "format", "status"))
-                for artifact in item[:8] if type(artifact) is dict
+                for artifact in item[:8]
+                if type(artifact) is dict
             ]
     return answer
 
@@ -158,7 +234,7 @@ def _selected_value(value, budget: list[int], depth: int = 0):
     if type(value) in (str, bool, int, float, type(None)):
         original = value
         if type(value) is str:
-            value = value[:min(1024, max(0, (budget[0] - 2) // 6))]
+            value = value[: min(1024, max(0, (budget[0] - 2) // 6))]
         size = len(_json_bytes(value))
         if size > budget[0]:
             return None, True
@@ -186,10 +262,24 @@ def _selected_value(value, budget: list[int], depth: int = 0):
             if len(answer) >= 40 or budget[0] < 32:
                 truncated = True
                 break
-            if type(key) is not str or len(key) > 128 or "receipt" in key.lower() or key.lower() in {
-                "request", "requests", "request_json", "raw_request", "settled_requests",
-                "signature", "auth", "native_readbacks", "raw_responses", "signed_request_refs",
-            }:
+            if (
+                type(key) is not str
+                or len(key) > 128
+                or "receipt" in key.lower()
+                or key.lower()
+                in {
+                    "request",
+                    "requests",
+                    "request_json",
+                    "raw_request",
+                    "settled_requests",
+                    "signature",
+                    "auth",
+                    "native_readbacks",
+                    "raw_responses",
+                    "signed_request_refs",
+                }
+            ):
                 truncated = True
                 continue
             size = len(_json_bytes(key)) + 2
@@ -205,23 +295,39 @@ def _selected_value(value, budget: list[int], depth: int = 0):
 
 
 def public_job_status(
-    value: dict, *, max_bytes: int = MAX_FRAME_BYTES, detail: str = "summary",
-    fields: list[str] | None = None, steps: list[int] | None = None,
+    value: dict,
+    *,
+    max_bytes: int = MAX_FRAME_BYTES,
+    detail: str = "summary",
+    fields: list[str] | None = None,
+    steps: list[int] | None = None,
 ) -> dict:
     """Agent-sized projection; raw requests and receipts never enter this envelope."""
     fields, steps = _selection(detail, fields, steps)
-    budget = min(_response_budget(max_bytes), SELECTED_BYTES if detail == "selected" else SUMMARY_BYTES)
+    budget = min(
+        _response_budget(max_bytes), SELECTED_BYTES if detail == "selected" else SUMMARY_BYTES
+    )
     projected = {
-        key: value[key] for key in (
-            "job_id", "state", "cancel_requested", "created_at", "updated_at", "events", "version",
-        ) if key in value
+        key: value[key]
+        for key in (
+            "job_id",
+            "state",
+            "cancel_requested",
+            "created_at",
+            "updated_at",
+            "events",
+            "version",
+        )
+        if key in value
     }
     projected.update(_lifetime(), detail=detail, unchanged=False)
     projected["kind"] = str(value.get("kind", ""))[:128]
     projected["result_summary"] = _result_summary(value.get("result"))
     for field in PUBLIC_CONTENT_FIELDS:
         if field in value and value[field] is not None:
-            projected[field + "_ref"] = _content_reference(value["job_id"], field, _json_bytes(value[field]))
+            projected[field + "_ref"] = _content_reference(
+                value["job_id"], field, _json_bytes(value[field])
+            )
     summary = projected["result_summary"]
     if "reason_code" in summary:
         projected["reason_code"] = summary["reason_code"]
@@ -429,9 +535,17 @@ def _immutable_json(value) -> tuple[str, str]:
 
 def _authoring_context(context: dict) -> dict:
     required = {
-        "compiled_plan_sha256", "capability_key", "document_identity", "document_epoch",
-        "owner_generation", "checkpoint_id", "slice_start", "slice_end", "carry",
-        "confirmed_prefix", "grant_id",
+        "compiled_plan_sha256",
+        "capability_key",
+        "document_identity",
+        "document_epoch",
+        "owner_generation",
+        "checkpoint_id",
+        "slice_start",
+        "slice_end",
+        "carry",
+        "confirmed_prefix",
+        "grant_id",
     }
     if type(context) is not dict or not required <= set(context):
         raise ValueError("AUTHORING_CONTEXT_INCOMPLETE")
@@ -466,7 +580,7 @@ class JobStore:
         self.path = self.root / "jobs.sqlite3"
         self.clock = clock
         self.read_only = False
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             # Lock before version admission: a competing new writer cannot be downgraded
             # between the version read and this writer's additive migration.
             connection.execute("BEGIN IMMEDIATE")
@@ -474,9 +588,13 @@ class JobStore:
                 has_meta = connection.execute(
                     "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
                 ).fetchone()
-                version = connection.execute(
-                    "SELECT value FROM meta WHERE key='authoring_schema_version'"
-                ).fetchone() if has_meta else None
+                version = (
+                    connection.execute(
+                        "SELECT value FROM meta WHERE key='authoring_schema_version'"
+                    ).fetchone()
+                    if has_meta
+                    else None
+                )
                 if version and version[0] > AUTHORING_SCHEMA_VERSION:
                     connection.execute("COMMIT")
                     self.read_only = True
@@ -500,7 +618,9 @@ class JobStore:
     def connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(
             self.path.resolve().as_uri() + "?mode=ro" if self.read_only else str(self.path),
-            timeout=10.0, isolation_level=None, uri=self.read_only,
+            timeout=10.0,
+            isolation_level=None,
+            uri=self.read_only,
         )
         connection.row_factory = sqlite3.Row
         if not self.read_only:
@@ -529,14 +649,16 @@ class JobStore:
         """Serialize fresh queue admission with disposable-worker revocation."""
         instance = None
         if kind.startswith("authoring.") and request.get("grant_id"):
-            row = connection.execute("SELECT grant_json FROM authoring_sessions WHERE grant_id=?",
-                                     (request["grant_id"],)).fetchone()
+            row = connection.execute(
+                "SELECT grant_json FROM authoring_sessions WHERE grant_id=?", (request["grant_id"],)
+            ).fetchone()
             if row is not None:
                 instance = json.loads(row["grant_json"]).get("instance")
         elif kind == "domain.garment":
             instance = request.get("approval_receipt", {}).get("scope", {}).get("instance")
         if type(instance) is dict:
             from ..generated_worker_lifecycle import require_worker_not_fenced
+
             require_worker_not_fenced(self.root, instance=instance, db=connection)
 
     def submit(self, kind: str, request: dict, *, job_id: str | None = None) -> dict:
@@ -547,7 +669,7 @@ class JobStore:
         identifier = job_id or str(uuid.uuid4())
         self._validate(identifier)
         now = self.clock()
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 self._require_unfenced_target(connection, kind, request)
@@ -585,7 +707,7 @@ class JobStore:
         payload, computed = _immutable_json({"kind": kind, "request": request})
         if payload_sha256 is not None and payload_sha256 != computed:
             raise ValueError("AUTHORING_PAYLOAD_HASH_MISMATCH")
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 existing = connection.execute(
@@ -613,15 +735,26 @@ class JobStore:
                         "INSERT INTO authoring_parents(job_id,intent_id) VALUES(?,?)",
                         (identifier, intent_id),
                     )
-                    self._event(connection, identifier, "submitted", {
-                        "kind": kind, "intent_id": intent_id, "payload_sha256": computed,
-                    })
+                    self._event(
+                        connection,
+                        identifier,
+                        "submitted",
+                        {
+                            "kind": kind,
+                            "intent_id": intent_id,
+                            "payload_sha256": computed,
+                        },
+                    )
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
                 raise
-        return dict(self.status(identifier), duplicate=duplicate, intent_id=intent_id,
-                    payload_sha256=computed)
+        return dict(
+            self.status(identifier),
+            duplicate=duplicate,
+            intent_id=intent_id,
+            payload_sha256=computed,
+        )
 
     def submit_native_garment(self, request):
         """Atomic immutable ordinary-native intent; no native work or fixture grant."""
@@ -629,10 +762,12 @@ class JobStore:
         if type(intent_id) is not str or not intent_id or len(intent_id) > 256:
             raise ValueError("NATIVE_GARMENT_INTENT_INVALID")
         payload, computed = _immutable_json(request)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
-                row = connection.execute("SELECT * FROM native_garment_intents WHERE intent_id=?", (intent_id,)).fetchone()
+                row = connection.execute(
+                    "SELECT * FROM native_garment_intents WHERE intent_id=?", (intent_id,)
+                ).fetchone()
                 if row:
                     if row["payload_sha256"] != computed:
                         raise ValueError("NATIVE_GARMENT_INTENT_SCOPE_CONFLICT")
@@ -640,11 +775,25 @@ class JobStore:
                 else:
                     self._require_unfenced_target(connection, "domain.garment", request)
                     identifier, now = str(uuid.uuid4()), self.clock()
-                    connection.execute("INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) VALUES(?,?,?,'queued',?,?)",
-                                       (identifier, "domain.garment", payload, now, now))
-                    connection.execute("INSERT INTO native_garment_intents VALUES(?,?,?)", (intent_id, computed, identifier))
-                    self._event(connection, identifier, "submitted", {"kind": "domain.garment", "intent_id": intent_id,
-                                                                         "payload_sha256": computed})
+                    connection.execute(
+                        'INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) '
+                        "VALUES(?,?,?,'queued',?,?)",
+                        (identifier, "domain.garment", payload, now, now),
+                    )
+                    connection.execute(
+                        "INSERT INTO native_garment_intents VALUES(?,?,?)",
+                        (intent_id, computed, identifier),
+                    )
+                    self._event(
+                        connection,
+                        identifier,
+                        "submitted",
+                        {
+                            "kind": "domain.garment",
+                            "intent_id": intent_id,
+                            "payload_sha256": computed,
+                        },
+                    )
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
@@ -652,12 +801,22 @@ class JobStore:
         return dict(self.status(identifier), intent_id=intent_id, payload_sha256=computed)
 
     def find_native_garment(self, intent_id):
-        with self.connect() as connection:
-            row = connection.execute("SELECT * FROM native_garment_intents WHERE intent_id=?", (intent_id,)).fetchone()
-        return dict(self.status(row["job_id"]), intent_id=intent_id, payload_sha256=row["payload_sha256"]) if row else None
+        with closing(self.connect()) as connection, connection:
+            row = connection.execute(
+                "SELECT * FROM native_garment_intents WHERE intent_id=?", (intent_id,)
+            ).fetchone()
+        return (
+            dict(
+                self.status(row["job_id"]),
+                intent_id=intent_id,
+                payload_sha256=row["payload_sha256"],
+            )
+            if row
+            else None
+        )
 
     def find_intent(self, intent_id: str, payload_sha256: str | None = None) -> dict | None:
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             row = connection.execute(
                 "SELECT job_id,payload_sha256 FROM authoring_intents WHERE intent_id=?",
                 (intent_id,),
@@ -666,8 +825,9 @@ class JobStore:
             return None
         if payload_sha256 is not None and row["payload_sha256"] != payload_sha256:
             raise ValueError("AUTHORING_INTENT_PAYLOAD_CONFLICT")
-        return dict(self.status(row["job_id"]), intent_id=intent_id,
-                    payload_sha256=row["payload_sha256"])
+        return dict(
+            self.status(row["job_id"]), intent_id=intent_id, payload_sha256=row["payload_sha256"]
+        )
 
     @staticmethod
     def _attempt_row(connection, attempt_id):
@@ -679,7 +839,7 @@ class JobStore:
         return row
 
     def inspect_attempt(self, attempt_id: str) -> dict:
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             row = dict(self._attempt_row(connection, attempt_id))
             rows = connection.execute(
                 "SELECT * FROM authoring_dispatches WHERE attempt_id=? ORDER BY prepared_at,id",
@@ -692,8 +852,11 @@ class JobStore:
     @staticmethod
     def _dispatch_dict(row) -> dict:
         result = dict(row)
-        for source, target in (("envelope_json", "envelope"), ("receipt_json", "receipt"),
-                               ("settlement_json", "settlement")):
+        for source, target in (
+            ("envelope_json", "envelope"),
+            ("receipt_json", "receipt"),
+            ("settlement_json", "settlement"),
+        ):
             raw = result.pop(source)
             result[target] = json.loads(raw) if raw else None
         return result
@@ -707,7 +870,7 @@ class JobStore:
         context = _authoring_context(context)
         identifier = attempt_id or str(uuid.uuid4())
         self._validate(identifier)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 parent = connection.execute(
@@ -721,12 +884,20 @@ class JobStore:
                 connection.execute(
                     "INSERT INTO authoring_attempts(id,parent_job_id,job_id,stage_id,context_json,"
                     "state,created_at) VALUES(?,?,?,?,?,?,?)",
-                    (identifier, job_id, job_id, stage_id, _immutable_json(context)[0],
-                     "prepared", self.clock()),
+                    (
+                        identifier,
+                        job_id,
+                        job_id,
+                        stage_id,
+                        _immutable_json(context)[0],
+                        "prepared",
+                        self.clock(),
+                    ),
                 )
                 connection.execute(
                     "UPDATE authoring_parents SET current_attempt_id=?,version=version+1 "
-                    "WHERE job_id=? AND current_attempt_id IS NULL", (identifier, job_id),
+                    "WHERE job_id=? AND current_attempt_id IS NULL",
+                    (identifier, job_id),
                 )
                 self._event(connection, job_id, "attempt_prepared", {"attempt_id": identifier})
                 connection.execute("COMMIT")
@@ -736,7 +907,11 @@ class JobStore:
         return self.inspect_attempt(identifier)
 
     def record_prepared(
-        self, attempt_id: str, envelope: dict, *, dispatch_id: str | None = None,
+        self,
+        attempt_id: str,
+        envelope: dict,
+        *,
+        dispatch_id: str | None = None,
         expected_version: int | None = None,
     ) -> dict:
         encoded, hashed = _immutable_json(envelope)
@@ -744,7 +919,7 @@ class JobStore:
         self._validate(request_id)
         identifier = dispatch_id or str(uuid.uuid4())
         self._validate(identifier)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 attempt = self._attempt_row(connection, attempt_id)
@@ -756,8 +931,10 @@ class JobStore:
                     (attempt["parent_job_id"],),
                 ).fetchone()
                 if (
-                    parent["cancel_requested"] or parent["state"] in TERMINAL_STATES
-                    or active is None or active[0] != attempt_id
+                    parent["cancel_requested"]
+                    or parent["state"] in TERMINAL_STATES
+                    or active is None
+                    or active[0] != attempt_id
                     or attempt["state"] not in {"prepared", "running"}
                 ):
                     raise ValueError("AUTHORING_ATTEMPT_NOT_RUNNABLE")
@@ -776,10 +953,17 @@ class JobStore:
                     "UPDATE authoring_attempts SET state='running',version=version+1 WHERE id=?",
                     (attempt_id,),
                 )
-                self._event(connection, attempt["parent_job_id"], "dispatch_prepared", {
-                    "dispatch_id": identifier, "attempt_id": attempt_id,
-                    "request_id": request_id, "request_sha256": hashed,
-                })
+                self._event(
+                    connection,
+                    attempt["parent_job_id"],
+                    "dispatch_prepared",
+                    {
+                        "dispatch_id": identifier,
+                        "attempt_id": attempt_id,
+                        "request_id": request_id,
+                        "request_sha256": hashed,
+                    },
+                )
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
@@ -790,18 +974,25 @@ class JobStore:
         return self._dispatch_dict(row)
 
     def mark_dispatch(self, dispatch_id: str, state: str, *, expected_version: int) -> dict:
-        transitions = {"publishing": {"prepared"}, "published": {"publishing"},
-                       "entered": {"publishing", "published"}}
+        transitions = {
+            "publishing": {"prepared"},
+            "published": {"publishing"},
+            "entered": {"publishing", "published"},
+        }
         timestamp = {"publishing": "publishing_at", "published": "sent_at", "entered": "entered_at"}
         if state not in transitions:
             raise ValueError("AUTHORING_DISPATCH_STATE_INVALID")
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = connection.execute(
                     "SELECT * FROM authoring_dispatches WHERE id=?", (dispatch_id,)
                 ).fetchone()
-                if row is None or row["version"] != expected_version or row["state"] not in transitions[state]:
+                if (
+                    row is None
+                    or row["version"] != expected_version
+                    or row["state"] not in transitions[state]
+                ):
                     raise ValueError("AUTHORING_DISPATCH_VERSION_CONFLICT")
                 if state == "publishing":
                     attempt = self._attempt_row(connection, row["attempt_id"])
@@ -810,7 +1001,8 @@ class JobStore:
                         raise ValueError("AUTHORING_PARENT_NOT_RUNNABLE")
                 connection.execute(
                     "UPDATE authoring_dispatches SET state=?,version=version+1,"
-                    + timestamp[state] + "=? WHERE id=? AND version=?",
+                    + timestamp[state]
+                    + "=? WHERE id=? AND version=?",
                     (state, self.clock(), dispatch_id, expected_version),
                 )
                 connection.execute("COMMIT")
@@ -824,15 +1016,21 @@ class JobStore:
 
     def pending_dispatches(self, *, limit: int = 20) -> list[dict]:
         _bounded_int(limit, 1, 200, "AUTHORING_PENDING_LIMIT_INVALID")
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             rows = connection.execute(
-                "SELECT * FROM authoring_dispatches WHERE state!='settled' ORDER BY prepared_at,id LIMIT ?",
+                "SELECT * FROM authoring_dispatches WHERE state!='settled' ORDER BY "
+                'prepared_at,id LIMIT ?',
                 (limit,),
             ).fetchall()
         return [self._dispatch_dict(row) for row in rows]
 
     def settle_attempt(
-        self, attempt_id: str, *, request_id: str, receipt: dict, expected_version: int,
+        self,
+        attempt_id: str,
+        *,
+        request_id: str,
+        receipt: dict,
+        expected_version: int,
         validate_receipt,
     ) -> dict:
         """Adopt a correlated receipt once; this method never schedules native work.
@@ -843,7 +1041,7 @@ class JobStore:
         if not callable(validate_receipt):
             raise ValueError("AUTHORING_RECEIPT_VALIDATOR_REQUIRED")
         encoded, _ = _immutable_json(receipt)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 attempt = self._attempt_row(connection, attempt_id)
@@ -861,21 +1059,38 @@ class JobStore:
                 context = json.loads(attempt["context_json"])
                 projection = validate_receipt(envelope, receipt, context)
                 if (
-                    type(projection) is not dict or projection.get("authenticated") is not True
+                    type(projection) is not dict
+                    or projection.get("authenticated") is not True
                     or projection.get("request_id") != request_id
                     or type(projection.get("native_started")) is not bool
-                    or projection.get("effect_state") not in {"none", "partial", "applied", "unknown"}
-                    or projection.get("postcondition_state") not in {
-                        "passed", "failed", "not_checked", "not_applicable", "unavailable",
+                    or projection.get("effect_state")
+                    not in {"none", "partial", "applied", "unknown"}
+                    or projection.get("postcondition_state")
+                    not in {
+                        "passed",
+                        "failed",
+                        "not_checked",
+                        "not_applicable",
+                        "unavailable",
                     }
                 ):
                     raise ValueError("AUTHORING_RECEIPT_UNVERIFIED")
                 status = projection.get("status")
-                if status not in {"ok", "error", "precondition_failed", "unknown_outcome", "cancelled"}:
+                if status not in {
+                    "ok",
+                    "error",
+                    "precondition_failed",
+                    "unknown_outcome",
+                    "cancelled",
+                }:
                     raise ValueError("AUTHORING_SETTLEMENT_STATUS_INVALID")
                 unknown = (
-                    status == "unknown_outcome" or projection["effect_state"] == "unknown"
-                    or (status == "ok" and projection["postcondition_state"] not in {"passed", "not_applicable"})
+                    status == "unknown_outcome"
+                    or projection["effect_state"] == "unknown"
+                    or (
+                        status == "ok"
+                        and projection["postcondition_state"] not in {"passed", "not_applicable"}
+                    )
                 )
                 state = "unknown" if unknown else "confirmed" if status == "ok" else "failed"
                 parent = self._row(connection, attempt["parent_job_id"])
@@ -885,8 +1100,12 @@ class JobStore:
                 connection.execute(
                     "UPDATE authoring_dispatches SET state=?,version=version+1,"
                     "receipt_json=?,settlement_json=? WHERE id=?",
-                    ("observing" if unknown else "settled", encoded,
-                     _immutable_json(projection)[0], dispatch["id"]),
+                    (
+                        "observing" if unknown else "settled",
+                        encoded,
+                        _immutable_json(projection)[0],
+                        dispatch["id"],
+                    ),
                 )
                 connection.execute(
                     "UPDATE authoring_attempts SET state=?,version=version+1,settled_at=? "
@@ -894,21 +1113,31 @@ class JobStore:
                     (state, self.clock(), attempt_id, expected_version),
                 )
                 from ..shared.calibration_scope import settle_calibration_lease
+
                 settle_calibration_lease(connection, request_id=request_id, projection=projection)
                 if state == "cancelled":
                     result = {
-                        "status": "cancelled", "job_state": "cancelled",
-                        "effect_state": projection["effect_state"], "native_receipt": receipt,
+                        "status": "cancelled",
+                        "job_state": "cancelled",
+                        "effect_state": projection["effect_state"],
+                        "native_receipt": receipt,
                         "settlement": projection,
                     }
                     connection.execute(
                         "UPDATE jobs SET state='cancelled',result_json=?,updated_at=? WHERE id=?",
                         (_immutable_json(result)[0], self.clock(), attempt["parent_job_id"]),
                     )
-                self._event(connection, attempt["parent_job_id"], "attempt_settled", {
-                    "attempt_id": attempt_id, "request_id": request_id, "state": state,
-                    "receipt_sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
-                })
+                self._event(
+                    connection,
+                    attempt["parent_job_id"],
+                    "attempt_settled",
+                    {
+                        "attempt_id": attempt_id,
+                        "request_id": request_id,
+                        "state": state,
+                        "receipt_sha256": hashlib.sha256(encoded.encode("utf-8")).hexdigest(),
+                    },
+                )
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
@@ -916,7 +1145,12 @@ class JobStore:
         return self.inspect_attempt(attempt_id)
 
     def create_continuation(
-        self, attempt_id: str, *, expected_version: int, context: dict, validate_context,
+        self,
+        attempt_id: str,
+        *,
+        expected_version: int,
+        context: dict,
+        validate_context,
     ) -> dict:
         """CAS a verified prefix into one new queued attempt; never replay its dispatch."""
         from ..shared.codec import canonical_bytes
@@ -924,7 +1158,7 @@ class JobStore:
         if not callable(validate_context):
             raise ValueError("AUTHORING_CONTEXT_VALIDATOR_REQUIRED")
         context = _authoring_context(context)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 previous = self._attempt_row(connection, attempt_id)
@@ -935,7 +1169,8 @@ class JobStore:
                     "SELECT * FROM authoring_parents WHERE job_id=?", (parent["id"],)
                 ).fetchone()
                 if (
-                    parent["cancel_requested"] or parent["state"] in {"cancelled", "completed", "failed"}
+                    parent["cancel_requested"]
+                    or parent["state"] in {"cancelled", "completed", "failed"}
                     or active["current_attempt_id"] != attempt_id
                 ):
                     raise ValueError("AUTHORING_CONTINUATION_PARENT_STOPPED")
@@ -946,8 +1181,14 @@ class JobStore:
                     raise ValueError("AUTHORING_CONTINUATION_DISPATCH_UNSETTLED")
                 settlement = json.loads(rows[-1]["settlement_json"])
                 old = json.loads(previous["context_json"])
-                fixed = ("compiled_plan_sha256", "capability_key", "document_identity",
-                         "document_epoch", "owner_generation", "grant_id")
+                fixed = (
+                    "compiled_plan_sha256",
+                    "capability_key",
+                    "document_identity",
+                    "document_epoch",
+                    "owner_generation",
+                    "grant_id",
+                )
                 if canonical_bytes({key: context[key] for key in fixed}) != canonical_bytes(
                     {key: old[key] for key in fixed}
                 ):
@@ -956,9 +1197,11 @@ class JobStore:
                 next_index = settlement.get("next_index")
                 if (
                     type(prefix) is not list
-                    or canonical_bytes(prefix[:len(old["confirmed_prefix"])]) != canonical_bytes(old["confirmed_prefix"])
+                    or canonical_bytes(prefix[: len(old["confirmed_prefix"])])
+                    != canonical_bytes(old["confirmed_prefix"])
                     or len(prefix) <= len(old["confirmed_prefix"])
-                    or type(next_index) is not int or not old["slice_start"] < next_index <= old["slice_end"]
+                    or type(next_index) is not int
+                    or not old["slice_start"] < next_index <= old["slice_end"]
                     or context["slice_start"] != next_index
                     or canonical_bytes(context["confirmed_prefix"]) != canonical_bytes(prefix)
                     or canonical_bytes(context["carry"]) != canonical_bytes(settlement.get("carry"))
@@ -967,27 +1210,46 @@ class JobStore:
                 observed = validate_context(old, context, settlement)
                 if (
                     type(observed) is not dict
-                    or canonical_bytes({key: observed.get(key) for key in (*fixed, "confirmed_prefix", "carry")})
-                    != canonical_bytes({key: context[key] for key in (*fixed, "confirmed_prefix", "carry")})
-                    or any(observed.get(key) is not True for key in ("grant_valid", "ownership_valid", "prefix_valid"))
+                    or canonical_bytes(
+                        {key: observed.get(key) for key in (*fixed, "confirmed_prefix", "carry")}
+                    )
+                    != canonical_bytes(
+                        {key: context[key] for key in (*fixed, "confirmed_prefix", "carry")}
+                    )
+                    or any(
+                        observed.get(key) is not True
+                        for key in ("grant_valid", "ownership_valid", "prefix_valid")
+                    )
                 ):
                     raise ValueError("AUTHORING_CONTINUATION_CONTEXT_UNVERIFIED")
                 child_id, identifier = str(uuid.uuid4()), str(uuid.uuid4())
                 request = json.loads(parent["request_json"])
                 request["authoring_continuation"] = {
-                    "parent_job_id": parent["id"], "attempt_id": identifier,
-                    "previous_attempt_id": attempt_id, "context": context,
+                    "parent_job_id": parent["id"],
+                    "attempt_id": identifier,
+                    "previous_attempt_id": attempt_id,
+                    "context": context,
                 }
                 now = self.clock()
                 connection.execute(
-                    "INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) VALUES(?,?,?,?,?,?)",
+                    'INSERT INTO jobs(id,kind,request_json,state,created_at,updated_at) '
+                    'VALUES(?,?,?,?,?,?)',
                     (child_id, parent["kind"], _immutable_json(request)[0], "queued", now, now),
                 )
                 connection.execute(
-                    "INSERT INTO authoring_attempts(id,parent_job_id,job_id,previous_attempt_id,stage_id,"
+                    'INSERT INTO '
+                    'authoring_attempts(id,parent_job_id,job_id,previous_attempt_id,stage_id,'
                     "context_json,state,created_at) VALUES(?,?,?,?,?,?,?,?)",
-                    (identifier, parent["id"], child_id, attempt_id, previous["stage_id"],
-                     _immutable_json(context)[0], "prepared", now),
+                    (
+                        identifier,
+                        parent["id"],
+                        child_id,
+                        attempt_id,
+                        previous["stage_id"],
+                        _immutable_json(context)[0],
+                        "prepared",
+                        now,
+                    ),
                 )
                 connection.execute(
                     "UPDATE authoring_parents SET current_attempt_id=?,version=version+1 "
@@ -1001,9 +1263,16 @@ class JobStore:
                     (now, parent["id"]),
                 )
                 self._event(connection, child_id, "submitted", {"parent_job_id": parent["id"]})
-                self._event(connection, parent["id"], "continuation_created", {
-                    "attempt_id": identifier, "job_id": child_id, "previous_attempt_id": attempt_id,
-                })
+                self._event(
+                    connection,
+                    parent["id"],
+                    "continuation_created",
+                    {
+                        "attempt_id": identifier,
+                        "job_id": child_id,
+                        "previous_attempt_id": attempt_id,
+                    },
+                )
                 connection.execute("COMMIT")
             except Exception:
                 connection.execute("ROLLBACK")
@@ -1012,7 +1281,7 @@ class JobStore:
 
     def status(self, job_id: str) -> dict:
         self._validate(job_id)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN")
             row = self._row(connection, job_id)
             pending, version = connection.execute(
@@ -1033,9 +1302,15 @@ class JobStore:
             }
 
     def public_status(
-        self, job_id: str, *, max_bytes: int = MAX_FRAME_BYTES, wait_ms: int = 0,
-        after_version: int | None = None, detail: str = "summary",
-        fields: list[str] | None = None, steps: list[int] | None = None,
+        self,
+        job_id: str,
+        *,
+        max_bytes: int = MAX_FRAME_BYTES,
+        wait_ms: int = 0,
+        after_version: int | None = None,
+        detail: str = "summary",
+        fields: list[str] | None = None,
+        steps: list[int] | None = None,
     ) -> dict:
         """Wait for a change from after_version, or from the first observed version.
 
@@ -1052,10 +1327,11 @@ class JobStore:
         deadline = time.monotonic() + wait_ms / 1000
         baseline = after_version
         while True:
-            with self.connect() as connection:
+            with closing(self.connect()) as connection, connection:
                 row = connection.execute(
                     "SELECT state, (SELECT COALESCE(MAX(seq), 0) FROM events WHERE job_id=jobs.id) "
-                    "AS version FROM jobs WHERE id=?", (job_id,),
+                    "AS version FROM jobs WHERE id=?",
+                    (job_id,),
                 ).fetchone()
             if row is None:
                 raise LookupError("JOB_NOT_FOUND")
@@ -1065,15 +1341,25 @@ class JobStore:
                 baseline = row["version"]
             if baseline is None or row["version"] != baseline:
                 return public_job_status(
-                    self.status(job_id), max_bytes=budget, detail=detail, fields=fields, steps=steps,
+                    self.status(job_id),
+                    max_bytes=budget,
+                    detail=detail,
+                    fields=fields,
+                    steps=steps,
                 )
             remaining = deadline - time.monotonic()
             if remaining <= 0 or row["state"] in TERMINAL_STATES:
                 answer = {
-                    "job_id": job_id, "state": row["state"], "version": row["version"],
-                    "unchanged": True, **_lifetime(),
-                    "next_poll": None if row["state"] in TERMINAL_STATES else {
-                        "after_version": row["version"], "wait_ms": MAX_STATUS_WAIT_MS,
+                    "job_id": job_id,
+                    "state": row["state"],
+                    "version": row["version"],
+                    "unchanged": True,
+                    **_lifetime(),
+                    "next_poll": None
+                    if row["state"] in TERMINAL_STATES
+                    else {
+                        "after_version": row["version"],
+                        "wait_ms": MAX_STATUS_WAIT_MS,
                     },
                 }
                 if len(_json_bytes(answer)) > budget:
@@ -1082,22 +1368,30 @@ class JobStore:
             time.sleep(min(0.05, remaining))
 
     def wait_for_terminal(
-        self, job_id: str, *, wait_ms: int, max_bytes: int = MAX_FRAME_BYTES,
+        self,
+        job_id: str,
+        *,
+        wait_ms: int,
+        max_bytes: int = MAX_FRAME_BYTES,
         fields: list[str] | None = None,
     ) -> dict:
         """Local client wait only: never claim, dispatch or replay the durable job."""
         _bounded_int(wait_ms, 0, MAX_SUBMIT_WAIT_MS, "JOB_WAIT_INVALID")
         deadline = time.monotonic() + wait_ms / 1000
         while True:
-            with self.connect() as connection:
-                row = connection.execute("SELECT state FROM jobs WHERE id=?", (self._validate(job_id),)).fetchone()
+            with closing(self.connect()) as connection, connection:
+                row = connection.execute(
+                    "SELECT state FROM jobs WHERE id=?", (self._validate(job_id),)
+                ).fetchone()
             if row is None:
                 raise LookupError("JOB_NOT_FOUND")
             remaining = deadline - time.monotonic()
             if row["state"] in TERMINAL_STATES or remaining <= 0:
                 selected = fields if row["state"] in TERMINAL_STATES else None
                 return self.public_status(
-                    job_id, max_bytes=max_bytes, detail="selected" if selected else "summary",
+                    job_id,
+                    max_bytes=max_bytes,
+                    detail="selected" if selected else "summary",
                     fields=selected,
                 )
             time.sleep(min(0.05, remaining))
@@ -1109,7 +1403,7 @@ class JobStore:
             raise ValueError("JOB_PROGRESS_PHASE_INVALID")
         if type(payload) is not dict:
             raise ValueError("JOB_PROGRESS_PAYLOAD_INVALID")
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = self._row(connection, job_id)
@@ -1139,44 +1433,58 @@ class JobStore:
         content after releasing the read transaction. Concurrent worker changes
         therefore cannot upgrade a stale read transaction or change cached bytes.
         """
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN")
             row = connection.execute(
                 "SELECT state, updated_at, result_json IS NOT NULL AS result_available, "
                 "(SELECT COALESCE(MAX(seq), 0) FROM events WHERE job_id=jobs.id) AS version "
-                "FROM jobs WHERE id=?", (job_id,),
+                "FROM jobs WHERE id=?",
+                (job_id,),
             ).fetchone()
             if row is None:
                 raise LookupError("JOB_NOT_FOUND")
             # Include updated_at for a legacy resident writer that saved progress
             # without appending the progress event used by current writers.
-            version = "0" if field in {"request", "kind"} else f"{row['version']}:{row['updated_at']!r}"
+            version = (
+                "0" if field in {"request", "kind"} else f"{row['version']}:{row['updated_at']!r}"
+            )
             if field == "settled_receipts":
                 version = connection.execute(
-                    "SELECT COALESCE(MAX(seq), 0) FROM events WHERE job_id=? AND kind='receipt_settled'",
+                    'SELECT COALESCE(MAX(seq), 0) FROM events WHERE job_id=? AND '
+                    "kind='receipt_settled'",
                     (job_id,),
                 ).fetchone()[0]
             metadata = {"job_id": job_id, "field": field, "version": version, "state": row["state"]}
             if field == "result" and not row["result_available"]:
                 return dict(metadata, available=False)
             cached = connection.execute(
-                "SELECT sha256, byte_length FROM job_content WHERE job_id=? AND field=? AND version=?",
+                'SELECT sha256, byte_length FROM job_content WHERE job_id=? AND field=? AND '
+                'version=?',
                 (job_id, field, version),
             ).fetchone()
             if cached is not None:
-                return dict(metadata, available=True, sha256=cached["sha256"], byte_length=cached["byte_length"])
+                return dict(
+                    metadata,
+                    available=True,
+                    sha256=cached["sha256"],
+                    byte_length=cached["byte_length"],
+                )
             if field == "settled_receipts":
                 value = self._settled_rows(connection, job_id)
             else:
                 column = {"request": "request_json", "result": "result_json", "kind": "kind"}[field]
-                raw = connection.execute(f"SELECT {column} FROM jobs WHERE id=?", (job_id,)).fetchone()[0]
+                raw = connection.execute(
+                    f"SELECT {column} FROM jobs WHERE id=?", (job_id,)
+                ).fetchone()[0]
                 value = raw if field == "kind" else json.loads(raw)
         content = _json_bytes(value)
         digest = hashlib.sha256(content).hexdigest()
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute(
-                "INSERT OR IGNORE INTO job_content(job_id, field, version, content, sha256, byte_length) "
-                "VALUES(?,?,?,?,?,?)", (job_id, field, version, content, digest, len(content)),
+                'INSERT OR IGNORE INTO job_content(job_id, field, version, content, sha256, '
+                'byte_length) '
+                "VALUES(?,?,?,?,?,?)",
+                (job_id, field, version, content, digest, len(content)),
             )
         return dict(metadata, available=True, sha256=digest, byte_length=len(content))
 
@@ -1257,9 +1565,10 @@ class JobStore:
         size = min(limit, frame_chunk_limit, byte_length - offset)
         if size == 0 and offset != byte_length:
             raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             chunk = connection.execute(
-                "SELECT substr(content, ?, ?) FROM job_content WHERE job_id=? AND field=? AND version=?",
+                'SELECT substr(content, ?, ?) FROM job_content WHERE job_id=? AND field=? '
+                'AND version=?',
                 (offset + 1, size, job_id, field, metadata["version"]),
             ).fetchone()[0]
         answer.update(
@@ -1274,7 +1583,7 @@ class JobStore:
 
     def events(self, job_id: str, *, after: int = 0) -> list[dict]:
         self._validate(job_id)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             self._row(connection, job_id)
             rows = connection.execute(
                 "SELECT seq, at, kind, detail_json FROM events WHERE job_id=? AND seq>? ORDER BY "
@@ -1292,8 +1601,13 @@ class JobStore:
             ]
 
     def events_page(
-        self, job_id: str, *, after: int = 0, limit: int = DEFAULT_EVENT_LIMIT,
-        cursor: int | None = None, max_bytes: int = MAX_FRAME_BYTES,
+        self,
+        job_id: str,
+        *,
+        after: int = 0,
+        limit: int = DEFAULT_EVENT_LIMIT,
+        cursor: int | None = None,
+        max_bytes: int = MAX_FRAME_BYTES,
     ) -> dict:
         """Bounded public event summaries; internal events() keeps full receipts."""
         self._validate(job_id)
@@ -1305,26 +1619,39 @@ class JobStore:
                 raise ValueError("JOB_EVENT_CURSOR_CONFLICT")
             after = cursor
         budget = min(_response_budget(max_bytes), SELECTED_BYTES)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN")
             if connection.execute("SELECT 1 FROM jobs WHERE id=?", (job_id,)).fetchone() is None:
                 raise LookupError("JOB_NOT_FOUND")
             rows = connection.execute(
                 "SELECT seq, at, kind, detail_json FROM events WHERE job_id=? AND seq>? "
-                "ORDER BY seq LIMIT ?", (job_id, after, limit + 1),
+                "ORDER BY seq LIMIT ?",
+                (job_id, after, limit + 1),
             ).fetchall()
-        answer = {"job_id": job_id, "events": [], "next_cursor": after, "has_more": len(rows) > limit}
+        answer = {
+            "job_id": job_id,
+            "events": [],
+            "next_cursor": after,
+            "has_more": len(rows) > limit,
+        }
         if len(_json_bytes(answer)) > budget:
             raise ValueError("PUBLIC_RESPONSE_LIMIT_TOO_SMALL")
         for row in rows[:limit]:
             raw = json.loads(row["detail_json"]) if row["detail_json"] else None
-            detail = _project_fields(raw, (*RESULT_FIELDS, "state", "phase", "kind", "origin", "observed_by"))
+            detail = _project_fields(
+                raw, (*RESULT_FIELDS, "state", "phase", "kind", "origin", "observed_by")
+            )
             if type(raw) is dict:
                 for carrier in ("detail", "projection"):
                     nested = _project_fields(raw.get(carrier), RESULT_FIELDS)
                     if nested:
                         detail[carrier + "_summary"] = nested
-            event = {"seq": row["seq"], "at": row["at"], "kind": row["kind"][:128], "detail": detail or None}
+            event = {
+                "seq": row["seq"],
+                "at": row["at"],
+                "kind": row["kind"][:128],
+                "detail": detail or None,
+            }
             previous = answer["next_cursor"]
             answer["events"].append(event)
             answer["next_cursor"] = row["seq"]
@@ -1339,14 +1666,16 @@ class JobStore:
 
     def cancel(self, job_id: str) -> dict:
         self._validate(job_id)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = self._row(connection, job_id)
                 authoring = connection.execute(
                     "SELECT 1 FROM authoring_parents WHERE job_id=?", (job_id,)
                 ).fetchone()
-                if row["state"] in TERMINAL_STATES and not (authoring and row["state"] == "unknown"):
+                if row["state"] in TERMINAL_STATES and not (
+                    authoring and row["state"] == "unknown"
+                ):
                     self._event(connection, job_id, "cancel_ignored", {"state": row["state"]})
                 elif row["cancel_requested"]:
                     self._event(connection, job_id, "cancel_duplicate", None)
@@ -1360,7 +1689,8 @@ class JobStore:
                         # A queued, never-dispatched parent can settle cancellation immediately.
                         dispatched = connection.execute(
                             "SELECT 1 FROM authoring_dispatches d JOIN authoring_attempts a "
-                            "ON a.id=d.attempt_id WHERE a.parent_job_id=? LIMIT 1", (job_id,),
+                            "ON a.id=d.attempt_id WHERE a.parent_job_id=? LIMIT 1",
+                            (job_id,),
                         ).fetchone()
                         if row["state"] == "queued" and not dispatched:
                             connection.execute(
@@ -1368,7 +1698,8 @@ class JobStore:
                             )
                         children = connection.execute(
                             "SELECT DISTINCT job_id FROM authoring_attempts WHERE parent_job_id=? "
-                            "AND job_id!=?", (job_id, job_id),
+                            "AND job_id!=?",
+                            (job_id, job_id),
                         ).fetchall()
                         for child in children:
                             connection.execute(
@@ -1384,40 +1715,70 @@ class JobStore:
                         request = json.loads(row["request_json"])
                         unsettled = connection.execute(
                             "SELECT 1 FROM authoring_dispatches d JOIN authoring_attempts a "
-                            "ON a.id=d.attempt_id WHERE a.parent_job_id=? AND d.state!='settled' LIMIT 1",
+                            'ON a.id=d.attempt_id WHERE a.parent_job_id=? AND '
+                            "d.state!='settled' LIMIT 1",
                             (job_id,),
                         ).fetchone()
                         owner = connection.execute(
                             "SELECT * FROM authoring_owners WHERE grant_id=?",
                             (request.get("grant_id"),),
                         ).fetchone()
-                        if (not unsettled and owner and owner["state"] == "idle"
-                                and owner["active_request"] is None):
+                        if (
+                            not unsettled
+                            and owner
+                            and owner["state"] == "idle"
+                            and owner["active_request"] is None
+                        ):
                             last = connection.execute(
-                                "SELECT d.receipt_json,d.settlement_json FROM authoring_dispatches d "
+                                'SELECT d.receipt_json,d.settlement_json FROM '
+                                'authoring_dispatches d '
                                 "JOIN authoring_attempts a ON a.id=d.attempt_id "
-                                "WHERE a.parent_job_id=? ORDER BY d.prepared_at DESC,d.id DESC LIMIT 1",
+                                'WHERE a.parent_job_id=? ORDER BY d.prepared_at DESC,d.id '
+                                'DESC LIMIT 1',
                                 (job_id,),
                             ).fetchone()
-                            settlement = json.loads(last["settlement_json"]) if last and last["settlement_json"] else {}
+                            settlement = (
+                                json.loads(last["settlement_json"])
+                                if last and last["settlement_json"]
+                                else {}
+                            )
                             prefix = settlement.get("confirmed_prefix", [])
-                            projections = [json.loads(item[0]) for item in connection.execute(
-                                "SELECT d.settlement_json FROM authoring_dispatches d JOIN authoring_attempts a "
-                                "ON a.id=d.attempt_id WHERE a.parent_job_id=? AND d.settlement_json IS NOT NULL",
-                                (job_id,),
-                            )]
-                            result = {"status": "ok", "job_state": "cancelled",
-                                      "native_started": any(p.get("native_started") is True for p in projections),
-                                      "effect_state": "partial" if any(p.get("effect_state") in {"applied", "partial"}
-                                                                         for p in projections) else "none",
-                                      "confirmed_prefix": prefix, "automatic_retry_allowed": False}
+                            projections = [
+                                json.loads(item[0])
+                                for item in connection.execute(
+                                    'SELECT d.settlement_json FROM authoring_dispatches d '
+                                    'JOIN authoring_attempts a '
+                                    'ON a.id=d.attempt_id WHERE a.parent_job_id=? AND '
+                                    'd.settlement_json IS NOT NULL',
+                                    (job_id,),
+                                )
+                            ]
+                            result = {
+                                "status": "ok",
+                                "job_state": "cancelled",
+                                "native_started": any(
+                                    p.get("native_started") is True for p in projections
+                                ),
+                                "effect_state": "partial"
+                                if any(
+                                    p.get("effect_state") in {"applied", "partial"}
+                                    for p in projections
+                                )
+                                else "none",
+                                "confirmed_prefix": prefix,
+                                "automatic_retry_allowed": False,
+                            }
                             if last and last["receipt_json"]:
                                 receipt = json.loads(last["receipt_json"])
-                                result["transport_receipt" if settlement.get("receipt_kind") == "transport_publication"
-                                       else "native_receipt"] = receipt
+                                result[
+                                    "transport_receipt"
+                                    if settlement.get("receipt_kind") == "transport_publication"
+                                    else "native_receipt"
+                                ] = receipt
                             connection.execute(
                                 "UPDATE authoring_owners SET state='released' WHERE grant_id=? "
-                                "AND state='idle' AND active_request IS NULL", (owner["grant_id"],),
+                                "AND state='idle' AND active_request IS NULL",
+                                (owner["grant_id"],),
                             )
                             connection.execute(
                                 "UPDATE jobs SET state='cancelled',result_json=? WHERE id=?",
@@ -1493,7 +1854,7 @@ class JobStore:
             "observed_by": observed_by,
             "projection": dict(projection),
         }
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = self._row(connection, job_id)
@@ -1529,7 +1890,7 @@ class JobStore:
 
     def claim_epoch(self) -> int:
         """Increment and return the broker leadership epoch (the R2 fence is built on this)."""
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = connection.execute(
@@ -1555,7 +1916,7 @@ class JobStore:
         what happens next.
         """
         reconciled: list[str] = []
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 rows = connection.execute(
@@ -1585,7 +1946,7 @@ class JobStore:
         return reconciled
 
     def leader_epoch(self) -> int:
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             row = connection.execute("SELECT value FROM meta WHERE key='leader_epoch'").fetchone()
         return int(row["value"]) if row is not None else 0
 
@@ -1594,7 +1955,7 @@ class JobStore:
         if not kinds:
             return None
         placeholders = ",".join("?" for _ in kinds)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             row = connection.execute(
                 "SELECT MAX(at) AS latest FROM ownership_events WHERE instance_key=? "
                 "AND kind IN (" + placeholders + ")",
@@ -1604,7 +1965,7 @@ class JobStore:
 
     def claim_next(self) -> dict | None:
         """Atomically move the oldest queued job to running; None when nothing is queued."""
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = connection.execute(
@@ -1634,22 +1995,33 @@ class JobStore:
         authenticates the settled native/consumer records before this commit.
         """
         from ..shared.codec import canonical_bytes
+
         self._validate(job_id)
         state = "completed" if result.get("status") == "completed" else "failed"
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = self._row(connection, job_id)
                 previous = json.loads(row["result_json"]) if row["result_json"] else None
-                if (row["kind"] != "domain.garment.generated_finalize" or row["state"] != "unknown"
-                        or row["cancel_requested"]
-                        or canonical_bytes(previous) != canonical_bytes(expected_result)):
+                if (
+                    row["kind"] != "domain.garment.generated_finalize"
+                    or row["state"] != "unknown"
+                    or row["cancel_requested"]
+                    or canonical_bytes(previous) != canonical_bytes(expected_result)
+                ):
                     connection.execute("ROLLBACK")
                     return False
-                connection.execute("UPDATE jobs SET state=?,result_json=?,updated_at=? WHERE id=? AND state='unknown'",
-                    (state, json.dumps(result, sort_keys=True), self.clock(), job_id))
-                self._event(connection, job_id, "generated_finalizer_projection_reconciled",
-                    {"state": state, "native_replayed": False, "consumer_replayed": False})
+                connection.execute(
+                    'UPDATE jobs SET state=?,result_json=?,updated_at=? WHERE id=? AND '
+                    "state='unknown'",
+                    (state, json.dumps(result, sort_keys=True), self.clock(), job_id),
+                )
+                self._event(
+                    connection,
+                    job_id,
+                    "generated_finalizer_projection_reconciled",
+                    {"state": state, "native_replayed": False, "consumer_replayed": False},
+                )
                 connection.execute("COMMIT")
                 return True
             except Exception:
@@ -1660,7 +2032,7 @@ class JobStore:
         self, job_id: str, state: str, *, result: dict | None = None, detail: dict | None = None
     ) -> dict:
         self._validate(job_id)
-        with self.connect() as connection:
+        with closing(self.connect()) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
             try:
                 row = self._row(connection, job_id)

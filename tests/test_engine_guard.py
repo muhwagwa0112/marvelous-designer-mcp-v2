@@ -16,13 +16,27 @@ class FakeDispatcher:
     def submit(self, operation, risk, **kwargs):
         self.calls += 1
         self.last_operation = operation
+        readback = None
+        if operation.workflow in {"open_project", "new_project"}:
+            readback = {
+                "status": "ok",
+                "native_started": True,
+                "changed": True,
+                "effect_state": "applied",
+                "postcondition_state": "passed",
+                "success_scope": (
+                    "opened_project_path_readback"
+                    if operation.workflow == "open_project"
+                    else "empty_scene_and_project_path_readback"
+                ),
+            }
         return {
             "status": "ok",
             "request_id": "fake",
             "capability_id": operation.capability_id,
             "route": "python_api",
             "changed": True,
-            "result": None,
+            "result": readback,
             "artifacts": [],
             "evidence": [],
             "warnings": [],
@@ -32,12 +46,19 @@ class FakeDispatcher:
         }
 
 
-@pytest.mark.parametrize(("route", "scope_change"), [
-    ("workflow", None), ("api", None), ("api", "before_consume"), ("api", "before_authorize"),
-    ("rollback", None),
-])
-def test_checkpoint_and_mutation_compile_into_one_authoring_intent(tmp_path, monkeypatch,
-                                                                  route, scope_change):
+@pytest.mark.parametrize(
+    ("route", "scope_change"),
+    [
+        ("workflow", None),
+        ("api", None),
+        ("api", "before_consume"),
+        ("api", "before_authorize"),
+        ("rollback", None),
+    ],
+)
+def test_checkpoint_and_mutation_compile_into_one_authoring_intent(
+    tmp_path, monkeypatch, route, scope_change
+):
     from marvd_mcp.broker import authoring
     from marvd_mcp.broker.store import JobStore
     from marvd_mcp.ipc import DispatcherClient
@@ -46,15 +67,26 @@ def test_checkpoint_and_mutation_compile_into_one_authoring_intent(tmp_path, mon
     engine = Engine(create_offline_runtime(state_root=tmp_path / "runtime"))
     engine.confirmations = ConfirmationStore(tmp_path / "confirmations.json", secret=b"a" * 32)
     engine.context.mode = "windows_legacy"
-    dispatcher = DispatcherClient(lambda request: pytest.fail("native input forbidden"),
-        secret=b"synthetic-authoring-secret-bytes!!", pid=4321,
-        requests_dir=tmp_path / "native-requests", responses_dir=tmp_path / "native-responses")
+    dispatcher = DispatcherClient(
+        lambda request: pytest.fail("native input forbidden"),
+        secret=b"synthetic-authoring-secret-bytes!!",
+        pid=4321,
+        requests_dir=tmp_path / "native-requests",
+        responses_dir=tmp_path / "native-responses",
+    )
     monkeypatch.setattr(engine, "_dispatcher", lambda pid: dispatcher)
-    monkeypatch.setattr(engine, "_automatic_checkpoint",
-                        lambda *a: pytest.fail("checkpoint must be in the same authoring plan"))
-    observed = {"instance": {"pid": 4321, "process_start_time": 1, "plugin_session_nonce": "synthetic"},
-                "document_id": "doc", "document_epoch": 3, "plugin_generation": "synthetic",
-                "scene": {"version": "synthetic"}}
+    monkeypatch.setattr(
+        engine,
+        "_automatic_checkpoint",
+        lambda *a: pytest.fail("checkpoint must be in the same authoring plan"),
+    )
+    observed = {
+        "instance": {"pid": 4321, "process_start_time": 1, "plugin_session_nonce": "synthetic"},
+        "document_id": "doc",
+        "document_epoch": 3,
+        "plugin_generation": "synthetic",
+        "scene": {"version": "synthetic"},
+    }
     monkeypatch.setattr(authoring, "observe_authoring", lambda *a: observed)
     submissions = []
 
@@ -64,8 +96,12 @@ def test_checkpoint_and_mutation_compile_into_one_authoring_intent(tmp_path, mon
         def request(self, op, arguments):
             assert op == "authoring_submit"
             submissions.append(arguments)
-            value = JobStore(self.root).submit_intent(arguments["kind"], arguments["request"],
-                intent_id=arguments["request"]["intent_id"], payload_sha256=arguments["payload_sha256"])
+            value = JobStore(self.root).submit_intent(
+                arguments["kind"],
+                arguments["request"],
+                intent_id=arguments["request"]["intent_id"],
+                payload_sha256=arguments["payload_sha256"],
+            )
             return {"status": "submitted", "job_id": value["job_id"]}
 
     monkeypatch.setattr("marvd_mcp.broker.client.BrokerClient", Broker)
@@ -74,17 +110,30 @@ def test_checkpoint_and_mutation_compile_into_one_authoring_intent(tmp_path, mon
         checkpoint = tmp_path / "checkpoint.zprj"
         checkpoint.write_bytes(b"synthetic checkpoint")
         transaction = engine.transactions.begin(str(checkpoint), None, target_pid=4321)
-        invoke = lambda **kw: engine.transaction_rollback(transaction.id, pid=4321,
-            **{key: value for key, value in kw.items() if key != "timeout"})
-        monkeypatch.setattr(engine, "_authoring_wait",
-            lambda job, root, timeout, as_job: {"status": "submitted", "job_id": job["job_id"]})
+
+        def invoke(**kw):
+            return engine.transaction_rollback(
+                transaction.id,
+                pid=4321,
+                **{key: value for key, value in kw.items() if key != "timeout"},
+            )
+
+        monkeypatch.setattr(
+            engine,
+            "_authoring_wait",
+            lambda job, root, timeout, as_job: {"status": "submitted", "job_id": job["job_id"]},
+        )
     else:
-        invoke = (lambda **kw: engine.workflow("new_project", **kw)) if route == "workflow" else (
-            lambda **kw: engine.api_invoke("pattern_api", "DeletePatternPiece", [0], **kw))
+        invoke = (
+            (lambda **kw: engine.workflow("new_project", **kw))
+            if route == "workflow"
+            else (lambda **kw: engine.api_invoke("pattern_api", "DeletePatternPiece", [0], **kw))
+        )
     approval = invoke()
     assert approval["status"] == "input_required" and submissions == []
-    assert approval["result"]["scope"] == {key: observed[key]
-        for key in ("instance", "document_id", "document_epoch")}
+    assert approval["result"]["scope"] == {
+        key: observed[key] for key in ("instance", "document_id", "document_epoch")
+    }
     if scope_change == "before_consume":
         observed = {**observed, "document_id": "other-doc", "document_epoch": 4}
     elif scope_change == "before_authorize":
@@ -115,8 +164,9 @@ def test_checkpoint_and_mutation_compile_into_one_authoring_intent(tmp_path, mon
         assert engine.transactions.get(transaction.id).status != "rolled_back"
     else:
         assert len(operations) == 2 and operations[0]["workflow"] == "checkpoint"
-        assert operations[1]["capability_id"] == ("workflow.new_project" if route == "workflow"
-                                                 else "api.pattern_api.DeletePatternPiece")
+        assert operations[1]["capability_id"] == (
+            "workflow.new_project" if route == "workflow" else "api.pattern_api.DeletePatternPiece"
+        )
     assert request["approval_receipt"]["approval_basis"] == "consumed_exact_confirmation"
     assert request["approval_receipt"]["plan_sha256"] == digest(request["plan"])
     assert not dispatcher.requests_dir.exists()
@@ -187,7 +237,7 @@ def test_destructive_confirmation_is_consumed_once_before_dispatch(tmp_path, mon
     assert dispatcher.calls == 1
 
 
-def test_external_ui_action_requires_confirmation_before_any_ui_call(tmp_path, monkeypatch):
+def test_external_ui_action_without_an_owned_adapter_refuses_before_any_ui_call(tmp_path):
     # The UI seam lives on the runtime context (``marvd_mcp.ui.UIAutomation`` is created by the
     # Windows runtime); the guard must short-circuit before that factory is ever used.
     context = create_offline_runtime()
@@ -199,8 +249,9 @@ def test_external_ui_action_requires_confirmation_before_any_ui_call(tmp_path, m
         secret=b"e" * 32,
     )
     result = engine.ui_invoke("ui.goz", "click")
-    assert result["status"] == "input_required"
-    assert result["confirmation_token"]
+    assert result["status"] == "precondition_failed"
+    assert result["reason_code"] == "UI_AUTHORING_OWNERSHIP_ADAPTER_UNAVAILABLE"
+    assert result["native_started"] is False and result["effect_state"] == "none"
 
 
 def test_goz_runtime_license_precondition_blocks_ui(monkeypatch):

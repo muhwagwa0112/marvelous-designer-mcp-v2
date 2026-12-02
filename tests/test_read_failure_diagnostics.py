@@ -52,6 +52,7 @@ def wake(request_id):
 
 def install_read(backend):
     request_id = str(uuid4())
+    backend.current_native_budget = None
     backend.wake_evidence = wake(request_id)
     backend.operation = NativeSession.operation
     backend.call = lambda operation: failed_result(request_id)

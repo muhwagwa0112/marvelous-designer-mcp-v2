@@ -76,14 +76,17 @@ def test_morph_refuses_topology_change_and_self_intersection_before_writing():
 
 def test_morph_translated_small_square_checks_each_native_polygon():
     square = [(0, 0), (10, 0), (10, 10), (0, 10)]
+
     class CheckingApi(FakePatternApi):
         def MovePatternPoint(self, index, point, x, y):
             super().MovePatternPoint(index, point, x, y)
             assert authoring_edits._safe_polygon(self.patterns[index][1], 1)
+
     api = CheckingApi([("A", square)])
     target = [[x + 20, y] for x, y in square]
     result = authoring_edits.execute(
-        "morph_patterns", {"edits": [{"pattern_name": "A", "points": target}]},
+        "morph_patterns",
+        {"edits": [{"pattern_name": "A", "points": target}]},
         loader({"pattern_api": api}),
     )
     assert result["status"] == "ok", result
@@ -92,9 +95,11 @@ def test_morph_translated_small_square_checks_each_native_polygon():
 
 def test_morph_budget_rejects_without_enlarging_step():
     import pytest
+
     with pytest.raises(ValueError, match="budget"):
-        authoring_edits.plan_safe_point_moves(SQUARE, [(x + 10000, y) for x, y in SQUARE],
-                                              {"max_step_mm": 40}, budget=20)
+        authoring_edits.plan_safe_point_moves(
+            SQUARE, [(x + 10000, y) for x, y in SQUARE], {"max_step_mm": 40}, budget=20
+        )
 
 
 def test_morph_collinear_overlap_rejected_before_native_entry():
@@ -111,6 +116,7 @@ def test_morph_readback_mismatch_stops_remaining_moves():
     class DriftingApi(FakePatternApi):
         def MovePatternPoint(self, index, point, x, y):
             super().MovePatternPoint(index, point, x + 1, y)
+
     api = DriftingApi([("A", SQUARE)])
     result = authoring_edits.execute(
         "morph_patterns",
@@ -126,9 +132,11 @@ def test_morph_curved_outline_refused_before_move():
             value = json.loads(super().GetPatternInputInformation(index))
             value["Pattern InputInformation"][0]["LineList"] = [{"Line type": "Curve type"}]
             return json.dumps(value)
+
     api = CurvedApi([("A", SQUARE)])
     result = authoring_edits.execute(
-        "morph_patterns", {"edits": [{"pattern_name": "A", "points": SQUARE}]},
+        "morph_patterns",
+        {"edits": [{"pattern_name": "A", "points": SQUARE}]},
         loader({"pattern_api": api}),
     )
     assert result["status"] == "precondition_failed" and api.moves == 0
@@ -138,9 +146,11 @@ def test_morph_sewn_pattern_refused_before_move():
     class SewnApi(FakePatternApi):
         def GetSeamlinePairGroupListInPattern(self, index):
             return [0]
+
     api = SewnApi([("A", SQUARE)])
     result = authoring_edits.execute(
-        "morph_patterns", {"edits": [{"pattern_name": "A", "points": SQUARE}]},
+        "morph_patterns",
+        {"edits": [{"pattern_name": "A", "points": SQUARE}]},
         loader({"pattern_api": api}),
     )
     assert result["status"] == "precondition_failed" and api.moves == 0
@@ -199,15 +209,18 @@ def test_bounds_from_temporary_garment_export(monkeypatch, tmp_path):
 
 def test_obj_bounds_preserves_precision_and_rejects_nonfinite_or_zero_index(tmp_path):
     import pytest
+
     path = tmp_path / "bounds.obj"
     path.write_text("v 0.001 0 0\nv 1 0 0\nv 0 1 0\ng panel\nf 1 2 3\n")
     assert authoring_edits._obj_bounds(path)["panel"]["min"][0] == 0
     assert authoring_edits._obj_bounds(path)["panel"]["max"][0] == 1
     path.write_text("v 0.001 0 0\nv 0.002 1 0\nv 0.003 0 1\ng panel\nf 1 2 3\n")
-    assert authoring_edits._obj_bounds(path)["panel"]["min"][0] == .001
-    assert authoring_edits._obj_bounds(path)["panel"]["max"][0] == .003
-    for bad in ("v nan 0 0\nv 1 0 0\nv 0 1 0\ng panel\nf 1 2 3\n",
-                "v 0 0 0\nv 1 0 0\nv 0 1 0\ng panel\nf 0 2 3\n"):
+    assert authoring_edits._obj_bounds(path)["panel"]["min"][0] == 0.001
+    assert authoring_edits._obj_bounds(path)["panel"]["max"][0] == 0.003
+    for bad in (
+        "v nan 0 0\nv 1 0 0\nv 0 1 0\ng panel\nf 1 2 3\n",
+        "v 0 0 0\nv 1 0 0\nv 0 1 0\ng panel\nf 0 2 3\n",
+    ):
         path.write_text(bad)
         with pytest.raises(ValueError):
             authoring_edits._obj_bounds(path)

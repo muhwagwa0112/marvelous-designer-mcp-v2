@@ -44,6 +44,12 @@ class JobStore:
         value = read_json(self._path(job_id))
         if not value:
             raise LookupError(f"Unknown job: {job_id}")
+        # Older external callback records retain the workflow identity after cancellation.
+        if "observing_external" not in value and value["status"] == "cancel_requested":
+            value["observing_external"] = value["capability_id"] in {
+                "workflow.rest_callback_request",
+                "workflow.rest_callback_multi_request",
+            }
         return JobRecord.model_validate(value)
 
     def public_status(
@@ -81,6 +87,11 @@ class JobStore:
             if current:
                 if current["status"] in TERMINAL:
                     return  # A stale worker must not resurrect a terminal job.
+                job.observing_external = (
+                    job.status == "waiting_external"
+                    or current["status"] == "waiting_external"
+                    or bool(current.get("observing_external"))
+                )
                 job.cancel_requested = job.cancel_requested or bool(current.get("cancel_requested"))
                 if job.cancel_requested and job.status not in TERMINAL:
                     job.status = "cancel_requested"
@@ -132,7 +143,7 @@ class JobStore:
             }.get(status, "failed")
             # Cancellation is a parent decision; preserve the native receipt and
             # applied prefix while never resurrecting a cancelled parent on success.
-            if job.cancel_requested and status != "unknown_outcome":
+            if job.cancel_requested and not job.observing_external and status != "unknown_outcome":
                 job.status = "cancelled"
             if status == "ok" and result.get("phase") in {"partial", "partial_progress"}:
                 job.status = "cancelled" if job.cancel_requested else "interrupted"
@@ -206,8 +217,10 @@ class JobStore:
                     ):
                         raise ValueError("Invalid late simulation slice step count")
                     confirmed = (
-                        result.get("status") == "ok" and isinstance(value, dict)
-                        and value.get("ok") is True and done > 0
+                        result.get("status") == "ok"
+                        and isinstance(value, dict)
+                        and value.get("ok") is True
+                        and done > 0
                     )
                     credited = done if result.get("status") == "ok" else 0
                 else:
@@ -224,7 +237,9 @@ class JobStore:
                 else:
                     progress["pending_chunk_steps"] = 0
                     job.status = (
-                        "cancelled" if job.cancel_requested else "completed"
+                        "cancelled"
+                        if job.cancel_requested
+                        else "completed"
                         if (confirmed or credited) and completed == requested
                         else "interrupted"
                     )
@@ -261,6 +276,7 @@ class JobStore:
             job = self.get(job_id)
             if job.status in TERMINAL:
                 raise ValueError(f"Job is already terminal: {job.status}")
+            job.observing_external |= job.status == "waiting_external"
             job.cancel_requested = True
             job.status = "cancelled" if job.status == "queued" else "cancel_requested"
             self._write(job)

@@ -1,4 +1,5 @@
 """Fixed read-only target catalogue for the one-panel/one-avatar reference case."""
+
 from . import native_call_budget as budget
 from .build_qualification import documented_signatures
 from .codec import digest
@@ -29,16 +30,32 @@ def observe(kwargs, *, load_module, scope_observer):
         raise ValueError("CALIBRATION_ONE_PANEL_ONE_AVATAR_REFERENCE_REQUIRED")
     name = modules["pattern_api"].GetPatternPieceName(0)
     names = modules["export_api"].GetAvatarNameList()
-    if (type(name) is not str or not name or type(names) is not list or len(names) != 1
-            or type(names[0]) is not str or not names[0]):
+    if (
+        type(name) is not str
+        or not name
+        or type(names) is not list
+        or len(names) != 1
+        or type(names[0]) is not str
+        or not names[0]
+    ):
         raise ValueError("CALIBRATION_REFERENCE_TARGET_NAMES_UNOBSERVED")
     after = scope_observer()
     if before != after:
         raise ValueError("CALIBRATION_REFERENCE_SCOPE_CHANGED")
-    catalogue = {"garment": [{"native_index": 0, "native_name": name}],
-                 "avatar": [{"native_index": 0, "native_name": names[0]}]}
-    return {"contract": "raw_calibration_reference_targets_v1", "status": "ok",
-            "changed": False, "effect_state": "none", "postcondition_state": "passed",
-            "native_started": True, "document_scope": before, "targets": catalogue,
-            "targets_sha256": digest(catalogue), "physical_calibration_verified": False,
-            "success_scope": "raw_reference_target_catalogue"}
+    catalogue = {
+        "garment": [{"native_index": 0, "native_name": name}],
+        "avatar": [{"native_index": 0, "native_name": names[0]}],
+    }
+    return {
+        "contract": "raw_calibration_reference_targets_v1",
+        "status": "ok",
+        "changed": False,
+        "effect_state": "none",
+        "postcondition_state": "passed",
+        "native_started": True,
+        "document_scope": before,
+        "targets": catalogue,
+        "targets_sha256": digest(catalogue),
+        "physical_calibration_verified": False,
+        "success_scope": "raw_reference_target_catalogue",
+    }

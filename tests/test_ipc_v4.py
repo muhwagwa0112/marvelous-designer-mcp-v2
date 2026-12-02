@@ -7,6 +7,7 @@ signed receipt), so the whole path runs against real files and the real state DB
 
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -69,7 +70,11 @@ class Harness:
             busy_timeout=V4_DATABASE_BUSY_TIMEOUT_SECONDS,
         )
         self.execution = ExecutionStore(self.database, clock=self.clock)
-        self.identity = InstanceIdentity(4242, "2030-01-01T00:00:00+00:00", "a" * 64, str(uuid4()))
+        # Simultaneous pytest processes own separate fake physical MD sessions;
+        # the real OS execution guard intentionally ignores the plugin nonce.
+        self.identity = InstanceIdentity(
+            os.getpid(), "2030-01-01T00:00:00+00:00", "a" * 64, str(uuid4())
+        )
         self.paths = CommandPaths(tmp_path / "queue", self.identity)
         self.authority = authority or str(tmp_path / "cdwo-root")
         self.broker_id = str(uuid4())

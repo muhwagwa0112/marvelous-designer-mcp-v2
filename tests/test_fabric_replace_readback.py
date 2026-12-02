@@ -1,6 +1,7 @@
 """Scripted same-call fabric observations through the real plugin evaluator; no native proof."""
 
 import json
+import sys
 import uuid
 from copy import deepcopy
 from types import SimpleNamespace
@@ -67,12 +68,7 @@ def scenario(tmp_path, plugin, monkeypatch):
         GetFabricNameW=lambda i: rows[i]['name'],
         GetFabricInfo=lambda i: json.dumps(properties[i]),
     )
-    original = plugin.importlib.import_module
-    monkeypatch.setattr(
-        plugin.importlib,
-        'import_module',
-        lambda name, *a, **k: api if name == 'fabric_api' else original(name, *a, **k),
-    )
+    monkeypatch.setitem(sys.modules, 'fabric_api', api)
     operation = {
         'kind': 'api',
         'module': 'fabric_api',

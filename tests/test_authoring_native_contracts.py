@@ -312,11 +312,19 @@ def test_dispatcher_refuses_read_only_label_on_native_mutation(plugin, monkeypat
     from marvd_mcp.shared.authoring_scope import validate_legacy_request
 
     request = {
-        "protocol_version": 2, "request_id": "38487d89-f40f-45a3-bb41-c2b3e905391e",
-        "session_id": "session", "created_at": "2026-11-15T00:00:00Z",
-        "deadline_at": "2099-11-15T00:00:00Z", "risk": "read_only",
-        "operation": {"kind": "api", "capability_id": "api.pattern_api.SetPatternLayer",
-                      "module": "pattern_api", "function": "SetPatternLayer", "args": [0, 1]},
+        "protocol_version": 2,
+        "request_id": "38487d89-f40f-45a3-bb41-c2b3e905391e",
+        "session_id": "session",
+        "created_at": "2026-11-15T00:00:00Z",
+        "deadline_at": "2099-11-15T00:00:00Z",
+        "risk": "read_only",
+        "operation": {
+            "kind": "api",
+            "capability_id": "api.pattern_api.SetPatternLayer",
+            "module": "pattern_api",
+            "function": "SetPatternLayer",
+            "args": [0, 1],
+        },
     }
     secret = b"native-boundary-test-secret-32bytes"
     plugin["SECRET_PATH"].parent.mkdir(parents=True, exist_ok=True)
@@ -340,30 +348,51 @@ def test_dispatcher_refuses_read_only_label_on_native_mutation(plugin, monkeypat
         validate_legacy_request(request)
 
 
-def test_dispatcher_budget_counts_primary_and_envelope_calls_without_double_entry(plugin, monkeypatch, tmp_path):
+def test_dispatcher_budget_counts_primary_and_envelope_calls_without_double_entry(
+    plugin, monkeypatch, tmp_path
+):
     from uuid import uuid4
+
     calls = []
     native(monkeypatch, "pattern_api", GetPatternCount=lambda: calls.append("pattern") or 0)
-    native(monkeypatch, "utility_api", GetProjectNameW=lambda: calls.append("name") or "Untitled",
-           GetProjectFilePathW=lambda: calls.append("path") or "", GetCLOVersion=lambda: "test")
+    native(
+        monkeypatch,
+        "utility_api",
+        GetProjectNameW=lambda: calls.append("name") or "Untitled",
+        GetProjectFilePathW=lambda: calls.append("path") or "",
+        GetCLOVersion=lambda: "test",
+    )
     native(monkeypatch, "fabric_api", GetFabricCount=lambda *_: calls.append("fabric") or 0)
     secret = b"native-budget-boundary-test-secret"
     plugin["SECRET_PATH"].parent.mkdir(parents=True, exist_ok=True)
     plugin["SECRET_PATH"].write_bytes(secret)
     plugin["_targets_process"] = lambda *_, **__: True
     for allowance in (1, 0, None, False):
-        request = {"protocol_version": 2, "request_id": str(uuid4()), "session_id": "session",
-            "created_at": "2026-11-15T00:00:00Z", "deadline_at": "2099-11-15T00:00:00Z",
-            "risk": "read_only", "operation": {"kind": "api", "capability_id": "api.pattern_api.GetPatternCount",
-                "module": "pattern_api", "function": "GetPatternCount", "args": [],
-                "kwargs": {"_native_call_budget": allowance}}}
+        request = {
+            "protocol_version": 2,
+            "request_id": str(uuid4()),
+            "session_id": "session",
+            "created_at": "2026-11-15T00:00:00Z",
+            "deadline_at": "2099-11-15T00:00:00Z",
+            "risk": "read_only",
+            "operation": {
+                "kind": "api",
+                "capability_id": "api.pattern_api.GetPatternCount",
+                "module": "pattern_api",
+                "function": "GetPatternCount",
+                "args": [],
+                "kwargs": {"_native_call_budget": allowance},
+            },
+        }
         request["signature"] = plugin["_sign"](request, secret)
         path = tmp_path / (request["request_id"] + ".json")
         path.write_text("{}")
-        plugin["_claim_request"] = lambda **_: (path, request)
+        plugin["_claim_request"] = lambda path=path, request=request, **_: (path, request)
         response = plugin["_execute_one"](allow_legacy=False)
         if type(allowance) is not int:
-            assert response["status"] == "precondition_failed" and response["effect_state"] == "none"
+            assert (
+                response["status"] == "precondition_failed" and response["effect_state"] == "none"
+            )
             assert response["error"] == "NATIVE_CALL_BUDGET_INVALID"
             assert "native_call_budget" not in response
             continue
@@ -372,18 +401,23 @@ def test_dispatcher_budget_counts_primary_and_envelope_calls_without_double_entr
         if allowance:
             assert response["status"] == "ok" and response["result"] == 0
         else:
-            assert response["status"] == "precondition_failed" and response["native_started"] is False
+            assert (
+                response["status"] == "precondition_failed" and response["native_started"] is False
+            )
             assert response["reason_code"] == "NATIVE_CALL_BUDGET_INSUFFICIENT"
         assert "native_call_budget" not in plugin["_dispatch_state"]()
     assert calls == ["pattern"]  # No fingerprint call is allowed after the exact cap.
 
 
-def test_journaled_budget_admission_counts_all_job_reads_and_never_replays_unknown(plugin, monkeypatch, tmp_path):
+def test_journaled_budget_admission_counts_all_job_reads_and_never_replays_unknown(
+    plugin, monkeypatch, tmp_path
+):
     """Actual signed dispatcher + broker journal; simulated APIs, no native MD."""
     import os
     import time
     from copy import deepcopy
     from types import SimpleNamespace
+
     from marvd_mcp.atomic import read_json
     from marvd_mcp.broker import authoring
     from marvd_mcp.broker.store import JobStore, public_job_status
@@ -403,7 +437,9 @@ def test_journaled_budget_admission_counts_all_job_reads_and_never_replays_unkno
     plugin["SECRET_PATH"].write_bytes(secret)
     instance = {"pid": os.getpid(), "process_start_time": 123456, "nonce": "offline"}
     state = plugin["_dispatch_state"]()
-    state.update(instance=instance, document_id="document", document_epoch=4, input_epoch_filter=True)
+    state.update(
+        instance=instance, document_id="document", document_epoch=4, input_epoch_filter=True
+    )
     plugin["_shared_generation"] = lambda: "offline-generation"
     plugin["_targets_process"] = lambda *_, **__: True
     calls, triggers, hidden = [], [], {}
@@ -412,6 +448,7 @@ def test_journaled_budget_admission_counts_all_job_reads_and_never_replays_unkno
         def call(*args):
             calls.append(name)
             return value
+
         return call
 
     count = getter("GetPatternCount", 0)
@@ -421,16 +458,24 @@ def test_journaled_budget_admission_counts_all_job_reads_and_never_replays_unkno
         calls.append("ExportOBJW")
         Path(path).write_text("v 0 0 0\n", encoding="utf-8")
         return [path]
+
     export.__doc__ = "ExportOBJW(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]"
     native(monkeypatch, "pattern_api", GetPatternCount=count)
-    native(monkeypatch, "utility_api", GetProjectNameW=getter("name", "Untitled"),
-           GetProjectFilePathW=getter("path", ""), GetCLOVersion=getter("version", "offline-build"))
+    native(
+        monkeypatch,
+        "utility_api",
+        GetProjectNameW=getter("name", "Untitled"),
+        GetProjectFilePathW=getter("path", ""),
+        GetCLOVersion=getter("version", "offline-build"),
+    )
     native(monkeypatch, "fabric_api", GetFabricCount=getter("fabric", 1))
     native(monkeypatch, "export_api", ExportOBJW=export)
     observed = plugin["_authoring_observation"]()  # Pre-submit discovery is outside the job.
     calls.clear()
     monkeypatch.setattr(authoring, "_trusted_root", lambda _: runtime_root)
-    monkeypatch.setattr(authoring, "observe_authoring", lambda *_: pytest.fail("hidden unjournaled native probe"))
+    monkeypatch.setattr(
+        authoring, "observe_authoring", lambda *_: pytest.fail("hidden unjournaled native probe")
+    )
 
     def trigger(request_id):
         triggers.append(request_id)
@@ -445,24 +490,62 @@ def test_journaled_budget_admission_counts_all_job_reads_and_never_replays_unkno
             hidden.update(path=receipt_path, raw=receipt_path.read_bytes())
             receipt_path.unlink()  # Fault: the acknowledgement is temporarily unavailable.
 
-    client = DispatcherClient(trigger, secret=secret, requests_dir=plugin["REQUESTS_DIR"],
-                              responses_dir=plugin["RESPONSES_DIR"], pid=os.getpid())
+    client = DispatcherClient(
+        trigger,
+        secret=secret,
+        requests_dir=plugin["REQUESTS_DIR"],
+        responses_dir=plugin["RESPONSES_DIR"],
+        pid=os.getpid(),
+    )
     monkeypatch.setattr(client, "_process_state", lambda *_: "alive")
-    monkeypatch.setattr(authoring, "create_authoring_runtime", lambda _: SimpleNamespace(
-        dispatcher_factory=lambda _: client, close=lambda: None))
+    monkeypatch.setattr(
+        authoring,
+        "create_authoring_runtime",
+        lambda _: SimpleNamespace(dispatcher_factory=lambda _: client, close=lambda: None),
+    )
 
     def submit(label, limit, *, lose_ack=False):
         destination = str(tmp_path / (label + ".obj"))
-        plan = with_admission_stages({"stage_ids": ["count", "export"],
-            "stage_phases": ["inspect", "export"], "capability_key": runtime_key(observed),
-            "native_call_budget": {"contract": "actual_native_calls_v1", "limit": limit,
-                "scope": "authoring_job_native_calls", "prepare_discovery_included": False},
-            "operations": [
-                {"kind": "api", "workflow": None, "capability_id": "api.pattern_api.GetPatternCount", "module": "pattern_api",
-                 "function": "GetPatternCount", "args": [], "kwargs": {"_native_call_budget": limit}},
-                {"kind": "api", "workflow": None, "capability_id": "api.export_api.ExportOBJW", "module": "export_api",
-                 "function": "ExportOBJW", "args": [destination, None], "kwargs": {"_native_call_budget": {
-                    "$stage_ref": {"stage_id": "count", "path": ["native_call_budget", "remaining"]}}}}]})
+        plan = with_admission_stages(
+            {
+                "stage_ids": ["count", "export"],
+                "stage_phases": ["inspect", "export"],
+                "capability_key": runtime_key(observed),
+                "native_call_budget": {
+                    "contract": "actual_native_calls_v1",
+                    "limit": limit,
+                    "scope": "authoring_job_native_calls",
+                    "prepare_discovery_included": False,
+                },
+                "operations": [
+                    {
+                        "kind": "api",
+                        "workflow": None,
+                        "capability_id": "api.pattern_api.GetPatternCount",
+                        "module": "pattern_api",
+                        "function": "GetPatternCount",
+                        "args": [],
+                        "kwargs": {"_native_call_budget": limit},
+                    },
+                    {
+                        "kind": "api",
+                        "workflow": None,
+                        "capability_id": "api.export_api.ExportOBJW",
+                        "module": "export_api",
+                        "function": "ExportOBJW",
+                        "args": [destination, None],
+                        "kwargs": {
+                            "_native_call_budget": {
+                                "$stage_ref": {
+                                    "stage_id": "count",
+                                    "path": ["native_call_budget", "remaining"],
+                                }
+                            }
+                        },
+                    },
+                ],
+            }
+        )
         validate_plan_refs(plan)
         with pytest.raises(ValueError, match="BUDGET_CONTROL_CONTRACT_UNAVAILABLE"):
             require_runtime_refs(plan, {**observed, "native_call_budget_control_contract": None})
@@ -472,18 +555,41 @@ def test_journaled_budget_admission_counts_all_job_reads_and_never_replays_unkno
         invalid["operations"][-1]["args"][0] = remaining_ref("count")
         with pytest.raises(ValueError, match="BUDGET_REF_LOCATION_INVALID"):
             validate_plan_refs(invalid)
-        grant = {"policy_type": "authoring_v1", "policy_id": "local_authoring_v1", "grant_id": label,
-            "intent_id": label, "plan_sha256": digest(plan), "risk": "mutating", "instance": instance,
-            "document_id": "document", "document_epoch": 4, "owner_generation": 1,
-            "allowed_operations": plan["operations"], "allowed_output_roots": [str(tmp_path)],
-            "expires_at": time.time() + 100, "runtime_root": str(runtime_root), "mutation": True}
-        request = {"runtime_root": str(runtime_root), "intent_id": label, "plan": plan,
-            "grant_id": label, "approval_receipt": {}, "timeout": .1 if lose_ack else 2, "checkpoint": False}
+        grant = {
+            "policy_type": "authoring_v1",
+            "policy_id": "local_authoring_v1",
+            "grant_id": label,
+            "intent_id": label,
+            "plan_sha256": digest(plan),
+            "risk": "mutating",
+            "instance": instance,
+            "document_id": "document",
+            "document_epoch": 4,
+            "owner_generation": 1,
+            "allowed_operations": plan["operations"],
+            "allowed_output_roots": [str(tmp_path)],
+            "expires_at": time.time() + 100,
+            "runtime_root": str(runtime_root),
+            "mutation": True,
+        }
+        request = {
+            "runtime_root": str(runtime_root),
+            "intent_id": label,
+            "plan": plan,
+            "grant_id": label,
+            "approval_receipt": {},
+            "timeout": 0.1 if lose_ack else 2,
+            "checkpoint": False,
+        }
         with store.connect() as db:
-            db.execute("INSERT INTO authoring_sessions VALUES(?,?,?,?,?,0)",
-                (label, label, "local_authoring_v1", "{}", json.dumps(grant)))
-            db.execute("INSERT OR REPLACE INTO authoring_owners VALUES(?,?,?,?,NULL)",
-                (digest(instance), label, 1, "idle"))
+            db.execute(
+                "INSERT INTO authoring_sessions VALUES(?,?,?,?,?,0)",
+                (label, label, "local_authoring_v1", "{}", json.dumps(grant)),
+            )
+            db.execute(
+                "INSERT OR REPLACE INTO authoring_owners VALUES(?,?,?,?,NULL)",
+                (digest(instance), label, 1, "idle"),
+            )
         job = store.submit_intent("authoring.operation", request, intent_id=label)
         hidden["next"] = lose_ack
         return job, destination
@@ -525,16 +631,20 @@ def test_journaled_budget_admission_counts_all_job_reads_and_never_replays_unkno
 
 def test_owned_native_type_error_never_retries_an_alias(plugin, monkeypatch):
     state = plugin["_dispatch_state"]()
-    state.update(document_id="doc", document_epoch=3,
-                 active_authoring_context={"document_id": "doc", "document_epoch": 3})
+    state.update(
+        document_id="doc",
+        document_epoch=3,
+        active_authoring_context={"document_id": "doc", "document_epoch": 3},
+    )
     calls = []
 
     def first():
         calls.append("first")
         raise TypeError("native entered before raising")
 
-    native(monkeypatch, "utility_api", NewProject=first,
-           OtherAlias=lambda: calls.append("replayed"))
+    native(
+        monkeypatch, "utility_api", NewProject=first, OtherAlias=lambda: calls.append("replayed")
+    )
     with pytest.raises(TypeError, match="native entered"):
         plugin["_safe_call"]("utility_api", ("NewProject", "OtherAlias"))
     assert calls == ["first"] and state["authoring_native_entered"] is True
@@ -548,14 +658,31 @@ def test_owned_native_type_error_never_retries_an_alias(plugin, monkeypatch):
 def test_scene_replacing_import_requires_destructive_native_risk(batch):
     from marvd_mcp.shared.authoring_scope import validate_legacy_request
 
-    call = {"module": "pattern_api", "function": "ImportPatternJSON",
-            "args": ["C:/garment/patterns.json"]}
-    operation = ({"kind": "workflow", "capability_id": "workflow.api_batch",
-                  "workflow": "api_batch", "kwargs": {"calls": [call]}}
-                 if batch else {"kind": "api", "capability_id": "api.pattern_api.ImportPatternJSON", **call})
-    request = {"protocol_version": 2, "request_id": "request", "session_id": "session",
-               "created_at": "2026-11-15T00:00:00Z", "deadline_at": "2099-11-15T00:00:00Z",
-               "operation": operation, "risk": "mutating", "signature": "signature"}
+    call = {
+        "module": "pattern_api",
+        "function": "ImportPatternJSON",
+        "args": ["C:/garment/patterns.json"],
+    }
+    operation = (
+        {
+            "kind": "workflow",
+            "capability_id": "workflow.api_batch",
+            "workflow": "api_batch",
+            "kwargs": {"calls": [call]},
+        }
+        if batch
+        else {"kind": "api", "capability_id": "api.pattern_api.ImportPatternJSON", **call}
+    )
+    request = {
+        "protocol_version": 2,
+        "request_id": "request",
+        "session_id": "session",
+        "created_at": "2026-11-15T00:00:00Z",
+        "deadline_at": "2099-11-15T00:00:00Z",
+        "operation": operation,
+        "risk": "mutating",
+        "signature": "signature",
+    }
     with pytest.raises(ValueError, match="AUTHORING_RISK_UNDERSTATED"):
         validate_legacy_request(request)
     request["risk"] = "destructive"
@@ -563,16 +690,26 @@ def test_scene_replacing_import_requires_destructive_native_risk(batch):
 
 
 @pytest.mark.parametrize("observable", [True, False])
-def test_project_change_requires_actual_readback_and_replaces_document_identity(plugin, monkeypatch, observable):
+def test_project_change_requires_actual_readback_and_replaces_document_identity(
+    plugin, monkeypatch, observable
+):
     from marvd_mcp.shared.workflow_results import normalize_workflow_result
 
     state = plugin["_dispatch_state"]()
-    state.update(document_id="old-document", document_epoch=4,
-                 active_authoring_context={"document_id": "old-document", "document_epoch": 4})
+    state.update(
+        document_id="old-document",
+        document_epoch=4,
+        active_authoring_context={"document_id": "old-document", "document_epoch": 4},
+    )
     calls = []
-    native(monkeypatch, "utility_api", NewProject=lambda: calls.append("new"),
-           GetProjectNameW=lambda: "Untitled", GetProjectFilePathW=lambda: "" if observable else None,
-           GetVersion=lambda: "synthetic")
+    native(
+        monkeypatch,
+        "utility_api",
+        NewProject=lambda: calls.append("new"),
+        GetProjectNameW=lambda: "Untitled",
+        GetProjectFilePathW=lambda: "" if observable else None,
+        GetVersion=lambda: "synthetic",
+    )
     native(monkeypatch, "pattern_api", GetPatternCount=lambda: 0)
     native(monkeypatch, "fabric_api", GetFabricCount=lambda: 1)
     native(monkeypatch, "export_api", GetAvatarCount=lambda: 0)
@@ -589,16 +726,21 @@ def test_project_change_requires_actual_readback_and_replaces_document_identity(
 
 
 @pytest.mark.parametrize("batch", [False, True])
-@pytest.mark.parametrize("function", ["ImportPatternJSON", "ImportPatternCPX", "ConvertPatternJSONToCPX"])
-def test_raw_pattern_json_import_invalidates_bindings_and_cannot_continue(plugin, monkeypatch, tmp_path, batch, function):
+@pytest.mark.parametrize(
+    "function", ["ImportPatternJSON", "ImportPatternCPX", "ConvertPatternJSONToCPX"]
+)
+def test_raw_pattern_json_import_invalidates_bindings_and_cannot_continue(
+    plugin, monkeypatch, tmp_path, batch, function
+):
     from contextlib import contextmanager
+
     from marvd_mcp.bootstrap import create_offline_runtime
     from marvd_mcp.engine import Engine
-    from marvd_mcp.security import ConfirmationStore
     from marvd_mcp.manifest import infer_risk
     from marvd_mcp.models import Capability, Risk, Route
-    from marvd_mcp.shared.authoring_scope import validate_legacy_request
     from marvd_mcp.path_policy import analyze_output_path
+    from marvd_mcp.security import ConfirmationStore
+    from marvd_mcp.shared.authoring_scope import validate_legacy_request
 
     engine = Engine(create_offline_runtime(state_root=tmp_path / "engine"))
     engine.confirmations = ConfirmationStore(tmp_path / "confirmations.json", secret=b"i" * 32)
@@ -608,11 +750,20 @@ def test_raw_pattern_json_import_invalidates_bindings_and_cannot_continue(plugin
     assert infer_risk(function, "pattern_api") == Risk.DESTRUCTIVE
     # Even a cached pre-fix capability cannot downgrade a scene replacement.
     old_get = engine.registry.get
-    stale = Capability(id=f"api.pattern_api.{function}", title=function, domain="pattern",
-                       route=Route.PYTHON_API, risk=Risk.MUTATING)
-    monkeypatch.setattr(engine.registry, "get", lambda key: stale if key == stale.id else old_get(key))
+    stale = Capability(
+        id=f"api.pattern_api.{function}",
+        title=function,
+        domain="pattern",
+        route=Route.PYTHON_API,
+        risk=Risk.MUTATING,
+    )
+    monkeypatch.setattr(
+        engine.registry, "get", lambda key: stale if key == stale.id else old_get(key)
+    )
     path = str(tmp_path / ("patterns.cpx" if function == "ImportPatternCPX" else "patterns.json"))
-    args = [path] + ([str(tmp_path / "converted.cpx")] if function == "ConvertPatternJSONToCPX" else [])
+    args = [path] + (
+        [str(tmp_path / "converted.cpx")] if function == "ConvertPatternJSONToCPX" else []
+    )
     call_spec = {"module": "pattern_api", "function": function, "args": args}
     if batch:
         approval = engine.api_batch([call_spec], checkpoint=False)
@@ -621,12 +772,26 @@ def test_raw_pattern_json_import_invalidates_bindings_and_cannot_continue(plugin
         approval = engine.api_invoke("pattern_api", function, args, checkpoint=False)
         assert "entire-scene" in approval["result"]["arguments"]["scene_replacement_policy"]
     assert approval["status"] == "input_required"
-    wire_operation = ({"kind": "workflow", "capability_id": "workflow.api_batch", "workflow": "api_batch",
-                       "kwargs": {"calls": [call_spec]}} if batch else
-                      {"kind": "api", "capability_id": stale.id, **call_spec})
-    request = {"protocol_version": 2, "request_id": "request", "session_id": "session",
-               "created_at": "2026-11-15T00:00:00Z", "deadline_at": "2099-11-15T00:00:00Z",
-               "operation": wire_operation, "risk": "mutating", "signature": "signature"}
+    wire_operation = (
+        {
+            "kind": "workflow",
+            "capability_id": "workflow.api_batch",
+            "workflow": "api_batch",
+            "kwargs": {"calls": [call_spec]},
+        }
+        if batch
+        else {"kind": "api", "capability_id": stale.id, **call_spec}
+    )
+    request = {
+        "protocol_version": 2,
+        "request_id": "request",
+        "session_id": "session",
+        "created_at": "2026-11-15T00:00:00Z",
+        "deadline_at": "2099-11-15T00:00:00Z",
+        "operation": wire_operation,
+        "risk": "mutating",
+        "signature": "signature",
+    }
     with pytest.raises(ValueError, match="AUTHORING_RISK_UNDERSTATED"):
         validate_legacy_request(request)
     assert validate_legacy_request({**request, "risk": "destructive"})
@@ -638,15 +803,21 @@ def test_raw_pattern_json_import_invalidates_bindings_and_cannot_continue(plugin
 
     state = plugin["_dispatch_state"]()
     original_context = {"document_id": "before", "document_epoch": 4}
-    state.update(document_id="before", document_epoch=4, mesh_epoch=8,
-                 active_authoring_context=original_context)
+    state.update(
+        document_id="before",
+        document_epoch=4,
+        mesh_epoch=8,
+        active_authoring_context=original_context,
+    )
     calls = []
 
     def importer(*paths):
         calls.append("import")
         return True
 
-    importer.__doc__ = function + "(" + ", ".join(f"arg{i}: str" for i in range(len(args))) + ") -> bool"
+    importer.__doc__ = (
+        function + "(" + ", ".join(f"arg{i}: str" for i in range(len(args))) + ") -> bool"
+    )
 
     def later():
         calls.append("later")
@@ -670,10 +841,16 @@ def test_raw_pattern_json_import_invalidates_bindings_and_cannot_continue(plugin
 
     plugin["_native_json_input"] = stable_input
     if batch:
-        result = plugin["_workflow"]("api_batch", {"calls": [
-            {key: value for key, value in operation.items() if key != "kind"},
-            {"module": "pattern_api", "function": "GetPatternCount"},
-        ], "stop_on_error": False})
+        result = plugin["_workflow"](
+            "api_batch",
+            {
+                "calls": [
+                    {key: value for key, value in operation.items() if key != "kind"},
+                    {"module": "pattern_api", "function": "GetPatternCount"},
+                ],
+                "stop_on_error": False,
+            },
+        )
         assert result["status"] == "unknown_outcome" and result["executed"] == 1
         assert result["native_started"] is True and result["effect_state"] == "unknown"
         assert "next_index" not in result
@@ -682,8 +859,15 @@ def test_raw_pattern_json_import_invalidates_bindings_and_cannot_continue(plugin
             plugin["_invoke_api"](operation)
     assert calls == ["import"]
     engine.close()
-    assert state["document_id"] != "before" and state["document_epoch"] == 5 and state["mesh_epoch"] == 9
-    assert state["active_authoring_context"] is original_context and original_context["document_epoch"] == 4
+    assert (
+        state["document_id"] != "before"
+        and state["document_epoch"] == 5
+        and state["mesh_epoch"] == 9
+    )
+    assert (
+        state["active_authoring_context"] is original_context
+        and original_context["document_epoch"] == 4
+    )
     with pytest.raises(plugin["NativeInputError"], match="AUTHORING_EXTERNAL_UI_INPUT"):
         plugin["_invoke_api"]({"module": "pattern_api", "function": "GetPatternCount"})
     assert calls == ["import"]

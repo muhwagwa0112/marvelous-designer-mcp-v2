@@ -11,8 +11,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..shared.codec import canonical_bytes, loads
 from ..output_quality import OutputQualityProfile
+from ..shared.codec import canonical_bytes, loads
 
 # Export-facing fields documented for ImportExportOption. Import-only properties
 # and authentication credentials are intentionally not accepted here.

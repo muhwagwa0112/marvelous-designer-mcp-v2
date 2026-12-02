@@ -16,10 +16,14 @@ def observed_pattern_unit(runtime: dict, instance) -> dict:
     internal-child addressing or sewing connectivity. Do not call with tool JSON
     in place of the backend's observed runtime and InstanceIdentity.
     """
-    identity = {'executable_sha256': getattr(instance, 'executable_identity', None),
-                'md_build': runtime.get('md_build'), 'python_abi': runtime.get('python_abi')}
-    selected = builds.select_build_contract('pattern_2d_linear', **identity,
-        source=runtime.get('build_source_contract'))
+    identity = {
+        'executable_sha256': getattr(instance, 'executable_identity', None),
+        'md_build': runtime.get('md_build'),
+        'python_abi': runtime.get('python_abi'),
+    }
+    selected = builds.select_build_contract(
+        'pattern_2d_linear', **identity, source=runtime.get('build_source_contract')
+    )
     if selected['legacy']:
         # Historical geometry profiles advertised only these two raw getters.
         # Keep their exact signature gate within the exact historical image key.
@@ -28,18 +32,30 @@ def observed_pattern_unit(runtime: dict, instance) -> dict:
         # The recipe factory uses this same unit entry point. A newly installed
         # build must use the actual manifest/source pair, never the old probe's
         # hard-coded build or a caller-provided unit flag.
-        selected = builds.select_build_contract('pattern_2d_linear', **identity,
-            source=runtime.get('build_source_contract'), signatures=builds.runtime_signatures(runtime,
-                [('pattern_api', name) for name in builds.PATTERN_SIGNATURES]))
-    unit = {**selected['calibration'], **identity, 'evidence_id': selected['evidence_id'],
-            'build_qualification': selected['binding']}
+        selected = builds.select_build_contract(
+            'pattern_2d_linear',
+            **identity,
+            source=runtime.get('build_source_contract'),
+            signatures=builds.runtime_signatures(
+                runtime, [('pattern_api', name) for name in builds.PATTERN_SIGNATURES]
+            ),
+        )
+    unit = {
+        **selected['calibration'],
+        **identity,
+        'evidence_id': selected['evidence_id'],
+        'build_qualification': selected['binding'],
+    }
     builds.validate_unit_binding(unit)
     if selected['legacy']:
         # Preserve the signed historical observation projection. Revalidating
         # its exact image key does not rewrite existing v1 artifact evidence.
-        unit = {**selected['calibration'], 'evidence_id': selected['evidence_id'],
-                'evidence_path': 'artifacts/host-fixtures/ui-unit-calibration/length-calibration.json',
-                'display_settings_observed': ['mm', 'cm']}
+        unit = {
+            **selected['calibration'],
+            'evidence_id': selected['evidence_id'],
+            'evidence_path': 'artifacts/host-fixtures/ui-unit-calibration/length-calibration.json',
+            'display_settings_observed': ['mm', 'cm'],
+        }
     return unit
 
 

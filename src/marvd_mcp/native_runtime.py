@@ -54,6 +54,7 @@ V4_DATABASE_BUSY_TIMEOUT_SECONDS = 5.0
 
 def _native_budget_failure(function):
     """Preserve uncertainty for every host failure after durable reservation."""
+
     @wraps(function)
     def guarded(session, *args, **kwargs):
         try:
@@ -69,9 +70,14 @@ def _native_budget_failure(function):
                 if uncertain:
                     with suppress(Exception):
                         budget.mark_unknown()
-            if uncertain and isinstance(error, Exception) and not isinstance(error, NativeJobBudgetUncertain):
+            if (
+                uncertain
+                and isinstance(error, Exception)
+                and not isinstance(error, NativeJobBudgetUncertain)
+            ):
                 raise NativeJobBudgetUncertain() from error
             raise
+
     return guarded
 
 
@@ -733,6 +739,7 @@ class NativeSession:
 
     def _budget_before_request(self, request):
         from .native_garment_stages import bind_stage_request
+
         if self.current_native_budget is None:
             record_unbudgeted_dispatch(self)
             return bind_stage_request(self, request)
@@ -746,8 +753,13 @@ class NativeSession:
         try:
             if budget is not None:
                 budget.finish(request, client, result)
-            if result.get("transport_state") == "responded" and request["operation"].get("workflow") == "runtime_manifest":
-                receipt = client.authenticated_receipt(request["request_id"], expected_request=request)
+            if (
+                result.get("transport_state") == "responded"
+                and request["operation"].get("workflow") == "runtime_manifest"
+            ):
+                receipt = client.authenticated_receipt(
+                    request["request_id"], expected_request=request
+                )
                 if receipt is not None:
                     self._last_native_transport = (request["request_id"], receipt)
         except Exception as error:
@@ -761,24 +773,49 @@ class NativeSession:
     def _native_budget_observer(self):
         """Create an observation-only transport accessor for a durable reservation."""
         if self.bridge.profile_version != CANDIDATE_PROFILE_VERSION:
-            return DispatcherClientV3(QueuePaths(self.bridge.root / "queue", self.instance), self.coordinator,
-                secret=self.bridge.secret, trigger=self._pump_trigger, clock=time.time,
-                monotonic=time.monotonic, sleep=time.sleep)
+            return DispatcherClientV3(
+                QueuePaths(self.bridge.root / "queue", self.instance),
+                self.coordinator,
+                secret=self.bridge.secret,
+                trigger=self._pump_trigger,
+                clock=time.time,
+                monotonic=time.monotonic,
+                sleep=time.sleep,
+            )
         from .ipc_v4 import CommandPaths, DispatcherClientV4
         from .state.execution import ExecutionStore
-        return DispatcherClientV4(CommandPaths(self.bridge.root / "queue", self.instance),
-            ExecutionStore(self.bridge.database), secret=self.bridge.secret, broker_id=self.new_id(),
-            authority_root=str(self.bridge.verify_authority_root()), epoch=1, trigger=self._pump_trigger,
-            clock=time.time, monotonic=time.monotonic, sleep=time.sleep,
-            accepted_versions=self.bridge.accepted_command_versions)
+
+        return DispatcherClientV4(
+            CommandPaths(self.bridge.root / "queue", self.instance),
+            ExecutionStore(self.bridge.database),
+            secret=self.bridge.secret,
+            broker_id=self.new_id(),
+            authority_root=str(self.bridge.verify_authority_root()),
+            epoch=1,
+            trigger=self._pump_trigger,
+            clock=time.time,
+            monotonic=time.monotonic,
+            sleep=time.sleep,
+            accepted_versions=self.bridge.accepted_command_versions,
+        )
 
     def _restore_native_budget_contract(self, job_id):
         """Reauthenticate the original installed contract; never probe the SDK."""
         if (self.bridge.job_context or {}).get("job_id") != job_id:
             raise ValueError("NATIVE_JOB_BUDGET_PARENT_SCOPE_CHANGED")
         with self.bridge.database.connection() as db:
-            exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native_parent_budget_contracts'").fetchone()
-            row = db.execute("SELECT request_id FROM native_parent_budget_contracts WHERE job_id=?", (job_id,)).fetchone() if exists else None
+            exists = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND "
+                "name='native_parent_budget_contracts'"
+            ).fetchone()
+            row = (
+                db.execute(
+                    "SELECT request_id FROM native_parent_budget_contracts WHERE job_id=?",
+                    (job_id,),
+                ).fetchone()
+                if exists
+                else None
+            )
         if row is None:
             return
         self.authenticate_native_budget_contract(row["request_id"])
@@ -788,25 +825,41 @@ class NativeSession:
         client = self._native_budget_observer()
         request = client.authenticated_request(request_id)
         expected = self.operation("runtime_manifest")
-        if (request["operation"] != expected or request["config_sha256"] != self.bridge.config_sha256
-                or request["instance"] != self.instance.to_dict()
-                or request["contract_sha256"] != self.binding(expected)["contract_sha256"]):
+        if (
+            request["operation"] != expected
+            or request["config_sha256"] != self.bridge.config_sha256
+            or request["instance"] != self.instance.to_dict()
+            or request["contract_sha256"] != self.binding(expected)["contract_sha256"]
+        ):
             raise ValueError("NATIVE_JOB_BUDGET_CONTRACT_RESTORE_MISMATCH")
         receipt = client.authenticated_receipt(request_id, expected_request=request)
         if receipt is None or receipt["operation_result"]["api_outcome"] != "success":
             raise ValueError("NATIVE_JOB_BUDGET_CONTRACT_RESTORE_UNAVAILABLE")
         from .shared.codec import NativeCodec
+
         runtime = NativeCodec().decode(receipt["operation_result"]["result"])
-        installed_hash = digest({path: checksum for path, checksum in self.bridge.manifest["files"].items()
-                                 if path.endswith(".py")})
-        if (runtime.get("plugin_hash") != installed_hash
-                or runtime.get("native_call_budget_contract") != "actual_native_calls_v1"
-                or runtime.get("native_call_budget_scope_contract") != "native_session_parent_v1"):
+        installed_hash = digest(
+            {
+                path: checksum
+                for path, checksum in self.bridge.manifest["files"].items()
+                if path.endswith(".py")
+            }
+        )
+        if (
+            runtime.get("plugin_hash") != installed_hash
+            or runtime.get("native_call_budget_contract") != "actual_native_calls_v1"
+            or runtime.get("native_call_budget_scope_contract") != "native_session_parent_v1"
+        ):
             raise ValueError("NATIVE_JOB_BUDGET_CONTRACT_CHANGED")
         self._runtime_snapshot = runtime
-        self._native_budget_advertisement = {"contract": runtime["native_call_budget_contract"],
-            "scope_contract": runtime["native_call_budget_scope_contract"], "instance": self.instance.to_dict(),
-            "manifest_sha256": digest(runtime), "receipt_sha256": digest(receipt), "request_id": request_id}
+        self._native_budget_advertisement = {
+            "contract": runtime["native_call_budget_contract"],
+            "scope_contract": runtime["native_call_budget_scope_contract"],
+            "instance": self.instance.to_dict(),
+            "manifest_sha256": digest(runtime),
+            "receipt_sha256": digest(receipt),
+            "request_id": request_id,
+        }
 
     @contextmanager
     def writer(self, record: dict[str, Any] | None = None):
@@ -1066,8 +1119,11 @@ class NativeSession:
         from .policy import OperationContext, evaluate_effects
 
         if self.current_native_budget is not None:
-            NativeJobBudget.require_active(self, job_id=self.current_native_budget.job_id,
-                                           limit=self.current_native_budget.limit)
+            NativeJobBudget.require_active(
+                self,
+                job_id=self.current_native_budget.job_id,
+                limit=self.current_native_budget.limit,
+            )
             timeout = self.current_native_budget.clamp_timeout(timeout)
         operation = loads(canonical_bytes(operation))
         if "__marvd_guard_v3" in operation["kwargs"]:
@@ -1077,15 +1133,27 @@ class NativeSession:
 
         operation = normalize_call(operation, binding)
         from .shared.pattern_exchange import is_scene_replacing_pattern_api
-        if (is_scene_replacing_pattern_api(operation.get("module"), operation.get("function"))
-                and "destructive" not in binding["effects"]):
+
+        if (
+            is_scene_replacing_pattern_api(operation.get("module"), operation.get("function"))
+            and "destructive" not in binding["effects"]
+        ):
             raise ValueError("SCENE_REPLACEMENT_DESTRUCTIVE_EFFECT_REQUIRED")
         from .workorder.native_garment_policy import authorize_native_garment_operation
+
         native_garment_authorized = authorize_native_garment_operation(self, operation, binding)
         from .workorder.generated_finalizer_policy import authorize_generated_finalizer_operation
-        generated_finalizer_authorized = authorize_generated_finalizer_operation(self, operation, binding)
-        from .workorder.generated_acquisition_policy import authorize_generated_acquisition_operation
-        generated_acquisition_authorized = authorize_generated_acquisition_operation(self, operation, binding)
+
+        generated_finalizer_authorized = authorize_generated_finalizer_operation(
+            self, operation, binding
+        )
+        from .workorder.generated_acquisition_policy import (
+            authorize_generated_acquisition_operation,
+        )
+
+        generated_acquisition_authorized = authorize_generated_acquisition_operation(
+            self, operation, binding
+        )
         self._require_background_pump(timeout)
         effects = frozenset(binding["effects"])
         if effects - {"scene_read"}:
@@ -1128,12 +1196,21 @@ class NativeSession:
                 raise ValueError("PROJECT_OPEN_APPROVAL_INVALID")
             project_authorized = project_authorization.consume(self, operation)
         decision = evaluate_effects(
-            context, approved_scope=restore_authorized or project_authorized or native_garment_authorized or generated_finalizer_authorized or generated_acquisition_authorized
+            context,
+            approved_scope=restore_authorized
+            or project_authorized
+            or native_garment_authorized
+            or generated_finalizer_authorized
+            or generated_acquisition_authorized,
         )
         if not decision.permitted:
             raise ValueError(decision.reason_code)
-        if (effects - {"scene_read"} and not self.bridge.allow_local_edits
-                and not generated_finalizer_authorized and not generated_acquisition_authorized):
+        if (
+            effects - {"scene_read"}
+            and not self.bridge.allow_local_edits
+            and not generated_finalizer_authorized
+            and not generated_acquisition_authorized
+        ):
             raise ValueError("LOCAL_EDIT_POLICY_REQUIRED")
         # Each path is declared by the reviewed binding, never by a function prefix.
         outputs = []
@@ -2003,8 +2080,11 @@ class NativeSession:
         result = self.call(self.operation(workflow, kwargs))
         if result["api_outcome"] != "success":
             budget = self.current_native_budget
-            error = (NativeJobBudgetUncertain() if type(budget) is NativeJobBudget and budget.state != "ready"
-                     else ValueError(result.get("reason_code") or "INSPECTION_FAILED"))
+            error = (
+                NativeJobBudgetUncertain()
+                if type(budget) is NativeJobBudget and budget.state != "ready"
+                else ValueError(result.get("reason_code") or "INSPECTION_FAILED")
+            )
             try:
                 from .read_failure_diagnostics import attach_read_failure
 
@@ -2024,13 +2104,21 @@ class NativeSession:
         if workflow == "runtime_manifest":
             self._runtime_snapshot = decoded
             transport = getattr(self, "_last_native_transport", None)
-            if (transport is not None and transport[0] == result["request_id"] and type(decoded) is dict
-                    and decoded.get("native_call_budget_contract") == "actual_native_calls_v1"
-                    and decoded.get("native_call_budget_scope_contract") == "native_session_parent_v1"):
-                self._native_budget_advertisement = {"contract": decoded["native_call_budget_contract"],
+            if (
+                transport is not None
+                and transport[0] == result["request_id"]
+                and type(decoded) is dict
+                and decoded.get("native_call_budget_contract") == "actual_native_calls_v1"
+                and decoded.get("native_call_budget_scope_contract") == "native_session_parent_v1"
+            ):
+                self._native_budget_advertisement = {
+                    "contract": decoded["native_call_budget_contract"],
                     "scope_contract": decoded["native_call_budget_scope_contract"],
-                    "instance": self.instance.to_dict(), "manifest_sha256": digest(decoded),
-                    "receipt_sha256": digest(transport[1]), "request_id": result["request_id"]}
+                    "instance": self.instance.to_dict(),
+                    "manifest_sha256": digest(decoded),
+                    "receipt_sha256": digest(transport[1]),
+                    "request_id": result["request_id"],
+                }
             else:
                 self._native_budget_advertisement = None
         return decoded
@@ -2042,10 +2130,15 @@ class NativeSession:
         def read(workflow, kwargs=None):
             if stages is None:
                 return self.read(workflow, kwargs)
-            from .native_garment_stages import NativeGarmentStages
             from .fabric_checkpoint import returned
-            if (type(stages) is not NativeGarmentStages or stages.session is not self
-                    or not isinstance(stage_key, tuple) or not stage_key):
+            from .native_garment_stages import NativeGarmentStages
+
+            if (
+                type(stages) is not NativeGarmentStages
+                or stages.session is not self
+                or not isinstance(stage_key, tuple)
+                or not stage_key
+            ):
                 raise ValueError("JOURNALED_INSPECTION_SCOPE_REQUIRED")
             return returned(stages.call((*stage_key, workflow), self.operation(workflow, kwargs)))
 
@@ -2092,7 +2185,7 @@ class NativeSession:
             "manual_reopen_detected": False,
             "guard_scope": "path+dirty-unobserved",
         }
-        from .garment_sample_identity import document_identity, correspondence_identity
+        from .garment_sample_identity import correspondence_identity, document_identity
 
         observed.value["document_instance"] = document_identity(self)
         observed.value["correspondence_generation"] = correspondence_identity(self)
@@ -2241,20 +2334,31 @@ class NativeSession:
         path = self.bridge.root / "checkpoints" / (self.new_id() + ".zprj")
         internal_checkpoint = True
         from .workorder.native_garment_policy import _validated_session_grant
+
         grant = _validated_session_grant(self)
         if grant is not None and grant.get("owned_project") is not None:
             # This is the signed dedicated lifecycle's output scope; the normal
             # output-root validator remains active, rather than an internal path
             # escape. The full-state supplier was checked by parent admission.
             from .owned_project_restore import owned_restore_preflight
+
             owned_restore_preflight(self)
-            path = Path(grant["owned_project"]["observation"]["project_root"]) / "checkpoints" / path.name
+            path = (
+                Path(grant["owned_project"]["observation"]["project_root"])
+                / "checkpoints"
+                / path.name
+            )
             path.parent.mkdir(parents=True, exist_ok=True)
             internal_checkpoint = False
         generated = grant is not None and grant.get("generated_candidate") is not None
         if generated:
             from .generated_scope import begin_generated_save
-            path = Path(grant["generated_candidate"]["observation"]["project_root"]) / "initial" / path.name
+
+            path = (
+                Path(grant["generated_candidate"]["observation"]["project_root"])
+                / "initial"
+                / path.name
+            )
             path.parent.mkdir(parents=True, exist_ok=True)
             internal_checkpoint = False
             begin_generated_save(self, before, path)
@@ -2287,6 +2391,7 @@ class NativeSession:
                 # checkpoint inside the same plan job).
                 self.record_document_transition("save_as", observed_path=accepted or str(path))
                 from .workorder.native_garment_policy import accept_native_garment_checkpoint
+
                 accept_native_garment_checkpoint(self, before, result)
             except Exception:
                 valid = False
@@ -2305,6 +2410,7 @@ class NativeSession:
         }
         if generated and valid:
             from .generated_scope import finish_generated_save
+
             finish_generated_save(self, checkpoint)
         return checkpoint
 

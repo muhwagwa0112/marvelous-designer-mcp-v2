@@ -84,8 +84,10 @@ class GarmentPanel(SpecModel):
                 raise ValueError("PANEL_EDGE_IDS_INVALID")
         if len({notch.id for notch in self.notches}) != len(self.notches):
             raise ValueError("PANEL_NOTCH_IDS_INVALID")
-        if any(notch.edge_id not in {edge.id for edge in self.outline.segments}
-               for notch in self.notches):
+        if any(
+            notch.edge_id not in {edge.id for edge in self.outline.segments}
+            for notch in self.notches
+        ):
             raise ValueError("PANEL_NOTCH_EDGE_UNKNOWN")
         return self
 
@@ -176,6 +178,7 @@ class GarmentFold(SpecModel):
 
 class GarmentSurfaceMeasurement(SpecModel):
     """Dimensions of explicitly selected surfaces in canonical 3D mm coordinates."""
+
     kind: Literal["extent", "section_circumference"]
     panel_ids: list[Identifier] = Field(min_length=1, max_length=128)
     axis: int = Field(ge=0, le=2)
@@ -185,6 +188,7 @@ class GarmentSurfaceMeasurement(SpecModel):
     @model_validator(mode="after")
     def method_arguments(self):
         from .garment_fit import validate_measurement
+
         validate_measurement(self.model_dump(mode="json"))
         return self
 
@@ -202,13 +206,19 @@ class MetricRule(SpecModel):
 
     @model_validator(mode="after")
     def threshold(self):
-        if self.measurement is not None and (self.sample_min is not None or self.sample_max is not None):
+        if self.measurement is not None and (
+            self.sample_min is not None or self.sample_max is not None
+        ):
             raise ValueError("FIT_SAMPLE_THRESHOLDS_FORBIDDEN")
         if self.min is None and self.max is None:
             raise ValueError("QUALITY_THRESHOLD_REQUIRED")
         if self.min is not None and self.max is not None and self.min > self.max:
             raise ValueError("QUALITY_THRESHOLD_INTERVAL_INVALID")
-        if self.sample_min is not None and self.sample_max is not None and self.sample_min > self.sample_max:
+        if (
+            self.sample_min is not None
+            and self.sample_max is not None
+            and self.sample_min > self.sample_max
+        ):
             raise ValueError("QUALITY_SAMPLE_THRESHOLD_INTERVAL_INVALID")
         return self
 
@@ -242,11 +252,16 @@ class OutputTextureRequirement(SpecModel):
 
 class GarmentMeshQualitySpec(SpecModel):
     """Explicit final-output thresholds; no defaults manufacture a passing mesh."""
+
     id: Identifier
     metrics: dict[Identifier, FinalMeshMetricRule] = Field(min_length=1)
     skinned: bool = False
-    intentional_uv_stacks: list[Annotated[list[str], Field(min_length=2, max_length=2)]] = Field(default_factory=list)
-    uv_domain: list[Number] = Field(default_factory=lambda: [0., 0., 1., 1.], min_length=4, max_length=4)
+    intentional_uv_stacks: list[Annotated[list[str], Field(min_length=2, max_length=2)]] = Field(
+        default_factory=list
+    )
+    uv_domain: list[Number] = Field(
+        default_factory=lambda: [0.0, 0.0, 1.0, 1.0], min_length=4, max_length=4
+    )
     material_slots: list[str] = Field(default_factory=list)
     texture_requirements: list[OutputTextureRequirement] = Field(default_factory=list)
     target_skeleton: str | None = None
@@ -256,9 +271,12 @@ class GarmentMeshQualitySpec(SpecModel):
 
     def to_runtime_profile(self):
         from .output_quality import profile_from_mapping
+
         value = self.model_dump(mode="json")
-        value["metrics"] = {name: rule.model_dump(mode="json", exclude_none=True)
-                            for name, rule in self.metrics.items()}
+        value["metrics"] = {
+            name: rule.model_dump(mode="json", exclude_none=True)
+            for name, rule in self.metrics.items()
+        }
         return profile_from_mapping(value)
 
     @model_validator(mode="after")
@@ -309,6 +327,7 @@ class GarmentBudget(SpecModel):
 
 class GarmentExecutionScope(SpecModel):
     """Requested lifecycle only. Native ownership evidence is never public input."""
+
     mode: Literal["existing_document", "owned_project", "generated_candidate"] = "existing_document"
     output_root: str | None = None
 
@@ -318,6 +337,7 @@ class GarmentExecutionScope(SpecModel):
             raise ValueError("GARMENT_GENERATED_OUTPUT_ROOT_REQUIRED")
         if self.output_root is not None:
             from pathlib import Path
+
             if not self.output_root or not Path(self.output_root).is_absolute():
                 raise ValueError("GARMENT_EXECUTION_OUTPUT_ROOT_MUST_BE_ABSOLUTE")
         return self
@@ -352,9 +372,13 @@ class GarmentSpecV1(SpecModel):
                 raise ValueError("GARMENT_DUPLICATE_SEMANTIC_ID")
         if len({item.panel_id for item in self.arrangement}) != len(self.arrangement):
             raise ValueError("GARMENT_ARRANGEMENT_DUPLICATE")
-        if len({(item.panel_id, item.parameter) for item in self.repair_parameters}) != len(self.repair_parameters):
+        if len({(item.panel_id, item.parameter) for item in self.repair_parameters}) != len(
+            self.repair_parameters
+        ):
             raise ValueError("GARMENT_REPAIR_PARAMETER_DUPLICATE")
-        if any(name not in self.quality_profile.metrics for name in self.quality_profile.not_applicable):
+        if any(
+            name not in self.quality_profile.metrics for name in self.quality_profile.not_applicable
+        ):
             raise ValueError("QUALITY_NOT_APPLICABLE_METRIC_UNKNOWN")
         for item in [*self.measurement_bindings, *self.arrangement, *self.repair_parameters]:
             if item.panel_id not in panels:
@@ -369,7 +393,11 @@ class GarmentSpecV1(SpecModel):
         endpoints += [opening.endpoint for opening in self.intended_openings]
         for end in endpoints:
             panel = panels.get(end.panel_id)
-            paths = {"outline": panel.outline, **{s.id: s.contour for s in panel.internal_shapes}} if panel else {}
+            paths = (
+                {"outline": panel.outline, **{s.id: s.contour for s in panel.internal_shapes}}
+                if panel
+                else {}
+            )
             contour = paths.get(end.shape_id)
             if contour is None or end.edge_id not in {edge.id for edge in contour.segments}:
                 raise ValueError("GARMENT_SEAM_EDGE_UNKNOWN")

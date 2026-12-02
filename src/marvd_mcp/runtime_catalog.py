@@ -1,4 +1,5 @@
 """Instance-bound runtime discovery; presence is never an effect receipt."""
+
 from __future__ import annotations
 
 import hashlib
@@ -22,10 +23,12 @@ def file_digest(path: Path) -> str | None:
 
 
 def plugin_build_digest(dispatcher: Path, shared: Path) -> str:
-    return digest({
-        "dispatcher": file_digest(dispatcher),
-        "shared": {p.name: file_digest(p) for p in sorted(shared.glob("*.py"))},
-    })
+    return digest(
+        {
+            "dispatcher": file_digest(dispatcher),
+            "shared": {p.name: file_digest(p) for p in sorted(shared.glob("*.py"))},
+        }
+    )
 
 
 def stamp_manifest(manifest: dict, identity: dict) -> dict:

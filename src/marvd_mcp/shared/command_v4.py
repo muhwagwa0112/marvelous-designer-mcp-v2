@@ -25,9 +25,9 @@ from .protocol import (
     sha256,
     signed,
     timestamp,
+    validate_native_budget_result,
     validate_request,
     validate_result,
-    validate_native_budget_result,
 )
 
 COMMAND_VERSION = 4
@@ -52,6 +52,8 @@ V4_ENVELOPE_FIELDS = frozenset((*V4_FIELDS, "protocol_version", "signature"))
 
 def _core_fields(value):
     return (*V3_FIELDS, "native_call_budget") if "native_call_budget" in value else V3_FIELDS
+
+
 NATIVE_ENTRY_STATES = ("not_entered", "entry_committed", "returned", "async_pending")
 RETURN_KINDS = ("synchronous", "starts_async_job", "persistent_mode")
 V4_RECEIPT_FIELDS = frozenset(
@@ -201,7 +203,9 @@ def parse_command(
         raise ProtocolError("UNSUPPORTED_PROTOCOL_VERSION")
     if COMMAND_VERSION not in accepted_versions:
         raise ProtocolError("COMMAND_VERSION_NOT_ACCEPTED")
-    fields = V4_ENVELOPE_FIELDS | ({"native_call_budget"} if "native_call_budget" in value else set())
+    fields = V4_ENVELOPE_FIELDS | (
+        {"native_call_budget"} if "native_call_budget" in value else set()
+    )
     if set(value) != fields:
         raise ProtocolError("V4_COMMAND_FIELDS_INVALID")
     if not verify(dict(value), secret):

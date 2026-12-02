@@ -1,8 +1,11 @@
 """Offline tests for the md-garment-authoring skill's drafting geometry (no MD required)."""
 
+import json
 import math
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -88,11 +91,9 @@ def test_cubic_cut_roots_include_exact_internal_root_and_tangent():
     line = Seg('l', 'line', (0, 0), (10, 10))
     assert line.crossings(0, 5) == [0.5]
     # x(t)=(t-.5)^2, represented exactly as a cubic; the old sign-sample loop missed it.
-    tangent = Seg('t', 'curve', (0.25, 0), (0.25, 1),
-                  (-1 / 12, 1 / 3), (-1 / 12, 2 / 3))
+    tangent = Seg('t', 'curve', (0.25, 0), (0.25, 1), (-1 / 12, 1 / 3), (-1 / 12, 2 / 3))
     assert tangent.intersections(0, 0) == [{'kind': 'touch', 't': 0.5}]
-    crossing = Seg('x', 'curve', (-0.5, 0), (0.5, 1),
-                   (-1 / 6, 1 / 3), (1 / 6, 2 / 3))
+    crossing = Seg('x', 'curve', (-0.5, 0), (0.5, 1), (-1 / 6, 1 / 3), (1 / 6, 2 / 3))
     hits = crossing.intersections(0, 0)
     assert len(hits) == 1 and hits[0]['kind'] == 'crossing'
     assert hits[0]['t'] == pytest.approx(0.5)
@@ -101,10 +102,16 @@ def test_cubic_cut_roots_include_exact_internal_root_and_tangent():
 def test_cut_overlap_rejected_and_curved_area_preserved():
     with pytest.raises(ValueError, match='overlap'):
         cut_x(Panel('r', 'f', RECT), 0, 'L', 'R')
-    curved = Panel('c', 'f', [
-        ('bottom', 'line', [(0, 0)]), ('right', 'curve', [(200, 0), (250, 80), (240, 240)]),
-        ('top', 'line', [(200, 300)]), ('left', 'line', [(0, 300)]),
-    ])
+    curved = Panel(
+        'c',
+        'f',
+        [
+            ('bottom', 'line', [(0, 0)]),
+            ('right', 'curve', [(200, 0), (250, 80), (240, 240)]),
+            ('top', 'line', [(200, 300)]),
+            ('left', 'line', [(0, 300)]),
+        ],
+    )
     left, right = cut_x(curved, 70, 'L', 'R')
     assert left.area() + right.area() == pytest.approx(curved.area(), abs=1e-6)
 
@@ -209,21 +216,54 @@ class _FakeResult:
 
 
 class _FakeSession:
-    """md_api_batch 'unsupported' (old plugin) unless batch_error=False."""
+    """Model tool discovery, a single durable batch submission and its retained result."""
 
     def __init__(self, batch_error=True):
         self.batch_error = batch_error
         self.calls = []
+        self.results = {}
+        self.observed = []
+        self.resources = []
+
+    async def list_tools(self):
+        properties = {} if self.batch_error else {'as_job': {}, 'intent_id': {}}
+        batch = SimpleNamespace(name='md_api_batch', inputSchema={'properties': properties})
+        return SimpleNamespace(tools=[batch])
+
+    def batch_values(self, calls):
+        return {call['id']: i for i, call in enumerate(calls)}
+
+    async def read_resource(self, uri):
+        resource = str(uri)
+        self.resources.append(resource)
+        return SimpleNamespace(contents=[SimpleNamespace(text=json.dumps(self.results[resource]))])
 
     async def call_tool(self, tool, args):
+        if tool == 'md_status':
+            return _FakeResult(
+                {
+                    'status': 'ok',
+                    'authoring_backend': {
+                        'backend': 'broker',
+                        'state_root': str(Path.cwd()),
+                        'state_root_id': 'geometry-test',
+                    },
+                }
+            )
+        if tool == 'md_job_get':
+            self.observed.append(args['job_id'])
+            uri = f"md://jobs/{args['job_id']}/result"
+            assert uri in self.results
+            return _FakeResult({'status': 'completed', 'result_ref': {'uri': uri}})
         self.calls.append((tool, args))
         if tool == 'md_api_batch':
-            if self.batch_error:
-                return _FakeResult(
-                    {'status': 'error', 'error': 'ValueError: Unknown workflow: api_batch'}
-                )
-            results = [{'id': c['id'], 'ok': True, 'value': i} for i, c in enumerate(args['calls'])]
-            return _FakeResult({'status': 'ok', 'result': {'status': 'ok', 'results': results}})
+            assert not self.batch_error and args['as_job'] is True and args['intent_id']
+            job_id = str(uuid4())
+            values = self.batch_values(args['calls'])
+            results = [{'id': c['id'], 'ok': True, 'value': values[c['id']]} for c in args['calls']]
+            self.results[f'md://jobs/{job_id}/result'] = {'status': 'ok', 'results': results}
+            return _FakeResult({'status': 'submitted', 'backend': 'broker', 'job_id': job_id})
+        assert tool == 'md_api_invoke'
         if args['function'] == 'CreatePatternWithPoints':
             return _FakeResult({'status': 'ok', 'result': 7})
         if args['function'] == 'AddSeamlinePairGroup':
@@ -245,25 +285,28 @@ def test_client_batch_falls_back_to_single_calls_and_resolves_refs():
     b.add('pattern_api', 'SetPatternPieceName', ref, 'A', id='n')
     values = asyncio.run(md.batch(b))
     assert values == {'p': 7, 'n': [7, 'A']} and md.batch_supported is False
-    assert [t for t, _ in session.calls] == ['md_api_batch', 'md_api_invoke', 'md_api_invoke']
+    assert [t for t, _ in session.calls] == ['md_api_invoke', 'md_api_invoke']
     bad = Batch()
     bad.add('pattern_api', 'AddSeamlinePairGroup', 1, 0, 1, 0, True, False, expect=True)
     with pytest.raises(RuntimeError, match='expected True'):
         asyncio.run(md.batch(bad))
 
 
-def test_client_batch_uses_one_dispatch_when_supported():
+def test_client_batch_uses_one_dispatch_when_supported(tmp_path):
     import asyncio
 
     from md_draft import MD, Batch
 
     session = _FakeSession(batch_error=False)
-    md = MD(session, 1)
+    md = MD(session, 1, recovery_dir=tmp_path)
     b = Batch()
     for i in range(50):
         b.add('pattern_api', 'SetPatternPieceName', i, f'P{i}')
     values = asyncio.run(md.batch(b))
-    assert len(values) == 50 and len(session.calls) == 1 and md.batch_supported is True
+    assert list(values.values()) == list(range(50)) and md.batch_supported is True
+    assert [tool for tool, _ in session.calls] == ['md_api_batch']
+    assert session.observed == [md.last_submission['job_id']]
+    assert session.resources == [f"md://jobs/{session.observed[0]}/result"]
 
 
 def test_prop_calls_cover_elastic_strengthen_and_one_arrange_toggle():
@@ -297,7 +340,7 @@ def test_prop_calls_cover_elastic_strengthen_and_one_arrange_toggle():
     assert ('SetArrangementPosition', [5, 1, 10, 3]) in calls
 
 
-def test_layer_clone_reads_the_new_index_from_the_count():
+def test_layer_clone_reads_the_new_index_from_the_count(tmp_path):
     import asyncio
 
     from md_draft import MD
@@ -306,17 +349,15 @@ def test_layer_clone_reads_the_new_index_from_the_count():
         def __init__(self):
             super().__init__(batch_error=False)
 
-        async def call_tool(self, tool, args):
-            self.calls.append((tool, args))
+        def batch_values(self, calls):
             values = {'n0': 7, 'n1': 8, 'name': 'Front'}
-            results = [
-                {'id': c['id'], 'ok': True, 'value': values.get(c['id'])} for c in args['calls']
-            ]
-            return _FakeResult({'status': 'ok', 'result': {'status': 'ok', 'results': results}})
+            return {call['id']: values.get(call['id']) for call in calls}
 
     p = Panel('Front', 'f', RECT)
     p.index = 3
-    out = asyncio.run(__import__('md_draft').layer_clone(MD(Session(), 1), p, under=True))
+    out = asyncio.run(
+        __import__('md_draft').layer_clone(MD(Session(), 1, recovery_dir=tmp_path), p, under=True)
+    )
     assert out == {'index': 7, 'name': 'Front'}
 
 
@@ -326,7 +367,16 @@ def test_partial_seam_arguments_follow_md_overloads():
     a, b = Panel('A', 'f', RECT), Panel('B', 'f', RECT)
     a.index, b.index = 0, 1
     assert seam_args(a, 'right', b, 'left', True, ((0.0, 0.5), (0.5, 1.0))) == [
-        0, 1, 0.0, 0.5, True, 1, 3, 0.5, 1.0, False
+        0,
+        1,
+        0.0,
+        0.5,
+        True,
+        1,
+        3,
+        0.5,
+        1.0,
+        False,
     ]
     b.child['p'] = 7  # internal shape on b: outline side stays first
     args = seam_args(a, 'right', b, ('int', 'p', 0), False, ((0.0, 1.0), (0.2, 0.8)))
@@ -337,10 +387,16 @@ def test_partial_seam_arguments_follow_md_overloads():
 
 def test_check_seams_compares_partial_portions():
     tall = Panel('Tall', 'f', RECT)  # 'right' is 300 mm
-    short = Panel('Short', 'f', [
-        ('bottom', 'line', [(0, 0)]), ('right', 'line', [(200, 0)]),
-        ('top', 'line', [(200, 150)]), ('left', 'line', [(0, 150)]),
-    ])
+    short = Panel(
+        'Short',
+        'f',
+        [
+            ('bottom', 'line', [(0, 0)]),
+            ('right', 'line', [(200, 0)]),
+            ('top', 'line', [(200, 150)]),
+            ('left', 'line', [(0, 150)]),
+        ],
+    )
     check_seams([(tall, 'right', short, 'left', True, ((0.0, 0.5), (0.0, 1.0)))])
     with pytest.raises(ValueError, match='mismatch'):
         check_seams([(tall, 'right', short, 'left', True, ((0.0, 0.8), (0.0, 1.0)))])
@@ -349,24 +405,17 @@ def test_check_seams_compares_partial_portions():
 
 
 def _batch_session(values_by_function):
-    import asyncio  # noqa: F401
-
     class Session(_FakeSession):
         def __init__(self):
             super().__init__(batch_error=False)
 
-        async def call_tool(self, tool, args):
-            self.calls.append((tool, args))
-            results = [
-                {'id': c['id'], 'ok': True, 'value': values_by_function.get(c['function'])}
-                for c in args['calls']
-            ]
-            return _FakeResult({'status': 'ok', 'result': {'status': 'ok', 'results': results}})
+        def batch_values(self, calls):
+            return {call['id']: values_by_function.get(call['function']) for call in calls}
 
     return Session()
 
 
-def test_sew_all_uses_partial_sewing_for_ranged_seams():
+def test_sew_all_uses_partial_sewing_for_ranged_seams(tmp_path):
     import asyncio
 
     from md_draft import MD, sew_all
@@ -374,16 +423,21 @@ def test_sew_all_uses_partial_sewing_for_ranged_seams():
     a, b = Panel('A', 'f', RECT), Panel('B', 'f', RECT)
     a.index, b.index = 0, 1
     session = _batch_session({'AddSeamlinePairGroup': True, 'AddSeamlinePairGroupPartial': 0})
-    asyncio.run(sew_all(MD(session, 1), [
-        (a, 'right', b, 'left'),
-        (a, 'top', b, 'top', True, ((0.25, 0.75), (0.25, 0.75))),
-    ]))
+    asyncio.run(
+        sew_all(
+            MD(session, 1, recovery_dir=tmp_path),
+            [
+                (a, 'right', b, 'left'),
+                (a, 'top', b, 'top', True, ((0.25, 0.75), (0.25, 0.75))),
+            ],
+        )
+    )
     calls = session.calls[0][1]['calls']
     assert [c['function'] for c in calls] == ['AddSeamlinePairGroup', 'AddSeamlinePairGroupPartial']
     assert calls[0]['expect'] is True and calls[1]['expect'] == 0
 
 
-def test_button_pairs_place_fasten_and_report():
+def test_button_pairs_place_fasten_and_report(tmp_path):
     import asyncio
     import json as _json
 
@@ -392,25 +446,64 @@ def test_button_pairs_place_fasten_and_report():
     a, b = Panel('L', 'f', RECT), Panel('R', 'f', RECT)
     a.index, b.index = 0, 10
     placed = _json.dumps({'status': 'success', 'createdCount': 2, 'skippedCount': 0})
-    info = _json.dumps({'pairs': [{'headName': 'B1', 'holeName': 'H1', 'fastened': True,
-                                   'reason': 'ALREADY_FASTENED', 'separation': 46.47}]})
-    session = _batch_session({'DistributeButtonPairsOnEdge': placed, 'FastenButtons': 2,
-                              'GetButtonPairInfoAsJson': info})
-    out = asyncio.run(button_pairs(MD(session, 1), a, 'right', b, 'left', count=2,
-                                   buttonholeWidth=18.0, buttonholeHeight=4.0))
+    info = _json.dumps(
+        {
+            'pairs': [
+                {
+                    'headName': 'B1',
+                    'holeName': 'H1',
+                    'fastened': True,
+                    'reason': 'ALREADY_FASTENED',
+                    'separation': 46.47,
+                }
+            ]
+        }
+    )
+    session = _batch_session(
+        {'DistributeButtonPairsOnEdge': placed, 'FastenButtons': 2, 'GetButtonPairInfoAsJson': info}
+    )
+    out = asyncio.run(
+        button_pairs(
+            MD(session, 1, recovery_dir=tmp_path),
+            a,
+            'right',
+            b,
+            'left',
+            count=2,
+            buttonholeWidth=18.0,
+            buttonholeHeight=4.0,
+        )
+    )
     assert out['created'] == 2 and out['fastened'] == 2 and out['pairs'][0][-1] == 46.5
     call = session.calls[0][1]['calls'][0]
     assert call['args'][:8] == [0, 1, 10, 3, 12.0, 2, 60.0, 60.0]
     assert call['args'][8]['fields'] == {'buttonholeWidth': 18.0, 'buttonholeHeight': 4.0}
     with pytest.raises(ValueError, match='together'):
-        asyncio.run(button_pairs(MD(session, 1), a, 'right', b, 'left', count=2,
-                                 buttonholeWidth=18.0))
+        asyncio.run(
+            button_pairs(
+                MD(session, 1, recovery_dir=tmp_path),
+                a,
+                'right',
+                b,
+                'left',
+                count=2,
+                buttonholeWidth=18.0,
+            )
+        )
     failed = _json.dumps({'status': 'failed', 'reason': 'SAME_PATTERN', 'message': 'x'})
     session = _batch_session({'PlaceButtonPairsOnEdge': failed, 'GetButtonPairInfoAsJson': info})
     with pytest.raises(RuntimeError, match='SAME_PATTERN'):
-        asyncio.run(button_pairs(MD(session, 1), a, 'right', a, 'left', at=[50], fasten=False))
+        asyncio.run(
+            button_pairs(
+                MD(session, 1, recovery_dir=tmp_path), a, 'right', a, 'left', at=[50], fasten=False
+            )
+        )
     with pytest.raises(ValueError):
-        asyncio.run(button_pairs(MD(session, 1), a, 'right', b, 'left', count=2, bogus=1))
+        asyncio.run(
+            button_pairs(
+                MD(session, 1, recovery_dir=tmp_path), a, 'right', b, 'left', count=2, bogus=1
+            )
+        )
 
 
 def test_view_images_use_measured_argument_order(tmp_path):
@@ -419,8 +512,15 @@ def test_view_images_use_measured_argument_order(tmp_path):
     from md_draft import MD, STD_VIEWS, view_images
 
     session = _batch_session({'ExportStdViewImage': '{}'})
-    paths = asyncio.run(view_images(MD(session, 1), tmp_path, views=('front', 'back'),
-                                    width=640, height=900))
+    paths = asyncio.run(
+        view_images(
+            MD(session, 1, recovery_dir=tmp_path),
+            tmp_path,
+            views=('front', 'back'),
+            width=640,
+            height=900,
+        )
+    )
     calls = session.calls[0][1]['calls']
     assert [c['args'][0] for c in calls] == [STD_VIEWS['front'], STD_VIEWS['back']] == [2, 8]
     assert calls[0]['args'][2:] == [100, 640, 900, False]
@@ -437,7 +537,11 @@ def test_replace_fabric_reapplies_the_look(tmp_path, monkeypatch):
     preset = tmp_path / 'shell.zfab'
     preset.write_bytes(b'x')
     session = _batch_session({'ReplaceFabric': True})
-    asyncio.run(replace_fabric(MD(session, 1), 3, (str(preset), '#202024'), 'Jacket', 'shell'))
+    asyncio.run(
+        replace_fabric(
+            MD(session, 1, recovery_dir=tmp_path), 3, (str(preset), '#202024'), 'Jacket', 'shell'
+        )
+    )
     calls = session.calls[0][1]['calls']
     assert [c['function'] for c in calls][:2] == ['ReplaceFabric', 'SetFabricNameW']
     assert calls[0]['args'] == [3, str(preset)]

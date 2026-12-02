@@ -106,8 +106,11 @@ def segment_bounds(segment: Segment) -> tuple[float, float, float, float]:
             if discriminant >= 0:
                 root = math.sqrt(discriminant)
                 candidates.extend(((-b - root) / (2 * a), (-b + root) / (2 * a)))
-        samples = [sum(value * t**i for i, value in enumerate(coefficients))
-                   for t in candidates if 0 <= t <= 1]
+        samples = [
+            sum(value * t**i for i, value in enumerate(coefficients))
+            for t in candidates
+            if 0 <= t <= 1
+        ]
         axes.append((min(samples), max(samples)))
     return axes[0][0], axes[1][0], axes[0][1], axes[1][1]
 
@@ -121,7 +124,7 @@ def arc_length(segment: Segment, *, tolerance_mm: float = 0.001) -> float:
     while stack:
         polygon, budget, depth = stack.pop()
         low = distance(polygon[0], polygon[-1])
-        high = sum(distance(a, b) for a, b in zip(polygon, polygon[1:]))
+        high = sum(distance(a, b) for a, b in zip(polygon, polygon[1:], strict=False))
         if high - low <= budget:
             total += (low + high) / 2
             leaves += 1
@@ -130,8 +133,12 @@ def arc_length(segment: Segment, *, tolerance_mm: float = 0.001) -> float:
                 raise GeometryError("CURVE_SEGMENT_BUDGET_EXCEEDED")
             levels = [polygon]
             while len(levels[-1]) > 1:
-                levels.append(tuple(Point((a.x + b.x) / 2, (a.y + b.y) / 2)
-                                    for a, b in zip(levels[-1], levels[-1][1:])))
+                levels.append(
+                    tuple(
+                        Point((a.x + b.x) / 2, (a.y + b.y) / 2)
+                        for a, b in zip(levels[-1], levels[-1][1:], strict=False)
+                    )
+                )
             left = tuple(level[0] for level in levels)
             right = tuple(level[-1] for level in reversed(levels))
             stack.extend(((right, budget / 2, depth + 1), (left, budget / 2, depth + 1)))

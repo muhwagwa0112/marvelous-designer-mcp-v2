@@ -7,7 +7,6 @@ private namespace with explicit configuration; their top-level main is never run
 from __future__ import annotations
 
 import ast
-import importlib
 import math
 import os
 import sys
@@ -23,6 +22,8 @@ from .contracts.model import ArgumentValidator
 from .docs_api import parse_signature
 from .ipc_v3 import DispatcherPortV3, QueuePaths
 from .results import evaluate_result
+from .shared import build_qualification as _build_qualification
+from .shared import native_instrumentation as _native_instrumentation
 from .shared.bootstrap import (
     bootstrap_trigger_path,
     file_digest,
@@ -33,12 +34,10 @@ from .shared.bootstrap import (
 )
 from .shared.codec import NativeCodec, NativeField, NativeType, canonical_bytes, digest, loads
 from .shared.config_codec import compute_config_digest, load_bridge_config, read_secret
-from .shared.protocol import InstanceIdentity, strict_uuid, validate_request
-from .shared import native_instrumentation as _native_instrumentation
-from .shared import build_qualification as _build_qualification
 from .shared.native_call_budget import CONTRACT as NATIVE_BUDGET_CONTRACT
-from .shared.pattern_exchange import is_scene_replacing_pattern_api
 from .shared.pattern_dimension import point_move_readback_bound
+from .shared.pattern_exchange import is_scene_replacing_pattern_api
+from .shared.protocol import InstanceIdentity, strict_uuid, validate_request
 from .state.coordinator import InstanceCoordinator
 from .state.db import StateDatabase
 
@@ -391,8 +390,12 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
         "native_call_budget_unsupported_routes": ["callback_contract"],
         "native_call_budget_bounded_postcondition_adapters": sorted(_NATIVE_READBACK_BOUNDS),
         "native_call_budget_unsupported_mutation_routes": [
-            "workflow_except_save_project_checkpoint", "postcondition_without_source_native_tail_bound"],
-        "native_call_budget_entry_scope": "python_to_sdk_calls_constructors_and_native_option_descriptors",
+            "workflow_except_save_project_checkpoint",
+            "postcondition_without_source_native_tail_bound",
+        ],
+        "native_call_budget_entry_scope": (
+            'python_to_sdk_calls_constructors_and_native_option_descriptors'
+        ),
         "state_root": str(helpers["STATE_ROOT"]),
         "md_build": build_text,
         "build_source_contract": _build_qualification.source_contract(),
@@ -447,12 +450,18 @@ def _native_codec(binding: dict[str, Any]) -> NativeCodec:
                     name,
                     lambda value, field=name: _native_instrumentation.field_get(value, field),
                     _field_validator(kind),
-                    lambda value, item, field=name: _native_instrumentation.field_set(value, field, item),
+                    lambda value, item, field=name: _native_instrumentation.field_set(
+                        value, field, item
+                    ),
                 )
             )
         registrations.append(
-            NativeType(type_name, native_type, tuple(approved_fields),
-                       lambda native_type=native_type: _native_instrumentation.invoke(native_type))
+            NativeType(
+                type_name,
+                native_type,
+                tuple(approved_fields),
+                lambda native_type=native_type: _native_instrumentation.invoke(native_type),
+            )
         )
     return NativeCodec(tuple(registrations))
 
@@ -498,8 +507,10 @@ def _binding(request: dict[str, Any], bindings: dict[str, Any], profile: str) ->
         }
     ):
         raise ValueError("EFFECT_CONTRACT_UNRESOLVED")
-    if (is_scene_replacing_pattern_api(operation.get("module"), operation.get("function"))
-            and "destructive" not in effects):
+    if (
+        is_scene_replacing_pattern_api(operation.get("module"), operation.get("function"))
+        and "destructive" not in effects
+    ):
         # Historical profiles described these as ordinary setters. Reject that
         # stale contract before argument constructors, snapshots or any SDK read.
         raise ValueError("SCENE_REPLACEMENT_DESTRUCTIVE_EFFECT_REQUIRED")
@@ -1156,9 +1167,7 @@ def _prepare_postcondition(
             # Optional, separately labelled SDK metadata observation. Never read
             # arbitrary returned object properties or turn metadata into geometry.
             try:
-                types = _native_import('utility_api').GetInternalShapeInformation(
-                    pattern_index
-                )
+                types = _native_import('utility_api').GetInternalShapeInformation(pattern_index)
                 observed['observation']['return_type_metadata'] = returned_type_metadata(types)
                 try:
                     # Geometry and the metadata getter were reserved before the
@@ -1169,14 +1178,17 @@ def _prepare_postcondition(
                     if counter is not None:
                         counter.ensure(2 * len(types))
                     observed['observation']['internal_line_schema'] = approved_line_schema(
-                        types, field_get=_native_instrumentation.field_get)
+                        types, field_get=_native_instrumentation.field_get
+                    )
                 except Exception as error:
                     observed['observation']['internal_line_schema'] = {
                         'available': False,
                         'error_type': type(error).__name__,
-                        'reason_code': ('OPTIONAL_INTERNAL_METADATA_BUDGET_UNAVAILABLE'
+                        'reason_code': (
+                            'OPTIONAL_INTERNAL_METADATA_BUDGET_UNAVAILABLE'
                             if str(error) == 'NATIVE_CALL_BUDGET_INSUFFICIENT'
-                            else 'OPTIONAL_INTERNAL_METADATA_UNAVAILABLE'),
+                            else 'OPTIONAL_INTERNAL_METADATA_UNAVAILABLE'
+                        ),
                         'line_geometry_verified': False,
                     }
             except Exception as error:
@@ -1903,7 +1915,8 @@ def _evaluate_call(
 ) -> dict[str, Any]:
     """Adapt actual same-request observations to the shared semantic evaluator."""
     replacement = is_scene_replacing_pattern_api(
-        request["operation"].get("module"), request["operation"].get("function"))
+        request["operation"].get("module"), request["operation"].get("function")
+    )
     value, error, observed = None, None, None
     try:
         value = call()
@@ -1980,21 +1993,36 @@ def _quarantine_pattern_scene_replacement(request, result, *, primary_started, p
     """Retain the raw return without upgrading an entered replacement to proof."""
     operation = request["operation"]
     if not primary_started or not is_scene_replacing_pattern_api(
-            operation.get("module"), operation.get("function")):
+        operation.get("module"), operation.get("function")
+    ):
         return
-    observation = {"possible_scene_replacement": True,
-        "prior_document_id": request["document_id"], "prior_document_identity_invalidated": True,
-        "scene_content_verified": False, "current_3d_verified": False,
-        "material_preservation_verified": False}
-    result.update(effect_state="unknown", postcondition_state="unavailable",
-                  reason_code="SCENE_REPLACEMENT_READBACK_UNAVAILABLE", artifacts=[])
-    result["result"] = {"$codec": "map", "items": [
-        ["native_return", result["result"]],
-        ["postcondition", NativeCodec().encode(observation)]]}
+    observation = {
+        "possible_scene_replacement": True,
+        "prior_document_id": request["document_id"],
+        "prior_document_identity_invalidated": True,
+        "scene_content_verified": False,
+        "current_3d_verified": False,
+        "material_preservation_verified": False,
+    }
+    result.update(
+        effect_state="unknown",
+        postcondition_state="unavailable",
+        reason_code="SCENE_REPLACEMENT_READBACK_UNAVAILABLE",
+        artifacts=[],
+    )
+    result["result"] = {
+        "$codec": "map",
+        "items": [
+            ["native_return", result["result"]],
+            ["postcondition", NativeCodec().encode(observation)],
+        ],
+    }
     if plugin_session is not None:
         plugin_session.pop("document_binding", None)
         plugin_session["scene_replacement_quarantine"] = {
-            "request_id": request["request_id"], **observation}
+            "request_id": request["request_id"],
+            **observation,
+        }
 
 
 def _assert_execution_guard(request: dict[str, Any], binding: dict[str, Any], helpers) -> None:
@@ -2277,8 +2305,12 @@ def _dispatch_counter(request):
     # The strict signed protocol validates the complete parent-chain metadata.
     # Native enforces this dispatch allowance; the trusted session ledger owns
     # cumulative parent accounting from correlated authenticated receipts.
-    if (type(control) is not dict or control.get("contract") != NATIVE_BUDGET_CONTRACT
-            or type(control.get("limit")) is not int or control["limit"] < 0):
+    if (
+        type(control) is not dict
+        or control.get("contract") != NATIVE_BUDGET_CONTRACT
+        or type(control.get("limit")) is not int
+        or control["limit"] < 0
+    ):
         raise ValueError("NATIVE_CALL_ACCOUNTING_CONTRACT_UNSUPPORTED")
     return _native_instrumentation.DispatchCounter(control["limit"])
 
@@ -2289,9 +2321,10 @@ def _assert_accounted_routes(request, binding, helpers, counter):
     if "callback_contract" in binding:
         raise ValueError("NATIVE_CALL_ACCOUNTING_CALLBACK_ROUTE_UNSUPPORTED")
     operation = request["operation"]
-    needs_helpers = (bool(set(binding["effects"]) - {"scene_read"})
-                     or (operation["kind"] == "workflow"
-                         and operation["workflow"] in SAFE_LEGACY_WORKFLOWS | {"runtime_manifest"}))
+    needs_helpers = bool(set(binding["effects"]) - {"scene_read"}) or (
+        operation["kind"] == "workflow"
+        and operation["workflow"] in SAFE_LEGACY_WORKFLOWS | {"runtime_manifest"}
+    )
     if needs_helpers and helpers.get("_V3_NATIVE_IMPORT_PORT") is not _native_import:
         raise ValueError("NATIVE_CALL_ACCOUNTING_HELPER_ROUTE_UNAVAILABLE")
     _native_mutation_reservation(operation, binding)
@@ -2300,17 +2333,27 @@ def _assert_accounted_routes(request, binding, helpers, counter):
 def _native_mutation_reservation(operation, binding, readback=None):
     if not set(binding["effects"]) - {"scene_read"}:
         return 1 if operation["kind"] == "api" else 0
-    if (operation["kind"] == "workflow" and operation["workflow"] == "qt_retopology"
-            and operation["kwargs"].get("inspect_only") is True):
+    if (
+        operation["kind"] == "workflow"
+        and operation["workflow"] == "qt_retopology"
+        and operation["kwargs"].get("inspect_only") is True
+    ):
         return 0  # Source route forbids selection changes and Apply/Convert.
-    if operation["kind"] == "workflow" and operation["workflow"] not in {"save_project", "checkpoint"}:
+    if operation["kind"] == "workflow" and operation["workflow"] not in {
+        "save_project",
+        "checkpoint",
+    }:
         raise ValueError("NATIVE_CALL_ACCOUNTING_MUTATION_TAIL_UNSUPPORTED")
     required = binding.get("required_postconditions", [])
     adapter = binding.get("postcondition_adapter")
     if adapter is None and len(required) == 1:
         adapter = required[0]
-    if (adapter is None and operation.get("module") == "export_api"
-            and operation.get("function") == "ExportZPrjW" and "fresh_project_artifact" in required):
+    if (
+        adapter is None
+        and operation.get("module") == "export_api"
+        and operation.get("function") == "ExportZPrjW"
+        and "fresh_project_artifact" in required
+    ):
         adapter = "fresh_project_artifact"
     if adapter is None:
         if required or binding["return_rule"] in {"VoidReadback", "ArtifactSet"}:
@@ -2428,7 +2471,7 @@ def dispatch_one(
         accounting_scope = None
         journal_started = False
 
-        def mark_native_entry():
+        def mark_native_entry(port=port, request_id=request_id):
             nonlocal journal_started
             if not journal_started:
                 port.mark_native_started(request_id)
@@ -2442,6 +2485,7 @@ def dispatch_one(
             binding = _binding(request, bindings, config["profile_id"])
             if counter is not None:
                 from .shared.native_budget_reservation import validate_parent_budget_reservation
+
                 validate_parent_budget_reservation(coordinator.database.path, request)
             _assert_accounted_routes(request, binding, helpers, counter)
             accounting_scope = _native_instrumentation.scope(counter)
@@ -2539,8 +2583,9 @@ def dispatch_one(
         finally:
             if accounting_scope is not None:
                 accounting_scope.__exit__(None, None, None)
-        _quarantine_pattern_scene_replacement(request, result, primary_started=started,
-                                             plugin_session=plugin_session)
+        _quarantine_pattern_scene_replacement(
+            request, result, primary_started=started, plugin_session=plugin_session
+        )
         _finish_native_accounting(counter, result)
         return port.write_result(request_id, result)
     return None
@@ -2687,7 +2732,10 @@ def dispatch_one_v4(
                     }
                     binding = _binding(request, bindings, config["profile_id"])
                     if counter is not None:
-                        from .shared.native_budget_reservation import validate_parent_budget_reservation
+                        from .shared.native_budget_reservation import (
+                            validate_parent_budget_reservation,
+                        )
+
                         validate_parent_budget_reservation(database.path, request)
                     _assert_accounted_routes(request, binding, helpers, counter)
                     accounting_scope = _native_instrumentation.scope(counter)
@@ -2706,7 +2754,9 @@ def dispatch_one_v4(
                         helpers=helpers,
                     )
                     _assert_execution_guard(request, binding, helpers)
-                    _reserve_native_mutation_tail(counter, native_request["operation"], binding, readback)
+                    _reserve_native_mutation_tail(
+                        counter, native_request["operation"], binding, readback
+                    )
                     started = True
                     result = _evaluate_call(native_request, binding, call, readback, codec)
                     if counter is not None and counter.blocked:
@@ -2824,7 +2874,9 @@ def _pending_bootstrap_ticket(
 
 
 def _bootstrap_build(actual):
-    key = digest({name: actual[name] for name in ("pid", "process_created_at", "executable_identity")})
+    key = digest(
+        {name: actual[name] for name in ("pid", "process_created_at", "executable_identity")}
+    )
     if key in _BOOTSTRAP_BUILDS:
         return loads(canonical_bytes(_BOOTSTRAP_BUILDS[key]))
     md_build = {"value": None, "source": None, "observed": False}

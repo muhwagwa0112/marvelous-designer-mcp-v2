@@ -2,6 +2,7 @@
 
 import json
 import math
+import sys
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
@@ -295,7 +296,8 @@ def test_plugin_checks_owner_target_and_signed_geometry_guard(native, monkeypatc
     )
     plugin = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plugin)
-    monkeypatch.setattr(plugin.importlib, "import_module", load)
+    for module in ("pattern_api", "fabric_api"):
+        monkeypatch.setitem(sys.modules, module, load(module))
     guard["project_path"] = str(tmp_path / "owned.zprj")
     operation.update(
         capability_id="api.pattern_api.MovePatternPoint", kwargs={"__marvd_guard_v3": guard}

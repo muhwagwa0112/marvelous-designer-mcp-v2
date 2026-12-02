@@ -86,7 +86,9 @@ def launch_fixed_md(*, attempt_id: str | None = None) -> dict:
     """
     if os.name != "nt":
         raise RuntimeError("MD_WMI_WINDOWS_REQUIRED")
-    if attempt_id is not None and (type(attempt_id) is not str or str(uuid.UUID(attempt_id)) != attempt_id):
+    if attempt_id is not None and (
+        type(attempt_id) is not str or str(uuid.UUID(attempt_id)) != attempt_id
+    ):
         raise ValueError("MD_WMI_ATTEMPT_ID_INVALID")
     from .process import find_md_instances
 
@@ -113,7 +115,11 @@ def launch_fixed_md(*, attempt_id: str | None = None) -> dict:
             "md-wmi-launch", directory=root, timeout=max(0.0, deadline - time.monotonic())
         ):
             previous = read_json(marker)
-            if attempt_id is not None and previous is not None and previous.get("attempt_id") == attempt_id:
+            if (
+                attempt_id is not None
+                and previous is not None
+                and previous.get("attempt_id") == attempt_id
+            ):
                 raise RuntimeError("MD_WMI_EXISTING_ATTEMPT_OBSERVE_ONLY")
             _guard_previous(previous)
             if find_md_instances():

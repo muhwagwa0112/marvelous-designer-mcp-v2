@@ -132,9 +132,14 @@ def test_scale_rejects_seam_length_mismatch(tmp_path: Path):
 
 def test_draft_point_rejects_nonfinite_and_unknown_type():
     from pydantic import ValidationError
+
     from marvd_mcp.models import DraftPoint
-    for payload in ({"x": float("nan"), "y": 0}, {"x": 0, "y": float("inf")},
-                    {"x": 0, "y": 0, "point_type": 9}):
+
+    for payload in (
+        {"x": float("nan"), "y": 0},
+        {"x": 0, "y": float("inf")},
+        {"x": 0, "y": 0, "point_type": 9},
+    ):
         with pytest.raises(ValidationError):
             DraftPoint.model_validate(payload)
 
@@ -142,13 +147,17 @@ def test_draft_point_rejects_nonfinite_and_unknown_type():
 def test_cubic_draft_uses_actual_bounds_arcs_and_preview(tmp_path):
     from marvd_mcp.models import DraftPoint, PatternDraftV1
     from marvd_mcp.pattern_drafts import _bounds
+
     payload = draft_payload()
     payload.update(units="mm", source_image="test.png", source_sha256="0" * 64, seams=[])
     panel = payload["panels"][0]
     panel["outline"] = [
-        {"x": 0, "y": 0}, {"x": 100, "y": 0}, {"x": 100, "y": 100},
+        {"x": 0, "y": 0},
+        {"x": 100, "y": 0},
+        {"x": 100, "y": 100},
         {"x": 100, "y": 200, "point_type": 3},
-        {"x": 0, "y": 200, "point_type": 3}, {"x": 0, "y": 100},
+        {"x": 0, "y": 200, "point_type": 3},
+        {"x": 0, "y": 100},
     ]
     payload["panels"] = [panel]
     draft = PatternDraftV1.model_validate(payload)

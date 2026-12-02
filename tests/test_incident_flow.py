@@ -224,15 +224,42 @@ def test_stage_without_private_incident_context_cannot_bootstrap(tmp_path, monke
         preflight_stage_payload(bridge, {'stage': 'raw_observe'}, 42, 'candidate')
 
 
-def test_built_wheel_imports_exact_candidate_modules():
-    build = json.loads(Path(os.environ['INCIDENT_BUILD_RESULT']).read_text(encoding='utf-8'))
+def test_built_wheel_imports_exact_candidate_modules(tmp_path):
+    receipt = os.environ.get('INCIDENT_BUILD_RESULT')
+    if receipt:
+        python = Path(json.loads(Path(receipt).read_text(encoding='utf-8'))['python'])
+    else:
+        dist = tmp_path / 'dist'
+        environment = tmp_path / 'venv'
+        subprocess.run(['uv', 'build', '--wheel', '--out-dir', dist], cwd=ROOT, check=True)
+        (wheel,) = dist.glob('*.whl')
+        subprocess.run(['uv', 'venv', '--python', sys.executable, environment], check=True)
+        python = environment / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+        constraints = tmp_path / 'constraints.txt'
+        subprocess.run(
+            [
+                'uv',
+                'export',
+                '--frozen',
+                '--no-dev',
+                '--no-emit-project',
+                '--output-file',
+                constraints,
+            ],
+            cwd=ROOT,
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
+        subprocess.run(
+            ['uv', 'pip', 'install', '--python', python, '-c', constraints, wheel], check=True
+        )
     code = (
-        'import json,marvd_mcp.ui_worker as u,marvd_mcp.broker.request_settlement as r,'
+        'import json,sysconfig,marvd_mcp.ui_worker as u,marvd_mcp.broker.request_settlement as r,'
         'marvd_mcp.workflows.fixture_stages as f; '
-        'print(json.dumps([u.__file__,r.__file__,f.__file__]))'
+        'print(json.dumps([sysconfig.get_path("purelib"),u.__file__,r.__file__,f.__file__]))'
     )
     observed = subprocess.run(
-        [build['python'], '-I', '-B', '-c', code],
+        [python, '-I', '-B', '-c', code],
         capture_output=True,
         text=True,
         check=True,
@@ -240,10 +267,12 @@ def test_built_wheel_imports_exact_candidate_modules():
     )
     import hashlib
 
-    for name in json.loads(observed.stdout):
+    site_packages, *module_paths = json.loads(observed.stdout)
+    assert Path(site_packages).resolve().is_relative_to(python.parents[1].resolve())
+    for name in module_paths:
         path = Path(name)
-        assert path.resolve().is_relative_to(Path(build['python']).parents[1].resolve())
-        relative = path.relative_to(Path(build['python']).parents[1] / 'Lib' / 'site-packages')
+        assert path.resolve().is_relative_to(Path(site_packages).resolve())
+        relative = path.relative_to(Path(site_packages))
         source = ROOT / 'src' / relative
         assert (
             hashlib.sha256(path.read_bytes()).digest()

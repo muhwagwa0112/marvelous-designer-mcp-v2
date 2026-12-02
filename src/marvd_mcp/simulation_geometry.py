@@ -13,9 +13,9 @@ from pathlib import Path
 from .adapters.export import compile_export_options
 from .artifacts.mesh_observation import read_obj_geometry
 from .artifacts.paths import InspectionLimits, checked_path, file_record
+from .garment_sample_identity import correspondence_identity, document_identity, new_artifact_sample
 from .ipc_v3 import QueuePaths
 from .ipc_v4 import CommandPaths
-from .garment_sample_identity import correspondence_identity, document_identity, new_artifact_sample
 from .presets.export_profiles import ExportError, ReviewedExportBinding, profile_from_mapping
 from .scene.snapshots import snapshot_hash
 from .shared.codec import digest
@@ -88,7 +88,9 @@ class NativeObjGeometryObserver:
         calibration_reference=None,
     ):
         self.session, self.export, self.limits = session, export, limits
-        require(target_kind in {"garment", "avatar", "joint"}, "SIMULATION_GEOMETRY_TARGET_KIND_INVALID")
+        require(
+            target_kind in {"garment", "avatar", "joint"}, "SIMULATION_GEOMETRY_TARGET_KIND_INVALID"
+        )
         self.target_kind, self.calibration_reference = target_kind, calibration_reference
         self.calibration = None
         self.config = deepcopy(profile_config)
@@ -125,7 +127,8 @@ class NativeObjGeometryObserver:
             "runtime_fingerprint": observed.value["runtime_fingerprint"],
             "document_instance": document_identity(s),
             "correspondence_generation": correspondence_identity(
-                s, topology_epoch=observed.value.get("topology_epoch")),
+                s, topology_epoch=observed.value.get("topology_epoch")
+            ),
         }
 
     def _authenticated(self, request_id, capability, scope):
@@ -399,12 +402,20 @@ class NativeObjGeometryObserver:
                 "SIMULATION_GEOMETRY_ARTIFACT_HASH_MISMATCH",
             )
             require(self._scope() == scope, "SIMULATION_GEOMETRY_DOCUMENT_CHANGED")
-            sample_identity = new_artifact_sample(document_instance=scope["document_instance"],
-                correspondence_generation=scope["correspondence_generation"], export_request=export_ref,
-                operation_sha256=digest(command.request_view["operation"]), artifact=mesh["artifact"],
-                profile_sha256=digest(self.config), target_binding={
-                    "scope": "signed_export_options", "target_kind": self.target_kind,
-                    "export_options_sha256": digest(self.options), "native_selection_verified": False})
+            sample_identity = new_artifact_sample(
+                document_instance=scope["document_instance"],
+                correspondence_generation=scope["correspondence_generation"],
+                export_request=export_ref,
+                operation_sha256=digest(command.request_view["operation"]),
+                artifact=mesh["artifact"],
+                profile_sha256=digest(self.config),
+                target_binding={
+                    "scope": "signed_export_options",
+                    "target_kind": self.target_kind,
+                    "export_options_sha256": digest(self.options),
+                    "native_selection_verified": False,
+                },
+            )
             evidence = {
                 "scope": scope,
                 "simulation_request": simulation_ref,

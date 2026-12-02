@@ -162,8 +162,11 @@ class DispatcherClientV4:
         observed = bool(operation)
         submitted_state = "uncertain" if submitted else "not_submitted"
         return {
-            **({"native_call_budget": operation["native_call_budget"]}
-               if "native_call_budget" in operation else {}),
+            **(
+                {"native_call_budget": operation["native_call_budget"]}
+                if "native_call_budget" in operation
+                else {}
+            ),
             "protocol_version": COMMAND_VERSION,
             "request_id": request_id,
             "transport_state": "responded" if responded else submitted_state,
@@ -324,8 +327,11 @@ class DispatcherClientV4:
         except LookupError:
             return None
         if expected_request is not None:
-            expected_core = {key: value for key, value in expected_request.items()
-                             if key not in {"signature", "protocol_version"}}
+            expected_core = {
+                key: value
+                for key, value in expected_request.items()
+                if key not in {"signature", "protocol_version"}
+            }
             if canonical_bytes(expected_core) != canonical_bytes(dict(parsed.request_view)):
                 raise ProtocolError("NATIVE_JOB_BUDGET_REQUEST_CORRELATION_CHANGED")
         stored = self.execution.receipt(request_id)
@@ -334,7 +340,9 @@ class DispatcherClientV4:
             stored = self.execution.receipt(request_id)
         if stored is None:
             return None
-        return validate_receipt_v4(stored["receipt"], parsed, secret=self.secret, **self._receipt_scope())
+        return validate_receipt_v4(
+            stored["receipt"], parsed, secret=self.secret, **self._receipt_scope()
+        )
 
     def observe(self, request_id: str) -> dict[str, Any]:
         """Observe stored state only: never publish, wake, claim or call native."""

@@ -13,14 +13,27 @@ from marvd_mcp.shared import authoring_edits
 def test_draft_commit_never_casts_false_or_deletes_after_unknown_and_preflights_features():
     path = Path(__file__).resolve().parents[1] / "plugin" / "marvd_mcp_dispatcher.py"
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    function = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                    and node.name == "_commit_pattern_draft")
-    namespace = {"Any": Any, "math": math, "NativeInputError": ValueError,
-                 "_shared_module": lambda name: authoring_edits, "_serialize": lambda value: value}
+    function = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_commit_pattern_draft"
+    )
+    namespace = {
+        "Any": Any,
+        "math": math,
+        "NativeInputError": ValueError,
+        "_shared_module": lambda name: authoring_edits,
+        "_serialize": lambda value: value,
+    }
     exec(compile(ast.Module(body=[function], type_ignores=[]), str(path), "exec"), namespace)
     points = [[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]]
-    draft = {"panels": [{"id": "first", "name": "First", "points": points},
-                        {"id": "second", "name": "Second", "points": points}], "seams": []}
+    draft = {
+        "panels": [
+            {"id": "first", "name": "First", "points": points},
+            {"id": "second", "name": "Second", "points": points},
+        ],
+        "seams": [],
+    }
 
     def boundary(mode):
         names, calls, deletes = ["Existing"], [], []
@@ -46,8 +59,13 @@ def test_draft_commit_never_casts_false_or_deletes_after_unknown_and_preflights_
             calls.append(("rename", index))
             names[index] = value
 
-        native = SimpleNamespace(GetPatternCount=count, GetPatternPieceName=name,
-            CreatePatternWithPoints=create, SetPatternPieceName=rename, DeletePatternPiece=deletes.append)
+        native = SimpleNamespace(
+            GetPatternCount=count,
+            GetPatternPieceName=name,
+            CreatePatternWithPoints=create,
+            SetPatternPieceName=rename,
+            DeletePatternPiece=deletes.append,
+        )
         namespace["_guarded_import"] = lambda _: native
         return native, names, calls, deletes
 
@@ -75,11 +93,13 @@ def test_draft_commit_never_casts_false_or_deletes_after_unknown_and_preflights_
     assert result["created_indices"] == [1, 2] and result["created_names"] == ["First", "Second"]
     assert names == ["Existing", "First", "Second"] and deletes == []
 
-    for feature, reason in (("duplicate", "DRAFT_PANEL_ID_OR_NAME_INVALID"),
-                            ("internal", "DRAFT_INTERNAL_NATIVE_BINDING_READBACK_REQUIRED"),
-                            ("seam", "DRAFT_SEAM_NATIVE_BINDING_READBACK_REQUIRED"),
-                            ("curve", "DRAFT_CURVE_NATIVE_BINDING_REQUIRED"),
-                            ("route", "DRAFT_NATIVE_ROUTE_UNAVAILABLE")):
+    for feature, reason in (
+        ("duplicate", "DRAFT_PANEL_ID_OR_NAME_INVALID"),
+        ("internal", "DRAFT_INTERNAL_NATIVE_BINDING_READBACK_REQUIRED"),
+        ("seam", "DRAFT_SEAM_NATIVE_BINDING_READBACK_REQUIRED"),
+        ("curve", "DRAFT_CURVE_NATIVE_BINDING_REQUIRED"),
+        ("route", "DRAFT_NATIVE_ROUTE_UNAVAILABLE"),
+    ):
         native, names, calls, deletes = boundary("ok")
         invalid = deepcopy(draft)
         if feature == "duplicate":

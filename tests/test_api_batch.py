@@ -90,9 +90,10 @@ def test_native_started_is_exact():
         authoring_batch.execute({"calls": calls}, fake_invoke(log), lambda v: v)
     assert log == []
     calls = [{"module": "pattern_api", "function": "GetPatternCount"}]
-    assert authoring_batch.execute({"calls": calls}, fake_invoke([]), lambda v: v)[
-        "native_started"
-    ] is True
+    assert (
+        authoring_batch.execute({"calls": calls}, fake_invoke([]), lambda v: v)["native_started"]
+        is True
+    )
 
 
 def test_time_budget_slices_and_continues_with_carried_refs():
@@ -187,14 +188,16 @@ def test_structural_validation(calls):
 @pytest.mark.parametrize(
     "bad",
     [
-        {"id": ""}, {"id": 1},
+        {"id": ""},
+        {"id": 1},
         {"args": [{"$ref": "later"}]},
         {"args": [{"$ref": "first"}]},
         {"args": [{"$ref": "earlier", "extra": 1}]},
         {"args": [{"$ref": "earlier", "key": True}]},
         {"args": [float("nan")]},
         {"kwargs": {"value": float("inf")}},
-        {"expect": {}}, {"expect": {"mim": 0}},
+        {"expect": {}},
+        {"expect": {"mim": 0}},
         {"expect": {"type": "missing"}},
         {"expect": {"type": "str", "min": 0}},
         {"expect": {"min": True}},
@@ -269,8 +272,11 @@ def test_native_return_contract_is_independent_of_expect(rule, value, status, re
         {"module": "pattern_api", "function": "NeverAfterFailure"},
     ]
     out = authoring_batch.execute(
-        {"calls": calls}, invoke, lambda v: v,
-        return_contracts={"a": rule}, evaluate_return=evaluate_api_return,
+        {"calls": calls},
+        invoke,
+        lambda v: v,
+        return_contracts={"a": rule},
+        evaluate_return=evaluate_api_return,
     )
     assert out["status"] == status
     if reason:
@@ -282,18 +288,23 @@ def test_native_return_contract_is_independent_of_expect(rule, value, status, re
 def test_return_rule_resolution_requires_exact_code_owned_native_signature():
     from marvd_mcp.shared.api_returns import resolve_return_contract
 
-    assert resolve_return_contract(
-        "fabric_api", "AddFabric", "AddFabric(arg0: str) -> int\n"
-    ) == "NonNegativeIndex"
-    assert resolve_return_contract(
-        "fabric_api", "AddFabric", "AddFabric(arg0: str) -> bool\n"
-    ) == "Unresolved"
-    assert resolve_return_contract(
-        "fabric_api", "Unknown", "Unknown(arg0: str) -> bool\n"
-    ) == "Unresolved"
+    assert (
+        resolve_return_contract("fabric_api", "AddFabric", "AddFabric(arg0: str) -> int\n")
+        == "NonNegativeIndex"
+    )
+    assert (
+        resolve_return_contract("fabric_api", "AddFabric", "AddFabric(arg0: str) -> bool\n")
+        == "Unresolved"
+    )
+    assert (
+        resolve_return_contract("fabric_api", "Unknown", "Unknown(arg0: str) -> bool\n")
+        == "Unresolved"
+    )
 
 
-@pytest.mark.parametrize("observed,expected_status", [("Front", "ok"), ("Other", "unknown_outcome")])
+@pytest.mark.parametrize(
+    "observed,expected_status", [("Front", "ok"), ("Other", "unknown_outcome")]
+)
 def test_void_setter_only_completes_with_exact_getter_readback(observed, expected_status):
     from types import SimpleNamespace
 
@@ -312,8 +323,11 @@ def test_void_setter_only_completes_with_exact_getter_readback(observed, expecte
         return observed
 
     out = authoring_batch.execute(
-        {"calls": calls}, lambda op: None, lambda value: value,
-        return_contracts={"0": "VoidReadback"}, evaluate_return=evaluate_api_return,
+        {"calls": calls},
+        lambda op: None,
+        lambda value: value,
+        return_contracts={"0": "VoidReadback"},
+        evaluate_return=evaluate_api_return,
         verify_return=lambda op, value, rule: verify_void_return(
             op, value, rule, lambda name: module, read
         ),
@@ -402,18 +416,31 @@ class SlicingDispatcher(FakeDispatcher):
             return {
                 "status": "ok",
                 "result": {
-                    "status": "partial", "total": 3, "start": 0, "executed": 2,
-                    "succeeded": 2, "failed_at": None, "native_started": True,
+                    "status": "partial",
+                    "total": 3,
+                    "start": 0,
+                    "executed": 2,
+                    "succeeded": 2,
+                    "failed_at": None,
+                    "native_started": True,
                     "results": [{"id": "a", "ok": True}, {"id": "1", "ok": True}],
-                    "elapsed_ms": 3000.0, "next_index": 2, "carry": {"a": 7},
+                    "elapsed_ms": 3000.0,
+                    "next_index": 2,
+                    "carry": {"a": 7},
                 },
             }
         return {
             "status": "ok",
             "result": {
-                "status": "ok", "total": 3, "start": 2, "executed": 1, "succeeded": 1,
-                "failed_at": None, "native_started": True,
-                "results": [{"id": "2", "ok": True}], "elapsed_ms": 5.0,
+                "status": "ok",
+                "total": 3,
+                "start": 2,
+                "executed": 1,
+                "succeeded": 1,
+                "failed_at": None,
+                "native_started": True,
+                "results": [{"id": "2", "ok": True}],
+                "elapsed_ms": 5.0,
             },
         }
 

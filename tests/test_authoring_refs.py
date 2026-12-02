@@ -1,4 +1,5 @@
 """Bounded protocol cases for journal-derived, immutable stage references."""
+
 from copy import deepcopy
 from uuid import uuid4
 
@@ -9,8 +10,14 @@ from marvd_mcp.shared.codec import CodecError
 
 
 def api(function="Create", args=None):
-    return {"kind": "api", "capability_id": "pattern_api." + function,
-            "module": "pattern_api", "function": function, "args": args or [], "kwargs": {}}
+    return {
+        "kind": "api",
+        "capability_id": "pattern_api." + function,
+        "module": "pattern_api",
+        "function": function,
+        "args": args or [],
+        "kwargs": {},
+    }
 
 
 def ref(path=None, stage_id="create"):
@@ -18,13 +25,21 @@ def ref(path=None, stage_id="create"):
 
 
 def plan():
-    return {"stage_ids": ["create", "name"],
-            "operations": [api(), api("SetName", [ref(), "panel"])]}
+    return {
+        "stage_ids": ["create", "name"],
+        "operations": [api(), api("SetName", [ref(), "panel"])],
+    }
 
 
 def row(value, **kwargs):
-    return {"stage_id": "create", "operation_index": 0, "result_state": "confirmed",
-            "request_id": str(uuid4()), "result": value, **kwargs}
+    return {
+        "stage_id": "create",
+        "operation_index": 0,
+        "result_state": "confirmed",
+        "request_id": str(uuid4()),
+        "result": value,
+        **kwargs,
+    }
 
 
 @pytest.mark.parametrize("value", [0, False, None, {"indices": [0, {"id": 7}]}])
@@ -44,14 +59,28 @@ def test_paths_are_exact_json_keys_and_indices_without_recursive_ref_evaluation(
     source = plan()
     source["operations"][1]["args"] = [ref(["indices", 1, "id"]), ref(["literal"])]
     literal = ref(stage_id="never-evaluate-returned-data")
-    assert resolve_operation(source, 1, [row({"indices": [6, {"id": 0}], "literal": literal})])["args"] == [0, literal]
+    assert resolve_operation(source, 1, [row({"indices": [6, {"id": 0}], "literal": literal})])[
+        "args"
+    ] == [0, literal]
     source["operations"][1]["args"] = [ref(["indices", "0"])]
     with pytest.raises(ValueError, match="AUTHORING_STAGE_REF_PATH_MISSING"):
         resolve_operation(source, 1, [row({"indices": [6]})])
 
 
-@pytest.mark.parametrize("failure", ["missing_ids", "duplicate_ids", "forward", "self", "absent",
-                                      "mixed_shape", "bool_path", "negative_path", "path_not_list"])
+@pytest.mark.parametrize(
+    "failure",
+    [
+        "missing_ids",
+        "duplicate_ids",
+        "forward",
+        "self",
+        "absent",
+        "mixed_shape",
+        "bool_path",
+        "negative_path",
+        "path_not_list",
+    ],
+)
 def test_invalid_graph_or_reference_rejected_before_execution(failure):
     source = plan()
     if failure == "missing_ids":
@@ -66,22 +95,34 @@ def test_invalid_graph_or_reference_rejected_before_execution(failure):
         source["operations"][1]["args"][0]["extra"] = True
     else:
         source["operations"][1]["args"][0]["$stage_ref"]["path"] = {
-            "bool_path": [True], "negative_path": [-1], "path_not_list": "result"}[failure]
+            "bool_path": [True],
+            "negative_path": [-1],
+            "path_not_list": "result",
+        }[failure]
     with pytest.raises(ValueError, match="AUTHORING_STAGE_"):
         validate_plan_refs(source)
 
 
-@pytest.mark.parametrize("workflow,kwargs", [("api_batch", {"calls": [api()]}), ("simulate_for", {"steps": 1})])
+@pytest.mark.parametrize(
+    "workflow,kwargs", [("api_batch", {"calls": [api()]}), ("simulate_for", {"steps": 1})]
+)
 def test_even_single_unit_batch_or_simulation_cannot_produce_refs(workflow, kwargs):
     source = plan()
-    source["operations"][0] = {"kind": "workflow", "workflow": workflow,
-                               "capability_id": "workflow." + workflow, "kwargs": kwargs}
+    source["operations"][0] = {
+        "kind": "workflow",
+        "workflow": workflow,
+        "capability_id": "workflow." + workflow,
+        "kwargs": kwargs,
+    }
     assert operation_units(source["operations"][0]) == 1
     with pytest.raises(ValueError, match="AUTHORING_STAGE_REF_PRODUCER_UNSUPPORTED"):
         validate_plan_refs(source)
 
 
-@pytest.mark.parametrize("failure", ["missing", "unknown", "noncanonical_request", "wrong_index", "duplicate", "carry_only"])
+@pytest.mark.parametrize(
+    "failure",
+    ["missing", "unknown", "noncanonical_request", "wrong_index", "duplicate", "carry_only"],
+)
 def test_only_stamped_confirmed_prior_rows_can_supply_values(failure):
     prefix = [row(7)]
     if failure == "missing":
@@ -100,7 +141,10 @@ def test_only_stamped_confirmed_prior_rows_can_supply_values(failure):
         resolve_operation(plan(), 1, prefix)
 
 
-@pytest.mark.parametrize("destination", ["export", "import", "save", "replace", "metadata", "batch_metadata", "batch_export"])
+@pytest.mark.parametrize(
+    "destination",
+    ["export", "import", "save", "replace", "metadata", "batch_metadata", "batch_export"],
+)
 def test_refs_cannot_select_destinations_or_dispatch_metadata(destination):
     source = plan()
     operation = source["operations"][1]
@@ -116,16 +160,26 @@ def test_refs_cannot_select_destinations_or_dispatch_metadata(destination):
         call = api("ExportPatternJSON" if destination == "batch_export" else "SetName", [ref()])
         if destination == "batch_metadata":
             call["module"] = ref()
-        source["operations"][1] = {"kind": "workflow", "workflow": "api_batch",
-            "capability_id": "workflow.api_batch", "kwargs": {"calls": [call]}}
-    with pytest.raises(ValueError, match="AUTHORING_STAGE_REF_(LOCATION_INVALID|DESTINATION_FORBIDDEN)"):
+        source["operations"][1] = {
+            "kind": "workflow",
+            "workflow": "api_batch",
+            "capability_id": "workflow.api_batch",
+            "kwargs": {"calls": [call]},
+        }
+    with pytest.raises(
+        ValueError, match="AUTHORING_STAGE_REF_(LOCATION_INVALID|DESTINATION_FORBIDDEN)"
+    ):
         validate_plan_refs(source)
 
 
 def test_batch_consumer_resolves_only_static_call_argument_positions():
     source = plan()
-    source["operations"][1] = {"kind": "workflow", "workflow": "api_batch",
-        "capability_id": "workflow.api_batch", "kwargs": {"calls": [api("SetName", [ref()])]}}
+    source["operations"][1] = {
+        "kind": "workflow",
+        "workflow": "api_batch",
+        "capability_id": "workflow.api_batch",
+        "kwargs": {"calls": [api("SetName", [ref()])]},
+    }
     resolved = resolve_operation(source, 1, [row(0)])
     assert resolved["kwargs"]["calls"][0]["args"] == [0]
     source["operations"][1]["kwargs"]["seed"] = {"caller": ref()}

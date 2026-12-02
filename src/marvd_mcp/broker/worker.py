@@ -199,7 +199,9 @@ def classify_job_result(
         # verification cannot erase known effects or establish completion.
         return {
             **outcome,
-            "state": "unknown" if status == "unverified" or effect in {None, "unknown"} else "failed",
+            "state": "unknown"
+            if status == "unverified" or effect in {None, "unknown"}
+            else "failed",
             "classification": status,
             "effect_state": effect or "unknown",
             "reason_code": result.get("reason_code") or str(status).upper(),
@@ -264,18 +266,27 @@ def classify_job_result(
             "reason_code": result.get("reason_code") or "UNKNOWN_OUTCOME",
         }
     if status == "generated_candidate_sealed":
-        if (result.get("success_scope") != "generated_candidate_only"
-                or result.get("candidate_state") != "sealed"
-                or result.get("delivery_state") != "pending"
-                or result.get("production_ready") is not False
-                or result.get("editable_project_verified") is not False
-                or result.get("quality_state") != "pass"
-                or result.get("postcondition_state") != "passed"
-                or mutation_evidence_gaps(result)):
-            return {**outcome, "classification": "generated_candidate_evidence_incomplete",
-                    "reason_code": "GENERATED_CANDIDATE_EVIDENCE_INCOMPLETE"}
-        return {**outcome, "state": "completed", "effect_state": effect,
-                "classification": "generated_candidate_sealed"}
+        if (
+            result.get("success_scope") != "generated_candidate_only"
+            or result.get("candidate_state") != "sealed"
+            or result.get("delivery_state") != "pending"
+            or result.get("production_ready") is not False
+            or result.get("editable_project_verified") is not False
+            or result.get("quality_state") != "pass"
+            or result.get("postcondition_state") != "passed"
+            or mutation_evidence_gaps(result)
+        ):
+            return {
+                **outcome,
+                "classification": "generated_candidate_evidence_incomplete",
+                "reason_code": "GENERATED_CANDIDATE_EVIDENCE_INCOMPLETE",
+            }
+        return {
+            **outcome,
+            "state": "completed",
+            "effect_state": effect,
+            "classification": "generated_candidate_sealed",
+        }
     if status in {"ok", "completed"}:
         if mutation:
             gaps = mutation_evidence_gaps(result)
@@ -546,12 +557,15 @@ def default_runner(job: dict) -> dict:
     """Production wiring: build the deployment runtime, then call the domain service."""
     if str(job.get("kind", "")).startswith("authoring."):
         from .authoring import run_authoring_job
+
         return run_authoring_job(job)
     if job.get("kind") == "domain.garment":
         from .garment import run_native_garment_job
+
         return run_native_garment_job(job)
     if job.get("kind") == "domain.garment.generated_finalize":
         from .generated_finalizer import run_generated_finalizer_job
+
         return run_generated_finalizer_job(job)
     if job.get("kind") == SELFTEST_KIND:
         return selftest_runner(job)
@@ -1216,20 +1230,29 @@ class JobWorker:
         try:
             if kind == "domain.garment.generated_finalize":
                 from .generated_finalizer import resolve_generated_finalizer_policy
+
                 try:
-                    return resolve_generated_finalizer_policy({"job_id": job_id, "kind": kind, "request": request}, store=self.store)
+                    return resolve_generated_finalizer_policy(
+                        {"job_id": job_id, "kind": kind, "request": request}, store=self.store
+                    )
                 except (ValueError, RuntimeError, OSError) as error:
                     return PolicyDenied(str(error))
             if kind == "domain.garment":
                 from .garment import resolve_native_garment_policy
+
                 try:
-                    return resolve_native_garment_policy({"job_id": job_id, "kind": kind, "request": request}, store=self.store)
+                    return resolve_native_garment_policy(
+                        {"job_id": job_id, "kind": kind, "request": request}, store=self.store
+                    )
                 except (ValueError, RuntimeError, OSError) as error:
                     return PolicyDenied(str(error))
             if kind.startswith("authoring."):
                 from .authoring import resolve_authoring_policy
+
                 try:
-                    return resolve_authoring_policy({"job_id": job_id, "kind": kind, "request": request}, store=self.store)
+                    return resolve_authoring_policy(
+                        {"job_id": job_id, "kind": kind, "request": request}, store=self.store
+                    )
                 except (ValueError, RuntimeError, OSError) as error:
                     return PolicyDenied(str(error))
             installation = load_installation_policy(self.store.root)
@@ -1261,18 +1284,31 @@ class JobWorker:
         if isinstance(policy, Exception):
             if claimed["kind"].startswith("authoring."):
                 import json
+
                 from .authoring import release_native
+
                 with self.store.connect() as connection:
-                    row = connection.execute("SELECT grant_json FROM authoring_sessions WHERE grant_id=?",
-                        (claimed["request"].get("grant_id"),)).fetchone()
-                    owner = connection.execute("SELECT state,active_request FROM authoring_owners WHERE grant_id=?",
-                        (claimed["request"].get("grant_id"),)).fetchone()
+                    row = connection.execute(
+                        "SELECT grant_json FROM authoring_sessions WHERE grant_id=?",
+                        (claimed["request"].get("grant_id"),),
+                    ).fetchone()
+                    owner = connection.execute(
+                        "SELECT state,active_request FROM authoring_owners WHERE grant_id=?",
+                        (claimed["request"].get("grant_id"),),
+                    ).fetchone()
                 if row and owner and owner["state"] == "idle" and owner["active_request"] is None:
                     release_native(self.store, json.loads(row[0]), None, release=True)
                 continuation = claimed["request"].get("authoring_continuation")
                 if continuation:
-                    self.store.transition(continuation["parent_job_id"], "failed",
-                        result={"status": "precondition_failed", "reason_code": policy.reason_code, "phase": "policy"})
+                    self.store.transition(
+                        continuation["parent_job_id"],
+                        "failed",
+                        result={
+                            "status": "precondition_failed",
+                            "reason_code": policy.reason_code,
+                            "phase": "policy",
+                        },
+                    )
             return self.store.transition(
                 job_id,
                 "failed",
@@ -1354,6 +1390,7 @@ class JobWorker:
 
     def reconcile_pending(self, *, max_requests=8, deadline=None):
         from .authoring import reconcile_pending
+
         return reconcile_pending(self.store, max_requests=max_requests, deadline=deadline)
 
     def loop(

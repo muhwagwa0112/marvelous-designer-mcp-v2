@@ -1,4 +1,5 @@
 """Measured MD seam-relation JSON grammar, independent of host geometry imports."""
+
 from __future__ import annotations
 
 import math
@@ -60,7 +61,8 @@ def _end(entry):
     return ExportedSeamEnd(
         shape_id=_text(entry.get("ShapeID"), "SEAM_JSON_SHAPE_ID_INVALID"),
         line_id=_text(entry.get("LineID"), "SEAM_JSON_LINE_ID_INVALID"),
-        direction=direction, start_ratio=_ratio(length.get("fStart")),
+        direction=direction,
+        start_ratio=_ratio(length.get("fStart")),
         end_ratio=_ratio(length.get("fEnd")),
     )
 
@@ -79,11 +81,15 @@ def parse_seams(payload):
         for pair in pairs:
             if not isinstance(pair, dict) or set(pair) != {"First", "Second"}:
                 raise SeamRelationError("SEAM_JSON_PAIR_INVALID")
-            seams.append(ExportedSeam(
-                name=_text(entry.get("Name"), "SEAM_JSON_GROUP_NAME_INVALID"),
-                first=_end(pair["First"]), second=_end(pair["Second"]),
-                pair_count=len(pairs), turned=entry.get("bIsTurned") is True,
-            ))
+            seams.append(
+                ExportedSeam(
+                    name=_text(entry.get("Name"), "SEAM_JSON_GROUP_NAME_INVALID"),
+                    first=_end(pair["First"]),
+                    second=_end(pair["Second"]),
+                    pair_count=len(pairs),
+                    turned=entry.get("bIsTurned") is True,
+                )
+            )
     if len({seam.name for seam in seams}) != len(seams):
         raise SeamRelationError("SEAM_JSON_GROUP_NAME_DUPLICATE")
     return tuple(seams)

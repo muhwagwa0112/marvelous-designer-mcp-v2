@@ -32,16 +32,26 @@ async def smoke() -> dict:
         if status_payload is None and status.content:
             status_payload = json.loads(status.content[0].text)
         live_ping = None
-        instances = (status_payload or {}).get("result", {}).get("instances", [])
-        dispatcher = (status_payload or {}).get("result", {}).get("dispatcher", {})
-        if len(instances) == 1 and dispatcher.get("registered"):
+        if not status_payload or status_payload.get("status") != "ok":
+            raise RuntimeError(f"MCP status failed: {status_payload}")
+        pid = status_payload["result"].get("pid")
+        if pid is not None:
             ping_result = await session.call_tool(
-                "md_workflow_execute",
-                {"workflow": "ping", "pid": instances[0]["pid"], "timeout": 30.0},
+                "md_read",
+                {"workflow": "ping", "pid": pid, "timeout": 30.0},
             )
             live_ping = ping_result.structuredContent
             if live_ping is None and ping_result.content:
                 live_ping = json.loads(ping_result.content[0].text)
+            if (
+                not isinstance(live_ping, dict)
+                or live_ping.get("status") != "ok"
+                or live_ping.get("target_pid") != pid
+                or live_ping.get("native_started") is not True
+                or not isinstance(live_ping.get("result"), dict)
+                or live_ping["result"].get("pong") is not True
+            ):
+                raise RuntimeError(f"Live MCP-to-MD ping failed: {live_ping}")
         return {
             "server": initialized.serverInfo.model_dump(mode="json"),
             "instructions": initialized.instructions,
@@ -58,8 +68,6 @@ def main() -> None:
     result = asyncio.run(smoke())
     if result["tool_count"] < 30:
         raise RuntimeError(f"Expected at least 30 tools, got {result['tool_count']}")
-    if result.get("live_ping") and result["live_ping"].get("status") != "ok":
-        raise RuntimeError(f"Live MCP-to-MD ping failed: {result['live_ping']}")
     verification = read_json(VERIFICATION_PATH, {}) or {}
     verification.update(
         {

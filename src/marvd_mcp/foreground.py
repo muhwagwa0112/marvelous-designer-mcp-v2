@@ -145,7 +145,8 @@ def _dialog_detail(hwnd: int, timeout: float) -> dict | None:
 
             window = UIAWrapper(UIAElementInfo(hwnd))
             found["texts"] = [
-                text for text in (c.window_text() for c in window.descendants(control_type="Text"))
+                text
+                for text in (c.window_text() for c in window.descendants(control_type="Text"))
                 if text and text.strip()
             ][:12]
             found["buttons"] = [

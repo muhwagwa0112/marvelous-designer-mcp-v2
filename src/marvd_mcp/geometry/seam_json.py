@@ -22,10 +22,18 @@ from typing import Any
 
 from ..shared.seam_relations import (
     EVIDENCE_ID as EVIDENCE_ID,
+)
+from ..shared.seam_relations import (
     SEAM_LIST_KEY as SEAM_LIST_KEY,
+)
+from ..shared.seam_relations import (
     ExportedSeam,
-    ExportedSeamEnd as ExportedSeamEnd,
     SeamRelationError,
+)
+from ..shared.seam_relations import (
+    ExportedSeamEnd as ExportedSeamEnd,
+)
+from ..shared.seam_relations import (
     parse_seams as _parse_seams,
 )
 from .curve_codec import classification, segments, typed_points

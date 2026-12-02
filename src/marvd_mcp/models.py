@@ -160,6 +160,7 @@ class JobRecord(BaseModel):
     request_id: str | None = None
     result: dict[str, Any] | None = None
     cancel_requested: bool = False
+    observing_external: bool = False
 
 
 class TransactionRecord(BaseModel):
@@ -177,15 +178,17 @@ class TransactionRecord(BaseModel):
 class DraftPoint(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    x: float = Field(allow_inf_nan=False,
-                     description="Pattern-space X, positive to the right; units follow the draft.")
+    x: float = Field(
+        allow_inf_nan=False,
+        description="Pattern-space X, positive to the right; units follow the draft.",
+    )
     y: float = Field(
         allow_inf_nan=False,
         description=(
             "Pattern-space Y, positive upward, for both normalized and mm drafts. "
             "Convert source-image downward pixel Y before submitting; preview flips Y only for "
             "display."
-        )
+        ),
     )
     point_type: Literal[0, 2, 3] = 0
 
@@ -251,6 +254,7 @@ class DraftSeam(BaseModel):
     def validate_length_ratio(cls, value):
         if value is not None:
             import math
+
             lo, hi = value
             if not (math.isfinite(lo) and math.isfinite(hi) and 0 < lo <= hi):
                 raise ValueError("allowed_length_ratio requires positive finite min <= max")

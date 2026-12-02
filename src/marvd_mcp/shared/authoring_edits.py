@@ -27,11 +27,13 @@ _MAX_MOVE_CALLS = 81920
 
 def _area(points):
     origin = points[0]
-    return sum(
-        (a[0] - origin[0]) * (b[1] - origin[1])
-        - (b[0] - origin[0]) * (a[1] - origin[1])
-        for a, b in zip(points, points[1:] + points[:1])
-    ) / 2
+    return (
+        sum(
+            (a[0] - origin[0]) * (b[1] - origin[1]) - (b[0] - origin[0]) * (a[1] - origin[1])
+            for a, b in zip(points, points[1:] + points[:1], strict=False)
+        )
+        / 2
+    )
 
 
 def _method(module, name):
@@ -67,7 +69,9 @@ def _outline(pattern_api, index):
     info = json.loads(raw) if isinstance(raw, str) else raw
     shapes = info["Pattern InputInformation"]
     if len(shapes) != 1:
-        raise ValueError("In-place morph cannot preserve internal shapes without a semantic edit plan")
+        raise ValueError(
+            "In-place morph cannot preserve internal shapes without a semantic edit plan"
+        )
     source = shapes[0]
     lines = source.get("LineList", [])
     if any(row.get("Line type") not in (None, "Straight type") for row in lines):
@@ -92,11 +96,13 @@ def _segments_cross(a, b, c, d):
     d1, d2, d3, d4 = orient(c, d, a), orient(c, d, b), orient(a, b, c), orient(a, b, d)
     if d1 * d2 < 0 and d3 * d4 < 0:
         return True
+
     def on(p, q, r, cross):
         return abs(cross) <= 1e-9 and (
             min(p[0], q[0]) - 1e-9 <= r[0] <= max(p[0], q[0]) + 1e-9
             and min(p[1], q[1]) - 1e-9 <= r[1] <= max(p[1], q[1]) + 1e-9
         )
+
     return on(c, d, a, d1) or on(c, d, b, d2) or on(a, b, c, d3) or on(a, b, d, d4)
 
 
@@ -118,7 +124,7 @@ def _safe_polygon(points, orientation):
     if orientation * _area(points) <= 1e-6:
         return False
     for i, point in enumerate(points):
-        if any(math.dist(point, other) <= 1e-6 for other in points[i + 1:]):
+        if any(math.dist(point, other) <= 1e-6 for other in points[i + 1 :]):
             return False
         previous, following = points[i - 1], points[(i + 1) % len(points)]
         u = (previous[0] - point[0], previous[1] - point[1])
@@ -153,8 +159,7 @@ def plan_safe_point_moves(before, target, constraints=None, budget=_MAX_MOVE_CAL
         current, moves, blocked = list(before), [], False
         for k in range(1, subdivisions + 1):
             frame = [
-                (a[0] + (b[0] - a[0]) * k / subdivisions,
-                 a[1] + (b[1] - a[1]) * k / subdivisions)
+                (a[0] + (b[0] - a[0]) * k / subdivisions, a[1] + (b[1] - a[1]) * k / subdivisions)
                 for a, b in zip(before, target, strict=True)
             ]
             pending = [i for i in range(len(current)) if math.dist(current[i], frame[i]) > 1e-9]
@@ -394,9 +399,11 @@ def _pattern_bounds_3d(kwargs, load_module, result):
         status="ok",
         units=None,
         axes=None,
-        coordinate_provenance={"availability": "unqualified",
-                               "reason_code": "NATIVE_3D_UNITS_AND_BASIS_UNQUALIFIED",
-                               "applied_export_options": applied_options},
+        coordinate_provenance={
+            "availability": "unqualified",
+            "reason_code": "NATIVE_3D_UNITS_AND_BASIS_UNQUALIFIED",
+            "applied_export_options": applied_options,
+        },
         group_identity="exported_obj_name_not_native_pattern_binding",
         patterns={name: value for name, value in sorted(bounds.items()) if name.startswith(prefix)},
         evidence="temporary_obj_export",

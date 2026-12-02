@@ -87,10 +87,11 @@ def layout(tmp_path, monkeypatch):
     dispatcher.parent.mkdir()
     dispatcher.write_text("# dispatcher\n", encoding="utf-8")
     from marvd_mcp.shared import build_qualification
+
     shared = dispatcher.parent / "shared"
     shared.mkdir()
-    (shared / "ui_pump.py").write_text("# fixture helper root\n", encoding="utf-8")
-    (shared / "build_qualification.py").write_bytes(install.Path(build_qualification.__file__).read_bytes())
+    for helper in install.Path(build_qualification.__file__).parent.glob("*.py"):
+        (shared / helper.name).write_bytes(helper.read_bytes())
     paths = {
         "CODEX_CONFIG": tmp_path / "codex" / "config.toml",
         "PUBLIC_PLUGIN_SETTINGS": tmp_path / "md" / "pluginSettings.json",
@@ -143,7 +144,8 @@ def test_install_authoring_registers_and_rolls_back(layout):
     assert result["secret_length"] == 32
     assert result["build_source_pair"]["v3_deployment_configured"] is False
     assert result["build_source_pair"]["registry_module_sha256"] == install.sha256_file(
-        layout["DISPATCHER_PATH"].parent / "shared" / "build_qualification.py")
+        layout["DISPATCHER_PATH"].parent / "shared" / "build_qualification.py"
+    )
 
     # Idempotent re-run does not rewrite matching configuration.
     before = config.read_bytes()

@@ -6,42 +6,126 @@ import hashlib
 import json
 from typing import Any
 
-
-TERMINAL_STATUSES = frozenset({
-    "completed", "failed", "cancelled", "unknown_outcome", "input_required",
-    "interrupted", "observed", "rejected",
-})
-JOB_FIELDS = frozenset({
-    "id", "job_id", "capability_id", "status", "created_at", "updated_at",
-    "request_id", "cancel_requested", "kind", "prepared_action_id", "callback_id",
-    "monitor_id", "submission_state", "replay_allowed", "external_request_cancelled",
-    "observation_cancelled", "observation_allowed", "observation_error",
-})
-RESULT_FIELDS = frozenset({
-    "status", "changed", "effect_state", "mutation_state", "native_started",
-    "native_mutation_started", "reason_code", "error", "message", "warnings",
-    "artifacts", "path", "output_path", "format", "count", "changed_count",
-    "applied_count", "failed_count", "skipped_count", "completed_steps",
-    "requested_steps", "remaining_steps", "pending_chunk_steps", "duration_ms",
-    "phase", "request_id", "capability_id", "confirmation_token", "confirmation_summary",
-    "prepared_action_id", "late_response_observed", "transport_state",
-    "validation", "reopen_verified", "exception_type", "exception_detail",
-    "requested_operation_state", "requested_capability_id",
-})
-OBJECT_FIELDS = frozenset({
-    "path", "output_path", "name", "format", "type", "mime_type", "uri",
-    "size", "size_bytes", "exists", "status", "code", "reason_code", "message",
-    "error", "level", "verified", "scope",
-})
-SAFE_SELECTED_FIELDS = JOB_FIELDS | RESULT_FIELDS | frozenset(
-    f"{prefix}.{field}"
-    for prefix in ("result", "result.result", "result.native_result")
-    for field in RESULT_FIELDS
+TERMINAL_STATUSES = frozenset(
+    {
+        "completed",
+        "failed",
+        "cancelled",
+        "unknown_outcome",
+        "input_required",
+        "interrupted",
+        "observed",
+        "rejected",
+    }
 )
-STRUCTURED_FIELDS = frozenset({
-    "patterns", "fabrics", "scene", "geometry", "simulation", "counts", "dimensions",
-    "mesh_counts", "value",
-})
+JOB_FIELDS = frozenset(
+    {
+        "id",
+        "job_id",
+        "capability_id",
+        "status",
+        "created_at",
+        "updated_at",
+        "request_id",
+        "cancel_requested",
+        "kind",
+        "prepared_action_id",
+        "callback_id",
+        "monitor_id",
+        "submission_state",
+        "replay_allowed",
+        "external_request_cancelled",
+        "observation_cancelled",
+        "observation_allowed",
+        "observation_error",
+    }
+)
+RESULT_FIELDS = frozenset(
+    {
+        "status",
+        "changed",
+        "effect_state",
+        "mutation_state",
+        "native_started",
+        "native_mutation_started",
+        "reason_code",
+        "error",
+        "message",
+        "warnings",
+        "artifacts",
+        "path",
+        "output_path",
+        "format",
+        "count",
+        "changed_count",
+        "applied_count",
+        "failed_count",
+        "skipped_count",
+        "completed_steps",
+        "requested_steps",
+        "remaining_steps",
+        "pending_chunk_steps",
+        "duration_ms",
+        "phase",
+        "request_id",
+        "capability_id",
+        "confirmation_token",
+        "confirmation_summary",
+        "prepared_action_id",
+        "late_response_observed",
+        "transport_state",
+        "validation",
+        "reopen_verified",
+        "exception_type",
+        "exception_detail",
+        "requested_operation_state",
+        "requested_capability_id",
+    }
+)
+OBJECT_FIELDS = frozenset(
+    {
+        "path",
+        "output_path",
+        "name",
+        "format",
+        "type",
+        "mime_type",
+        "uri",
+        "size",
+        "size_bytes",
+        "exists",
+        "status",
+        "code",
+        "reason_code",
+        "message",
+        "error",
+        "level",
+        "verified",
+        "scope",
+    }
+)
+SAFE_SELECTED_FIELDS = (
+    JOB_FIELDS
+    | RESULT_FIELDS
+    | frozenset(
+        f"{prefix}.{field}"
+        for prefix in ("result", "result.result", "result.native_result")
+        for field in RESULT_FIELDS
+    )
+)
+STRUCTURED_FIELDS = frozenset(
+    {
+        "patterns",
+        "fabrics",
+        "scene",
+        "geometry",
+        "simulation",
+        "counts",
+        "dimensions",
+        "mesh_counts",
+        "value",
+    }
+)
 SAFE_SELECTED_FIELDS |= STRUCTURED_FIELDS | frozenset(
     f"{prefix}.{field}"
     for prefix in ("result", "result.result", "result.native_result")
@@ -53,14 +137,17 @@ def validate_projection(detail: str, fields: list[str] | None) -> None:
     if detail not in {"summary", "selected"}:
         raise ValueError("detail must be 'summary' or 'selected'")
     if fields is not None and (
-        not isinstance(fields, list) or len(fields) > 32
+        not isinstance(fields, list)
+        or len(fields) > 32
         or any(not isinstance(field, str) for field in fields)
     ):
         raise ValueError("fields must be a list of safe field names")
     if fields and detail != "selected":
         raise ValueError("fields requires detail='selected'")
     if fields and any(field not in SAFE_SELECTED_FIELDS for field in fields):
-        raise ValueError("Unsupported selected field; raw requests, results and receipts are not public fields")
+        raise ValueError(
+            "Unsupported selected field; raw requests, results and receipts are not public fields"
+        )
 
 
 def job_version(value: dict[str, Any]) -> str:
@@ -79,9 +166,15 @@ def _bounded(value: Any, depth: int = 0) -> Any:
     if isinstance(value, list):
         if len(value) <= 8:
             return [_bounded(item, depth + 1) for item in value]
-        return {"count": len(value), "items": [_bounded(item, depth + 1) for item in value[:8]], "truncated": True}
+        return {
+            "count": len(value),
+            "items": [_bounded(item, depth + 1) for item in value[:8]],
+            "truncated": True,
+        }
     if isinstance(value, dict):
-        return {key: _bounded(item, depth + 1) for key, item in value.items() if key in OBJECT_FIELDS}
+        return {
+            key: _bounded(item, depth + 1) for key, item in value.items() if key in OBJECT_FIELDS
+        }
     return {"omitted": True}
 
 
@@ -94,7 +187,9 @@ def _result_summary(result: Any) -> dict[str, Any]:
     for key in ("result", "native_result"):
         nested = result.get(key)
         if isinstance(nested, dict):
-            selected = {name: _bounded(value) for name, value in nested.items() if name in RESULT_FIELDS}
+            selected = {
+                name: _bounded(value) for name, value in nested.items() if name in RESULT_FIELDS
+            }
             if selected:
                 summary[key] = selected
         elif key == "result" and isinstance(nested, (bool, int, float, str)):
@@ -113,10 +208,15 @@ def _selected_value(value: Any, depth: int = 0) -> Any:
         return {"omitted": True}
     if isinstance(value, list):
         items = [_selected_value(item, depth + 1) for item in value[:16]]
-        return items if len(value) <= 16 else {"items": items, "count": len(value), "truncated": True}
+        return (
+            items if len(value) <= 16 else {"items": items, "count": len(value), "truncated": True}
+        )
     if isinstance(value, dict):
-        pairs = [(key, item) for key, item in value.items()
-                 if key not in {"request", "receipts", "settled_receipts", "signature"}]
+        pairs = [
+            (key, item)
+            for key, item in value.items()
+            if key not in {"request", "receipts", "settled_receipts", "signature"}
+        ]
         result = {key: _selected_value(item, depth + 1) for key, item in pairs[:24]}
         if len(pairs) > 24:
             result["truncated"] = True
@@ -166,8 +266,11 @@ def public_job_status(
             response[key] = _bounded(value[key])
     if value.get("result") is not None:
         response["result_ref"] = {
-            "job_id": response["job_id"], "field": "result", "retained": True,
-            "uri": f"md://jobs/{response['job_id']}/result", "retrieval": "resource",
+            "job_id": response["job_id"],
+            "field": "result",
+            "retained": True,
+            "uri": f"md://jobs/{response['job_id']}/result",
+            "retrieval": "resource",
         }
     if detail == "summary":
         summary = _result_summary(value.get("result"))

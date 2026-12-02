@@ -290,8 +290,11 @@ def main():
     )
     parser.add_argument('--runtime', type=Path)
     parser.add_argument(
-        '--generated-inputs', type=Path,
-        help='Exact measured generated profiles for the installed source bundle; requires --runtime',
+        '--generated-inputs',
+        type=Path,
+        help=(
+            'Exact measured generated profiles for the installed source bundle; requires --runtime'
+        ),
     )
     parser.add_argument('--retopology-dialog', type=Path)
     parser.add_argument('--consumers', type=Path)
@@ -348,7 +351,9 @@ def main():
         qt_sdk_path=args.qt_sdk,
         plugin_title=args.plugin_title,
         host_cadence=host_cadence,
-        generated_inputs=loads(args.generated_inputs.read_bytes()) if args.generated_inputs else None,
+        generated_inputs=loads(args.generated_inputs.read_bytes())
+        if args.generated_inputs
+        else None,
     )
     print(record['deployment_path'])
 

@@ -232,7 +232,10 @@ def test_forged_request_cannot_be_observed(tmp_path):
         observer.observe(str(uuid.uuid4()))
 
 
-@pytest.mark.parametrize("request_id", ["../secret", "not-a-uuid", str(uuid.uuid4()).upper(), 7])
+@pytest.mark.parametrize(
+    "request_id",
+    ["../secret", "not-a-uuid", pytest.param(str(uuid.uuid4()).upper(), id="uppercase-uuid"), 7],
+)
 def test_request_ids_must_be_canonical_uuids(tmp_path, request_id):
     observer = DispatcherClient.observer(tmp_path, secret=SECRET)
     with pytest.raises(ValueError):

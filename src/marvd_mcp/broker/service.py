@@ -35,7 +35,9 @@ CONTROL_OPS = {
     "events",
     "cancel",
     "shutdown",
-    "authoring_submit", "find_intent", "native_garment_submit",
+    "authoring_submit",
+    "find_intent",
+    "native_garment_submit",
     "authoring_activation_contract",
 }
 
@@ -191,7 +193,10 @@ class BrokerService:
     def _worker_loop(self) -> None:
         while not self._stop.is_set():
             try:
-                self.worker.reconcile_pending(max_requests=8, deadline=time.monotonic()+.5)
+                self.worker.reconcile_pending(max_requests=8, deadline=time.monotonic() + 0.5)
+            except Exception as error:  # A historical receipt must not starve new jobs.
+                self.log("reconciliation_error", {"error": type(error).__name__})
+            try:
                 settled = self.worker.run_once()
             except Exception as error:  # noqa: BLE001 - the worker must outlive any job failure
                 self.log("worker_error", {"error": type(error).__name__})
@@ -230,40 +235,67 @@ class BrokerService:
                 if args:
                     raise ValueError("AUTHORING_ACTIVATION_CONTRACT_ARGUMENTS_INVALID")
                 from ..authoring_activation import admission_contract
-                return {"status": "ok", "instance_id": self.descriptor["instance_id"],
-                        "root": str(self.root.resolve()), "admission": admission_contract()}
+
+                return {
+                    "status": "ok",
+                    "instance_id": self.descriptor["instance_id"],
+                    "root": str(self.root.resolve()),
+                    "admission": admission_contract(),
+                }
             if op == "native_garment_submit":
                 from .garment import admit_native_garment_request
                 from .store import public_job_status
-                return public_job_status(admit_native_garment_request(args["request"], store=self.store),
-                                         max_bytes=response_limit)
+
+                return public_job_status(
+                    admit_native_garment_request(args["request"], store=self.store),
+                    max_bytes=response_limit,
+                )
             if op == "authoring_submit":
-                from .authoring import register_authoring_session, revoke_unsubmitted_grant, validate_request
                 from ..authoring_activation import AuthoringActivationUnconfirmed
+                from .authoring import (
+                    register_authoring_session,
+                    revoke_unsubmitted_grant,
+                    validate_request,
+                )
                 from .store import public_job_status
+
                 kind, intent = args["kind"], args["request"]
                 validate_request(kind, intent)
                 existing = self.store.find_intent(intent["intent_id"], args.get("payload_sha256"))
                 if existing is not None:
                     return public_job_status(existing, max_bytes=response_limit)
                 try:
-                    grant = register_authoring_session(intent, intent["approval_receipt"],
-                        intent["approval_receipt"]["scope"]["instance"], store=self.store)
+                    grant = register_authoring_session(
+                        intent,
+                        intent["approval_receipt"],
+                        intent["approval_receipt"]["scope"]["instance"],
+                        store=self.store,
+                    )
                 except AuthoringActivationUnconfirmed as error:
                     # This exact exception is raised before the issuer enters its
                     # grant transaction. Generic args_invalid is never promoted.
                     calibration = intent["plan"].get("calibration")
                     lease_id = calibration.get("lease_id") if type(calibration) is dict else None
-                    return {"status": "rejected", "reason_code": str(error), "detail": str(error),
-                            "intent_id": intent["intent_id"],
-                            "lease_id": lease_id,
-                            "submission_state": "not_submitted", "admission_stage": "before_grant",
-                            "effect_state": "none", "native_started": False}
+                    return {
+                        "status": "rejected",
+                        "reason_code": str(error),
+                        "detail": str(error),
+                        "intent_id": intent["intent_id"],
+                        "lease_id": lease_id,
+                        "submission_state": "not_submitted",
+                        "admission_stage": "before_grant",
+                        "effect_state": "none",
+                        "native_started": False,
+                    }
                 try:
                     if grant["grant_id"] != intent["grant_id"]:
                         raise ValueError("AUTHORING_GRANT_ID_MISMATCH")
-                    value = self.store.submit_intent(kind, intent, intent_id=intent["intent_id"],
-                                                     payload_sha256=args.get("payload_sha256"))
+                    value = self.store.submit_intent(
+                        kind,
+                        intent,
+                        intent_id=intent["intent_id"],
+                        payload_sha256=args.get("payload_sha256"),
+                    )
                 except Exception:
                     # A transaction can have committed before status projection failed.
                     # Existing intent publication wins over a lost submit acknowledgement.

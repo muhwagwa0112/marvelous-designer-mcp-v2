@@ -779,8 +779,16 @@ class NativeRetopologyRunner:
     the existing signature (session, profile_id) -> handler(payload, cancel=...).
     """
 
-    def __init__(self, session, config=None, *, export_factory, export_profile_id=None,
-                 quality_profile=None, quality_observer=None):
+    def __init__(
+        self,
+        session,
+        config=None,
+        *,
+        export_factory,
+        export_profile_id=None,
+        quality_profile=None,
+        quality_observer=None,
+    ):
         if config is not None:
             _require(
                 type(config) is dict
@@ -800,7 +808,10 @@ class NativeRetopologyRunner:
                 _require(quality_observer is None, "RETOPOLOGY_QUALITY_OBSERVER_AMBIGUOUS")
                 source = session.bridge.observation_adapters.get(config["quality_observer"])
                 _require(callable(source), "RETOPOLOGY_QUALITY_OBSERVER_UNAVAILABLE")
-                quality_observer = lambda mesh, report: source(session, mesh, report)
+
+                def quality_observer(mesh, report):
+                    return source(session, mesh, report)
+
         _require(
             type(export_profile_id) is str
             and bool(export_profile_id.strip())
@@ -811,10 +822,14 @@ class NativeRetopologyRunner:
         self.export_profile_id = export_profile_id
         from .output_quality import OutputQualityProfile
 
-        _require(quality_profile is None or isinstance(quality_profile, OutputQualityProfile),
-                 "RETOPOLOGY_QUALITY_PROFILE_INVALID")
-        _require(quality_observer is None or callable(quality_observer),
-                 "RETOPOLOGY_QUALITY_OBSERVER_INVALID")
+        _require(
+            quality_profile is None or isinstance(quality_profile, OutputQualityProfile),
+            "RETOPOLOGY_QUALITY_PROFILE_INVALID",
+        )
+        _require(
+            quality_observer is None or callable(quality_observer),
+            "RETOPOLOGY_QUALITY_OBSERVER_INVALID",
+        )
         self.quality_profile = quality_profile
         self.quality_observer = quality_observer
 
@@ -1542,15 +1557,27 @@ class NativeRetopologyRunner:
                 # from final profile quality and simulation rest correspondence.
                 from .output_quality import evaluate_output
 
-                output_mesh = read_obj_geometry(after["artifact"]["path"], require_uv=True) if self.quality_profile else {"vertices": []}
-                reference_mesh = read_obj_geometry(before["artifact"]["path"], require_uv=True) if self.quality_profile else {"vertices": []}
+                output_mesh = (
+                    read_obj_geometry(after["artifact"]["path"], require_uv=True)
+                    if self.quality_profile
+                    else {"vertices": []}
+                )
+                reference_mesh = (
+                    read_obj_geometry(before["artifact"]["path"], require_uv=True)
+                    if self.quality_profile
+                    else {"vertices": []}
+                )
                 if self.quality_profile:
-                    _require(output_mesh["artifact"]["sha256"] == after["artifact"]["sha256"]
-                             and reference_mesh["artifact"]["sha256"] == before["artifact"]["sha256"],
-                             "RETOPOLOGY_QUALITY_ARTIFACT_CHANGED")
+                    _require(
+                        output_mesh["artifact"]["sha256"] == after["artifact"]["sha256"]
+                        and reference_mesh["artifact"]["sha256"] == before["artifact"]["sha256"],
+                        "RETOPOLOGY_QUALITY_ARTIFACT_CHANGED",
+                    )
                 for mesh in (output_mesh, reference_mesh):
-                    mesh["vertices"] = [[x * profile.coordinates.meters_per_unit * 1000 for x in p]
-                                        for p in mesh["vertices"]]
+                    mesh["vertices"] = [
+                        [x * profile.coordinates.meters_per_unit * 1000 for x in p]
+                        for p in mesh["vertices"]
+                    ]
                     mesh["coordinate_space"] = "canonical_mm"
                 observation = {
                     "artifact_sha256": after["artifact"]["sha256"],
@@ -1561,17 +1588,24 @@ class NativeRetopologyRunner:
                 if self.quality_observer is not None:
                     observation.update(self.quality_observer(output_mesh, report))
                 report["output_quality"] = evaluate_output(
-                    output_mesh, self.quality_profile, observation=observation,
+                    output_mesh,
+                    self.quality_profile,
+                    observation=observation,
                     verification=report["after_export"].get("verification"),
                 )
                 _file_observations_unchanged(before)
                 _file_observations_unchanged(after)
                 report["production_ready"] = report["output_quality"]["complete"]
-                report["final_mesh_strain_verified"] = report["output_quality"].get("simulation_strain_transferred", False)
+                report["final_mesh_strain_verified"] = report["output_quality"].get(
+                    "simulation_strain_transferred", False
+                )
                 if self.quality_profile is not None and not report["output_quality"]["complete"]:
-                    report.update(status="failed", reason_code="RETOPOLOGY_OUTPUT_QUALITY_UNVERIFIED"
-                                  if report["output_quality"]["state"] == "unverified"
-                                  else "RETOPOLOGY_OUTPUT_QUALITY_FAILED")
+                    report.update(
+                        status="failed",
+                        reason_code="RETOPOLOGY_OUTPUT_QUALITY_UNVERIFIED"
+                        if report["output_quality"]["state"] == "unverified"
+                        else "RETOPOLOGY_OUTPUT_QUALITY_FAILED",
+                    )
         except Exception as error:
             reason = error.reason_code if isinstance(error, (ExportError, _Refusal)) else str(error)
             report["reason_code"] = reason or "RETOPOLOGY_EXECUTION_FAILED"

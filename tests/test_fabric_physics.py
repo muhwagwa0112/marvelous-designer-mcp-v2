@@ -97,9 +97,7 @@ def test_every_source_block_is_validated(source_value):
 
 def test_fraction_bounds_do_not_limit_stiffness_or_density_to_one():
     assert plan_edit({"fBuK": [5.0]}, {"bending_weft": 20}, None) == {"fBuK": 20}
-    assert plan_edit({"fDensity": [0.0002]}, {"density_gsm": 2000}, None) == {
-        "fDensity": 0.002
-    }
+    assert plan_edit({"fDensity": [0.0002]}, {"density_gsm": 2000}, None) == {"fDensity": 0.002}
     with pytest.raises(ValueError, match="fraction"):
         plan_edit({"fBuLR": [0.3]}, {"buckling_ratio": 1.01}, None)
 
@@ -109,8 +107,15 @@ def synthetic_fabric(path, *, version=11):
     import zipfile
 
     values = {
-        "fBuK": 10, "fBvK": 10, "fSuK": 20, "fSvK": 20, "fHK": 20,
-        "fThickness": 0.5, "fDensity": 0.0002, "fBuK_v2": 10, "fBvK_v2": 10,
+        "fBuK": 10,
+        "fBvK": 10,
+        "fSuK": 20,
+        "fSvK": 20,
+        "fHK": 20,
+        "fThickness": 0.5,
+        "fDensity": 0.0002,
+        "fBuK_v2": 10,
+        "fBvK_v2": 10,
     }
     payload = b"".join(key.encode() + struct.pack("<f", value) for key, value in values.items())
     with path.open("wb") as handle:

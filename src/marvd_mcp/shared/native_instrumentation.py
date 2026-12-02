@@ -3,6 +3,7 @@
 Imports elsewhere in the host process are untouched. The shared counter caps
 actual Python-to-SDK entry, not an estimate of C++ work inside a single SDK call.
 """
+
 from __future__ import annotations
 
 import importlib
@@ -12,7 +13,9 @@ from functools import wraps
 
 from .native_call_budget import NativeCallBudget
 
-MODULES = frozenset({"export_api", "import_api", "pattern_api", "fabric_api", "utility_api", "rest_api", "ApiTypes"})
+MODULES = frozenset(
+    {"export_api", "import_api", "pattern_api", "fabric_api", "utility_api", "rest_api", "ApiTypes"}
+)
 _ACTIVE = ContextVar("marvd_authenticated_native_counter", default=None)
 
 
@@ -72,6 +75,7 @@ class _ModulePort:
         @wraps(value)
         def call(*args, **kwargs):
             return invoke(value, *args, **kwargs)
+
         return call
 
 
@@ -82,6 +86,7 @@ def import_module(name, package=None):
 
 class ImportPort:
     """Private legacy helper namespace replacement, never a global patch."""
+
     import_module = staticmethod(import_module)
 
     def __getattr__(self, name):

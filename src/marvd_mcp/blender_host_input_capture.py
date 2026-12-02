@@ -5,14 +5,15 @@ Install beside the existing generated_mesh_worker.py. Run only in a new
 does not run on import and does not emit registry records or verification flags.
 All semantic landmark names, exact file choices and operator options are inputs.
 """
+
 from __future__ import annotations
 
 import hashlib
 import importlib.util
 import json
 import math
-from pathlib import Path
 import sys
+from pathlib import Path
 
 
 def require(value, reason):
@@ -31,8 +32,12 @@ def sha(path):
 def file_source(value):
     path = Path(value["path"]).resolve(strict=True)
     require(path.is_file() and sha(path) == value["sha256"], "HOST_INPUT_ASSET_CHANGED")
-    return {"path": str(path), "sha256": value["sha256"], "bytes": path.stat().st_size,
-            "format": value["format"]}
+    return {
+        "path": str(path),
+        "sha256": value["sha256"],
+        "bytes": path.stat().st_size,
+        "format": value["format"],
+    }
 
 
 def _plain(value):
@@ -48,10 +53,14 @@ def _operator(bpy, key):
     # The same operators used by the existing fixed worker. No eval or callable
     # comes from input JSON; each dotted name is resolved against actual bpy.
     paths = {
-        "import:obj": ("wm", "obj_import"), "import:fbx": ("import_scene", "fbx"),
-        "import:usd": ("wm", "usd_import"), "import:gltf": ("import_scene", "gltf"),
-        "export:obj": ("wm", "obj_export"), "export:fbx": ("export_scene", "fbx"),
-        "export:usd": ("wm", "usd_export"), "export:gltf": ("export_scene", "gltf"),
+        "import:obj": ("wm", "obj_import"),
+        "import:fbx": ("import_scene", "fbx"),
+        "import:usd": ("wm", "usd_import"),
+        "import:gltf": ("import_scene", "gltf"),
+        "export:obj": ("wm", "obj_export"),
+        "export:fbx": ("export_scene", "fbx"),
+        "export:usd": ("wm", "usd_export"),
+        "export:gltf": ("export_scene", "gltf"),
         "retopology:quadriflow": ("object", "quadriflow_remesh"),
     }
     require(key in paths, "HOST_INPUT_OPERATOR_NOT_IN_FIXED_TABLE")
@@ -65,21 +74,33 @@ def operator_capture(bpy, key, options):
     try:
         rna = _operator(bpy, key).get_rna_type()
     except (AttributeError, RuntimeError) as error:
-        return {"availability": "missing", "operator": key,
-                "reason": type(error).__name__, "supplied_options": options}
+        return {
+            "availability": "missing",
+            "operator": key,
+            "reason": type(error).__name__,
+            "supplied_options": options,
+        }
     properties = {}
-    for name in rna.properties.keys():
+    for name in rna.properties:
         if name == "rna_type":
             continue
         item = rna.properties[name]
         row = {"identifier": name, "type": item.type}
-        for attribute in ("subtype", "is_readonly", "is_required", "array_length",
-                          "hard_min", "hard_max", "default"):
+        for attribute in (
+            "subtype",
+            "is_readonly",
+            "is_required",
+            "array_length",
+            "hard_min",
+            "hard_max",
+            "default",
+        ):
             if hasattr(item, attribute):
                 value = getattr(item, attribute)
-                if type(value) in (str, bool, int, float) or value is None:
-                    if type(value) is not float or math.isfinite(value):
-                        row[attribute] = value
+                if (type(value) in (str, bool, int, float) or value is None) and (
+                    type(value) is not float or math.isfinite(value)
+                ):
+                    row[attribute] = value
         if hasattr(item, "default_array"):
             row["default_array"] = _plain(item.default_array)
         if item.type == "ENUM":
@@ -93,8 +114,13 @@ def operator_capture(bpy, key, options):
             values = value if type(value) is list else [value]
             if any(item not in row["enum_items"] for item in values):
                 missing.append(name + ":enum_value_unavailable")
-    return {"availability": "observed" if not missing else "missing", "operator": key,
-            "properties": properties, "supplied_options": options, "missing": missing}
+    return {
+        "availability": "observed" if not missing else "missing",
+        "operator": key,
+        "properties": properties,
+        "supplied_options": options,
+        "missing": missing,
+    }
 
 
 def _worker(expected_sha256):
@@ -139,22 +165,33 @@ def rig_capture(armature):
     bones = {}
     for bone in armature.data.bones:
         world = armature.matrix_world @ bone.matrix_local
-        bones[bone.name] = {"parent": None if bone.parent is None else bone.parent.name,
+        bones[bone.name] = {
+            "parent": None if bone.parent is None else bone.parent.name,
             "matrix_local": [list(row) for row in bone.matrix_local],
             "matrix_world": [list(row) for row in world],
-            "origin_world": [world[axis][3] for axis in range(3)]}
+            "origin_world": [world[axis][3] for axis in range(3)],
+        }
     pose = {bone.name: [list(row) for row in bone.matrix_basis] for bone in armature.pose.bones}
     # matrix_basis cannot describe an unrecorded IK/constraint/driver evaluator.
-    dependencies = [{"bone": bone.name, "constraint_count": len(bone.constraints)}
-                    for bone in armature.pose.bones if len(bone.constraints)]
+    dependencies = [
+        {"bone": bone.name, "constraint_count": len(bone.constraints)}
+        for bone in armature.pose.bones
+        if len(bone.constraints)
+    ]
     if len(armature.constraints):
-        dependencies.append({"object": armature.name, "constraint_count": len(armature.constraints)})
+        dependencies.append(
+            {"object": armature.name, "constraint_count": len(armature.constraints)}
+        )
     animation = armature.animation_data
     if animation is not None and len(animation.drivers):
         dependencies.append({"object": armature.name, "driver_count": len(animation.drivers)})
-    return {"armature_object": armature.name, "bones": bones, "pose_matrix_basis": pose,
+    return {
+        "armature_object": armature.name,
+        "bones": bones,
+        "pose_matrix_basis": pose,
         "matrix_world": [list(row) for row in armature.matrix_world],
-        "unreplayed_pose_dependencies": dependencies}
+        "unreplayed_pose_dependencies": dependencies,
+    }
 
 
 def landmark_capture(worker, objects, definitions):
@@ -163,43 +200,74 @@ def landmark_capture(worker, objects, definitions):
     catalog = {obj.name: obj for obj in objects}
     rows = {}
     for name, definition in definitions.items():
-        require(type(name) is str and name and definition["object"] in catalog,
-                "HOST_INPUT_LANDMARK_OBJECT_REQUIRED")
+        require(
+            type(name) is str and name and definition["object"] in catalog,
+            "HOST_INPUT_LANDMARK_OBJECT_REQUIRED",
+        )
         obj = catalog[definition["object"]]
         triangles = worker._triangles(obj)
         index, weights = definition["triangle_index"], definition["weights"]
-        require(type(index) is int and 0 <= index < len(triangles)
-                and len(weights) == 3 and all(type(w) in (int, float) and math.isfinite(w) and 0 <= w <= 1 for w in weights)
-                and abs(sum(weights) - 1.0) <= 1e-12, "HOST_INPUT_LANDMARK_TRIANGLE_OR_WEIGHTS_INVALID")
+        require(
+            type(index) is int
+            and 0 <= index < len(triangles)
+            and len(weights) == 3
+            and all(type(w) in (int, float) and math.isfinite(w) and 0 <= w <= 1 for w in weights)
+            and abs(sum(weights) - 1.0) <= 1e-12,
+            "HOST_INPUT_LANDMARK_TRIANGLE_OR_WEIGHTS_INVALID",
+        )
         triangle = triangles[index]
         points = [list(obj.matrix_world @ obj.data.vertices[i].co) for i in triangle.vertices]
-        rows[name] = {"object": obj.name, "triangle_index": index,
-            "vertex_indices_in_blender_object": list(triangle.vertices), "vertices_world": points,
-            "weights": list(weights), "position_world": [sum(w*p[axis] for w,p in zip(weights, points, strict=True))
-                                                           for axis in range(3)],
-            "semantic_annotation": definition.get("semantic_annotation")}
+        rows[name] = {
+            "object": obj.name,
+            "triangle_index": index,
+            "vertex_indices_in_blender_object": list(triangle.vertices),
+            "vertices_world": points,
+            "weights": list(weights),
+            "position_world": [
+                sum(w * p[axis] for w, p in zip(weights, points, strict=True)) for axis in range(3)
+            ],
+            "semantic_annotation": definition.get("semantic_annotation"),
+        }
     return rows
 
 
 def _geometry(worker, bpy, objects, maximum):
-    require(objects and sum(len(obj.data.vertices) for obj in objects) <= maximum,
-            "HOST_INPUT_GEOMETRY_LIMIT")
+    require(
+        objects and sum(len(obj.data.vertices) for obj in objects) <= maximum,
+        "HOST_INPUT_GEOMETRY_LIMIT",
+    )
     return worker.snapshot(bpy, objects)
 
 
 def capture(bpy, request, directory):
-    require(request["contract"] == "md_host_input_capture_v1", "HOST_INPUT_CAPTURE_CONTRACT_CHANGED")
+    require(
+        request["contract"] == "md_host_input_capture_v1", "HOST_INPUT_CAPTURE_CONTRACT_CHANGED"
+    )
     limits = request["limits"]
-    require(type(limits["max_vertices"]) is int and 0 < limits["max_vertices"] <= 2_000_000
-            and type(limits["max_objects"]) is int and 0 < limits["max_objects"] <= 4096,
-            "HOST_INPUT_FINITE_LIMITS_REQUIRED")
+    require(
+        type(limits["max_vertices"]) is int
+        and 0 < limits["max_vertices"] <= 2_000_000
+        and type(limits["max_objects"]) is int
+        and 0 < limits["max_objects"] <= 4096,
+        "HOST_INPUT_FINITE_LIMITS_REQUIRED",
+    )
     worker, worker_record = _worker(request["expected_worker_sha256"])
     binary = Path(bpy.app.binary_path).resolve(strict=True)
-    report = {"contract": request["contract"], "state": "raw_capture", "source_missing": [],
-        "blender": {"executable": str(binary), "executable_sha256": sha(binary),
-                    "blender_version": bpy.app.version_string, "worker": worker_record},
-        "operators": {key: operator_capture(bpy, key, options)
-                      for key, options in request.get("operators", {}).items()}}
+    report = {
+        "contract": request["contract"],
+        "state": "raw_capture",
+        "source_missing": [],
+        "blender": {
+            "executable": str(binary),
+            "executable_sha256": sha(binary),
+            "blender_version": bpy.app.version_string,
+            "worker": worker_record,
+        },
+        "operators": {
+            key: operator_capture(bpy, key, options)
+            for key, options in request.get("operators", {}).items()
+        },
+    }
     if request["kind"] == "operators":
         return report
     source = file_source(request["source"])
@@ -217,7 +285,9 @@ def capture(bpy, request, directory):
         require(request["kind"] == "mesh", "HOST_INPUT_CAPTURE_KIND_UNSUPPORTED")
         entry = operator_capture(bpy, "import:" + source["format"], request["import_options"])
         report["operators"][entry["operator"]] = entry
-        require(entry["availability"] == "observed", "HOST_INPUT_IMPORT_OPERATOR_OPTIONS_UNAVAILABLE")
+        require(
+            entry["availability"] == "observed", "HOST_INPUT_IMPORT_OPERATOR_OPTIONS_UNAVAILABLE"
+        )
         worker.import_file(bpy, source, request["import_options"])
         objects = [obj for obj in bpy.context.scene.objects if obj.type == "MESH"]
         rigs = [obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE"]
@@ -233,40 +303,64 @@ def capture(bpy, request, directory):
         report["geometry"] = _geometry(worker, bpy, objects, limits["max_vertices"])
         report["materials"] = worker.material_evidence(bpy, objects, source)
         report["landmarks"] = landmark_capture(worker, objects, request.get("landmarks", {}))
-        report["objects"] = [{"name": obj.name, "matrix_world": [list(row) for row in obj.matrix_world],
-            "modifiers": [{"type": item.type, "name": item.name} for item in obj.modifiers]}
-            for obj in sorted(objects, key=lambda obj: obj.name)]
+        report["objects"] = [
+            {
+                "name": obj.name,
+                "matrix_world": [list(row) for row in obj.matrix_world],
+                "modifiers": [{"type": item.type, "name": item.name} for item in obj.modifiers],
+            }
+            for obj in sorted(objects, key=lambda obj: obj.name)
+        ]
     else:
         report["source_missing"].append("weighted_body_object_and_mesh")
     roundtrip = request.get("roundtrip")
     if roundtrip is not None:
         require(objects, "HOST_INPUT_ROUNDTRIP_MESH_REQUIRED")
         filename = roundtrip["filename"]
-        require(Path(filename).name == filename and filename not in {"", ".", ".."},
-                "HOST_INPUT_ROUNDTRIP_FILENAME_INVALID")
+        require(
+            Path(filename).name == filename and filename not in {"", ".", ".."},
+            "HOST_INPUT_ROUNDTRIP_FILENAME_INVALID",
+        )
         for mode in ("export", "import"):
             key = mode + ":" + roundtrip["format"]
             entry = operator_capture(bpy, key, roundtrip[mode + "_options"])
             report["operators"][key] = entry
-            require(entry["availability"] == "observed", "HOST_INPUT_ROUNDTRIP_OPERATOR_UNAVAILABLE")
-        artifact = worker.export_file(bpy, objects, armature,
-            {"format": roundtrip["format"], "path": str(directory / filename),
-             "options": roundtrip["export_options"]})
-        report["roundtrip"] = {"artifact": artifact, "format": roundtrip["format"],
-            "export_options": roundtrip["export_options"], "import_options": roundtrip["import_options"],
-            "readback_scope": "fresh_Blender_capture_process_required"}
+            require(
+                entry["availability"] == "observed", "HOST_INPUT_ROUNDTRIP_OPERATOR_UNAVAILABLE"
+            )
+        artifact = worker.export_file(
+            bpy,
+            objects,
+            armature,
+            {
+                "format": roundtrip["format"],
+                "path": str(directory / filename),
+                "options": roundtrip["export_options"],
+            },
+        )
+        report["roundtrip"] = {
+            "artifact": artifact,
+            "format": roundtrip["format"],
+            "export_options": roundtrip["export_options"],
+            "import_options": roundtrip["import_options"],
+            "readback_scope": "fresh_Blender_capture_process_required",
+        }
         # The production importer starts in a fresh process. Re-importing here
         # would retain data blocks and could rename materials/rigs, so the
         # emitted artifact is read in a separate invocation of this same script.
         report["source_missing"].append("roundtrip_artifact_fresh_process_readback")
-    require(sha(source["path"]) == source["sha256"] and sha(binary) == report["blender"]["executable_sha256"],
-            "HOST_INPUT_SOURCE_OR_EXECUTABLE_CHANGED_DURING_CAPTURE")
+    require(
+        sha(source["path"]) == source["sha256"]
+        and sha(binary) == report["blender"]["executable_sha256"],
+        "HOST_INPUT_SOURCE_OR_EXECUTABLE_CHANGED_DURING_CAPTURE",
+    )
     return report
 
 
 def main():
     import bpy
-    args = sys.argv[sys.argv.index("--") + 1:]
+
+    args = sys.argv[sys.argv.index("--") + 1 :]
     require(len(args) == 2, "HOST_INPUT_REQUEST_AND_FRESH_DIRECTORY_REQUIRED")
     request_path, directory = Path(args[0]).resolve(strict=True), Path(args[1]).resolve()
     raw = request_path.read_bytes()
@@ -279,8 +373,10 @@ def main():
     report["collector"] = {"path": str(Path(__file__).resolve()), "sha256": sha(__file__)}
     encoded = json.dumps(report, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     maximum = request["limits"]["max_report_bytes"]
-    require(type(maximum) is int and 0 < maximum <= 512 * 1024 * 1024
-            and len(encoded) <= maximum, "HOST_INPUT_REPORT_SIZE_LIMIT")
+    require(
+        type(maximum) is int and 0 < maximum <= 512 * 1024 * 1024 and len(encoded) <= maximum,
+        "HOST_INPUT_REPORT_SIZE_LIMIT",
+    )
     with (directory / "request.json").open("xb") as stream:
         stream.write(raw)
     with (directory / "capture.json").open("xb") as stream:

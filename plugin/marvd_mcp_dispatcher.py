@@ -193,8 +193,11 @@ def _native_argument_cost(value):
     if not isinstance(value, dict):
         return 0
     fields = value.get("fields", {})
-    own = (1 + len(fields) if (value.get("$codec") == "native" or value.get("$type"))
-           and isinstance(fields, dict) else 0)
+    own = (
+        1 + len(fields)
+        if (value.get("$codec") == "native" or value.get("$type")) and isinstance(fields, dict)
+        else 0
+    )
     return own + sum(_native_argument_cost(child) for child in value.values())
 
 
@@ -227,19 +230,37 @@ def _decode_native_codec(value):
                 if name not in registrations:
                     fields = []
                     for field in _shared_module("native_dto").public_data_fields(cls):
-                        descriptor = next((vars(base)[field] for base in cls.__mro__ if field in vars(base)), None)
-                        writable = not isinstance(descriptor, property) or descriptor.fset is not None
-                        fields.append(codec.NativeField(field,
-                            read=lambda obj, key=field: getattr(obj, key),
-                            # DTO type checking is performed by the real setter;
-                            # no native getter/default is sampled or substituted.
-                            validate=lambda child: None,
-                            write=(lambda obj, child, key=field: _native_argument_call(setattr, obj, key, child))
-                                  if writable else None))
-                    registrations[name] = codec.NativeType(name, cls, tuple(fields),
-                        factory=lambda target=cls: _native_argument_call(target))
+                        descriptor = next(
+                            (vars(base)[field] for base in cls.__mro__ if field in vars(base)), None
+                        )
+                        writable = (
+                            not isinstance(descriptor, property) or descriptor.fset is not None
+                        )
+                        fields.append(
+                            codec.NativeField(
+                                field,
+                                read=lambda obj, key=field: getattr(obj, key),
+                                # DTO type checking is performed by the real setter;
+                                # no native getter/default is sampled or substituted.
+                                validate=lambda child: None,
+                                write=(
+                                    lambda obj, child, key=field: _native_argument_call(
+                                        setattr, obj, key, child
+                                    )
+                                )
+                                if writable
+                                else None,
+                            )
+                        )
+                    registrations[name] = codec.NativeType(
+                        name,
+                        cls,
+                        tuple(fields),
+                        factory=lambda target=cls: _native_argument_call(target),
+                    )
             for child in item.values():
                 collect(child)
+
     collect(value)
     return codec.NativeCodec(tuple(registrations.values())).decode(value)
 
@@ -353,21 +374,29 @@ def _pattern_binding_contract():
         if size == 0 or size >= len(buffer):
             raise OSError("Running process image path unavailable")
         return helper.qualify(
-            _guarded_import("pattern_api"), buffer.value,
-            md_build=helper.executable_build(buffer.value), python_abi=sys.implementation.cache_tag,
+            _guarded_import("pattern_api"),
+            buffer.value,
+            md_build=helper.executable_build(buffer.value),
+            python_abi=sys.implementation.cache_tag,
         )
     except (OSError, ImportError, AttributeError) as error:
-        return {"contract": helper.CONTRACT, "available": False,
-                "reason_code": "PATTERN_UNIT_EXECUTABLE_OBSERVATION_UNAVAILABLE",
-                "detail": str(error)[:160]}
+        return {
+            "contract": helper.CONTRACT,
+            "available": False,
+            "reason_code": "PATTERN_UNIT_EXECUTABLE_OBSERVATION_UNAVAILABLE",
+            "detail": str(error)[:160],
+        }
 
 
 def _pattern_binding_source():
     state = _dispatch_state()
     _assert_authoring_epoch()
-    return {"instance": state.get("instance"), "document_id": state.get("document_id"),
-            "document_epoch": state.get("document_epoch"),
-            "plugin_generation": _shared_generation()}
+    return {
+        "instance": state.get("instance"),
+        "document_id": state.get("document_id"),
+        "document_epoch": state.get("document_epoch"),
+        "plugin_generation": _shared_generation(),
+    }
 
 
 def _authoring_observation():
@@ -387,15 +416,23 @@ def _authoring_observation():
         binding_contract,
     )
     arrangement_contract = _shared_module("native_semantic_arrangement").qualify(
-        _guarded_import, binding_contract, _pattern_binding_source)
+        _guarded_import, binding_contract, _pattern_binding_source
+    )
     material_inventory_contract = _shared_module("native_material_inventory").qualify(
-        _guarded_import("pattern_api"), _guarded_import("fabric_api"))
+        _guarded_import("pattern_api"), _guarded_import("fabric_api")
+    )
     return {
         "mutation_ownership_contract": "authoring_v1" if supported else None,
-        "stage_reference_contract": _shared_module("authoring_refs").REFERENCE_CONTRACT if supported else None,
-        "native_call_budget_contract": _shared_module("native_call_budget").CONTRACT if supported else None,
+        "stage_reference_contract": _shared_module("authoring_refs").REFERENCE_CONTRACT
+        if supported
+        else None,
+        "native_call_budget_contract": _shared_module("native_call_budget").CONTRACT
+        if supported
+        else None,
         "native_call_budget_control_contract": "native_budget_control_v1" if supported else None,
-        "native_call_budget_admission_contract": "journaled_authoring_context_v1" if supported else None,
+        "native_call_budget_admission_contract": "journaled_authoring_context_v1"
+        if supported
+        else None,
         "reason_code": None if supported else "UI_INPUT_EPOCH_UNAVAILABLE",
         "input_epoch_binding": state.get("input_epoch_binding_observation"),
         "input_epoch_error": state.get("input_epoch_error"),
@@ -411,7 +448,8 @@ def _authoring_observation():
         "semantic_arrangement_contract": arrangement_contract,
         "material_inventory_contract": material_inventory_contract,
         "calibration_case_contract": _shared_module("calibration_cases").descriptor(
-            _guarded_import("pattern_api")),
+            _guarded_import("pattern_api")
+        ),
         "scene": _scene_snapshot(),
     }
 
@@ -419,16 +457,21 @@ def _authoring_observation():
 def _assert_authoring_epoch():
     state = _dispatch_state()
     context = state.get("active_authoring_context")
-    if context and (context["document_epoch"] != state.get("document_epoch")
-                    or context["document_id"] != state.get("document_id")):
+    if context and (
+        context["document_epoch"] != state.get("document_epoch")
+        or context["document_id"] != state.get("document_id")
+    ):
         raise NativeInputError("AUTHORING_EXTERNAL_UI_INPUT")
 
 
 def _guarded_import(name):
     module = importlib.import_module(name)
     budget = _dispatch_state().get("native_call_budget")
-    if (not _dispatch_state().get("active_authoring_context") and budget is None
-            and not _dispatch_state().get("authenticated_dispatch")):
+    if (
+        not _dispatch_state().get("active_authoring_context")
+        and budget is None
+        and not _dispatch_state().get("authenticated_dispatch")
+    ):
         return module
 
     class GuardedModule:
@@ -447,8 +490,10 @@ def _guarded_import(name):
                 if _dispatch_state().get("active_authoring_context"):
                     _dispatch_state()["authoring_native_entered"] = True
                 return value(*args, **kwargs)
+
             call.__doc__ = getattr(value, "__doc__", None)
             return call
+
     return GuardedModule()
 
 
@@ -601,7 +646,9 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
             try:
                 paths = exchange.raw_exchange_paths(function_name, args, kwargs)
             except ValueError as error:
-                prefix = "RAW_PATTERN_JSON_IMPORT_ONLY: " if function_name == "ImportPatternJSON" else ""
+                prefix = (
+                    "RAW_PATTERN_JSON_IMPORT_ONLY: " if function_name == "ImportPatternJSON" else ""
+                )
                 raise NativeInputError(prefix + str(error)) from error
             if any(type(path) is not str or not Path(path).is_absolute() for path in paths):
                 raise NativeInputError(function_name + " requires absolute file paths")
@@ -611,8 +658,11 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
                     raise NativeInputError("PATTERN_EXCHANGE_SOURCE_EQUALS_OUTPUT")
                 if not Path(paths[1]).parent.is_dir():
                     raise NativeInputError("Pattern CPX output directory must already exist")
-            source = (_native_json_input(path, binary=True) if function_name == "ImportPatternCPX"
-                      else _native_json_input(path))
+            source = (
+                _native_json_input(path, binary=True)
+                if function_name == "ImportPatternCPX"
+                else _native_json_input(path)
+            )
             with source:
                 try:
                     value = call()
@@ -627,8 +677,15 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
                         state["mesh_epoch"] = state.get("mesh_epoch", 0) + 1
                         state["document_identity_reason"] = "pattern_exchange_effect_unverified"
                 raise NativeInputError(
-                    ("PATTERN_JSON_IMPORT_EFFECT_UNVERIFIED" if function_name == "ImportPatternJSON"
-                     else "PATTERN_EXCHANGE_EFFECT_UNVERIFIED") + ": " + function_name + " returned " + repr(value)
+                    (
+                        "PATTERN_JSON_IMPORT_EFFECT_UNVERIFIED"
+                        if function_name == "ImportPatternJSON"
+                        else "PATTERN_EXCHANGE_EFFECT_UNVERIFIED"
+                    )
+                    + ": "
+                    + function_name
+                    + " returned "
+                    + repr(value)
                     + "; complete semantic/material/current-3D readback is unavailable. "
                     "Prior bindings are invalid; do not retry or continue this plan."
                 )
@@ -682,13 +739,21 @@ def _project_change_readback(name: str, path: str | None = None) -> dict[str, An
             avatars = _safe_call("export_api", ("GetAvatarCount",))
         except (AttributeError, TypeError, RuntimeError):
             avatars = None
-        verified = (type(scene.get("pattern_count")) is int and scene["pattern_count"] == 0
-                    and type(avatars) is int and avatars == 0 and actual_path == "")
+        verified = (
+            type(scene.get("pattern_count")) is int
+            and scene["pattern_count"] == 0
+            and type(avatars) is int
+            and avatars == 0
+            and actual_path == ""
+        )
         scope = "empty_scene_and_project_path_readback"
     else:
-        verified = (isinstance(actual_path, str) and bool(actual_path)
-                    and os.path.normcase(str(Path(actual_path).resolve()))
-                    == os.path.normcase(str(Path(path).resolve())))
+        verified = (
+            isinstance(actual_path, str)
+            and bool(actual_path)
+            and os.path.normcase(str(Path(actual_path).resolve()))
+            == os.path.normcase(str(Path(path).resolve()))
+        )
         scope = "opened_project_path_readback"
     if verified:
         # A document replacement ends the prior document identity even when its
@@ -696,13 +761,16 @@ def _project_change_readback(name: str, path: str | None = None) -> dict[str, An
         state = _dispatch_state()
         state["document_id"] = str(uuid.uuid4())
         state["document_epoch"] = state.get("document_epoch", 0) + 1
-    return {"status": "ok" if verified else "unknown_outcome",
-            "native_started": True, "changed": True,
-            "effect_state": "applied" if verified else "unknown",
-            "postcondition_state": "passed" if verified else "unavailable",
-            "success_scope": scope if verified else "call_returned",
-            "reason_code": None if verified else "PROJECT_CHANGE_READBACK_UNAVAILABLE",
-            "scene": scene}
+    return {
+        "status": "ok" if verified else "unknown_outcome",
+        "native_started": True,
+        "changed": True,
+        "effect_state": "applied" if verified else "unknown",
+        "postcondition_state": "passed" if verified else "unavailable",
+        "success_scope": scope if verified else "call_returned",
+        "reason_code": None if verified else "PROJECT_CHANGE_READBACK_UNAVAILABLE",
+        "scene": scene,
+    }
 
 
 def _commit_pattern_draft(draft: dict[str, Any]) -> dict[str, Any]:
@@ -720,17 +788,26 @@ def _commit_pattern_draft(draft: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(panel, dict):
             raise NativeInputError("DRAFT_PANEL_INVALID")
         panel_id, name, rows = panel.get("id"), panel.get("name"), panel.get("points")
-        if (not isinstance(panel_id, str) or not panel_id or panel_id in ids
-                or not isinstance(name, str) or not name.strip() or "\0" in name):
+        if (
+            not isinstance(panel_id, str)
+            or not panel_id
+            or panel_id in ids
+            or not isinstance(name, str)
+            or not name.strip()
+            or "\0" in name
+        ):
             raise NativeInputError("DRAFT_PANEL_ID_OR_NAME_INVALID")
         ids.add(panel_id)
         if not isinstance(rows, list) or not 3 <= len(rows) <= 4096:
             raise NativeInputError("DRAFT_OUTLINE_POINTS_INVALID")
         points = []
         for point in rows:
-            if (not isinstance(point, (list, tuple)) or len(point) != 3
-                    or any(type(v) not in (int, float) or not math.isfinite(v) for v in point[:2])
-                    or type(point[2]) is not int):
+            if (
+                not isinstance(point, (list, tuple))
+                or len(point) != 3
+                or any(type(v) not in (int, float) or not math.isfinite(v) for v in point[:2])
+                or type(point[2]) is not int
+            ):
                 raise NativeInputError("DRAFT_POINT_INVALID")
             if point[2] != 0:
                 raise NativeInputError("DRAFT_CURVE_NATIVE_BINDING_REQUIRED")
@@ -749,7 +826,12 @@ def _commit_pattern_draft(draft: dict[str, Any]) -> dict[str, Any]:
         raise NativeInputError("DRAFT_SEAM_NATIVE_BINDING_READBACK_REQUIRED")
     pattern_api = _guarded_import("pattern_api")
     methods = {}
-    for method in ("GetPatternCount", "GetPatternPieceName", "CreatePatternWithPoints", "SetPatternPieceName"):
+    for method in (
+        "GetPatternCount",
+        "GetPatternPieceName",
+        "CreatePatternWithPoints",
+        "SetPatternPieceName",
+    ):
         methods[method] = getattr(pattern_api, method, None)
         if not callable(methods[method]):
             raise NativeInputError("DRAFT_NATIVE_ROUTE_UNAVAILABLE:" + method)
@@ -773,7 +855,13 @@ def _commit_pattern_draft(draft: dict[str, Any]) -> dict[str, Any]:
             if catalog() != prior:
                 raise NativeInputError("DRAFT_CATALOG_CHANGED")
             value = methods["CreatePatternWithPoints"](points)
-            native_returns.append({"panel_id": panel_id, "function": "CreatePatternWithPoints", "value": _serialize(value)})
+            native_returns.append(
+                {
+                    "panel_id": panel_id,
+                    "function": "CreatePatternWithPoints",
+                    "value": _serialize(value),
+                }
+            )
             if type(value) is not int or value < 0:
                 raise NativeInputError("DRAFT_CREATED_INDEX_INVALID")
             observed = catalog()
@@ -783,7 +871,13 @@ def _commit_pattern_draft(draft: dict[str, Any]) -> dict[str, Any]:
             created.append(value)
             panel_indices[panel_id] = value
             returned = methods["SetPatternPieceName"](value, name)
-            native_returns.append({"panel_id": panel_id, "function": "SetPatternPieceName", "value": _serialize(returned)})
+            native_returns.append(
+                {
+                    "panel_id": panel_id,
+                    "function": "SetPatternPieceName",
+                    "value": _serialize(returned),
+                }
+            )
             if returned is not None:
                 raise NativeInputError("DRAFT_NAME_RETURN_UNCONFIRMED")
             expected = prior + [name]
@@ -791,18 +885,37 @@ def _commit_pattern_draft(draft: dict[str, Any]) -> dict[str, Any]:
                 raise NativeInputError("DRAFT_CREATED_NAME_READBACK_MISMATCH")
             prior = expected
             names.append(name)
-        return {"status": "ok", "native_started": True, "effect_state": "applied",
-                "postcondition_state": "passed", "success_scope": "pattern_count_and_name_readback",
-                "before_count": before_count, "after_count": len(prior), "created_indices": created,
-                "created_names": names, "panel_indices": panel_indices, "native_returns": native_returns}
+        return {
+            "status": "ok",
+            "native_started": True,
+            "effect_state": "applied",
+            "postcondition_state": "passed",
+            "success_scope": "pattern_count_and_name_readback",
+            "before_count": before_count,
+            "after_count": len(prior),
+            "created_indices": created,
+            "created_names": names,
+            "panel_indices": panel_indices,
+            "native_returns": native_returns,
+        }
     except Exception as error:
         # Never delete guessed indices or undo a known prefix after unknown native entry.
-        return {"status": "unknown_outcome", "native_started": True, "effect_state": "unknown",
-                "postcondition_state": "not_checked", "reason_code": str(error),
-                "error": type(error).__name__ + ": " + str(error), "before_count": before_count,
-                "created_indices": created, "created_names": names, "panel_indices": panel_indices,
-                "native_returns": native_returns, "uncertain_panel_id": active_panel,
-                "automatic_retry_allowed": False, "cleanup": "not_attempted"}
+        return {
+            "status": "unknown_outcome",
+            "native_started": True,
+            "effect_state": "unknown",
+            "postcondition_state": "not_checked",
+            "reason_code": str(error),
+            "error": type(error).__name__ + ": " + str(error),
+            "before_count": before_count,
+            "created_indices": created,
+            "created_names": names,
+            "panel_indices": panel_indices,
+            "native_returns": native_returns,
+            "uncertain_panel_id": active_panel,
+            "automatic_retry_allowed": False,
+            "cleanup": "not_attempted",
+        }
 
 
 def _simulate_for(kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -855,60 +968,90 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
             raise NativeInputError("EXPORT_OPTION_FINITE_BUDGET_REQUIRED")
         types = importlib.import_module(OPTION_MODULE)
         fields = _shared_module("native_dto").public_data_fields(types.ImportExportOption)
+
         def construct():
             # Scope collection also spends calls. Reserve after its fresh read,
             # immediately before constructing and reading the DTO.
             counter.ensure(len(fields) + 1)
             return _guarded_import(OPTION_MODULE).ImportExportOption()
+
         def field_get(value, field):
             _assert_authoring_epoch()
             counter.debit()
             _dispatch_state()["dispatch_native_entered"] = True
             return getattr(value, field)
+
         def current_scope():
             return _shared_module("calibration_scope").document_scope(_authoring_observation())
-        return helper.observe(kwargs, types,
+
+        return helper.observe(
+            kwargs,
+            types,
             construct=construct,
-            field_get=field_get, scope_observer=current_scope,
-            export_function=getattr(importlib.import_module("export_api"), "ExportOBJW", None))
+            field_get=field_get,
+            scope_observer=current_scope,
+            export_function=getattr(importlib.import_module("export_api"), "ExportOBJW", None),
+        )
     if name == "observe_calibration_targets_v1":
-        return _shared_module("calibration_targets").observe(kwargs,
+        return _shared_module("calibration_targets").observe(
+            kwargs,
             load_module=_guarded_import,
-            scope_observer=lambda: _shared_module("calibration_scope").document_scope(_authoring_observation()))
+            scope_observer=lambda: _shared_module("calibration_scope").document_scope(
+                _authoring_observation()
+            ),
+        )
     if name in {"calibration_rectangle_2d_v1", "calibration_asymmetric_2d_v1"}:
         helper = _shared_module("calibration_cases")
         execute = helper.rectangle2d_v1 if name == helper.WORKFLOW else helper.asymmetric2d_v1
         return execute(
-            kwargs, _guarded_import("pattern_api"),
-            claim=_dispatch_state().get("active_calibration_claim"))
+            kwargs,
+            _guarded_import("pattern_api"),
+            claim=_dispatch_state().get("active_calibration_claim"),
+        )
     if name == "observe_pattern_binding":
         return _shared_module("native_pattern_binding").observe(
-            kwargs, _guarded_import("pattern_api"),
-            contract=_pattern_binding_contract(), source=_pattern_binding_source,
+            kwargs,
+            _guarded_import("pattern_api"),
+            contract=_pattern_binding_contract(),
+            source=_pattern_binding_source,
         )
     if name == "create_semantic_pattern":
         return _shared_module("native_pattern_binding").create(
-            kwargs, _guarded_import("pattern_api"),
-            contract=_pattern_binding_contract(), source=_pattern_binding_source,
+            kwargs,
+            _guarded_import("pattern_api"),
+            contract=_pattern_binding_contract(),
+            source=_pattern_binding_source,
         )
     if name == "semantic_sew":
         return _shared_module("native_semantic_sewing").execute(
-            kwargs, _guarded_import("pattern_api"), pattern_contract=_pattern_binding_contract(),
-            source=_pattern_binding_source, artifact_root=STATE_ROOT / "semantic-seam-observations",
+            kwargs,
+            _guarded_import("pattern_api"),
+            pattern_contract=_pattern_binding_contract(),
+            source=_pattern_binding_source,
+            artifact_root=STATE_ROOT / "semantic-seam-observations",
         )
     if name == "set_semantic_grainline":
         return _shared_module("native_grainline").execute(
-            kwargs, _guarded_import("pattern_api"), pattern_contract=_pattern_binding_contract(),
+            kwargs,
+            _guarded_import("pattern_api"),
+            pattern_contract=_pattern_binding_contract(),
             source=_pattern_binding_source,
         )
     if name in {"observe_semantic_arrangement", "arrange_semantic_pattern"}:
         helper = _shared_module("native_semantic_arrangement")
         return (helper.observe if name == helper.READ_WORKFLOW else helper.execute)(
-            kwargs, _guarded_import, pattern_contract=_pattern_binding_contract(), source=_pattern_binding_source)
+            kwargs,
+            _guarded_import,
+            pattern_contract=_pattern_binding_contract(),
+            source=_pattern_binding_source,
+        )
     if name == "observe_material_inventory":
         return _shared_module("native_material_inventory").observe(
-            kwargs, _guarded_import("pattern_api"), _guarded_import("fabric_api"),
-            source=_authoring_observation)
+            kwargs,
+            _guarded_import("pattern_api"),
+            _guarded_import("fabric_api"),
+            source=_authoring_observation,
+        )
     if name in {"list_graphic_styles", "place_graphic"}:
         return _shared_module("authoring_graphics").execute(name, kwargs, _guarded_import)
     if name in {"import_obj_trim", "arrangement_context", "arrange_pattern"}:
@@ -932,7 +1075,9 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
             contracts[call.get("id", str(index))] = returns.resolve_return_contract(
                 module, function, getattr(native, "__doc__", "")
             )
-            if not returns.return_contract_available(module, function, contracts[call.get("id", str(index))]):
+            if not returns.return_contract_available(
+                module, function, contracts[call.get("id", str(index))]
+            ):
                 raise NativeInputError(f"RETURN_CONTRACT_UNAVAILABLE:{module}.{function}")
 
         def invoke_batch(operation):
@@ -949,8 +1094,11 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
                 raise
 
         return batch.execute(
-            kwargs, invoke_batch, _serialize,
-            return_contracts=contracts, evaluate_return=returns.evaluate_api_return,
+            kwargs,
+            invoke_batch,
+            _serialize,
+            return_contracts=contracts,
+            evaluate_return=returns.evaluate_api_return,
             verify_return=lambda operation, value, rule: returns.verify_void_return(
                 operation, value, rule, importlib.import_module, _invoke_api
             ),
@@ -1281,14 +1429,30 @@ def _ordinary_export_artifacts(request, returned):
 
     operation = request["operation"]
     context = request.get("authoring_context")
-    if (operation.get("kind") != "api" or operation.get("module") != "export_api"
-            or operation.get("function") not in {"ExportOBJW", "ExportFBXW", "ExportUSDW", "ExportAlembicW", "ExportZPrjW", "ExportZPrj"}
-            or not context):
+    if (
+        operation.get("kind") != "api"
+        or operation.get("module") != "export_api"
+        or operation.get("function")
+        not in {
+            "ExportOBJW",
+            "ExportFBXW",
+            "ExportUSDW",
+            "ExportAlembicW",
+            "ExportZPrjW",
+            "ExportZPrj",
+        }
+        or not context
+    ):
         return []
     args = operation.get("args")
     control = operation.get("kwargs", {})
-    if (type(args) is not list or not args or type(args[0]) is not str
-            or type(control) is not dict or set(control) - {"_native_call_budget"}):
+    if (
+        type(args) is not list
+        or not args
+        or type(args[0]) is not str
+        or type(control) is not dict
+        or set(control) - {"_native_call_budget"}
+    ):
         raise RuntimeError("ORDINARY_EXPORT_EXPLICIT_PRIMARY_PATH_REQUIRED")
     values = [returned] if type(returned) is str else returned
     if type(values) is not list or not values or any(type(value) is not str for value in values):
@@ -1296,14 +1460,18 @@ def _ordinary_export_artifacts(request, returned):
     helper = _shared_module("authoring_scope")
     connection = sqlite3.connect(str(helper.authority_root() / "jobs.sqlite3"), timeout=2)
     try:
-        row = connection.execute("SELECT grant_json FROM authoring_sessions WHERE grant_id=?", (context["grant_id"],)).fetchone()
+        row = connection.execute(
+            "SELECT grant_json FROM authoring_sessions WHERE grant_id=?", (context["grant_id"],)
+        ).fetchone()
     finally:
         connection.close()
     if row is None:
         raise RuntimeError("ORDINARY_EXPORT_GRANT_MISSING")
     grant = json.loads(row[0])
-    if (_shared_module("codec").digest(grant) != context["grant_sha256"]
-            or Path(grant["runtime_root"]).resolve() != STATE_ROOT.resolve()):
+    if (
+        _shared_module("codec").digest(grant) != context["grant_sha256"]
+        or Path(grant["runtime_root"]).resolve() != STATE_ROOT.resolve()
+    ):
         raise RuntimeError("ORDINARY_EXPORT_GRANT_CHANGED")
     path = Path(os.path.abspath(args[0]))
     if not _shared_module("api_returns").exact_primary_path_returned(args[0], values):
@@ -1320,7 +1488,11 @@ def _ordinary_export_artifacts(request, returned):
         if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
             raise RuntimeError("ORDINARY_EXPORT_REPARSE_REJECTED")
     before = path.stat()
-    if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= 1024**3 or before.st_nlink != 1:
+    if (
+        not stat.S_ISREG(before.st_mode)
+        or not 0 < before.st_size <= 1024**3
+        or before.st_nlink != 1
+    ):
         raise RuntimeError("ORDINARY_EXPORT_FILE_LIMIT")
     checksum, total = hashlib.sha256(), 0
     with path.open("rb") as stream:
@@ -1330,11 +1502,26 @@ def _ordinary_export_artifacts(request, returned):
                 raise RuntimeError("ORDINARY_EXPORT_FILE_LIMIT")
             checksum.update(chunk)
     after = path.stat()
-    identity = lambda item: (item.st_dev, item.st_ino, item.st_size, item.st_mtime_ns, item.st_ctime_ns)
+
+    def identity(item):
+        return (
+            item.st_dev,
+            item.st_ino,
+            item.st_size,
+            item.st_mtime_ns,
+            item.st_ctime_ns,
+        )
+
     if identity(before) != identity(after) or total != after.st_size:
         raise RuntimeError("ORDINARY_EXPORT_CHANGED_DURING_READ")
-    return [{"path": str(path), "bytes": total, "sha256": checksum.hexdigest(),
-             "verification_level": "stable_native_returned_primary"}]
+    return [
+        {
+            "path": str(path),
+            "bytes": total,
+            "sha256": checksum.hexdigest(),
+            "verification_level": "stable_native_returned_primary",
+        }
+    ]
 
 
 def _pattern_export_path(request, *, must_exist):
@@ -1344,28 +1531,40 @@ def _pattern_export_path(request, *, must_exist):
 
     operation = request["operation"]
     function = operation.get("function")
-    if (operation.get("kind") != "api" or operation.get("module") != "pattern_api"
-            or function not in {"ExportPatternJSON", "ExportPatternCPX"}):
+    if (
+        operation.get("kind") != "api"
+        or operation.get("module") != "pattern_api"
+        or function not in {"ExportPatternJSON", "ExportPatternCPX"}
+    ):
         return None
     reason = "PATTERN_JSON_" if function == "ExportPatternJSON" else "PATTERN_CPX_"
     context = request.get("authoring_context")
     args, control = operation.get("args"), operation.get("kwargs", {})
-    if (not context or type(args) is not list or len(args) != 1
-            or type(args[0]) is not str or not Path(args[0]).is_absolute()
-            or type(control) is not dict or set(control) - {"_native_call_budget"}):
+    if (
+        not context
+        or type(args) is not list
+        or len(args) != 1
+        or type(args[0]) is not str
+        or not Path(args[0]).is_absolute()
+        or type(control) is not dict
+        or set(control) - {"_native_call_budget"}
+    ):
         raise NativeInputError(reason + "EXPLICIT_ADMITTED_PATH_REQUIRED")
     helper = _shared_module("authoring_scope")
     connection = sqlite3.connect(str(helper.authority_root() / "jobs.sqlite3"), timeout=2)
     try:
-        row = connection.execute("SELECT grant_json FROM authoring_sessions WHERE grant_id=?",
-                                 (context["grant_id"],)).fetchone()
+        row = connection.execute(
+            "SELECT grant_json FROM authoring_sessions WHERE grant_id=?", (context["grant_id"],)
+        ).fetchone()
     finally:
         connection.close()
     if row is None:
         raise NativeInputError(reason + "GRANT_MISSING")
     grant = json.loads(row[0])
-    if (_shared_module("codec").digest(grant) != context["grant_sha256"]
-            or Path(grant["runtime_root"]).resolve() != STATE_ROOT.resolve()):
+    if (
+        _shared_module("codec").digest(grant) != context["grant_sha256"]
+        or Path(grant["runtime_root"]).resolve() != STATE_ROOT.resolve()
+    ):
         raise NativeInputError(reason + "GRANT_CHANGED")
     path = Path(os.path.abspath(args[0]))
     roots = tuple(Path(os.path.abspath(p)) for p in grant["allowed_output_roots"])
@@ -1402,22 +1601,40 @@ def _pattern_export_artifacts(request, returned, fresh_path):
         raise RuntimeError(reason + "TARGET_CHANGED")
     before = path.lstat()
     maximum = 64 * 1024 * 1024
-    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or not 0 < before.st_size <= maximum:
+    if (
+        not stat.S_ISREG(before.st_mode)
+        or before.st_nlink != 1
+        or not 0 < before.st_size <= maximum
+    ):
         raise RuntimeError(reason + "FILE_LIMIT")
     with path.open("rb") as stream:
         opened = os.fstat(stream.fileno())
         raw = stream.read(maximum + 1)
         closed = os.fstat(stream.fileno())
     after = path.lstat()
-    identity = lambda item: (item.st_dev, item.st_ino, item.st_size, item.st_mtime_ns,
-                             item.st_ctime_ns, item.st_nlink)
-    if (len(raw) > maximum or not identity(before) == identity(opened) == identity(closed)
-            == identity(after) or len(raw) != after.st_size):
+
+    def identity(item):
+        return (
+            item.st_dev,
+            item.st_ino,
+            item.st_size,
+            item.st_mtime_ns,
+            item.st_ctime_ns,
+            item.st_nlink,
+        )
+
+    if (
+        len(raw) > maximum
+        or not identity(before) == identity(opened) == identity(closed) == identity(after)
+        or len(raw) != after.st_size
+    ):
         raise RuntimeError(reason + "CHANGED_DURING_READ")
     artifact = {"path": str(path), "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
     if function == "ExportPatternJSON":
+
         def nonfinite(value):
             raise ValueError("PATTERN_JSON_NONFINITE:" + value)
+
         payload = json.loads(raw.decode("utf-8-sig"), parse_constant=nonfinite)
         if type(payload) is not dict:
             raise RuntimeError("PATTERN_JSON_OBJECT_REQUIRED")
@@ -1499,9 +1716,13 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             observation = _authoring_observation()
             if observation["mutation_ownership_contract"] != "authoring_v1":
                 raise NativeInputError("AUTHORING_OWNERSHIP_CONTRACT_UNAVAILABLE")
-            _dispatch_state()["active_calibration_claim"] = _shared_module("authoring_scope").admit_native(
-                request, instance=_dispatch_state()["instance"],
-                observation=observation, runtime_root=STATE_ROOT,
+            _dispatch_state()["active_calibration_claim"] = _shared_module(
+                "authoring_scope"
+            ).admit_native(
+                request,
+                instance=_dispatch_state()["instance"],
+                observation=observation,
+                runtime_root=STATE_ROOT,
             )
             _dispatch_state()["active_authoring_context"] = request["authoring_context"]
 
@@ -1544,24 +1765,47 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
 
                 if request.get("risk") != "read_only":
                     returns = _shared_module("api_returns")
-                    native = getattr(importlib.import_module(operation["module"]), operation["function"])
-                    rule = returns.resolve_return_contract(operation["module"], operation["function"], getattr(native, "__doc__", ""))
-                    if not returns.return_contract_available(operation["module"], operation["function"], rule):
+                    native = getattr(
+                        importlib.import_module(operation["module"]), operation["function"]
+                    )
+                    rule = returns.resolve_return_contract(
+                        operation["module"], operation["function"], getattr(native, "__doc__", "")
+                    )
+                    if not returns.return_contract_available(
+                        operation["module"], operation["function"], rule
+                    ):
                         raise NativeInputError("RETURN_CONTRACT_UNAVAILABLE")
                 pattern_fresh_path = _pattern_export_path(request, must_exist=False)
                 value = _invoke_api(operation, before_native=entered)
                 if request.get("risk") != "read_only":
                     returns = _shared_module("api_returns")
-                    native = getattr(importlib.import_module(operation["module"]), operation["function"])
-                    rule = returns.resolve_return_contract(operation["module"], operation["function"], getattr(native, "__doc__", ""))
+                    native = getattr(
+                        importlib.import_module(operation["module"]), operation["function"]
+                    )
+                    rule = returns.resolve_return_contract(
+                        operation["module"], operation["function"], getattr(native, "__doc__", "")
+                    )
                     evaluation = returns.evaluate_api_return(value, rule)
-                    if evaluation["api_outcome"] == "unknown" and evaluation.get("reason_code") == "READBACK_REQUIRED":
-                        post = returns.verify_void_return(operation, value, rule, _guarded_import, _invoke_api)
+                    if (
+                        evaluation["api_outcome"] == "unknown"
+                        and evaluation.get("reason_code") == "READBACK_REQUIRED"
+                    ):
+                        post = returns.verify_void_return(
+                            operation, value, rule, _guarded_import, _invoke_api
+                        )
                         if post.get("state") == "passed":
                             evaluation = {"api_outcome": "success"}
                     response["api_outcome"] = evaluation["api_outcome"]
-                    response["postcondition_state"] = "passed" if evaluation["api_outcome"] == "success" else "failed" if evaluation["api_outcome"] == "failed" else "not_checked"
-                    response["effect_state"] = "applied" if evaluation["api_outcome"] == "success" else "unknown"
+                    response["postcondition_state"] = (
+                        "passed"
+                        if evaluation["api_outcome"] == "success"
+                        else "failed"
+                        if evaluation["api_outcome"] == "failed"
+                        else "not_checked"
+                    )
+                    response["effect_state"] = (
+                        "applied" if evaluation["api_outcome"] == "success" else "unknown"
+                    )
                     response["reason_code"] = evaluation.get("reason_code")
             elif kind == "workflow":
                 value = _workflow(str(operation.get("workflow")), operation.get("kwargs", {}))
@@ -1572,56 +1816,93 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             response["result"] = _serialize(value)
             response["status"] = "ok"
             if response.get("api_outcome") in {"unknown", "failed"}:
-                response["status"] = "unknown_outcome" if response["api_outcome"] == "unknown" else "error"
+                response["status"] = (
+                    "unknown_outcome" if response["api_outcome"] == "unknown" else "error"
+                )
             response["success_scope"] = "call_returned"
             if kind == "workflow" and operation.get("workflow") in {"checkpoint", "save_project"}:
                 response["success_scope"] = "artifact_presence"
-            if (kind == "api" and operation.get("module") == "export_api"
-                    and direct_native_entered and _running_in_md()):
+            if (
+                kind == "api"
+                and operation.get("module") == "export_api"
+                and direct_native_entered
+                and _running_in_md()
+            ):
                 try:
                     response["artifacts"] = _ordinary_export_artifacts(request, value)
                 except Exception:
-                    response.update(status="unknown_outcome", effect_state="unknown",
-                                    api_outcome="unknown", postcondition_state="not_checked")
+                    response.update(
+                        status="unknown_outcome",
+                        effect_state="unknown",
+                        api_outcome="unknown",
+                        postcondition_state="not_checked",
+                    )
                     raise
                 if response["artifacts"]:
                     response["evidence_origin"] = "md_native"
                     response["native_execution"] = {
                         "contract": "ordinary_direct_export_v1",
                         "operation_sha256": _shared_module("codec").digest(operation),
-                        "direct_call_entered": True, "returned": True,
+                        "direct_call_entered": True,
+                        "returned": True,
                     }
-            if (kind == "api" and pattern_fresh_path is not None
-                    and direct_native_entered and value is True and _running_in_md()):
+            if (
+                kind == "api"
+                and pattern_fresh_path is not None
+                and direct_native_entered
+                and value is True
+                and _running_in_md()
+            ):
                 try:
-                    response["artifacts"] = _pattern_export_artifacts(request, value, pattern_fresh_path)
+                    response["artifacts"] = _pattern_export_artifacts(
+                        request, value, pattern_fresh_path
+                    )
                 except Exception:
-                    response.update(status="unknown_outcome", effect_state="unknown",
-                                    api_outcome="unknown", postcondition_state="not_checked")
+                    response.update(
+                        status="unknown_outcome",
+                        effect_state="unknown",
+                        api_outcome="unknown",
+                        postcondition_state="not_checked",
+                    )
                     raise
                 response["evidence_origin"] = "md_native"
                 if operation["function"] == "ExportPatternJSON":
                     response["native_execution"] = {
                         "contract": "ordinary_direct_pattern_json_v1",
                         "operation_sha256": _shared_module("codec").digest(operation),
-                        "direct_call_entered": True, "returned": True,
+                        "direct_call_entered": True,
+                        "returned": True,
                     }
             if kind == "workflow":
                 normalized = _shared_module("workflow_results").normalize_workflow_result(
-                    str(operation.get("workflow")), response["result"],
-                    native_started=response.get("native_started", bool(_dispatch_state().get("dispatch_native_entered"))),
+                    str(operation.get("workflow")),
+                    response["result"],
+                    native_started=response.get(
+                        "native_started", bool(_dispatch_state().get("dispatch_native_entered"))
+                    ),
                 )
                 response.update(normalized)
-                if (operation.get("workflow") in {"calibration_rectangle_2d_v1", "calibration_asymmetric_2d_v1", "observe_export_options_readonly_v1", "observe_calibration_targets_v1"}
-                        and type(value) is dict and value.get("native_started") is True
-                        and _running_in_md()):
+                if (
+                    operation.get("workflow")
+                    in {
+                        "calibration_rectangle_2d_v1",
+                        "calibration_asymmetric_2d_v1",
+                        "observe_export_options_readonly_v1",
+                        "observe_calibration_targets_v1",
+                    }
+                    and type(value) is dict
+                    and value.get("native_started") is True
+                    and _running_in_md()
+                ):
                     response["evidence_origin"] = "md_native"
                     response["native_execution"] = {
-                        "contract": ("ordinary_fixed_option_observation_v1"
+                        "contract": (
+                            "ordinary_fixed_option_observation_v1"
                             if operation.get("workflow") == "observe_export_options_readonly_v1"
                             else "ordinary_fixed_reference_targets_v1"
                             if operation.get("workflow") == "observe_calibration_targets_v1"
-                            else "ordinary_fixed_calibration_v1"),
+                            else "ordinary_fixed_calibration_v1"
+                        ),
                         "operation_sha256": _shared_module("codec").digest(operation),
                         "source_case_sha256": value.get("source_case_sha256"),
                         "lease_id": value.get("lease_id"),
@@ -1686,8 +1967,10 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
             # Rejected/unauthenticated budget metadata cannot open an unlimited
             # native observation path during error reporting.
             response["scene_fingerprint"] = (
-                _scene_fingerprint() if not budget_requested or _dispatch_state().get("native_call_budget") is not None
-                else None)
+                _scene_fingerprint()
+                if not budget_requested or _dispatch_state().get("native_call_budget") is not None
+                else None
+            )
         except Exception:
             response["scene_fingerprint"] = None
         budget = _dispatch_state().pop("native_call_budget", None)
@@ -1697,8 +1980,9 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                 response["result"]["native_call_budget"] = budget.to_dict()
         # Include actual admission/final observation calls even when the helper
         # itself refused before entering its own native call boundary.
-        response["native_started"] = (response.get("native_started") is True
-                                      or bool(_dispatch_state().get("dispatch_native_entered")))
+        response["native_started"] = response.get("native_started") is True or bool(
+            _dispatch_state().get("dispatch_native_entered")
+        )
         _dispatch_state().pop("authenticated_dispatch", None)
         response["duration_ms"] = int((perf_counter() - started) * 1000)
         secret = SECRET_PATH.read_bytes() if SECRET_PATH.exists() else b""

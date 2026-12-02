@@ -79,10 +79,10 @@ def parse_pattern_state(pac: bytes) -> list[dict[str, Any]]:
                 continue
             value = found + len(key)
             if kind.startswith("f"):
-                number = struct.unpack("<f", pac[value:value + 4])[0]
+                number = struct.unpack("<f", pac[value : value + 4])[0]
                 row[field] = round(number * 100, 3) if kind == "f%" else round(number, 4)
             elif kind == "i":
-                row[field] = struct.unpack("<i", pac[value:value + 4])[0]
+                row[field] = struct.unpack("<i", pac[value : value + 4])[0]
             else:
                 row[field] = bool(pac[value])
             cursor = found

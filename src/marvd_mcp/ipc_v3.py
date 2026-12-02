@@ -313,8 +313,11 @@ class DispatcherClientV3:
 
     def authenticated_request(self, request_id):
         """Read the original signed request without publishing or native work."""
-        return validate_request(self.coordinator.get_request(request_id)["payload"],
-                                self.secret, instance=self.paths.instance)
+        return validate_request(
+            self.coordinator.get_request(request_id)["payload"],
+            self.secret,
+            instance=self.paths.instance,
+        )
 
     def authenticated_receipt(self, request_id, *, expected_request=None):
         """Return only the signed correlated journal receipt, with no native wake."""
@@ -323,7 +326,9 @@ class DispatcherClientV3:
         except LookupError:
             return None
         request = validate_request(row["payload"], self.secret, instance=self.paths.instance)
-        if expected_request is not None and canonical_bytes(request) != canonical_bytes(expected_request):
+        if expected_request is not None and canonical_bytes(request) != canonical_bytes(
+            expected_request
+        ):
             raise ProtocolError("NATIVE_JOB_BUDGET_REQUEST_CORRELATION_CHANGED")
         if row["receipt"] is None:
             self.reconcile_request(request_id)

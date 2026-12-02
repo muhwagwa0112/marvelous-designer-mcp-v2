@@ -25,7 +25,7 @@ from marvd_mcp.qualification import (  # noqa: E402
     capability_group_for_level,
     evaluate_applicability,
 )
-from marvd_mcp.qualification.closure import closure_for_tests  # noqa: E402
+from marvd_mcp.qualification.closure import ClosureCache, closure_for_tests  # noqa: E402
 
 DEFAULT_EVIDENCE = Path(
     r"C:\Users\lufth\AppData\Local\MarvD\MCP"
@@ -38,10 +38,12 @@ def utc_stamp() -> str:
     return datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
-def relative(path: str) -> str:
+def relative(path: str, source_root: Path = REPO) -> str:
     candidate = Path(path)
     try:
-        return str(candidate.resolve().relative_to(REPO)).replace("\\", "/")
+        return str((source_root / candidate).resolve().relative_to(source_root.resolve())).replace(
+            "\\", "/"
+        )
     except (ValueError, OSError):
         return str(candidate).replace("\\", "/")
 
@@ -65,12 +67,13 @@ def working_tree_changes() -> dict[str, str]:
     return changes
 
 
-def load_records(evidence_dir: Path) -> list[ApplicabilityRecord]:
+def load_records(evidence_dir: Path, *, source_root: Path = REPO) -> list[ApplicabilityRecord]:
     records: list[ApplicabilityRecord] = []
+    cache = ClosureCache()
     for path in sorted(evidence_dir.glob("*.json")):
         payload = json.loads(path.read_text(encoding="utf-8"))
         recorded = {
-            relative(artifact["path"]): artifact["sha256"]
+            relative(artifact["path"], source_root): artifact["sha256"]
             for artifact in payload.get("artifacts") or []
             if isinstance(artifact, dict) and "path" in artifact and "sha256" in artifact
         }
@@ -78,7 +81,7 @@ def load_records(evidence_dir: Path) -> list[ApplicabilityRecord]:
         # closure is kept separately and used only to search for impact: substituting it for the
         # recorded one would pretend we know the tree the evidence came from (D060).
         observed = closure_for_tests(
-            [name for name in recorded if name.startswith("tests/")], root=REPO
+            [name for name in recorded if name.startswith("tests/")], root=REPO, cache=cache
         )
         key = payload.get("key") or {}
         cases = payload.get("case_ids") or []
@@ -116,7 +119,7 @@ def load_records(evidence_dir: Path) -> list[ApplicabilityRecord]:
     return records
 
 
-def load_case_tests(evidence_dir: Path) -> dict[str, set[str]]:
+def load_case_tests(evidence_dir: Path, *, source_root: Path = REPO) -> dict[str, set[str]]:
     """case id -> the test files that witnessed it, so this run's result can be attributed."""
     mapping: dict[str, set[str]] = {}
     for path in sorted(Path(evidence_dir).glob("*.json")):
@@ -125,7 +128,7 @@ def load_case_tests(evidence_dir: Path) -> dict[str, set[str]]:
         except (OSError, ValueError):
             continue
         tests = {
-            relative(artifact["path"])
+            relative(artifact["path"], source_root)
             for artifact in payload.get("artifacts") or []
             if isinstance(artifact, dict) and str(artifact.get("path", "")).endswith(".py")
         }

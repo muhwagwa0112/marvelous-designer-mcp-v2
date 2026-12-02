@@ -113,16 +113,23 @@ class FabricCatalogCheckpoint:
             atomic_write_json(directory / 'capture.json', record)
 
         persist()
+
         def read(function, args, key):
             if stages is None:
                 return self.session.call(operation(function, args))
-            return stages.call((stages.execution_id, 'SAVED', 'capture_read', key), operation(function, args))
+            return stages.call(
+                (stages.execution_id, 'SAVED', 'capture_read', key), operation(function, args)
+            )
 
         def catalog_read(index):
             if stages is None:
                 return self.session.read('list_fabrics')
-            return returned(stages.call((stages.execution_id, 'SAVED', 'capture_catalog', index),
-                                       self.session.operation('list_fabrics')))
+            return returned(
+                stages.call(
+                    (stages.execution_id, 'SAVED', 'capture_catalog', index),
+                    self.session.operation('list_fabrics'),
+                )
+            )
 
         for row in rows:
             info_receipt = read('GetFabricInfo', [row['index']], row['index'])

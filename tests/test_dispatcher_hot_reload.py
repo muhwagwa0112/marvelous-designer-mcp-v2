@@ -89,27 +89,53 @@ def test_api_batch_runs_through_the_normal_native_path(plugin, monkeypatch):
     module.CreatePatternWithPoints = lambda points: created.append(points) or len(created) - 1
     module.SetPatternPieceName = lambda index, name: created.append((index, name))
     module.AddSeamlinePairGroup = lambda a, la, b, lb, da, db: a != b
+    module.GetPatternPieceName = lambda index: dict(
+        row for row in created if isinstance(row, tuple)
+    )[index]
+    module.CreatePatternWithPoints.__doc__ = (
+        "CreatePatternWithPoints(arg0: List[Tuple[float, float, int]]) -> int"
+    )
+    module.SetPatternPieceName.__doc__ = "SetPatternPieceName(arg0: int, arg1: str) -> None"
+    module.GetPatternPieceName.__doc__ = "GetPatternPieceName(arg0: int) -> str"
+    module.AddSeamlinePairGroup.__doc__ = (
+        "AddSeamlinePairGroup(arg0: int, arg1: int, arg2: int, "
+        "arg3: int, arg4: bool, arg5: bool) -> bool"
+    )
     monkeypatch.setitem(sys.modules, "pattern_api", module)
     square = [[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]]
-    out = plugin["_workflow"](
-        "api_batch",
+    calls = [
         {
-            "calls": [
-                {"id": "a", "module": "pattern_api", "function": "CreatePatternWithPoints",
-                 "args": [square]},
-                {"id": "b", "module": "pattern_api", "function": "CreatePatternWithPoints",
-                 "args": [square]},
-                {"module": "pattern_api", "function": "SetPatternPieceName",
-                 "args": [{"$ref": "b"}, "Back"]},
-                {"module": "pattern_api", "function": "AddSeamlinePairGroup",
-                 "args": [{"$ref": "a"}, 1, {"$ref": "b"}, 3, True, False], "expect": True},
-                {"module": "ghost_api", "function": "Nope"},
-            ]
+            "id": "a",
+            "module": "pattern_api",
+            "function": "CreatePatternWithPoints",
+            "args": [square],
         },
-    )
-    assert out["failed_at"] == 4 and out["succeeded"] == 4
+        {
+            "id": "b",
+            "module": "pattern_api",
+            "function": "CreatePatternWithPoints",
+            "args": [square],
+        },
+        {
+            "module": "pattern_api",
+            "function": "SetPatternPieceName",
+            "args": [{"$ref": "b"}, "Back"],
+        },
+        {
+            "module": "pattern_api",
+            "function": "AddSeamlinePairGroup",
+            "args": [{"$ref": "a"}, 1, {"$ref": "b"}, 3, True, False],
+            "expect": True,
+        },
+    ]
+    with pytest.raises(plugin["NativeInputError"], match="not allow-listed"):
+        plugin["_workflow"](
+            "api_batch", {"calls": calls + [{"module": "ghost_api", "function": "Nope"}]}
+        )
+    assert created == []
+    out = plugin["_workflow"]("api_batch", {"calls": calls})
+    assert out["failed_at"] is None and out["succeeded"] == 4
     assert (1, "Back") in created
-    assert "not allow-listed" in out["results"][-1]["error"]
 
 
 def test_shared_namespace_follows_the_code_generation(plugin, monkeypatch):

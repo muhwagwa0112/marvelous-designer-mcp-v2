@@ -105,9 +105,10 @@ def _require_schema(prefix: bytes, data: bytes, raw: dict) -> None:
     # This is the measured bundled V2 preset format, not a general binary parser.
     # Unknown headers/versions/layouts remain readable but cannot be patched.
     if (
-        len(prefix) < 20 or prefix[:16] != b" FAB        CLO "
+        len(prefix) < 20
+        or prefix[:16] != b" FAB        CLO "
         or struct.unpack_from("<I", prefix, 16)[0] != 11
-        or not _CORE_KEYS <= raw.keys()
+        or not raw.keys() >= _CORE_KEYS
         or not {"fBuK_v2", "fBvK_v2"} <= raw.keys()
         or any(not 1 <= len(values) <= 3 for values in raw.values())
     ):
@@ -236,7 +237,10 @@ def write_physics(
     try:
         with archive, InterProcessLock(lock_name, directory=target.parent / ".marvd-locks"):
             with tempfile.NamedTemporaryFile(
-                mode="w+b", prefix=f".{target.name}.", suffix=".tmp", dir=target.parent,
+                mode="w+b",
+                prefix=f".{target.name}.",
+                suffix=".tmp",
+                dir=target.parent,
                 delete=False,
             ) as handle:
                 temporary = Path(handle.name)

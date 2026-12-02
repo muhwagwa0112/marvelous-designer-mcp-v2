@@ -2,6 +2,7 @@
 
 import importlib.util
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -224,7 +225,8 @@ def test_plugin_dispatches_trim_void_readback_and_fixture_builder(native, tmp_pa
     spec = importlib.util.spec_from_file_location("marvd_mcp.final_advanced_test", path)
     plugin = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(plugin)
-    monkeypatch.setattr(plugin.importlib, "import_module", load)
+    for module in ("pattern_api", "utility_api"):
+        monkeypatch.setitem(sys.modules, module, load(module))
     observe = plugin._prepare_postcondition(
         {
             "kind": "api",

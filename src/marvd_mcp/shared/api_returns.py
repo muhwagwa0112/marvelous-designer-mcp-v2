@@ -15,118 +15,191 @@ def exact_primary_path_returned(requested, returned):
     aliases or authorize a path. Root, reparse and file checks remain separate.
     """
     values = [returned] if type(returned) is str else returned
-    if (type(requested) is not str or not Path(requested).is_absolute()
-            or type(values) is not list or not values
-            or any(type(value) is not str for value in values)):
+    if (
+        type(requested) is not str
+        or not Path(requested).is_absolute()
+        or type(values) is not list
+        or not values
+        or any(type(value) is not str for value in values)
+    ):
         return False
     path = str(Path(os.path.abspath(requested)))
-    return any(Path(value).is_absolute()
-               and (value.replace("/", "\\") if os.name == "nt" else value) == path
-               for value in values)
+    return any(
+        Path(value).is_absolute()
+        and (value.replace("/", "\\") if os.name == "nt" else value) == path
+        for value in values
+    )
 
 
 # Reviewed signatures already recorded by fixture_profiles, builtins, graphics and
 # native MD 2026.1.149/219 manifests. A present function with another signature
 # remains unresolved. This table grants no execution authority or effect evidence.
 _SIGNATURES = {
-    **{("export_api", name): ("ArtifactSet", (
-        f"{name}(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]",))
-       for name in ("ExportFBXW", "ExportAlembicW")},
-    ("export_api", "ExportOBJW"): ("ArtifactSet", (
-        "ExportOBJW(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]",
-        # Observed in the signed MD 2026.1.237 runtime catalogue. This binding
-        # names the same native option DTO through its Python ApiTypes module.
-        "ExportOBJW(arg0: str, arg1: ApiTypes.ImportExportOption) -> List[str]",
-    )),
-    ("export_api", "ExportUSDW"): ("ArtifactSet", (
-        "ExportUSDW(arg0: str, arg1: Marvelous::ImportExportOption, arg2: Marvelous::ExportUSDOption) -> List[str]",)),
-    ("export_api", "ExportZPrjW"): ("NonEmptyPath", (
-        "ExportZPrjW(arg0: str, arg1: bool) -> str",)),
+    ("import_api", "ImportOBJW"): (
+        "BooleanSuccess",
+        ("ImportOBJW(arg0: str, arg1: Marvelous::ImportExportOption) -> bool",),
+    ),
+    **{
+        ("export_api", name): (
+            "ArtifactSet",
+            (f"{name}(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]",),
+        )
+        for name in ("ExportFBXW", "ExportAlembicW")
+    },
+    ("export_api", "ExportOBJW"): (
+        "ArtifactSet",
+        (
+            "ExportOBJW(arg0: str, arg1: Marvelous::ImportExportOption) -> List[str]",
+            # Observed in the signed MD 2026.1.237 runtime catalogue. This binding
+            # names the same native option DTO through its Python ApiTypes module.
+            "ExportOBJW(arg0: str, arg1: ApiTypes.ImportExportOption) -> List[str]",
+        ),
+    ),
+    ("export_api", "ExportUSDW"): (
+        "ArtifactSet",
+        (
+            'ExportUSDW(arg0: str, arg1: Marvelous::ImportExportOption, arg2: '
+            'Marvelous::ExportUSDOption) -> List[str]',
+        ),
+    ),
+    ("export_api", "ExportZPrjW"): ("NonEmptyPath", ("ExportZPrjW(arg0: str, arg1: bool) -> str",)),
     ("pattern_api", "CreatePatternWithPoints"): (
-        "NonNegativeIndex", ("CreatePatternWithPoints(arg0: List[Tuple[float, float, int]]) -> int",),
+        "NonNegativeIndex",
+        ("CreatePatternWithPoints(arg0: List[Tuple[float, float, int]]) -> int",),
     ),
     ("fabric_api", "AddFabric"): ("NonNegativeIndex", ("AddFabric(arg0: str) -> int",)),
     ("fabric_api", "AssignFabricToPattern"): (
-        "BooleanSuccess", ("AssignFabricToPattern(arg0: int, arg1: int, arg2: int) -> bool",),
+        "BooleanSuccess",
+        ("AssignFabricToPattern(arg0: int, arg1: int, arg2: int) -> bool",),
     ),
     ("fabric_api", "ReplaceFabric"): (
-        "BooleanSuccess", ("ReplaceFabric(arg0: int, arg1: str) -> bool",),
+        "BooleanSuccess",
+        ("ReplaceFabric(arg0: int, arg1: str) -> bool",),
     ),
     ("pattern_api", "ImportPatternJSON"): (
-        "BooleanSuccess", ("ImportPatternJSON(arg0: str) -> bool",),
+        "BooleanSuccess",
+        ("ImportPatternJSON(arg0: str) -> bool",),
     ),
     # Exact signatures in policy-preparation-probe-runtime.json. A true bool
     # alone establishes neither file bytes nor pattern/seam semantics.
     ("pattern_api", "ExportPatternJSON"): (
-        "BooleanSuccess", ("ExportPatternJSON(arg0: str) -> bool",),
+        "BooleanSuccess",
+        ("ExportPatternJSON(arg0: str) -> bool",),
     ),
     ("pattern_api", "ExportPatternCPX"): (
-        "BooleanSuccess", ("ExportPatternCPX(arg0: str) -> bool",),
+        "BooleanSuccess",
+        ("ExportPatternCPX(arg0: str) -> bool",),
     ),
     # Scalar SDK status only. Whole-scene readback is separately unavailable;
     # the native raw exchange entry quarantines these calls after entry.
     ("pattern_api", "ImportPatternCPX"): (
-        "BooleanSuccess", ("ImportPatternCPX(arg0: str) -> bool",),
+        "BooleanSuccess",
+        ("ImportPatternCPX(arg0: str) -> bool",),
     ),
     ("pattern_api", "ConvertPatternJSONToCPX"): (
-        "BooleanSuccess", ("ConvertPatternJSONToCPX(arg0: str, arg1: str) -> bool",),
+        "BooleanSuccess",
+        ("ConvertPatternJSONToCPX(arg0: str, arg1: str) -> bool",),
     ),
     ("pattern_api", "AddSeamlinePairGroup"): (
-        "BooleanSuccess", tuple(
-            "AddSeamlinePairGroup(" + ", ".join(
-                f"arg{i}: {'int' if i < count else 'bool'}" for i in range(count + 2)
-            ) + ") -> bool" for count in (4, 5, 6)
+        "BooleanSuccess",
+        tuple(
+            "AddSeamlinePairGroup("
+            + ", ".join(f"arg{i}: {'int' if i < count else 'bool'}" for i in range(count + 2))
+            + ") -> bool"
+            for count in (4, 5, 6)
         ),
     ),
     # Presence/signatures observed read-only on MD 2026.1.237. The status-code
     # meaning is the reviewed adapter contract; this is not effect verification.
     ("pattern_api", "AddSeamlinePairGroupPartial"): (
-        "ZeroSuccess", tuple(
-            "AddSeamlinePairGroupPartial(" + ", ".join(f"arg{i}: {kind}" for i, kind in enumerate(kinds)) + ") -> int"
+        "ZeroSuccess",
+        tuple(
+            "AddSeamlinePairGroupPartial("
+            + ", ".join(f"arg{i}: {kind}" for i, kind in enumerate(kinds))
+            + ") -> int"
             for kinds in (
                 ("int", "int", "float", "float", "bool", "int", "int", "float", "float", "bool"),
-                ("int", "int", "float", "float", "bool", "int", "int", "int", "float", "float", "bool"),
-                ("int", "int", "int", "float", "float", "bool", "int", "int", "int", "float", "float", "bool"),
+                (
+                    "int",
+                    "int",
+                    "float",
+                    "float",
+                    "bool",
+                    "int",
+                    "int",
+                    "int",
+                    "float",
+                    "float",
+                    "bool",
+                ),
+                (
+                    "int",
+                    "int",
+                    "int",
+                    "float",
+                    "float",
+                    "bool",
+                    "int",
+                    "int",
+                    "int",
+                    "float",
+                    "float",
+                    "bool",
+                ),
             )
         ),
     ),
     ("utility_api", "SetMaterialProperties"): (
-        "JSONStatusSuccess", (
-            "SetMaterialProperties(arg0: int, arg1: int, arg2: Marvelous::ObjectBrowserContextOptions, "
-            "arg3: Marvelous::MaterialPropertyOptions, arg4: Marvelous::MaterialPropertyOptions) -> str",
+        "JSONStatusSuccess",
+        (
+            'SetMaterialProperties(arg0: int, arg1: int, arg2: '
+            'Marvelous::ObjectBrowserContextOptions, '
+            'arg3: Marvelous::MaterialPropertyOptions, arg4: '
+            'Marvelous::MaterialPropertyOptions) -> str',
         ),
     ),
     ("utility_api", "AddGraphicStyleToPatternV2"): (
-        "JSONStatusSuccess", (
-            "AddGraphicStyleToPatternV2(arg0: int, arg1: int, arg2: float, arg3: float, arg4: float, "
+        "JSONStatusSuccess",
+        (
+            'AddGraphicStyleToPatternV2(arg0: int, arg1: int, arg2: float, arg3: float, '
+            'arg4: float, '
             "arg5: float, arg6: int, arg7: float, arg8: float) -> str",
         ),
     ),
     ("fabric_api", "SetFabricNameW"): (
-        "VoidReadback", ("SetFabricNameW(arg0: int, arg1: str) -> None",),
+        "VoidReadback",
+        ("SetFabricNameW(arg0: int, arg1: str) -> None",),
     ),
     ("pattern_api", "SetParticleDistanceOfPattern"): (
-        "VoidReadback", ("SetParticleDistanceOfPattern(arg0: int, arg1: float) -> None",),
+        "VoidReadback",
+        ("SetParticleDistanceOfPattern(arg0: int, arg1: float) -> None",),
     ),
     ("pattern_api", "SetPatternPieceGrainDirection"): (
-        "VoidReadback", ("SetPatternPieceGrainDirection(arg0: int, arg1: float) -> None",),
+        "VoidReadback",
+        ("SetPatternPieceGrainDirection(arg0: int, arg1: float) -> None",),
     ),
     ("pattern_api", "GetPatternCount"): (
-        "GetterValue", ("GetPatternCount() -> int",),
+        "GetterValue",
+        ("GetPatternCount() -> int",),
     ),
     ("pattern_api", "GetPatternPieceName"): (
-        "GetterValue", ("GetPatternPieceName(arg0: int) -> str",),
+        "GetterValue",
+        ("GetPatternPieceName(arg0: int) -> str",),
     ),
     ("pattern_api", "GetPatternLayer"): (
-        "GetterValue", ("GetPatternLayer(arg0: int) -> int",),
+        "GetterValue",
+        ("GetPatternLayer(arg0: int) -> int",),
     ),
     **{
         ("pattern_api", name): (
-            "VoidReadback", (f"{name}(arg0: int, arg1: {kind}) -> None",),
+            "VoidReadback",
+            (f"{name}(arg0: int, arg1: {kind}) -> None",),
         )
         for name, kind in (
-            ("SetPatternPieceName", "str"), ("SetPatternLayer", "int"),
-            ("SetPatternFreeze", "bool"), ("SetPatternHide3D", "bool"),
+            ("SetPatternPieceName", "str"),
+            ("SetPatternLayer", "int"),
+            ("SetPatternFreeze", "bool"),
+            ("SetPatternHide3D", "bool"),
             ("SetPatternStrengthen", "bool"),
         )
     },
@@ -137,32 +210,43 @@ def resolve_return_contract(module, function, signature_text):
     """Resolve only a code-owned exact native signature, independent of call expect."""
     rule, signatures = _SIGNATURES.get((module, function), ("Unresolved", ()))
     observed = {
-        re.sub(r"^\d+\.\s*", "", line.strip())
-        for line in (signature_text or "").splitlines()
+        re.sub(r"^\d+\.\s*", "", line.strip()) for line in (signature_text or "").splitlines()
     }
-    if (function.startswith(("Get", "Is")) and module in {
-            "pattern_api", "fabric_api", "utility_api", "export_api", "import_api"}
-            and any(line.startswith(function+"(") and " -> " in line for line in observed)):
+    if (
+        function.startswith(("Get", "Is"))
+        and module in {"pattern_api", "fabric_api", "utility_api", "export_api", "import_api"}
+        and any(line.startswith(function + "(") and " -> " in line for line in observed)
+    ):
         return "GetterValue"
     return rule if observed.intersection(signatures) else "Unresolved"
 
 
 def return_contract_available(module, function, rule):
-    return rule != "Unresolved" and (rule != "VoidReadback" or (module, function) in _SETTER_READBACKS)
+    return rule != "Unresolved" and (
+        rule != "VoidReadback" or (module, function) in _SETTER_READBACKS
+    )
 
 
 _SETTER_READBACKS = {
     ("pattern_api", "SetPatternPieceName"): (
-        "GetPatternPieceName", "GetPatternPieceName(arg0: int) -> str", "str",
+        "GetPatternPieceName",
+        "GetPatternPieceName(arg0: int) -> str",
+        "str",
     ),
     ("pattern_api", "SetPatternLayer"): (
-        "GetPatternLayer", "GetPatternLayer(arg0: int) -> int", "int",
+        "GetPatternLayer",
+        "GetPatternLayer(arg0: int) -> int",
+        "int",
     ),
     ("pattern_api", "SetParticleDistanceOfPattern"): (
-        "GetParticleDistanceOfPattern", "GetParticleDistanceOfPattern(arg0: int) -> float", "float",
+        "GetParticleDistanceOfPattern",
+        "GetParticleDistanceOfPattern(arg0: int) -> float",
+        "float",
     ),
     ("pattern_api", "SetPatternPieceGrainDirection"): (
-        "GetPatternPieceGrainDirection", "GetPatternPieceGrainDirection(arg0: int) -> float", "float",
+        "GetPatternPieceGrainDirection",
+        "GetPatternPieceGrainDirection(arg0: int) -> float",
+        "float",
     ),
 }
 
@@ -195,16 +279,21 @@ def verify_void_return(operation, value, rule, import_module, invoke):
         import math
 
         good = (
-            type(observed) in (int, float) and type(expected) in (int, float)
-            and math.isfinite(observed) and math.isfinite(expected)
+            type(observed) in (int, float)
+            and type(expected) in (int, float)
+            and math.isfinite(observed)
+            and math.isfinite(expected)
             and math.isclose(observed, expected, rel_tol=1e-6, abs_tol=1e-6)
         )
     else:
         good = type(observed).__name__ == kind and type(expected).__name__ == kind
         good = good and observed == expected
     return {
-        "state": "passed" if good else "failed", "getter": getter,
-        "target": target, "expected": expected, "observed": observed,
+        "state": "passed" if good else "failed",
+        "getter": getter,
+        "target": target,
+        "expected": expected,
+        "observed": observed,
         "reason_code": None if good else "READBACK_MISMATCH",
     }
 
@@ -231,9 +320,7 @@ def evaluate_api_return(value, rule):
     if rule == "BooleanSuccess":
         if type(value) is not bool:
             return _result("unknown", "RETURN_TYPE_MISMATCH")
-        return _result(
-            "success" if value else "failed", None if value else "API_REPORTED_FAILURE"
-        )
+        return _result("success" if value else "failed", None if value else "API_REPORTED_FAILURE")
     if rule == "NonNegativeIndex":
         if type(value) is not int:  # bool is deliberately excluded
             return _result("unknown", "RETURN_TYPE_MISMATCH")
@@ -250,9 +337,7 @@ def evaluate_api_return(value, rule):
         if type(value) is not str:
             return _result("unknown", "RETURN_TYPE_MISMATCH")
         valid = bool(value.strip()) and "\x00" not in value
-        return _result(
-            "success" if valid else "failed", None if valid else "EMPTY_RETURN_PATH"
-        )
+        return _result("success" if valid else "failed", None if valid else "EMPTY_RETURN_PATH")
     if rule == "ArtifactSet":
         if type(value) not in (list, tuple):
             return _result("unknown", "RETURN_TYPE_MISMATCH")
@@ -274,9 +359,7 @@ def evaluate_api_return(value, rule):
                 paths.append(child)
             else:
                 return _result("failed", "INVALID_ARTIFACT_PATH")
-        return _result(
-            "success" if paths else "failed", None if paths else "EMPTY_ARTIFACT_SET"
-        )
+        return _result("success" if paths else "failed", None if paths else "EMPTY_ARTIFACT_SET")
     if rule == "VoidReadback":
         if value is not None:
             return _result("unknown", "RETURN_TYPE_MISMATCH")

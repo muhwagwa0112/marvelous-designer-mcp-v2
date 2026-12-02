@@ -140,9 +140,13 @@ def build_domain_factories(bridge):
             inspectors=inspectors,
             normalize_identical_mtl=config.get('normalize_identical_mtl', False),
             quality_observer=(
-                (lambda mesh, context: bridge.observation_adapters[config['quality_observer']](
-                    session, mesh, context
-                )) if config.get('quality_observer') in bridge.observation_adapters else None
+                (
+                    lambda mesh, context: bridge.observation_adapters[config['quality_observer']](
+                        session, mesh, context
+                    )
+                )
+                if config.get('quality_observer') in bridge.observation_adapters
+                else None
             ),
         )
 

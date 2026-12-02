@@ -3,6 +3,7 @@
 Hashes establish the input file version only. They establish neither material
 appearance/physics semantics nor native assignment or consumer equivalence.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -32,6 +33,7 @@ def _observe(path, *, remaining):
     checksum, size = hashlib.sha256(), 0
     with resolved.open("rb") as stream:
         import os
+
         opened = os.fstat(stream.fileno())
         if _identity(opened) != _identity(before):
             raise ValueError("GARMENT_ASSET_CHANGED_DURING_OBSERVATION")
@@ -42,8 +44,11 @@ def _observe(path, *, remaining):
             checksum.update(block)
         if _identity(os.fstat(stream.fileno())) != _identity(before):
             raise ValueError("GARMENT_ASSET_CHANGED_DURING_OBSERVATION")
-    if (size != before.st_size or _identity(resolved.stat()) != _identity(before)
-            or supplied.resolve(strict=True) != resolved):
+    if (
+        size != before.st_size
+        or _identity(resolved.stat()) != _identity(before)
+        or supplied.resolve(strict=True) != resolved
+    ):
         raise ValueError("GARMENT_ASSET_CHANGED_DURING_OBSERVATION")
     return {"resolved_path": str(resolved), "size": size, "sha256": checksum.hexdigest()}
 
@@ -58,19 +63,37 @@ def observe_garment_assets(spec):
     remaining = MAX_TOTAL_BYTES
     count = sum(1 + len(material.textures) for material in spec.materials)
     if count > MAX_FILES:
-        return {"assets": [], "diagnostics": [{"feature": "materials.sources",
-            "target": spec.garment_id, "reason_code": "GARMENT_ASSET_OBSERVATION_COUNT_LIMIT"}]}
+        return {
+            "assets": [],
+            "diagnostics": [
+                {
+                    "feature": "materials.sources",
+                    "target": spec.garment_id,
+                    "reason_code": "GARMENT_ASSET_OBSERVATION_COUNT_LIMIT",
+                }
+            ],
+        }
     for material in spec.materials:
         declarations = [("material", material.asset_path, material.asset_sha256, None)]
-        declarations.extend(("texture", texture.path, texture.sha256, texture)
-                            for texture in material.textures)
+        declarations.extend(
+            ("texture", texture.path, texture.sha256, texture) for texture in material.textures
+        )
         for role, path, expected, texture in declarations:
-            row = {"material_id": material.id, "role": role, "path": path,
-                   "expected_sha256": expected, "availability": "unavailable",
-                   "native_verified": False, "validation_scope": "declared_source_bytes_only"}
+            row = {
+                "material_id": material.id,
+                "role": role,
+                "path": path,
+                "expected_sha256": expected,
+                "availability": "unavailable",
+                "native_verified": False,
+                "validation_scope": "declared_source_bytes_only",
+            }
             if texture is not None:
-                row.update(semantic=texture.semantic, color_space=texture.color_space,
-                           tangent_convention=texture.tangent_convention)
+                row.update(
+                    semantic=texture.semantic,
+                    color_space=texture.color_space,
+                    tangent_convention=texture.tangent_convention,
+                )
             try:
                 # Same literal source path is read once per observation, even
                 # when multiple panels/materials declare the same bytes.
@@ -83,11 +106,23 @@ def observe_garment_assets(spec):
                     raise ValueError("GARMENT_ASSET_SOURCE_HASH_CHANGED")
                 row["declared_hash_matched"] = True
             except (ValueError, OSError, RuntimeError) as error:
-                reason = str(error) if isinstance(error, ValueError) else (
-                    "GARMENT_ASSET_SOURCE_MISSING" if isinstance(error, FileNotFoundError)
-                    else "GARMENT_ASSET_SOURCE_UNREADABLE")
+                reason = (
+                    str(error)
+                    if isinstance(error, ValueError)
+                    else (
+                        "GARMENT_ASSET_SOURCE_MISSING"
+                        if isinstance(error, FileNotFoundError)
+                        else "GARMENT_ASSET_SOURCE_UNREADABLE"
+                    )
+                )
                 row.update(reason_code=reason, declared_hash_matched=False)
-                diagnostics.append({"feature": "materials." + role + ".source",
-                                    "target": material.id, "reason_code": reason, "path": path})
+                diagnostics.append(
+                    {
+                        "feature": "materials." + role + ".source",
+                        "target": material.id,
+                        "reason_code": reason,
+                        "path": path,
+                    }
+                )
             assets.append(row)
     return {"assets": assets, "diagnostics": diagnostics}

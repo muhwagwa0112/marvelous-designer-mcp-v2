@@ -148,20 +148,20 @@ def validate_request(
     now: float | None = None,
 ) -> dict[str, Any]:
     fields = {
-            "protocol_version",
-            "request_id",
-            "session_id",
-            "instance",
-            "document_id",
-            "transaction_id",
-            "prepared_action_id",
-            "plan_sha256",
-            "config_sha256",
-            "contract_sha256",
-            "deadline_at",
-            "operation",
-            "signature",
-        }
+        "protocol_version",
+        "request_id",
+        "session_id",
+        "instance",
+        "document_id",
+        "transaction_id",
+        "prepared_action_id",
+        "plan_sha256",
+        "config_sha256",
+        "contract_sha256",
+        "deadline_at",
+        "operation",
+        "signature",
+    }
     if isinstance(value, dict) and "native_call_budget" in value:
         fields.add("native_call_budget")
     _fields(value, fields)
@@ -190,7 +190,11 @@ def validate_request(
 
 def correlation(request: Mapping[str, Any]) -> dict[str, Any]:
     return {
-        **({"native_call_budget": request["native_call_budget"]} if "native_call_budget" in request else {}),
+        **(
+            {"native_call_budget": request["native_call_budget"]}
+            if "native_call_budget" in request
+            else {}
+        ),
         **{
             key: request[key]
             for key in (
@@ -213,25 +217,28 @@ def correlation(request: Mapping[str, Any]) -> dict[str, Any]:
 
 def validate_result(result: Any, request_id: str) -> None:
     fields = {
-            "protocol_version",
-            "request_id",
-            "transport_state",
-            "api_outcome",
-            "postcondition_state",
-            "effect_state",
-            "native_started",
-            "reason_code",
-            "result",
-            "evidence_origin",
-            "artifacts",
-        }
+        "protocol_version",
+        "request_id",
+        "transport_state",
+        "api_outcome",
+        "postcondition_state",
+        "effect_state",
+        "native_started",
+        "reason_code",
+        "result",
+        "evidence_origin",
+        "artifacts",
+    }
     if isinstance(result, dict) and "native_call_budget" in result:
         fields.add("native_call_budget")
     _fields(result, fields)
     if "native_call_budget" in result:
         from .native_call_budget import validate_report
+
         try:
-            validate_report(result["native_call_budget"], limit=result["native_call_budget"].get("limit"))
+            validate_report(
+                result["native_call_budget"], limit=result["native_call_budget"].get("limit")
+            )
         except (ValueError, AttributeError) as error:
             raise ProtocolError("NATIVE_JOB_BUDGET_REPORT_INVALID") from error
     if type(result["protocol_version"]) is not int or result["protocol_version"] != 3:
@@ -297,9 +304,26 @@ def validate_receipt(value: Any, request: dict[str, Any], secret: bytes) -> dict
 def validate_native_budget_request(value):
     """Opt-in exact parent scope; no budget fields enter SDK kwargs."""
     from .native_call_budget import CONTRACT
-    _fields(value, {"contract", "parent_job_id", "parent_limit", "sequence", "limit", "previous_receipt_sha256"})
-    if (value["contract"] != CONTRACT or any(type(value[key]) is not int or value[key] < 0
-            for key in ("parent_limit", "sequence", "limit")) or value["limit"] > value["parent_limit"]):
+
+    _fields(
+        value,
+        {
+            "contract",
+            "parent_job_id",
+            "parent_limit",
+            "sequence",
+            "limit",
+            "previous_receipt_sha256",
+        },
+    )
+    if (
+        value["contract"] != CONTRACT
+        or any(
+            type(value[key]) is not int or value[key] < 0
+            for key in ("parent_limit", "sequence", "limit")
+        )
+        or value["limit"] > value["parent_limit"]
+    ):
         raise ProtocolError("NATIVE_JOB_BUDGET_SCOPE_INVALID")
     strict_uuid(value["parent_job_id"])
     if value["sequence"] == 0:
@@ -316,6 +340,7 @@ def validate_native_budget_result(result, request):
             raise ProtocolError("NATIVE_JOB_BUDGET_UNREQUESTED_REPORT")
         return
     from .native_call_budget import validate_report
+
     scope = validate_native_budget_request(request["native_call_budget"])
     try:
         validate_report(result.get("native_call_budget"), limit=scope["limit"])

@@ -13,19 +13,40 @@ from marvd_mcp.project_state import parse_pattern_state, project_state
 
 
 def pattern_block(
-    name: str, *, pressure=0.0, shrink=1.0, layer=0, active=True, solid=False, frozen=False,
+    name: str,
+    *,
+    pressure=0.0,
+    shrink=1.0,
+    layer=0,
+    active=True,
+    solid=False,
+    frozen=False,
     collision=2.5,
 ) -> bytes:
     return (
-        b"Element\x0b" + b"qsName" + name.encode() + b"qsTrimTypeUTF8None"
+        b"Element\x0b"
+        + b"qsName"
+        + name.encode()
+        + b"qsTrimTypeUTF8None"
         + b"listPoint\x00\x00\x00\x00"
-        + b"fPressure" + struct.pack("<f", pressure)
-        + b"fLu" + struct.pack("<f", shrink) + b"fLv" + struct.pack("<f", 1.0)
-        + b"iLayer" + struct.pack("<i", layer)
-        + b"bActive" + bytes([active]) + b"bSolidified" + bytes([solid])
-        + b"bFreeze" + bytes([frozen])
-        + b"fAdditionalCollisionThickness" + struct.pack("<f", collision)
-        + b"fSolidifyIntensity" + struct.pack("<f", 0.0)
+        + b"fPressure"
+        + struct.pack("<f", pressure)
+        + b"fLu"
+        + struct.pack("<f", shrink)
+        + b"fLv"
+        + struct.pack("<f", 1.0)
+        + b"iLayer"
+        + struct.pack("<i", layer)
+        + b"bActive"
+        + bytes([active])
+        + b"bSolidified"
+        + bytes([solid])
+        + b"bFreeze"
+        + bytes([frozen])
+        + b"fAdditionalCollisionThickness"
+        + struct.pack("<f", collision)
+        + b"fSolidifyIntensity"
+        + struct.pack("<f", 0.0)
     )
 
 

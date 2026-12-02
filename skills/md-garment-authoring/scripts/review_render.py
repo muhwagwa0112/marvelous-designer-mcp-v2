@@ -1,4 +1,5 @@
 """Compatibility launcher for the fixed packaged Blender program."""
+
 import runpy
 import sys
 from pathlib import Path

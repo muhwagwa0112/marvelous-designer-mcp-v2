@@ -12,8 +12,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from fractions import Fraction
 
-__all__ = ["measure_surface_clearance", "surface_clearance", "measure_self_collision",
-           "measure_partition_self_collision"]
+__all__ = [
+    "measure_surface_clearance",
+    "surface_clearance",
+    "measure_self_collision",
+    "measure_partition_self_collision",
+]
 _EPS = 64 * sys.float_info.epsilon
 _MAX_VERTICES = 250_000
 _MAX_TRIANGLES = 250_000
@@ -463,21 +467,28 @@ def _outside(point, avatar, budget):
 def _focused_faces(partitions, focused_faces):
     if focused_faces is None:
         return None
-    if (type(focused_faces) is not dict or not focused_faces
-            or not set(focused_faces) <= set(partitions)):
+    if (
+        type(focused_faces) is not dict
+        or not focused_faces
+        or not set(focused_faces) <= set(partitions)
+    ):
         raise _Unavailable("COLLISION_REGION_FACE_MAPPING_INVALID")
     selected = {}
     for name, faces in focused_faces.items():
-        if (type(faces) not in (list, tuple, set, frozenset) or not faces
-                or any(type(i) is not int or not 0 <= i < len(partitions[name]["faces"]) for i in faces)
-                or len(set(faces)) != len(faces)):
+        if (
+            type(faces) not in (list, tuple, set, frozenset)
+            or not faces
+            or any(type(i) is not int or not 0 <= i < len(partitions[name]["faces"]) for i in faces)
+            or len(set(faces)) != len(faces)
+        ):
             raise _Unavailable("COLLISION_REGION_FACE_MAPPING_INVALID")
         selected[name] = set(faces)
     return selected
 
 
-def measure_surface_clearance(garment_partitions, avatar_mesh, *, max_work=_MAX_WORK,
-                              focused_faces=None):
+def measure_surface_clearance(
+    garment_partitions, avatar_mesh, *, max_work=_MAX_WORK, focused_faces=None
+):
     """Return clear=True/False/None, complete counts, scope and a failure witness."""
     result = {
         "clear": None,
@@ -550,9 +561,13 @@ def measure_surface_clearance(garment_partitions, avatar_mesh, *, max_work=_MAX_
         )
         entries = list(garments.items())
         for name, mesh in entries:
-            hit = _pairs(mesh, avatar, budget,
-                         focus_a=focused.get(name, set()) if focused is not None else None,
-                         focus_b=set())
+            hit = _pairs(
+                mesh,
+                avatar,
+                budget,
+                focus_a=focused.get(name, set()) if focused is not None else None,
+                focus_b=set(),
+            )
             if hit:
                 result.update(
                     clear=False,
@@ -563,9 +578,14 @@ def measure_surface_clearance(garment_partitions, avatar_mesh, *, max_work=_MAX_
                 return result
         for i, (name, mesh) in enumerate(entries):
             for other_name, other in entries[i + 1 :]:
-                hit = _pairs(mesh, other, budget, shared_boundaries=True,
-                             focus_a=focused.get(name, set()) if focused is not None else None,
-                             focus_b=focused.get(other_name, set()) if focused is not None else None)
+                hit = _pairs(
+                    mesh,
+                    other,
+                    budget,
+                    shared_boundaries=True,
+                    focus_a=focused.get(name, set()) if focused is not None else None,
+                    focus_b=focused.get(other_name, set()) if focused is not None else None,
+                )
                 if hit:
                     result.update(
                         clear=False,
@@ -576,8 +596,15 @@ def measure_surface_clearance(garment_partitions, avatar_mesh, *, max_work=_MAX_
                     return result
         result["proper_surface_intersections_clear"] = True
         for name, mesh in entries:
-            used = None if focused is None else {
-                vertex for face in focused.get(name, ()) for vertex in garment_partitions[name]["faces"][face]}
+            used = (
+                None
+                if focused is None
+                else {
+                    vertex
+                    for face in focused.get(name, ())
+                    for vertex in garment_partitions[name]["faces"][face]
+                }
+            )
             for i, point in enumerate(mesh.vertices):
                 if used is not None and i not in used:
                     continue
@@ -609,19 +636,32 @@ def measure_partition_self_collision(partitions, *, max_work=_MAX_WORK, focused_
     explicitly supplied in-panel source-face masks are carried into the joint
     BVH; seam adjacency is never inferred from coincident coordinates.
     """
-    unavailable = {"clear": None, "reason_code": "GARMENT_PARTITIONS_INVALID",
-                   "scope": "all_partition_nonadjacent_thin_triangles",
-                   "witness": None, "work_items": 0}
-    if (type(partitions) is not dict or not 1 <= len(partitions) <= 128
-            or any(type(name) is not str or not name.strip() for name in partitions)):
+    unavailable = {
+        "clear": None,
+        "reason_code": "GARMENT_PARTITIONS_INVALID",
+        "scope": "all_partition_nonadjacent_thin_triangles",
+        "witness": None,
+        "work_items": 0,
+    }
+    if (
+        type(partitions) is not dict
+        or not 1 <= len(partitions) <= 128
+        or any(type(name) is not str or not name.strip() for name in partitions)
+    ):
         return unavailable
     vertices, faces, masks, locators = [], [], [], []
     try:
-        if any(type(mesh) is not dict or type(mesh.get("vertices")) not in (list, tuple)
-               or type(mesh.get("faces")) not in (list, tuple) for mesh in partitions.values()):
+        if any(
+            type(mesh) is not dict
+            or type(mesh.get("vertices")) not in (list, tuple)
+            or type(mesh.get("faces")) not in (list, tuple)
+            for mesh in partitions.values()
+        ):
             raise _Unavailable("TRIANGLE_MESH_SHAPE_INVALID")
-        if (sum(len(mesh["vertices"]) for mesh in partitions.values()) > _MAX_VERTICES
-                or sum(len(mesh["faces"]) for mesh in partitions.values()) > _MAX_TRIANGLES):
+        if (
+            sum(len(mesh["vertices"]) for mesh in partitions.values()) > _MAX_VERTICES
+            or sum(len(mesh["faces"]) for mesh in partitions.values()) > _MAX_TRIANGLES
+        ):
             raise _Unavailable("GEOMETRY_TOTAL_SIZE_LIMIT")
         focused = _focused_faces(partitions, focused_faces)
         selected = set() if focused is not None else None
@@ -632,8 +672,11 @@ def measure_partition_self_collision(partitions, *, max_work=_MAX_WORK, focused_
             if not mesh["vertices"] or not mesh["faces"]:
                 raise _Unavailable("TRIANGLE_MESH_SIZE_LIMIT")
             for face in mesh["faces"]:
-                if (type(face) not in (list, tuple) or len(face) != 3
-                        or any(type(i) is not int or not 0 <= i < len(mesh["vertices"]) for i in face)):
+                if (
+                    type(face) not in (list, tuple)
+                    or len(face) != 3
+                    or any(type(i) is not int or not 0 <= i < len(mesh["vertices"]) for i in face)
+                ):
                     raise _Unavailable("FINITE_TRIANGLES_REQUIRED")
                 faces.append([vertex_offset + i for i in face])
             vertices.extend(mesh["vertices"])
@@ -641,15 +684,24 @@ def measure_partition_self_collision(partitions, *, max_work=_MAX_WORK, focused_
             for pair in mesh.get("allowed_contacts", ()):
                 if len(masks) >= _MAX_TRIANGLES:
                     raise _Unavailable("CONTACT_MASK_SIZE_LIMIT")
-                if (type(pair) not in (list, tuple) or len(pair) != 2
-                        or any(type(i) is not int or not 0 <= i < len(mesh["faces"]) for i in pair)):
+                if (
+                    type(pair) not in (list, tuple)
+                    or len(pair) != 2
+                    or any(type(i) is not int or not 0 <= i < len(mesh["faces"]) for i in pair)
+                ):
                     raise _Unavailable("CONTACT_MASK_INVALID")
                 masks.append(tuple(face_offset + i for i in pair))
-        result = measure_self_collision({"vertices": vertices, "faces": faces},
-                                        allowed_contacts=masks, max_work=max_work,
-                                        focused_faces=selected)
-        result["scope"] = (unavailable["scope"] if selected is None else
-                           "selected_region_against_all_nonadjacent_thin_triangles")
+        result = measure_self_collision(
+            {"vertices": vertices, "faces": faces},
+            allowed_contacts=masks,
+            max_work=max_work,
+            focused_faces=selected,
+        )
+        result["scope"] = (
+            unavailable["scope"]
+            if selected is None
+            else "selected_region_against_all_nonadjacent_thin_triangles"
+        )
         if result["witness"] is not None:
             result["witness"] = {key: locators[index] for key, index in result["witness"].items()}
         return result
@@ -659,17 +711,29 @@ def measure_partition_self_collision(partitions, *, max_work=_MAX_WORK, focused_
 
 def measure_self_collision(mesh, *, allowed_contacts=(), max_work=_MAX_WORK, focused_faces=None):
     """Nonadjacent triangle intersections, with explicit source-face contact masks."""
-    result = {"clear": None, "reason_code": None, "witness": None,
-              "scope": "nonadjacent_thin_triangles", "work_items": 0}
+    result = {
+        "clear": None,
+        "reason_code": None,
+        "witness": None,
+        "scope": "nonadjacent_thin_triangles",
+        "work_items": 0,
+    }
     budget = _Budget(max_work)
     try:
         if type(max_work) is not int or not 1 <= max_work <= _MAX_WORK:
             raise _Unavailable("GEOMETRY_WORK_LIMIT_INVALID")
         masks = {tuple(sorted(pair)) for pair in allowed_contacts}
         source = _Mesh(mesh)
-        focused = _focused_faces({"mesh": mesh}, {"mesh": focused_faces})["mesh"] if focused_faces is not None else None
-        if any(len(pair) != 2 or any(type(i) is not int or not 0 <= i < len(source.triangles)
-                                    for i in pair) for pair in masks):
+        focused = (
+            _focused_faces({"mesh": mesh}, {"mesh": focused_faces})["mesh"]
+            if focused_faces is not None
+            else None
+        )
+        if any(
+            len(pair) != 2
+            or any(type(i) is not int or not 0 <= i < len(source.triangles) for i in pair)
+            for pair in masks
+        ):
             raise _Unavailable("CONTACT_MASK_INVALID")
         for i, triangle in enumerate(source.triangles):
             pending = [source.tree]
@@ -685,12 +749,19 @@ def measure_self_collision(mesh, *, allowed_contacts=(), max_work=_MAX_WORK, foc
                     if focused is not None and i not in focused and j not in focused:
                         continue
                     other = source.triangles[j]
-                    if j <= i or set(triangle.indices).intersection(other.indices) or (i, j) in masks:
+                    if (
+                        j <= i
+                        or set(triangle.indices).intersection(other.indices)
+                        or (i, j) in masks
+                    ):
                         continue
                     kind = _triangle_intersection(triangle, other, budget)
                     if kind == 1:
-                        result.update(clear=False, reason_code="CLOTH_SELF_INTERSECTION",
-                                      witness={"triangle_a": i, "triangle_b": j})
+                        result.update(
+                            clear=False,
+                            reason_code="CLOTH_SELF_INTERSECTION",
+                            witness={"triangle_a": i, "triangle_b": j},
+                        )
                         return result
                     if kind == 2:
                         raise _Unavailable("SELF_CONTACT_UNRESOLVED")

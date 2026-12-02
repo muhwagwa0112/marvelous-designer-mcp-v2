@@ -4,11 +4,12 @@ The same measured, installed native_feature_program_v1 is used by generation
 and by this reader. A mutation's return value is not a readback. An unsupported
 dependency is rejected while preparing the frozen plan, before project reopen.
 """
+
 from __future__ import annotations
 
-from copy import deepcopy
 import json
 import math
+from copy import deepcopy
 from pathlib import Path
 
 from marvd_mcp.artifacts.paths import InspectionLimits, checked_path, file_record
@@ -24,55 +25,77 @@ def require(value, reason):
 def compile_read_tail(session, bundle, state):
     """Return actual api/native_json/assert/project instructions, never setters."""
     program, qualification = qualify_program(session, bundle, state["program_id"])
-    require(state["state"] == "verified" and state["program_sha256"] == digest(program)
-            and state["input_sha256"] == digest(state["inputs"]),
-            "FINALIZER_FEATURE_PROGRAM_ORIGINAL_CHANGED")
+    require(
+        state["state"] == "verified"
+        and state["program_sha256"] == digest(program)
+        and state["input_sha256"] == digest(state["inputs"]),
+        "FINALIZER_FEATURE_PROGRAM_ORIGINAL_CHANGED",
+    )
     definitions = {step["as"]: i for i, step in enumerate(program["steps"]) if step.get("as")}
     projects = [i for i, step in enumerate(program["steps"]) if step["kind"] == "project"]
     require(len(projects) == 1, "FINALIZER_FEATURE_SINGLE_PROJECTION_REQUIRED")
     needed, visiting = set(), set()
+
     def include(index):
         require(index not in visiting, "FINALIZER_FEATURE_DEPENDENCY_CYCLE")
         if index in needed:
             return
         visiting.add(index)
         step = program["steps"][index]
-        require(step["kind"] in {"api", "native_json", "project"},
-                "FINALIZER_READBACK_DEPENDS_ON_EDIT_OR_WRITE")
+        require(
+            step["kind"] in {"api", "native_json", "project"},
+            "FINALIZER_READBACK_DEPENDS_ON_EDIT_OR_WRITE",
+        )
         if step["kind"] == "api":
             op = step["operation"]
             binding = session.bridge.bindings.get(op["capability_id"])
             require(type(binding) is dict, "FINALIZER_FEATURE_READ_BINDING_MISSING")
-            read = set(binding["effects"]) == {"scene_read"} and binding["return_rule"] == "GetterValue"
+            read = (
+                set(binding["effects"]) == {"scene_read"}
+                and binding["return_rule"] == "GetterValue"
+            )
             file_read = (op["module"], op["function"]) == ("pattern_api", "ExportPatternJSON")
             require(read or file_read, "FINALIZER_FEATURE_PROJECTION_DEPENDS_ON_MUTATION")
         if step["kind"] == "native_json" and step["encoding"] == "native_file":
             path = resolve(step["value"], {"input": state["inputs"]})
-            producers = [j for j, candidate in enumerate(program["steps"][:index])
+            producers = [
+                j
+                for j, candidate in enumerate(program["steps"][:index])
                 if candidate["kind"] == "api"
                 and candidate["operation"].get("module") == "pattern_api"
                 and candidate["operation"].get("function") == "ExportPatternJSON"
                 and references(candidate["operation"]) <= {"input"}
-                and resolve(candidate["operation"], {"input": state["inputs"]})["args"][0] == path]
+                and resolve(candidate["operation"], {"input": state["inputs"]})["args"][0] == path
+            ]
             require(len(producers) == 1, "FINALIZER_FEATURE_FILE_PRODUCER_AMBIGUOUS")
             include(producers[0])
         for symbol in references(step) - {"input"}:
-            require(symbol in definitions and definitions[symbol] < index,
-                    "FINALIZER_FEATURE_READBACK_NOT_CLOSED")
+            require(
+                symbol in definitions and definitions[symbol] < index,
+                "FINALIZER_FEATURE_READBACK_NOT_CLOSED",
+            )
             include(definitions[symbol])
         visiting.remove(index)
         needed.add(index)
+
     include(projects[0])
     # Assertions whose actual dependencies are all in the retained read tail are
     # re-evaluated. An initial pre-mutation assertion is not rerun after reopen.
     for i, step in enumerate(program["steps"]):
-        if step["kind"] == "assert" and all(name == "input" or definitions.get(name) in needed
-                                             for name in references(step)):
+        if step["kind"] == "assert" and all(
+            name == "input" or definitions.get(name) in needed for name in references(step)
+        ):
             needed.add(i)
-    require(any(program["steps"][i]["kind"] == "api" for i in needed),
-            "FINALIZER_FEATURE_NATIVE_READBACK_REQUIRED")
-    return {"program_id": state["program_id"], "program_sha256": digest(program),
-        "qualification": qualification, "steps": [(i, deepcopy(program["steps"][i])) for i in sorted(needed)]}
+    require(
+        any(program["steps"][i]["kind"] == "api" for i in needed),
+        "FINALIZER_FEATURE_NATIVE_READBACK_REQUIRED",
+    )
+    return {
+        "program_id": state["program_id"],
+        "program_sha256": digest(program),
+        "qualification": qualification,
+        "steps": [(i, deepcopy(program["steps"][i])) for i in sorted(needed)],
+    }
 
 
 def rebound_inputs(state, *, indices, catalogue, output_root):
@@ -94,8 +117,10 @@ def plan_read_tail(tail, inputs, *, root, key):
     for index, step in tail["steps"]:
         if step["kind"] != "api":
             continue
-        require(references(step["operation"]) <= {"input"},
-                "FINALIZER_FEATURE_OPERATION_ADDRESS_NOT_STATIC")
+        require(
+            references(step["operation"]) <= {"input"},
+            "FINALIZER_FEATURE_OPERATION_ADDRESS_NOT_STATIC",
+        )
         op = resolve(step["operation"], symbols)
         original_path = None
         if (op["module"], op["function"]) == ("pattern_api", "ExportPatternJSON"):
@@ -119,17 +144,25 @@ def read_tail(port, tail, inputs, planned, *, read_original=False):
         actual = set().union(*(provenance.get(name, set()) for name in deps))
         if kind == "api":
             op = operations[index]
-            if (op["function"] == "ExportPatternJSON" and not read_original
-                    and not getattr(port, "has_original", lambda op: False)(op)):
-                path = checked_path(Path(op["args"][0]), tuple(port.bridge.output_roots), must_exist=False)
+            if (
+                op["function"] == "ExportPatternJSON"
+                and not read_original
+                and not getattr(port, "has_original", lambda op: False)(op)
+            ):
+                path = checked_path(
+                    Path(op["args"][0]), tuple(port.bridge.output_roots), must_exist=False
+                )
                 path.parent.mkdir(parents=True, exist_ok=True)
                 require(not path.exists(), "FINALIZER_FEATURE_FILE_ALREADY_EXISTS_OBSERVE_ONLY")
             result = port.call(op, timeout=min(120, step.get("timeout_seconds", 30)))
-            require(result["transport_state"] == "responded" and result["api_outcome"] == "success"
-                    and result["native_started"] is True
-                    and result["effect_state"] in {"none", "applied"}
-                    and result["postcondition_state"] in {"passed", "not_applicable"},
-                    "FINALIZER_FEATURE_READ_UNSETTLED_OBSERVE_ONLY")
+            require(
+                result["transport_state"] == "responded"
+                and result["api_outcome"] == "success"
+                and result["native_started"] is True
+                and result["effect_state"] in {"none", "applied"}
+                and result["postcondition_state"] in {"passed", "not_applicable"},
+                "FINALIZER_FEATURE_READ_UNSETTLED_OBSERVE_ONLY",
+            )
             value = NativeCodec().decode(result["result"])
             if type(value) is dict and "native_return" in value:
                 value = value["native_return"]
@@ -140,8 +173,13 @@ def read_tail(port, tail, inputs, planned, *, read_original=False):
                 artifact = file_record(path, InspectionLimits())
                 # The patch installs an artifact authority for this exact export;
                 # the signed receipt, not file presence, establishes its origin.
-                require(any(a.get("path") == str(path) and a.get("sha256") == artifact["sha256"]
-                            for a in result["artifacts"]), "FINALIZER_FEATURE_SIGNED_JSON_ARTIFACT_REQUIRED")
+                require(
+                    any(
+                        a.get("path") == str(path) and a.get("sha256") == artifact["sha256"]
+                        for a in result["artifacts"]
+                    ),
+                    "FINALIZER_FEATURE_SIGNED_JSON_ARTIFACT_REQUIRED",
+                )
                 artifacts.append(artifact)
                 files_by_original_path[original_paths[index]] = (artifact, result["request_id"])
                 # ExportPatternJSON's native bool is retained as the API result.
@@ -160,8 +198,10 @@ def read_tail(port, tail, inputs, planned, *, read_original=False):
                 actual.add(request_id)
                 value = json.loads(Path(source["path"]).read_bytes())
             else:
-                require(step["encoding"] == "native_mapping" and type(value) is dict,
-                        "FINALIZER_FEATURE_JSON_ENCODING_UNQUALIFIED")
+                require(
+                    step["encoding"] == "native_mapping" and type(value) is dict,
+                    "FINALIZER_FEATURE_JSON_ENCODING_UNQUALIFIED",
+                )
             require(actual, "FINALIZER_FEATURE_NATIVE_JSON_ORIGIN_REQUIRED")
         elif kind == "assert":
             require(actual, "FINALIZER_FEATURE_ASSERTION_NATIVE_SOURCE_REQUIRED")
@@ -169,11 +209,19 @@ def read_tail(port, tail, inputs, planned, *, read_original=False):
             expected = resolve(step["expected"], symbols)
             tolerance = step.get("absolute_tolerance")
             if tolerance is None:
-                require(canonical_bytes(value) == canonical_bytes(expected), "FINALIZER_FEATURE_READBACK_MISMATCH")
+                require(
+                    canonical_bytes(value) == canonical_bytes(expected),
+                    "FINALIZER_FEATURE_READBACK_MISMATCH",
+                )
             else:
-                require(type(value) in (int, float) and type(expected) in (int, float)
-                        and math.isfinite(value) and math.isfinite(expected)
-                        and abs(value - expected) <= tolerance, "FINALIZER_FEATURE_READBACK_MISMATCH")
+                require(
+                    type(value) in (int, float)
+                    and type(expected) in (int, float)
+                    and math.isfinite(value)
+                    and math.isfinite(expected)
+                    and abs(value - expected) <= tolerance,
+                    "FINALIZER_FEATURE_READBACK_MISMATCH",
+                )
         elif kind == "project":
             require(actual, "FINALIZER_FEATURE_PROJECTION_NATIVE_SOURCE_REQUIRED")
             projection = value = resolve(step["value"], symbols)
@@ -182,5 +230,10 @@ def read_tail(port, tail, inputs, planned, *, read_original=False):
         if step.get("as"):
             symbols[step["as"]], provenance[step["as"]] = deepcopy(value), actual
     require(projection is not None and receipts, "FINALIZER_FEATURE_PROJECTION_MISSING")
-    return {"program_id": tail["program_id"], "program_sha256": tail["program_sha256"],
-            "observed_projection": projection, "source_request_ids": receipts, "artifacts": artifacts}
+    return {
+        "program_id": tail["program_id"],
+        "program_sha256": tail["program_sha256"],
+        "observed_projection": projection,
+        "source_request_ids": receipts,
+        "artifacts": artifacts,
+    }
