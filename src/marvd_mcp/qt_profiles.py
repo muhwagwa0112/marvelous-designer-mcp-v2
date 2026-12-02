@@ -33,10 +33,23 @@ def native_qt_bindings(runtime, *, profile_id, retopology_dialog=None):
 
 def measured_retopology_binding(runtime, export, export_api, *, profile_id):
     """Install the observed Qt dialog only with its measured host and native OBJ surface."""
-    record = loads(files('marvd_mcp').joinpath('data/retopology_263.json').read_bytes())
     fingerprint = runtime_fingerprint(runtime)
+    measurements = {
+        'dc82c540412f7914be8357143fef7daea0adc0c2042acc70d5071e63f0cd0ac3': (
+            'retopology_263.json',
+            'd585b0497da8860c86a1433b0a11999c932e1065dbffd4b10733a26a52dca52d',
+        ),
+        '4aa2e6b818d9a928f3cc7b06b07cf6800397818744878a99ce830d67c94c3902': (
+            'retopology_263_transport.json',
+            'e3cb58a4e541e867e4bee33832a9c0f321f1980bd03ceb754aa739b09489bf0e',
+        ),
+    }
+    if fingerprint not in measurements:
+        raise ValueError('QT_RETOPOLOGY_CAPTURE_RUNTIME_MISMATCH')
+    filename, expected_digest = measurements[fingerprint]
+    record = loads(files('marvd_mcp').joinpath('data', filename).read_bytes())
     if (
-        digest(record) != 'd585b0497da8860c86a1433b0a11999c932e1065dbffd4b10733a26a52dca52d'
+        digest(record) != expected_digest
         or fingerprint != record['runtime_fingerprint']
         or runtime.get('md_build') != record['md_build']
         or runtime.get('python_abi') != record['python_abi']
