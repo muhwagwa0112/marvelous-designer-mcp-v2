@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import traceback
 from typing import Any
 from uuid import uuid4
 
@@ -24,6 +27,7 @@ from mcp.client.stdio import stdio_client
 
 
 SOURCE_PATHS = (
+    "scripts/run_completion_server.py",
     "src/marvd_mcp/server.py",
     "src/marvd_mcp/shared/build_qualification.py",
     "src/marvd_mcp/shared/workflow_results.py",
@@ -153,7 +157,7 @@ async def collect(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
         "source_registration_performed": False,
     }
     write_new(output / "capture_started.json", started)
-    arguments = ["-m", "marvd_mcp", "--tool-mode", "compat"]
+    arguments = [str(repo / "scripts/run_completion_server.py"), "--tool-mode", "compat"]
     if deployment:
         arguments.extend(["--deployment", str(deployment)])
     else:
@@ -163,9 +167,12 @@ async def collect(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
     pending: str | None = None
     stop_reason: str | None = None
     transport_failure: dict[str, Any] | None = None
+    resources = ExitStack()
+    stderr = None
     try:
+        stderr = resources.enter_context(tempfile.TemporaryFile(mode="w+b"))
         async with (
-            stdio_client(parameters) as (read_stream, write_stream),
+            stdio_client(parameters, errlog=stderr) as (read_stream, write_stream),
             ClientSession(read_stream, write_stream,
                           read_timeout_seconds=timedelta(seconds=args.timeout + 5)) as session,
         ):
@@ -193,8 +200,15 @@ async def collect(args: argparse.Namespace) -> tuple[Path, dict[str, Any]]:
     except Exception as error:
         # Persist the actual failure, including an unacknowledged read. Do not
         # start a second transport, launch MD, change runtime, or resubmit.
-        transport_failure = {"type": type(error).__name__, "detail": str(error)}
+        transport_failure = {"type": type(error).__name__,
+                             "detail": "".join(traceback.format_exception(error))[-8192:]}
+        if stderr is not None:
+            size = stderr.seek(0, 2)
+            stderr.seek(max(0, size - 8192))
+            transport_failure["server_stderr_tail"] = stderr.read().decode("utf-8", "replace")
         stop_reason = "CAPTURE_TRANSPORT_OR_PERSISTENCE_FAILURE"
+    finally:
+        resources.close()
     finished = {
         **{key: started[key] for key in (
             "capture_format", "capture_id", "requested_pid", "claim_scope",

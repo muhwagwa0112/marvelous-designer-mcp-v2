@@ -35,7 +35,7 @@ def main():
     from marvd_mcp.bootstrap import create_v3_runtime
     from marvd_mcp.generated_store import GeneratedCandidateStore
     from marvd_mcp.broker.store import JobStore
-    from marvd_mcp.generated_journey import run_generated_journey
+    from marvd_mcp.generated_journey import run_generated_journey_until
     from marvd_mcp.shared.protocol import strict_uuid
 
     strict_uuid(args.run_id)
@@ -54,17 +54,8 @@ def main():
         if args.max_wait_seconds is not None:
             remaining = min(remaining, args.max_wait_seconds)
         end = time.monotonic() + remaining
-        while True:
-            progress = run_generated_journey(bridge, args.run_id, profile_id=args.profile_id,
-                max_wait_seconds=min(60.0, max(0.0, end - time.monotonic())))
-            if progress.state != "observe_only" or progress.action_id is None:
-                break
-            child = store.child_job(progress.action_id)
-            # Only accepted, normally running work may consume further waiting.
-            # Unknown SDK/consumer outcomes, missing children and input failures
-            # return their original reason without issuing another attempt.
-            if child is None or child["state"] not in {"queued", "running"} or time.monotonic() >= end:
-                break
+        progress = run_generated_journey_until(bridge, args.run_id,
+            profile_id=args.profile_id, end=end)
         print(json.dumps({"run_id": args.run_id, "profile_id": args.profile_id,
             "approved_deadline_utc": plan.deadline_utc, "progress": asdict(progress),
             "delivery_verified": progress.state == "completed"}, ensure_ascii=False, indent=2))

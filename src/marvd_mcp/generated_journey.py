@@ -269,19 +269,36 @@ def run_generated_journey(bridge, run_id, *, profile_id, max_wait_seconds=60):
     polls unknown native/consumer work into a new attempt and never extends the
     frozen batch or native deadline. No unbounded daemon/service is introduced.
     """
-    from .broker.client import BrokerClient
-    from .broker.store import JobStore
     _require(type(max_wait_seconds) in (int, float) and 0 <= max_wait_seconds <= 3600,
              "GENERATED_RUNNER_WAIT_INVALID")
-    end = time.monotonic() + max_wait_seconds
+    return run_generated_journey_until(bridge, run_id, profile_id=profile_id,
+                                       end=time.monotonic() + max_wait_seconds)
+
+
+def run_generated_journey_until(bridge, run_id, *, profile_id, end):
+    """Wait on original children until the caller's monotonic deadline."""
+    from .broker.client import BrokerClient
+    from .broker.store import JobStore
+
     store = GeneratedCandidateStore(JobStore(bridge.authority_root), approval_root=bridge.root)
     client = BrokerClient(store.jobs.root)
+    last_terminal = None
     while True:
         progress = advance_generated_journey(bridge, run_id, profile_id=profile_id)
         if progress.state != "observe_only" or progress.action_id is None:
             return progress
         child = store.child_job(progress.action_id)
-        if child is None or child["state"] not in {"queued", "running"}:
+        if child is None:
+            return progress
+        if child["state"] in {"completed", "failed", "cancelled"}:
+            # It may have settled between coordinator observation and this read.
+            # Reconcile this exact version once, even on a zero-wait turn.
+            terminal = (progress.action_id, child["job_id"], child["version"])
+            if terminal == last_terminal:
+                return progress
+            last_terminal = terminal
+            continue
+        if child["state"] not in {"queued", "running"}:
             return progress
         remaining = end - time.monotonic()
         if remaining <= 0:
