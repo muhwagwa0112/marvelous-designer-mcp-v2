@@ -1,0 +1,103 @@
+{
+  "md_build": "2026.1.263.59265",
+  "python_abi": "cpython-311",
+  "signature": "ImportAvatar(arg0: str, arg1: Marvelous::ImportExportOption) -> bool",
+  "asset_sha256": "ec5843b6e209ba989ab3ddc8223a9f811a2063ee4f0caba79a4ac1ccc8ec8cda",
+  "options": {
+    "ImportObjectType": 0,
+    "axisX": 0,
+    "axisY": 1,
+    "axisZ": 2,
+    "bAdd": false,
+    "bAddArrangementPoints": false,
+    "bAutoCreateFittingSuit": false,
+    "bAutoTranslate": false,
+    "bCreateAvatarBlendShapeAnimation": false,
+    "bCreateAvatarCacheAnimation": false,
+    "bCreateAvatarJointAnimation": false,
+    "bCreateClothCacheAnimation": false,
+    "bCreateMetallicRoughnessMap": false,
+    "bCreateUnifiedTexture": false,
+    "bDiffuseColorCombined": false,
+    "bEmbedded": false,
+    "bExcludeAmbient": false,
+    "bExportAvatar": true,
+    "bExportFabric": false,
+    "bExportGarment": true,
+    "bExportLight": false,
+    "bIncludeHiddenObject": false,
+    "bIncludeInnerShape": false,
+    "bInvertX": false,
+    "bInvertY": false,
+    "bInvertZ": false,
+    "bMetaData": false,
+    "bMoveGarment": false,
+    "bOpacityMap": false,
+    "bSaveColorWays": false,
+    "bSaveColorWaysSingleFile": true,
+    "bSaveInZip": false,
+    "bSingleObject": false,
+    "bThin": true,
+    "bTrace2DPatternsUVMap": false,
+    "bUnifiedDiffuseMap": false,
+    "bUnifiedDisplacementMap": false,
+    "bUnifiedMetalnessMap": false,
+    "bUnifiedNormalMap": false,
+    "bUnifiedOpacityMap": false,
+    "bUnifiedRoughnessMap": false,
+    "bUnifiedUVCoordinates": false,
+    "bUseInifinteSeams": false,
+    "scale": 1.0,
+    "unifiedTextureBakeMargin": 0.009999999776482582,
+    "unifiedTextureBakeRelateive": true,
+    "unifiedTextureFillSeamSize": 10,
+    "unifiedTextureSize": 2048.0
+  },
+  "native_results": {
+    "avatar-count-before": {
+      "request_id": "827b5d14-e8e3-4090-ae8c-9d13a8a71220",
+      "receipt_sha256": "f09597ec564df39cc6e507caab0a5004ed7a2e6b33e643496d5a95e7a3f37c74",
+      "command_sha256": "e270accfbc25fd2d6a0ac8be3abe96b525461f9233ec94c3f1b08f995bf8a8b6",
+      "result": 0
+    },
+    "avatar-names-before": {
+      "request_id": "1a9bc736-a7f0-4c65-bbed-d073e2f743fa",
+      "receipt_sha256": "f04a00c329344beabd3e0e76e3ff6d3f714ab49616a41302cd31284e5bb4e5be",
+      "command_sha256": "7e0e620eed09fd8962f7cad9748ff4e96c172a08e993681a4e6ad347dd38f11e",
+      "result": []
+    },
+    "patterns-before": {
+      "request_id": "9eb81d90-3025-4106-a5be-02e6c9576a94",
+      "receipt_sha256": "4369098359213351b2d17b5994188a12bee4e4adba9e2ed01c62d99b12f069b2",
+      "command_sha256": "4df1ada5f65953852a1ddbc74002963fdb54aaefad014cc816d4958c33a8a058",
+      "result": 2
+    },
+    "import-avatar": {
+      "request_id": "d42dbda1-9c98-446f-ac66-26d111857290",
+      "receipt_sha256": "c6dcdc9be931cfb706c619be192d5fc136279a9eee416556cd9f536c647a81aa",
+      "command_sha256": "24d966b76147c9618cffda6ea79f2e6d68f76a1118b14114ee9105851ec00454",
+      "result": true
+    },
+    "avatar-count-after": {
+      "request_id": "380c3634-122c-4f79-9ff9-e443e87dc044",
+      "receipt_sha256": "9e0996d49ed3420dd0f30cff45994f24ed029b623f96de85883671d7c80d098e",
+      "command_sha256": "367b1cf9716f4834ec40a59ee3095177cda0f3f150f2728264012dbe467517f6",
+      "result": 1
+    },
+    "avatar-names-after": {
+      "request_id": "e8770945-3ec4-4592-acb2-603bc3986d3e",
+      "receipt_sha256": "6cde0963e1a65c76b57ea9b4d73bb696bb4b83a4c5573f56780e3ed77bc25994",
+      "command_sha256": "bc7e1eff0f1ce6e74c337d5837d65562df92b450dde954121ebe594bcfc645cc",
+      "result": [
+        "Mara_09_eye_Joint"
+      ]
+    },
+    "patterns-after": {
+      "request_id": "6b59af68-a154-4936-8413-46e013031ffa",
+      "receipt_sha256": "78ac2c34423072fc054a9d29ebc677c941a5d6373a6a9dad628b7f8d9dc791a9",
+      "command_sha256": "63194573745856d4f686a9371942a5ace738cb0f1a06c1bea1a3a8c3e0b7530c",
+      "result": 2
+    }
+  },
+  "scope": "owned built-in AVT import, named avatar presence and preserved pattern count"
+}

@@ -40,6 +40,10 @@ _SIGNATURES = {
         "VoidReadback",
         ("SetSimulationQuality(arg0: int, arg1: int) -> None",),
     ),
+    ("import_api", "ImportAvatar"): (
+        "BooleanSuccess",
+        ("ImportAvatar(arg0: str, arg1: Marvelous::ImportExportOption) -> bool",),
+    ),
     ("import_api", "ImportOBJW"): (
         "BooleanSuccess",
         ("ImportOBJW(arg0: str, arg1: Marvelous::ImportExportOption) -> bool",),

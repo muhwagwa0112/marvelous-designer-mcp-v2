@@ -15,6 +15,53 @@ from marvd_mcp.avatar_import_profile import _FIELD_TYPES
 from marvd_mcp.avatar_import_profile import SIGNATURE as AVATAR_SIGNATURE
 
 
+def test_current_avatar_profile_requires_observed_options_and_bool_abi():
+    import json
+    from pathlib import Path
+
+    from marvd_mcp.shared.api_returns import evaluate_api_return, resolve_return_contract
+
+    record = json.loads(
+        (
+            Path(__file__).resolve().parents[1] / 'scripts/calibration/builtin_avatar_263.json'
+        ).read_bytes()
+    )
+    runtime = runtime_manifest()
+    runtime['md_build'] = record['md_build']
+    fields = runtime['option_types'][0]['fields']
+    unavailable = next(row for row in fields if row['name'] == 'bExportAnimation')
+    fields[:] = [
+        unavailable,
+        *[
+            {
+                'name': name,
+                'documented_type': type(value).__name__,
+                'runtime_type': type(value).__name__,
+                'value': value,
+                'default_observed': True,
+                'error': None,
+            }
+            for name, value in record['options'].items()
+        ],
+    ]
+    profile = avatar_load_profile(runtime, profile_id='test')
+    assert profile['profile']['options']['fields'] == record['options']
+    assert profile['bindings'][CAPABILITY]['required_postconditions'] == ['avatar_import_observed']
+    rule = resolve_return_contract('import_api', 'ImportAvatar', record['signature'])
+    assert evaluate_api_return(True, rule)['api_outcome'] == 'success'
+    assert evaluate_api_return(False, rule)['api_outcome'] == 'failed'
+    assert (
+        resolve_return_contract(
+            'import_api', 'ImportAvatar', record['signature'].replace('bool', 'int')
+        )
+        == 'Unresolved'
+    )
+    scale = next(row for row in fields if row['name'] == 'scale')
+    scale['value'] *= 2.0
+    with pytest.raises(ValueError, match='AVATAR_IMPORT_MEASURED_OPTIONS_CHANGED'):
+        avatar_load_profile(runtime, profile_id='test')
+
+
 def runtime_manifest():
     fields = []
     for name, kind in _FIELD_TYPES.items():

@@ -75,7 +75,10 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
     The caller owns a valid checkpoint and live empty-avatar observation; the
     historical manifest's scene is not evidence for either precondition.
     """
-    if runtime.get('md_build') != '2026.1.149.58486' or runtime.get('python_abi') != 'cpython-311':
+    current = runtime.get('md_build') == '2026.1.263.59265'
+    if (not current and runtime.get('md_build') != '2026.1.149.58486') or runtime.get(
+        'python_abi'
+    ) != 'cpython-311':
         raise ValueError('AVATAR_IMPORT_RUNTIME_UNSUPPORTED')
     if type(profile_id) is not str or not profile_id:
         raise ValueError('AVATAR_IMPORT_PROFILE_ID_REQUIRED')
@@ -155,6 +158,11 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
         if type(value) is not python_types[kind] or (kind == 'float' and not math.isfinite(value)):
             raise ValueError('AVATAR_IMPORT_OPTION_VALUE_INVALID:' + name)
         values[name] = value
+    if (
+        current
+        and digest(values) != '46eabc9710a50a3a5f222f7b3b4bb7fa7caf078bc92a7ff0924244ac7a167f0a'
+    ):
+        raise ValueError('AVATAR_IMPORT_MEASURED_OPTIONS_CHANGED')
     fingerprint = runtime_fingerprint(runtime)
     if fingerprint is None:
         raise ValueError('AVATAR_IMPORT_RUNTIME_FINGERPRINT_UNRESOLVED')
@@ -177,7 +185,9 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
         'runtime_fingerprint': fingerprint,
         'source': 'https://developer.marvelousdesigner.com/list.html',
         'options_source': 'https://developer.marvelousdesigner.com/optiontype.html',
-        'observed_signature_source': OBSERVED_SOURCE,
+        'observed_signature_source': 'signed .263 ImportAvatar d42dbda1-9c98-446f-ac66-26d111857290'
+        if current
+        else OBSERVED_SOURCE,
         'option_fields_provenance': 'observed_runtime_types_and_explicit_observed_values',
         'unavailable_documented_fields': ['bExportAnimation', *sorted(optional_unavailable)],
         'scope': 'native avatar import and count/presence only; source identity, geometry, '
