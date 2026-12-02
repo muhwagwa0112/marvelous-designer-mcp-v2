@@ -100,7 +100,10 @@ class SDKPort:
             job_id=fields['job_id'],
             step_id=fields['step_id'],
             permit_id=fields['permit_id'],
-            timeout=0.1,
+            # The pending case deliberately withholds its receipt. Normal setup
+            # exercises durable order, using the IPC harness's five-second budget
+            # for the real worker thread and signed SQLite/file publication.
+            timeout=0.1 if op['capability_id'] == self.pending else 5.0,
         )
 
 
