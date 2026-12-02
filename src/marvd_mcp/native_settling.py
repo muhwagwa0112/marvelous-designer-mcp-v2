@@ -13,6 +13,7 @@ from copy import deepcopy
 from .adapters.simulation import NativeBindingMap, completed_step_count, uncertain_result
 from .atomic import read_json
 from .config import OFFICIAL_MANIFEST_PATH
+from .geometry.surface_clearance import measure_self_collision
 from .presets.simulation_profiles import SimulationProfile
 from .settling_observation import (
     ExportSettlingObservation,
@@ -403,6 +404,18 @@ class NativeSettlingRunner:
                     if data is None:
                         break
                     observer.trajectory.append(data, steps=count, result=result)
+                if bounded.get("status") == "completed" and attempts:
+                    last = observer.after.get(attempts[-1]["result"].get("request_id"))
+                    if last is not None:
+                        report["final_garment_self_intersection"] = {
+                            "simulation_request_id": last["simulation_request_id"],
+                            "export_request_id": last["request_id"],
+                            "evidence_id": last["evidence_id"],
+                            "artifact": last["artifact"],
+                            "observation": measure_self_collision(
+                                {"vertices": last["positions"], "faces": last["faces"]}
+                            ),
+                        }
                 trajectory_status = bounded.get("status", "failed")
                 if observer.trajectory.observation["completed_steps"] != bounded.get(
                     "completed_steps"
