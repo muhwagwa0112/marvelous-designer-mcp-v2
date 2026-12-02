@@ -432,6 +432,9 @@ def build_domain_factories(bridge):
                 return result
 
             return execute_load
+        payload_fields = {"avatar", "motion", "range"}
+        if config.get('requires_cadence_job'):
+            payload_fields.add('cadence_job_id')
         recording_observer = bridge.observation_adapters.get(config["recording_observer"])
         cache_observer = bridge.observation_adapters.get(config["cache_observer"])
         if recording_observer is None:
@@ -446,7 +449,7 @@ def build_domain_factories(bridge):
                 refusal = error.refusal()
 
                 def execute_unavailable(payload, *, cancel=lambda: False):
-                    if type(payload) is not dict or set(payload) != {"avatar", "motion", "range"}:
+                    if type(payload) is not dict or set(payload) != payload_fields:
                         raise ValueError("ANIMATION_PAYLOAD_FIELDS_INVALID")
                     if cancel():
                         return {
@@ -474,7 +477,7 @@ def build_domain_factories(bridge):
             reason = error.reason_code
 
             def execute_profile_unavailable(payload, *, cancel=lambda: False):
-                if type(payload) is not dict or set(payload) != {'avatar', 'motion', 'range'}:
+                if type(payload) is not dict or set(payload) != payload_fields:
                     raise ValueError('ANIMATION_PAYLOAD_FIELDS_INVALID')
                 return {
                     'status': 'cancelled' if cancel() else 'blocked',
@@ -630,7 +633,7 @@ def build_domain_factories(bridge):
         )
 
         def run_external(payload, progress, *, cancel=lambda: False):
-            if type(payload) is not dict or set(payload) != {"avatar", "motion", "range"}:
+            if type(payload) is not dict or set(payload) != payload_fields:
                 raise ValueError("ANIMATION_PAYLOAD_FIELDS_INVALID")
             if (
                 config.get('cadence_profile')
@@ -654,6 +657,25 @@ def build_domain_factories(bridge):
             compile_animation_range(**payload['range'])
             if motion.rest_pose_sha256 != avatar.pose_sha256:
                 raise ValueError('MOTION_AVATAR_REST_POSE_MISMATCH')
+            prior = None
+            if config.get('requires_cadence_job'):
+                from fractions import Fraction
+
+                from .recording_calibration import load_recording_calibration
+                from .shared.protocol import signed
+
+                if recording_context is None:
+                    raise ValueError('NATIVE_RECORDING_CONTEXT_REQUIRED')
+                measurement = load_recording_calibration(
+                    bridge.deployment_path, payload['cadence_job_id']
+                )
+                if measurement['runtime_fingerprint'] != config['recording_contract'][
+                    'runtime_fingerprint'
+                ] or Fraction(
+                    measurement['fps_numerator'], measurement['fps_denominator']
+                ) != Fraction(str(payload['range']['fps'])):
+                    raise ValueError('HOST_CADENCE_MEASUREMENT_MISMATCH')
+                prior = signed(measurement, bridge.secret)
             if recording_context is not None:
                 try:
                     recording_context.preflight()
@@ -703,6 +725,8 @@ def build_domain_factories(bridge):
                 }
             if recording_context is not None:
                 recording_context.bind_loaded_motion(motion, loaded, session.inspect())
+                if prior is not None:
+                    recording_context.loaded['host_cadence'] = prior
             if simulation.arrangement_context is not None:
                 simulation.arrangement_context.bind_loaded_motion(avatar, motion, loaded)
             cadence = None

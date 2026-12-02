@@ -235,7 +235,7 @@ class NativeQtRecordingReader:
                 return None, {"source": "exported_cache", "reason": str(error)}
         profiles = _mapping(getattr(session.bridge, "domain_profiles", None))
         profile = _mapping(_mapping(profiles.get("animation")).get("motion_load"))
-        prior = _mapping(profile.get("host_cadence"))
+        prior = _mapping(loaded.get("host_cadence") or profile.get("host_cadence"))
         if not prior:
             return None, {"source": "unobserved"}
         measurement = _mapping(prior.get("measurement"))

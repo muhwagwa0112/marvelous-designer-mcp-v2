@@ -75,7 +75,20 @@ class NativeMotionArrangementObserver:
             actual == receipt and actual.get('effect_state') == 'applied',
             'ARRANGEMENT_IMPORT_RECEIPT_MISMATCH',
         )
-        request = self.session.coordinator.get_request(receipt['request_id'])['payload']
+        if self.session.bridge.profile_version == 4:
+            transport = self.session._native_budget_observer()
+            request = transport.authenticated_request(receipt['request_id'])
+            signed_receipt = transport.authenticated_receipt(
+                receipt['request_id'], expected_request=request
+            )
+            _require(
+                signed_receipt
+                and digest(signed_receipt) == receipt['receipt_ref']['receipt_hash']
+                and signed_receipt['job_id'] == self.session.bridge.job_context['job_id'],
+                'ARRANGEMENT_IMPORT_RECEIPT_MISMATCH',
+            )
+        else:
+            request = self.session.coordinator.get_request(receipt['request_id'])['payload']
         operation = request['operation']
         _require(
             operation['capability_id'] == 'api.import_api.ImportFBXW'

@@ -383,6 +383,7 @@ def _refresh_lifecycle_inventory(inventory, profiles):
         for name, value in animations.items()
         if animation_keys <= value.keys()
         and value.get('cadence_measurement_only') is not True
+        and value.get('qualification_only') is not True
         and value['simulation_profile'] in simulation_wired
         and value['motion_load_profile'] in animations
         and (
@@ -1107,10 +1108,14 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
             compiled.setdefault(capability, binding)
     inventory_doc["compiled_binding_profile_id"] = FINAL_BINDING_PROFILE
     from marvd_mcp.current_recording_profile import install_recording_profile
-    from marvd_mcp.native_motion_profiles import install_measured_settling_profile
+    from marvd_mcp.native_motion_profiles import (
+        install_candidate_motion_lifecycle,
+        install_measured_settling_profile,
+    )
 
     install_recording_profile(runtime, compiled, profiles, measured_only=True)
     install_measured_settling_profile(runtime, compiled, profiles)
+    install_candidate_motion_lifecycle(runtime, compiled, profiles)
     _refresh_lifecycle_inventory(inventory_doc, profiles)
     return {"bindings": compiled, "domain_profiles": profiles, "inventory": inventory_doc}
 

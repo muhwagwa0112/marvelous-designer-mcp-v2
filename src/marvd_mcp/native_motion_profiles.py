@@ -104,6 +104,18 @@ def install_external_motion_profiles(runtime, bindings, profiles):
             'export_profile_id': 'obj_export',
             'timeout': 120,
         }
+    _install_motion_lifecycle(runtime, bindings, profiles, measured=measured)
+
+
+def install_candidate_motion_lifecycle(runtime, bindings, profiles):
+    """Compose a qualification run using only already installed measured V4 bindings."""
+    if profiles['animation'].get('record_current', {}).get('qualified_fps') != 30:
+        return
+    _install_motion_lifecycle(runtime, bindings, profiles, measured=True, prior_job=True)
+
+
+def _install_motion_lifecycle(runtime, bindings, profiles, *, measured, prior_job=False):
+    fingerprint = runtime_fingerprint(runtime)
     required = (
         'Simulate',
         'SetStartAnimationFrame',
@@ -220,6 +232,11 @@ def install_external_motion_profiles(runtime, bindings, profiles):
             'topology_policy': 'fixed',
         },
     }
+    if prior_job:
+        config = profiles['animation']['external_motion']
+        del config['cadence_profile']
+        config.update(requires_cadence_job=True, qualification_only=True)
+        return
     # Calibration records its own bounded scene mutation. A later full journey
     # can start again from its original garment with the measured host cadence.
     profiles['animation']['measure_motion_cadence'] = {

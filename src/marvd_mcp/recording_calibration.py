@@ -65,7 +65,8 @@ def load_recording_calibration(deployment_path: Path, job_id: str) -> dict:
     deployment = json.loads(Path(deployment_path).read_text(encoding='utf-8'))
     anchor = Path(deployment['deployment_path']).resolve(strict=True)
     _require(json.loads(anchor.read_text(encoding='utf-8')) == deployment, 'ANCHOR_MISMATCH')
-    _require(deployment['profile_version'] == 3, 'V3_RECEIPTS_REQUIRED')
+    version = deployment['profile_version']
+    _require(version in (3, 4), 'RECEIPT_VERSION_UNSUPPORTED')
     config = load_bridge_config(deployment['sidecar_path'])
     _require(
         config == deployment['config']
@@ -121,15 +122,24 @@ def load_recording_calibration(deployment_path: Path, job_id: str) -> dict:
     )
     native = {}
     bindings = deployment['native_bindings']
+    if version == 4:
+        from .recording_calibration_v4 import read_cadence_sequence
+
+        native, stopped_request = read_cadence_sequence(
+            deployment, config, secret, job_id, candidate
+        )
     for phase, capability in (
         ('recording', 'api.utility_api.RunAnimationRecording'),
         ('export', 'api.export_api.ExportUSDW'),
     ):
-        signed_request = validate_request(candidate['signed_' + phase + '_request'], secret)
-        receipt = validate_receipt(
-            candidate['signed_' + phase + '_receipt'], signed_request, secret
-        )
-        value = receipt['operation_result']
+        if version == 4:
+            signed_request, value = native[phase]
+        else:
+            signed_request = validate_request(candidate['signed_' + phase + '_request'], secret)
+            receipt = validate_receipt(
+                candidate['signed_' + phase + '_receipt'], signed_request, secret
+            )
+            value = receipt['operation_result']
         _require(
             signed_request['config_sha256'] == deployment['config_sha256']
             and signed_request['contract_sha256'] == bindings[capability]['contract_sha256']
@@ -152,13 +162,14 @@ def load_recording_calibration(deployment_path: Path, job_id: str) -> dict:
         native['recording'][0]['session_id'] == native['export'][0]['session_id'],
         'SESSION_MISMATCH',
     )
-    stopped_request = _stopped_readback(
-        config,
-        secret,
-        bindings['workflow.qt_animation_state'],
-        native['export'][0],
-        candidate['qt_after_cache'],
-    )
+    if version == 3:
+        stopped_request = _stopped_readback(
+            config,
+            secret,
+            bindings['workflow.qt_animation_state'],
+            native['export'][0],
+            candidate['qt_after_cache'],
+        )
     path = checked_path(
         Path(candidate['cache_artifact']['path']),
         tuple(Path(p).resolve() for p in config['artifact_roots']),
