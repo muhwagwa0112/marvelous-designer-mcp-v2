@@ -763,11 +763,19 @@ def measure_self_collision(mesh, *, allowed_contacts=(), max_work=_MAX_WORK, foc
                             witness={"triangle_a": i, "triangle_b": j},
                         )
                         return result
-                    if kind == 2:
-                        raise _Unavailable("SELF_CONTACT_UNRESOLVED")
-        result["clear"] = True
+                    if kind == 2 and result["witness"] is None:
+                        # Boundary contact is inconclusive. Another pair may still
+                        # demonstrate a positive-area overlap or crossing.
+                        result.update(
+                            reason_code="SELF_CONTACT_UNRESOLVED",
+                            witness={"triangle_a": i, "triangle_b": j},
+                        )
+        if result["witness"] is None:
+            result["clear"] = True
     except (_Unavailable, ArithmeticError, ValueError, TypeError) as error:
-        result.update(clear=None, reason_code=str(error) or "SELF_COLLISION_UNAVAILABLE")
+        result.update(
+            clear=None, reason_code=str(error) or "SELF_COLLISION_UNAVAILABLE", witness=None
+        )
     finally:
         result["work_items"] = budget.work
     return result

@@ -99,6 +99,26 @@ def test_self_collision_detects_nonadjacent_intersection_and_budget_is_unknown()
     assert measure_self_collision(mesh, max_work=1)["clear"] is None
 
 
+def test_garment_boundary_contact_does_not_hide_another_overlapping_face():
+    mesh = {
+        "vertices": [
+            [0, 0, 0],
+            [2, 0, 0],
+            [0, 2, 0],
+            [2, 0, 0],
+            [4, 0, 0],
+            [2, 2, 0],
+            [0.25, 0.25, 0],
+            [1, 0.25, 0],
+            [0.25, 1, 0],
+        ],
+        "faces": [[0, 1, 2], [3, 4, 5], [6, 7, 8]],
+    }
+    result = measure_self_collision(mesh)
+    assert result["clear"] is False
+    assert result["witness"] == {"triangle_a": 0, "triangle_b": 2}
+
+
 @pytest.mark.parametrize("separated", [False, True])
 def test_self_collision_quality_covers_distinct_panels_without_an_avatar(separated):
     obs = observation()
