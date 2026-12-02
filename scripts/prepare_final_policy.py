@@ -796,7 +796,7 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
                 "domain": "export",
                 "required": True,
                 "status": "unresolved",
-                "reason_code": "BUILD_SPECIFIC_EXPORT_COORDINATE_CALIBRATION_REQUIRED"
+                "reason_code": "GENERAL_MESH_FORMAT_AND_CONSUMER_CALIBRATION_REQUIRED"
                 if current_project_io
                 else "BLENDER_OR_FBX_INSPECTOR_UNAVAILABLE",
                 "required_profiles": ["obj_export", "fbx_export"],
