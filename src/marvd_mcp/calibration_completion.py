@@ -17,6 +17,7 @@ from uuid import NAMESPACE_URL, uuid5
 
 from marvd_mcp.calibration_numeric_candidates import (
     coordinate_mapping_candidate,
+    fit_orthogonal_landmark,
     reference_landmark_correspondence,
     unit_scale_candidate,
     uv_linear_rule_candidate,
@@ -311,7 +312,7 @@ def capture_ui_readings(ui, selectors, *, label):
 
 
 def numeric_ui_reading(capture, control_name, *, unit, unit_source, uncertainty_mm):
-    """Parse one observed editor containing only a number, retaining its source.
+    """Parse an observed number with an optional matching unit suffix.
 
     Unit comes from a separately captured actual unit control, not a native
     length getter. Mixed labels, commas and inferred locale conventions are
@@ -319,13 +320,18 @@ def numeric_ui_reading(capture, control_name, *, unit, unit_source, uncertainty_
     this parser does not invent an inaccessible UI value.
     """
     text = capture["controls"][control_name]["title"]
+    match = (
+        re.fullmatch(r"([+]?(?:\d+(?:\.\d*)?|\.\d+))(?: ?(mm|cm|in))?", text)
+        if type(text) is str
+        else None
+    )
     _require(
-        type(text) is str and re.fullmatch(r"[+]?(?:\d+(?:\.\d*)?|\.\d+)", text),
+        match and (match[2] is None or match[2] == unit),
         "UI_NUMERIC_TEXT_UNAVAILABLE_OR_LOCALE_AMBIGUOUS",
     )
     _source_rows([unit_source])
     row = {
-        "value": float(text),
+        "value": float(match[1]),
         "unit": unit,
         "uncertainty_mm": uncertainty_mm,
         "source_receipts": [
@@ -503,13 +509,7 @@ def reference_landmarks_from_ui(
         )
     local = [[0.0, 0.0, 0.0], [a, 0.0, 0.0], [0.0, b, 0.0], [0.0, 0.0, c]]
     for k in range(4, 8):
-        d0 = rows[0, k]
-        local.append(
-            [
-                (axis * axis + d0 * d0 - rows[i, k] ** 2) / (2 * axis)
-                for i, axis in enumerate(lengths, 1)
-            ]
-        )
+        local.append(fit_orthogonal_landmark(local[:4], [rows[i, k] for i in range(4)]))
     residuals = {
         str(pair): abs(math.dist(local[pair[0]], local[pair[1]]) - value)
         for pair, value in rows.items()

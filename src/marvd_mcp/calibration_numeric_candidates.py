@@ -162,6 +162,39 @@ def _solve3(matrix, rhs):
     return answer
 
 
+def fit_orthogonal_landmark(anchors, distances):
+    """Trilaterate from four orthogonal-frame anchors using actual distance residuals."""
+    point = [
+        (anchor[axis] ** 2 + distances[0] ** 2 - distances[axis + 1] ** 2) / (2 * anchor[axis])
+        for axis, anchor in enumerate(anchors[1:])
+    ]
+    # Squared-distance differences amplify display rounding. Refine against the
+    # four original unsquared readings; all remain subject to the caller's tolerance.
+    for _ in range(8):
+        lengths = [math.dist(point, anchor) for anchor in anchors]
+        if min(lengths) == 0:
+            break
+        residuals = [target - length for target, length in zip(distances, lengths, strict=True)]
+        if max(map(abs, residuals)) < 1e-9:
+            break
+        directions = [
+            [(point[axis] - anchor[axis]) / length for axis in range(3)]
+            for anchor, length in zip(anchors, lengths, strict=True)
+        ]
+        columns = list(zip(*directions, strict=True))
+        normal = [[sum(x * y for x, y in zip(a, b, strict=True)) for b in columns] for a in columns]
+        rhs = [sum(x * y for x, y in zip(column, residuals, strict=True)) for column in columns]
+        correction = _solve3(normal, rhs)
+        updated = [x + delta for x, delta in zip(point, correction, strict=True)]
+        loss = sum(
+            (math.dist(updated, a) - d) ** 2 for a, d in zip(anchors, distances, strict=True)
+        )
+        if loss >= sum(error**2 for error in residuals):
+            break
+        point = updated
+    return point
+
+
 def coordinate_mapping_candidate(
     export_points,
     independent_points_mm,
