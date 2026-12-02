@@ -8,11 +8,45 @@ from .native_animation_recording import RECORDING_OBSERVER
 from .shared.codec import digest
 
 
+def install_measured_settling_profile(runtime, bindings, profiles):
+    """Pair the measured garment-only exporter with the bounded .263 CPU contract."""
+    from .simulation_quality import GETTER, MEASURED_BUILD, measured_cpu_control
+
+    if runtime.get('md_build') != MEASURED_BUILD:
+        return
+    simulate = bindings.get('api.utility_api.Simulate', {})
+    export = profiles['export'].get('obj_export', {})
+    if not (
+        simulate.get('max_call_steps') == 1
+        and simulate.get('postcondition_adapter') == 'fixed_steps_completed'
+        and GETTER in bindings
+        and 'workflow.checkpoint' in bindings
+        and 'api.export_api.ExportOBJW' in bindings
+        and export.get('binding', {}).get('runtime_fingerprint') == simulate['runtime_fingerprint']
+        # All 38 fields from the .263 no-op and one-step garment OBJ measurements.
+        and digest(export.get('profile', {}).get('options', {}))
+        == 'a02022bce6d532e87af7bd02742f6da6be5b2893b08151295ec8513b04387f90'
+        and simulate.get('simulation_build_qualification')
+        == measured_cpu_control(runtime)['binding']
+    ):
+        return
+    profiles['simulation']['settle_current'] = {
+        'kind': 'native_settling',
+        'export_profile_id': 'obj_export',
+        'timeout': 120,
+    }
+
+
 def install_external_motion_profiles(runtime, bindings, profiles):
     from .static_avatar_import import install_static_avatar_profile
 
     install_static_avatar_profile(runtime, bindings, profiles)
-    from .simulation_quality import GETTER, SETTER, build_simulation_quality_bindings
+    from .simulation_quality import (
+        GETTER,
+        MEASURED_BUILD,
+        SETTER,
+        build_simulation_quality_bindings,
+    )
 
     if GETTER in bindings:
         profile_id = bindings.get(SETTER, {}).get('profile_id', 'final-candidate')
@@ -61,7 +95,10 @@ def install_external_motion_profiles(runtime, bindings, profiles):
                 value['paths'] = [{'position': 0, 'name': 'arg0', 'direction': 'output'}]
             value['contract_sha256'] = digest(value)
             bindings['api.' + module + '.' + function] = value
-    if 'obj_export' in profiles.get('export', {}) and 'api.utility_api.Simulate' in bindings:
+    measured = runtime.get('md_build') == MEASURED_BUILD
+    if measured:
+        install_measured_settling_profile(runtime, bindings, profiles)
+    elif 'obj_export' in profiles.get('export', {}) and 'api.utility_api.Simulate' in bindings:
         profiles['simulation']['settle_current'] = {
             'kind': 'native_settling',
             'export_profile_id': 'obj_export',
@@ -107,7 +144,8 @@ def install_external_motion_profiles(runtime, bindings, profiles):
             bExportGarment=not avatar, bExportAvatar=avatar, bExportFabric=False
         )
         profiles['export'][identifier] = value
-    profiles['simulation']['settle_current']['export_profile_id'] = 'arrangement_garment_obj'
+    if not measured:
+        profiles['simulation']['settle_current']['export_profile_id'] = 'arrangement_garment_obj'
     roles = {
         'simulate': {
             'capability_id': 'api.utility_api.Simulate',
