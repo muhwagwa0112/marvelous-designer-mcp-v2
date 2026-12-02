@@ -9,8 +9,6 @@ worker timeout reports an uncertain delivery instead of a silent success.
 
 import argparse
 import json
-import platform
-import sqlite3
 import subprocess
 import tempfile
 from pathlib import Path
@@ -24,11 +22,15 @@ from marvd_mcp.evidence import (
     evaluate_profile_gate,
     identity_digest,
 )
+from marvd_mcp.qualification.source_identity import source_manifest
 from marvd_mcp.shared.codec import digest, loads
 from marvd_mcp.shared.config_codec import compute_config_digest, load_bridge_config, read_secret
-from marvd_mcp.shared.protocol import validate_receipt, validate_request
 
-BASE_COMMIT = "5cf02d43223b329ac96f801c33a4a1551efcbb93"
+if __package__:
+    from .record_offline_case_evidence import authenticated_case_key
+else:
+    from record_offline_case_evidence import authenticated_case_key
+
 REQUIRED_BUNDLE_ENTRIES = (
     "marvd_mcp_v3.py",
     "marvd_mcp_dispatcher.py",
@@ -41,20 +43,6 @@ def _deployment(args):
     value = loads(args.deployment.resolve(strict=True).read_bytes())
     config = load_bridge_config(value["sidecar_path"])
     return value, config, Path(value["wrapper_path"]).parent
-
-
-def _anchor(rows, capability, request_id):
-    found = []
-    for row in rows:
-        if row["receipt"] is None or row["state"] != "responded":
-            continue
-        request = loads(bytes(row["payload"]))
-        if capability is not None and request["operation"]["capability_id"] != capability:
-            continue
-        if request_id is not None and row["id"] != request_id:
-            continue
-        found.append((row, request, loads(bytes(row["receipt"]))))
-    return found
 
 
 def check_bundle_without_checkout(args, deployment, bundle) -> dict:
@@ -343,37 +331,14 @@ def run(args):
     repo = args.repo.resolve(strict=True)
     deployment, config, bundle = _deployment(args)
     secret = read_secret(config)
-    database = Path(config["state_root"]) / "state-v3.sqlite3"
-    connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
-    connection.row_factory = sqlite3.Row
-    try:
-        rows = [
-            dict(row) for row in connection.execute("SELECT * FROM requests ORDER BY updated_at")
-        ]
-    finally:
-        connection.close()
-    anchors = _anchor(rows, args.anchor_capability, args.anchor_request)
-    if len(anchors) != 1:
-        raise ValueError("ANCHOR_REQUEST_AMBIGUOUS")
-    anchor_row, anchor_request, anchor_receipt = anchors[0]
-    validate_request(anchor_request, secret)
-    validate_receipt(anchor_receipt, anchor_request, secret)
-    if compute_config_digest(config) != anchor_request["config_sha256"]:
-        raise ValueError("ANCHOR_CONFIG_MISMATCH")
-    key = {
-        "repo_commit": BASE_COMMIT,
-        "server_sha256": config["server_bundle_sha256"],
-        "plugin_sha256": config["plugin_bundle_sha256"],
-        "config_sha256": anchor_request["config_sha256"],
-        "contract_sha256": anchor_request["contract_sha256"],
-        "fixture_sha256": args.fixture_sha256,
-        "dependency_sha256": sha256_file(repo / "uv.lock"),
-        "md_build": loads(args.runtime_manifest_json.read_bytes())["md_build"],
-        "external_python": platform.python_version(),
-        "embedded_python": loads(args.runtime_manifest_json.read_bytes())["python_abi"],
-        "instance_generation": anchor_request["instance"]["plugin_session_nonce"],
-        "source_scope": args.source_scope,
-    }
+    source = source_manifest(repo)
+    if source["working_tree_dirty"]:
+        raise ValueError("COMMITTED_TEST_SOURCE_REQUIRED")
+    key, anchor_request, reference = authenticated_case_key(
+        args, repo, source, deployment, config, secret
+    )
+    if args.pid != anchor_request["instance"]["pid"]:
+        raise ValueError("ANCHOR_PID_MISMATCH")
     checks = {
         "AC-008": lambda: check_bundle_without_checkout(args, deployment, bundle),
         "AC-012": lambda: check_environment_anchor(args, deployment, bundle, config),
@@ -409,6 +374,11 @@ def run(args):
                 and row["layer"] == "windows_host"
                 and row["execution_state"] == "verified"
                 and identity_digest(row["key"]) == identity_digest(key)
+                and any(
+                    a.get("name") == "authenticated_deployment_and_source"
+                    and a.get("observed") == reference
+                    for a in row["assertions"]
+                )
             ),
             None,
         )
@@ -418,10 +388,15 @@ def run(args):
             print("reused", case_id, reused["id"])
             continue
         outcome = checks[case_id]()
+        outcome["assertions"].append(
+            {"name": "authenticated_deployment_and_source", "passed": True, "observed": reference}
+        )
         results[case_id] = {
             "assertions": [item["name"] for item in outcome["assertions"]],
             "commands": outcome["commands"],
         }
+        if source_manifest(repo) != source:
+            raise ValueError("TEST_SOURCE_CHANGED")
         record = store.record_evidence(
             key=key,
             case_ids=[case_id],
@@ -447,7 +422,7 @@ def run(args):
         "record_ids": record_ids,
         "cases": list(args.case),
         "checks": results,
-        "anchor_request_id": anchor_row["id"],
+        "anchor_request_id": reference["anchor_request_id"],
         "gates": gates,
     }
     args.output.write_bytes(json.dumps(summary, ensure_ascii=False, indent=2).encode("utf-8"))

@@ -211,17 +211,8 @@ def _reusable(row, tests, hashes, source_sha):
     return True
 
 
-def run(args):
-    if not args.execute:
-        raise ValueError("Explicit --execute required")
-    repo = args.repo.resolve(strict=True)
-    source = source_manifest(repo)
-    if source["working_tree_dirty"]:
-        raise ValueError("COMMITTED_TEST_SOURCE_REQUIRED")
-    hashes = {f["path"]: f["sha256"] for f in source["files"]}
-    deployment = loads(args.deployment.resolve(strict=True).read_bytes())
-    config = load_bridge_config(deployment["sidecar_path"])
-    secret = read_secret(config)
+def authenticated_case_key(args, repo, source, deployment, config, secret):
+    """Bind acceptance measurements to this checkout and the observed installed generation."""
     database = Path(config["state_root"]) / "state-v3.sqlite3"
     manifest = _deployment_manifest(repo, deployment, config)
     bindings = loads((Path(deployment["bundle_root"]) / "native_bindings.json").read_bytes())
@@ -248,8 +239,6 @@ def run(args):
             break
     else:
         raise ValueError("SIGNED_RUNTIME_MANIFEST_REQUIRED")
-    catalog = loads((repo / "src/marvd_mcp/data/work_order_acceptance_cases.json").read_bytes())
-    layers = {case["id"]: case["level"] for case in catalog["cases"]}
     key = {
         "repo_commit": source["source_commit"],
         "server_sha256": config["server_bundle_sha256"],
@@ -264,6 +253,29 @@ def run(args):
         "instance_generation": anchor_request["instance"]["plugin_session_nonce"],
         "source_scope": args.source_scope,
     }
+    reference = {
+        "source_sha256": source["content_sha256"],
+        "anchor_request_id": anchor_row["id"],
+        "runtime_request_id": entry[0]["id"],
+        "runtime_sha256": digest(runtime),
+    }
+    return key, anchor_request, reference
+
+
+def run(args):
+    if not args.execute:
+        raise ValueError("Explicit --execute required")
+    repo = args.repo.resolve(strict=True)
+    source = source_manifest(repo)
+    if source["working_tree_dirty"]:
+        raise ValueError("COMMITTED_TEST_SOURCE_REQUIRED")
+    hashes = {f["path"]: f["sha256"] for f in source["files"]}
+    deployment = loads(args.deployment.resolve(strict=True).read_bytes())
+    config = load_bridge_config(deployment["sidecar_path"])
+    secret = read_secret(config)
+    key, _, reference = authenticated_case_key(args, repo, source, deployment, config, secret)
+    catalog = loads((repo / "src/marvd_mcp/data/work_order_acceptance_cases.json").read_bytes())
+    layers = {case["id"]: case["level"] for case in catalog["cases"]}
     store = EvidenceStore(args.evidence_root.resolve(), secret)
     invalidated = {
         identifier
@@ -309,12 +321,7 @@ def run(args):
             {
                 "name": "authenticated_deployment_and_source",
                 "passed": True,
-                "observed": {
-                    "source_sha256": source["content_sha256"],
-                    "anchor_request_id": anchor_row["id"],
-                    "runtime_request_id": entry[0]["id"],
-                    "runtime_sha256": digest(runtime),
-                },
+                "observed": reference,
             }
         ]
         artifacts, commands = [], []
@@ -434,7 +441,7 @@ def run(args):
         "record_ids": record_ids,
         "cases": case_ids,
         "outputs": outputs,
-        "anchor_request_id": anchor_row["id"],
+        "anchor_request_id": reference["anchor_request_id"],
         "gates": gates,
     }
     args.output.write_bytes(json.dumps(summary, ensure_ascii=False, indent=2).encode("utf-8"))
