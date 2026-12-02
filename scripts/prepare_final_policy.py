@@ -17,6 +17,16 @@ if str(REPO) not in sys.path:
 DOMAINS = ("qualification", "export", "recipe", "simulation", "animation", "advanced", "avatar")
 BUILTIN_AVATARS = ("MarvelousDesigner/New Assets/Avatar/Female/FV2.1_Mia.avt",)
 FINAL_BINDING_PROFILE = "final-candidate"
+QT_TIMEBASE_CONTROLS = {
+    "4cbacf2f48999dbe86a8745ace17c9fb37cabd568118226c56d775a4fd179040": (
+        "54ad8dba-625f-4f1f-968b-f51c58183b30",
+        "e0e22509b2085c2b750d11244d5eaaa4f8e40b667b7ecb4a7f210afde122c4da",
+    ),
+    "dc82c540412f7914be8357143fef7daea0adc0c2042acc70d5071e63f0cd0ac3": (
+        "38768b5c-ae16-45d8-9d6e-a9dbb6f463d6",
+        "a76b76bd473ccc1931ad510f3889b65e89d4b3546ea80075b8246ccbbee02864",
+    ),
+}
 
 
 def _hash(path):
@@ -929,12 +939,10 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
     if "animation" in profiles and "motion_load" in profiles["animation"]:
         if isinstance(timebase, dict):
             profiles["animation"]["motion_load"]["host_timebase"] = dict(timebase)
-        elif (
-            with_qt
-            and fingerprint == "4cbacf2f48999dbe86a8745ace17c9fb37cabd568118226c56d775a4fd179040"
-        ):
+        elif with_qt and fingerprint in QT_TIMEBASE_CONTROLS:
             # The motion observer reads the actual FPS control and timeline origin on each use.
             # The signed positive control qualifies the reader, not a default FPS for documents.
+            request_id, receipt_sha256 = QT_TIMEBASE_CONTROLS[fingerprint]
             inventory.append(
                 {
                     "id": "motion_host_timebase",
@@ -944,10 +952,8 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
                     "native_verified": False,
                     "reason_code": None,
                     "binding_ids": ["workflow.qt_animation_state"],
-                    "control_request_id": "54ad8dba-625f-4f1f-968b-f51c58183b30",
-                    "control_receipt_sha256": (
-                        "e0e22509b2085c2b750d11244d5eaaa4f8e40b667b7ecb4a7f210afde122c4da"
-                    ),
+                    "control_request_id": request_id,
+                    "control_receipt_sha256": receipt_sha256,
                     "scope": "live Qt FPS and start frame required in the active document",
                 }
             )
