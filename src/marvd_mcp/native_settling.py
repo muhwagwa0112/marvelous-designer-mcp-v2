@@ -72,6 +72,7 @@ def _native_carrier(report, chunks, *, backend_unacknowledged):
     collect(report.get("native_results", []))
     collect(report.get("attempted_chunks", []))
     collect(report.get("geometry_exports", []))
+    collect(report.get("avatar_surface_exports", []))
     collect(report.get("solver_state_observations", []))
     values = list(receipts.values())
     started = [value.get("native_started") for value in values]
@@ -286,7 +287,8 @@ class NativeSettlingRunner:
         _require(
             type(payload) is dict
             and "steps" in payload
-            and not payload.keys() - {"steps", "chunk_steps"},
+            and not payload.keys() - {"steps", "chunk_steps", "observe_avatar_surface"}
+            and type(payload.get("observe_avatar_surface", False)) is bool,
             "NATIVE_SETTLING_PAYLOAD_INVALID",
         )
         session = self.session
@@ -343,6 +345,10 @@ class NativeSettlingRunner:
                     == binding.get("runtime_fingerprint"),
                     "NATIVE_SETTLING_BINDING_STALE",
                 )
+                if payload.get('observe_avatar_surface'):
+                    from .settling_avatar_surface import require_avatar_surface_calibration
+
+                    require_avatar_surface_calibration(session, binding['runtime_fingerprint'])
                 roles = {
                     "simulate": {
                         "capability_id": SIMULATE,
@@ -404,6 +410,7 @@ class NativeSettlingRunner:
                     if data is None:
                         break
                     observer.trajectory.append(data, steps=count, result=result)
+                last = None
                 if bounded.get("status") == "completed" and attempts:
                     last = observer.after.get(attempts[-1]["result"].get("request_id"))
                     if last is not None:
@@ -456,6 +463,37 @@ class NativeSettlingRunner:
                     else "unavailable"
                 )
                 report["settling_scope"] = calibration["scope"]
+                if payload.get('observe_avatar_surface') and last is not None:
+                    from .settling_avatar_surface import observe_final_avatar_surface
+
+                    report['avatar_surface_exports'] = []
+                    try:
+                        report['final_garment_avatar_surface'] = observe_final_avatar_surface(
+                            session,
+                            simulation_request_id=last['simulation_request_id'],
+                            output_root=export_config['output_root'],
+                            cancel=cancel,
+                            records=report['avatar_surface_exports'],
+                        )
+                    except Exception as error:
+                        reason = str(error) or type(error).__name__
+                        report['final_garment_avatar_surface'] = {
+                            'simulation_request_id': last['simulation_request_id'],
+                            'observation': {'clear': None, 'reason_code': reason},
+                        }
+                        exports = [row['export'] for row in report['avatar_surface_exports']]
+                        if any(
+                            row.get('native_inflight_possible')
+                            or uncertain_result(row)
+                            or uncertain_result(row.get('native_result') or {})
+                            for row in exports
+                        ):
+                            backend_unacknowledged = True
+                            raise
+                        report.update(
+                            status='cancelled' if cancel() else 'partial',
+                            reason_code=reason,
+                        )
                 report["remaining"] = list(
                     dict.fromkeys(
                         [*report["remaining"], *reference["limits"], *calibration["limits"]]
