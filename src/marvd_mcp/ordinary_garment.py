@@ -19,12 +19,12 @@ from .security import (
     sign_mapping,
     verify_mapping,
 )
+from .sewing_observation_contract import sewing_export_method
 from .shared import build_qualification as builds
 from .shared.api_returns import resolve_return_contract, return_contract_available
 from .shared.authoring_scope import runtime_key
 from .shared.codec import canonical_bytes, digest, loads
 from .shared.native_semantic_sewing import MAX_EDGES, MAX_PATTERNS, MAX_SEAMS
-from .shared.seam_relations import EVIDENCE_ID as SEWING_EVIDENCE_ID
 
 
 def _context(engine, pid):
@@ -206,9 +206,10 @@ class OrdinaryGarmentAuthoringFactory:
             == canonical_bytes(sorted(required_methods))
             and canonical_bytes(creation_contract.get("unit_binding")) == canonical_bytes(unit)
         )
+        exporter = sewing_export_method(sewing_contract)
         sewing_methods = {
             "AddSeamlinePairGroup",
-            "ExportPatternJSON",
+            exporter,
             "GetSeamlinePairGroupCount",
             "GetPatternCount",
             "GetPatternPieceName",
@@ -220,7 +221,7 @@ class OrdinaryGarmentAuthoringFactory:
             and sewing_contract.get("available") is True
             and sewing_contract.get("contract") == "straight_outer_sewing_v1"
             and sewing_contract.get("partial_available") is False
-            and sewing_contract.get("evidence_id") == SEWING_EVIDENCE_ID
+            and exporter is not None
             and type(sewing_contract.get("required_methods")) is list
             and all(type(item) is str for item in sewing_contract["required_methods"])
             and canonical_bytes(sorted(sewing_contract["required_methods"]))

@@ -13,12 +13,12 @@ from dataclasses import dataclass
 from ..adapters.pattern import api_operation, compile_pattern, point_payload
 from ..geometry.model import GeometryError, unit_scale
 from ..geometry.outline import arc_length
+from ..sewing_observation_contract import sewing_export_method
 from ..shared.authoring_refs import validate_plan_refs
 from ..shared.codec import canonical_bytes, digest, loads
 from ..shared.native_call_budget import ARGUMENT as NATIVE_BUDGET_ARGUMENT
 from ..shared.native_call_budget import CONTRACT as NATIVE_BUDGET_CONTRACT
 from ..shared.native_semantic_sewing import MAX_EDGES, MAX_PATTERNS, MAX_SEAMS
-from ..shared.seam_relations import EVIDENCE_ID as SEWING_EVIDENCE_ID
 from .recipes import Recipe
 
 BINDING_PROTOCOL = "straight_outer_edges_v1"
@@ -467,7 +467,7 @@ def compile_recipe_authoring(
             type(sewing_contract) is dict
             and sewing_contract.get("contract") == "straight_outer_sewing_v1"
             and sewing_contract.get("available") is True
-            and sewing_contract.get("evidence_id") == SEWING_EVIDENCE_ID
+            and sewing_export_method(sewing_contract) is not None
         )
         if not supported:
             unsupported("authoring.sewing", seam.id, "GARMENT_SEMANTIC_SEWING_ROUTE_UNAVAILABLE")
