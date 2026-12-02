@@ -7,6 +7,7 @@ transport or native work. An uncertain reservation is never submitted again.
 import math
 import time
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 
 from .shared.codec import canonical_bytes, digest, loads
 from .shared.native_call_budget import CONTRACT, validate_report
@@ -19,6 +20,15 @@ def _wall_time():
 
 def _monotonic():
     return time.monotonic()
+
+
+def _deadline_iso(value):
+    # The signed wire format has microsecond precision. Round toward the
+    # past when the nearest representable time exceeds the parent deadline.
+    instant = datetime.fromtimestamp(value, UTC)
+    if instant.timestamp() > value:
+        instant -= timedelta(microseconds=1)
+    return instant.isoformat()
 
 
 def _seconds(value):
@@ -336,11 +346,11 @@ class NativeJobBudget:
             if remaining_time is not None:
                 if remaining_time <= 0:
                     raise ValueError("NATIVE_JOB_TIME_BUDGET_EXHAUSTED")
-                from .shared.protocol import iso_time, timestamp
+                from .shared.protocol import timestamp
 
                 request = {
                     **request,
-                    "deadline_at": iso_time(
+                    "deadline_at": _deadline_iso(
                         min(
                             timestamp(request["deadline_at"]),
                             self._expires_at,

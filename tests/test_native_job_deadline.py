@@ -6,9 +6,15 @@ import uuid
 import pytest
 from test_native_job_budget import make_native_budget_session
 
-from marvd_mcp.native_job_budget import NativeJobBudget, NativeJobBudgetUncertain
+from marvd_mcp.native_job_budget import NativeJobBudget, NativeJobBudgetUncertain, _deadline_iso
 from marvd_mcp.shared.codec import loads
 from marvd_mcp.shared.protocol import timestamp
+
+
+def test_signed_deadline_rounds_down_between_wire_microseconds():
+    expiry = 1796212444.7212136
+    assert _deadline_iso(expiry) == "2026-12-02T11:54:04.721213+00:00"
+    assert timestamp(_deadline_iso(expiry)) <= expiry
 
 
 def test_signed_native_parent_deadline_cannot_reset_or_hide_unknown(tmp_path, monkeypatch):
