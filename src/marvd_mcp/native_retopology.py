@@ -738,6 +738,31 @@ def _compare_surface(before, after, before_regions, after_regions):
         used.add(matches[0])
 
 
+def _target_information_observed(target, runtime):
+    errors = target.get("field_errors")
+    if not errors:
+        return target.get("information") is not None
+    if (
+        runtime.get("md_build") != "2026.1.263.59265"
+        or runtime.get("python_abi") != "cpython-311"
+        or errors != {"category": ["unavailable"]}
+    ):
+        return False
+    # This build omits the optional category getter. Conversion correlates the
+    # actual pattern name, fabric assignment and complete GetPatternInformation.
+    info = target.get("information")
+    if type(info) is not dict or info.get("name") != target.get("name"):
+        return False
+    native_id = info.get("uuid")
+    return (
+        type(native_id) is str
+        and 1 <= len(native_id) <= 256
+        and native_id == native_id.strip()
+        and all(ord(char) >= 32 for char in native_id)
+        and native_id not in {"0", "00000000-0000-0000-0000-000000000000"}
+    )
+
+
 def _pattern_catalog(snapshot):
     """Observed current-document native handles; no cross-document identity claim."""
     rows = snapshot["patterns"]
@@ -883,8 +908,7 @@ class NativeRetopologyRunner:
                 and target["index"] >= 0
                 and type(target.get("fabric_index")) is int
                 and target["fabric_index"] >= 0
-                and not target.get("field_errors")
-                and target.get("information") is not None,
+                and _target_information_observed(target, session._runtime_snapshot),
                 "RETOPOLOGY_NATIVE_TARGET_INFORMATION_REQUIRED",
                 {"pattern_ref": target.get("ref"), "pattern_name": target.get("name")},
             )
