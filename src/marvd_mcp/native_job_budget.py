@@ -67,14 +67,30 @@ def _tables(database):
             refusal_json BLOB NOT NULL)""")
 
 
+def _ledger_database(session, seconds=None):
+    from .native_runtime import V4_DATABASE_BUSY_TIMEOUT_SECONDS
+    from .state.db import StateDatabase
+
+    # The kernel can still be committing the last receipt while the broker
+    # reads the parent ledger. Only metadata waits; transport remains fail-fast.
+    source = session.bridge.database
+    wait = V4_DATABASE_BUSY_TIMEOUT_SECONDS
+    if seconds is not None:
+        wait = min(wait, seconds)
+    if source.busy_timeout == wait:
+        return source
+    return StateDatabase(source.path, clock=source.clock, busy_timeout=wait)
+
+
 def record_unbudgeted_dispatch(session):
     """Remember accepted job publication attempts so a later phase cannot reset scope."""
     job_id = (getattr(session.bridge, "job_context", None) or {}).get("job_id")
     if job_id is None:
         return
     strict_uuid(job_id)
-    _tables(session.bridge.database)
-    with session.bridge.database.transaction() as db:
+    database = _ledger_database(session)
+    _tables(database)
+    with database.transaction() as db:
         if db.execute("SELECT 1 FROM native_parent_budgets WHERE job_id=?", (job_id,)).fetchone():
             raise ValueError("NATIVE_JOB_BUDGET_REQUIRED")
         db.execute(
@@ -103,8 +119,9 @@ class NativeJobBudget:
         ):
             raise ValueError("NATIVE_JOB_BUDGET_CONTRACT_UNAVAILABLE")
         self._advertisement = self._advertisement_key(advertisement, session._runtime_snapshot)
-        _tables(session.bridge.database)
-        with session.bridge.database.transaction() as db:
+        self._database = _ledger_database(session, self._seconds)
+        _tables(self._database)
+        with self._database.transaction() as db:
             if db.execute(
                 "SELECT 1 FROM native_parent_budget_escapes WHERE job_id=?", (job_id,)
             ).fetchone():
@@ -194,7 +211,7 @@ class NativeJobBudget:
     def remaining_seconds(self):
         # A deadline never conceals a pending/uncertain dispatch.
         self._ready()
-        with self.session.bridge.database.connection() as db:
+        with self._database.connection() as db:
             row = db.execute(
                 "SELECT * FROM native_parent_budget_deadlines WHERE job_id=?", (self.job_id,)
             ).fetchone()
@@ -271,7 +288,7 @@ class NativeJobBudget:
 
     def _row(self):
         self._scope()
-        with self.session.bridge.database.connection() as db:
+        with self._database.connection() as db:
             row = db.execute(
                 "SELECT * FROM native_parent_budgets WHERE job_id=?", (self.job_id,)
             ).fetchone()
@@ -334,7 +351,7 @@ class NativeJobBudget:
         self.require_time()
         if "native_call_budget" in request:
             raise ValueError("NATIVE_JOB_BUDGET_CALLER_SCOPE_FORBIDDEN")
-        with self.session.bridge.database.transaction() as db:
+        with self._database.transaction() as db:
             row = self._validate_row(
                 db.execute(
                     "SELECT * FROM native_parent_budgets WHERE job_id=?", (self.job_id,)
@@ -401,7 +418,7 @@ class NativeJobBudget:
                 },
                 self.session.bridge.secret,
             )
-            with self.session.bridge.database.transaction() as db:
+            with self._database.transaction() as db:
                 row = self._validate_row(
                     db.execute(
                         "SELECT * FROM native_parent_budgets WHERE job_id=?", (self.job_id,)
@@ -442,7 +459,7 @@ class NativeJobBudget:
             raise
 
     def mark_unknown(self):
-        with self.session.bridge.database.transaction() as db:
+        with self._database.transaction() as db:
             db.execute(
                 "UPDATE native_parent_budgets SET state='unknown' WHERE job_id=?", (self.job_id,)
             )
@@ -460,7 +477,7 @@ class NativeJobBudget:
             if not observe_only and result.get("transport_state") == "not_submitted":
                 # Synchronous transport refusal before publication is a known
                 # zero-call event. Reconciliation alone cannot make this claim.
-                with self.session.bridge.database.transaction() as db:
+                with self._database.transaction() as db:
                     row = self._validate_row(
                         db.execute(
                             "SELECT * FROM native_parent_budgets WHERE job_id=?", (self.job_id,)
@@ -487,7 +504,7 @@ class NativeJobBudget:
             or operation["api_outcome"] == "unknown"
             or operation["effect_state"] == "unknown"
         )
-        with self.session.bridge.database.transaction() as db:
+        with self._database.transaction() as db:
             row = self._validate_row(
                 db.execute(
                     "SELECT * FROM native_parent_budgets WHERE job_id=?", (self.job_id,)
