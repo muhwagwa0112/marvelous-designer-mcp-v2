@@ -455,7 +455,7 @@ def _refresh_lifecycle_inventory(inventory, profiles):
     inventory['unresolved'] = [row for row in inventory['rows'] if row['status'] == 'unresolved']
 
 
-def build_policy(runtime, output_root, consumers, fixture_assets=None):
+def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_qt=False):
     """Read-only compiler: no discovery, subprocess, MD, registration or file writes.
 
     Existing export builders rehash local consumer executable/addon bytes to prevent
@@ -979,12 +979,21 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None):
             {k: v for k, v in value.items() if k != "contract_sha256"}
         )
         compiled[capability] = value
+    if with_qt:
+        from marvd_mcp.bundle import readonly_workflow_bindings
+
+        for capability, binding in readonly_workflow_bindings(
+            FINAL_BINDING_PROFILE, with_qt=True
+        ).items():
+            compiled.setdefault(capability, binding)
     inventory_doc["compiled_binding_profile_id"] = FINAL_BINDING_PROFILE
     _refresh_lifecycle_inventory(inventory_doc, profiles)
     return {"bindings": compiled, "domain_profiles": profiles, "inventory": inventory_doc}
 
 
-def prepare_policy(runtime_path, output_root, *, route_captures=None, timebase_control=None):
+def prepare_policy(
+    runtime_path, output_root, *, route_captures=None, timebase_control=None, with_qt=False
+):
     """Generate complete scope inventory and only supported bindings/profiles.
 
     output_root must be fresh. Returned external_inputs are relative to output_root,
@@ -1034,7 +1043,7 @@ def prepare_policy(runtime_path, output_root, *, route_captures=None, timebase_c
         )
     fixture_assets = {**fixture_assets, **host_inputs}
     consumers = _consumers()
-    compiled = build_policy(runtime, root, consumers, fixture_assets)
+    compiled = build_policy(runtime, root, consumers, fixture_assets, with_qt=with_qt)
     bindings, profiles, inventory_doc = (
         compiled["bindings"],
         compiled["domain_profiles"],
@@ -1144,7 +1153,9 @@ def load_sealed_policy(inputs_root, build, runtime, private_root, *, required_bi
 
     verify_declared_fabrics(declaration, roots[0])
     consumers = json.loads((root / "consumer-identities.json").read_text(encoding="utf-8"))
-    expected = build_policy(runtime, root.resolve(), consumers, declaration)
+    expected = build_policy(
+        runtime, root.resolve(), consumers, declaration, with_qt="qt" in build.get("extras", [])
+    )
     bindings, profiles = documents["bindings.json"], documents["domain-profiles.json"]
     if bindings != expected["bindings"] or profiles != expected["domain_profiles"]:
         raise ValueError("SEALED_AUTHORITY_INPUT_SEMANTICS_CHANGED")
@@ -1165,6 +1176,7 @@ if __name__ == "__main__":
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--output-root", type=Path, required=True)
     parser.add_argument("--route-captures", type=Path, default=None)
+    parser.add_argument("--with-qt", action="store_true")
     parser.add_argument("--timebase-control", type=Path, default=None)
     args = parser.parse_args()
     print(
@@ -1172,6 +1184,7 @@ if __name__ == "__main__":
             prepare_policy(
                 args.runtime,
                 args.output_root,
+                with_qt=args.with_qt,
                 route_captures=args.route_captures,
                 timebase_control=args.timebase_control,
             ),

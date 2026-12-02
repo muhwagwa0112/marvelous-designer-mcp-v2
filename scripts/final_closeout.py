@@ -35,6 +35,11 @@ def main(argv=None, *, release_controller=None, authorize_controller=None):
         "--environment-root", type=Path, default=REPO.parent / "MarvD-final-environments"
     )
     parser.add_argument("--runtime-manifest", type=Path)
+    parser.add_argument(
+        "--with-qt",
+        action="store_true",
+        help="Include the locked Qt bindings in the sealed candidate",
+    )
     parser.add_argument("--execute-owned-native", action="store_true")
     parser.add_argument("--task-results", type=Path)
     parser.add_argument(
@@ -78,6 +83,8 @@ def main(argv=None, *, release_controller=None, authorize_controller=None):
         help="existing 100-run evidence; reused only when relevant source bytes match",
     )
     args = parser.parse_args(argv)
+    if args.with_qt and args.action != "seal":
+        parser.error("--with-qt is seal-only")
     if args.action == "release" and (args.submission is None or args.evidence_root is None):
         parser.error("release requires --submission and --evidence-root")
     if args.action != "release" and (args.submission is not None or args.evidence_root is not None):

@@ -339,6 +339,7 @@ def installed_worker(request):
     from marvd_mcp.contracts import runtime_fingerprint
     from marvd_mcp.install import CODEX_CONFIG
     from marvd_mcp.install_v3 import shadow_install
+    from marvd_mcp.shared.codec import digest
 
     base = Path(request['base'])
     environment = Path(sys.prefix).resolve()
@@ -386,6 +387,11 @@ def installed_worker(request):
         deployed = Path(record['deployment_path'])
         bundle = Path(record['bundle_root'])
         manifest = read(bundle / 'manifest.json')
+        plugin_hash = digest(
+            {name: sha(bundle / name) for name in manifest['files'] if name.endswith('.py')}
+        )
+        if runtime.get('plugin_hash') != plugin_hash:
+            raise ValueError('INSTALLED_RUNTIME_PLUGIN_HASH_MISMATCH')
         read(bundle / 'native_bindings.json')
         if any(b.get('runtime_fingerprint') not in (None, fingerprint) for b in bindings.values()):
             raise ValueError('INSTALLED_RUNTIME_BINDING_MISMATCH')
@@ -405,6 +411,7 @@ def installed_worker(request):
             module_sha256=sha(module),
             environment=str(environment),
             server_bundle_sha256=server_digest,
+            plugin_hash=plugin_hash,
             runtime_fingerprint=fingerprint,
             runtime_observation='provided_existing_manifest_not_live_MD',
             bindings_sha256=request['bindings_sha256'],

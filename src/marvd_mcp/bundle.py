@@ -189,6 +189,27 @@ _entry_diagnostic("main_return")
     return text.encode("utf-8")
 
 
+def readonly_workflow_bindings(profile_id: str, *, with_qt: bool) -> dict:
+    workflows = ["runtime_manifest", "scene_info"]
+    if with_qt:
+        workflows.extend(("qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta"))
+    bindings = {}
+    for workflow in workflows:
+        binding = {
+            "profile_id": profile_id,
+            "kind": "workflow",
+            "module": None,
+            "function": None,
+            "workflow": workflow,
+            "effects": ["scene_read"],
+            "return_rule": "GetterValue",
+            "required_postconditions": [],
+        }
+        binding["contract_sha256"] = digest(binding)
+        bindings["workflow." + workflow] = binding
+    return bindings
+
+
 def install_plugin_bundle(
     destination: str | Path,
     *,
@@ -271,22 +292,9 @@ def install_plugin_bundle(
         )
         for name, path in selected.items():
             files["dependencies/qt/" + name] = path.read_bytes()
-    workflows = ["runtime_manifest", "scene_info"]
-    if qt_dependency_root is not None:
-        workflows.extend(("qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta"))
-    for workflow in workflows:
-        capability = "workflow." + workflow
-        binding = {
-            "profile_id": profile_id,
-            "kind": "workflow",
-            "module": None,
-            "function": None,
-            "workflow": workflow,
-            "effects": ["scene_read"],
-            "return_rule": "GetterValue",
-            "required_postconditions": [],
-        }
-        binding["contract_sha256"] = digest(binding)
+    for capability, binding in readonly_workflow_bindings(
+        profile_id, with_qt=qt_dependency_root is not None
+    ).items():
         bindings.setdefault(capability, binding)
     files["native_bindings.json"] = canonical_bytes(bindings)
     files["domain_profiles.json"] = canonical_bytes(domain_profiles or {})

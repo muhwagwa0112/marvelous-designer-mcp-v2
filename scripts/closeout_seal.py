@@ -35,7 +35,9 @@ def seal(args):
     if args.runtime_manifest:
         from scripts.prepare_final_policy import prepare_policy
 
-        policy = prepare_policy(args.runtime_manifest, root / "execution-inputs")
+        policy = prepare_policy(
+            args.runtime_manifest, root / "execution-inputs", with_qt=args.with_qt
+        )
         external_inputs += [
             {**ref, "path": "execution-inputs/" + ref["path"]} for ref in policy["external_inputs"]
         ]
@@ -52,6 +54,7 @@ def seal(args):
             str(args.environment_root),
             "--extra",
             "usd",
+            *(["--extra", "qt"] if args.with_qt else []),
         ],
     )
     if built["returncode"] != 0:

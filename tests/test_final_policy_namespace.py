@@ -55,13 +55,25 @@ def request_for(capability, binding):
     }
 
 
-def test_final_union_workflows_pass_actual_plugin_admission_without_sdk(tmp_path, plugin):
-    built = policy.build_policy(complete_contract_runtime(), tmp_path, missing_consumers())
+@pytest.mark.parametrize("with_qt", [False, True])
+def test_final_union_workflows_pass_actual_plugin_admission_without_sdk(tmp_path, plugin, with_qt):
+    built = policy.build_policy(
+        complete_contract_runtime(), tmp_path, missing_consumers(), with_qt=with_qt
+    )
     bindings = built["bindings"]
     required = {
         "workflow." + name
         for name in ("runtime_manifest", "scene_info", "list_patterns", "list_fabrics")
     }
+    qt_reads = {
+        "workflow." + name
+        for name in ("qt_snapshot", "qt_animation_state", "qt_action_state", "qt_object_meta")
+    }
+    if with_qt:
+        required.update(qt_reads)
+        assert all(bindings[name]["effects"] == ["scene_read"] for name in qt_reads)
+    else:
+        assert qt_reads.isdisjoint(bindings)
     assert required <= bindings.keys(), built["inventory"]["unresolved"]
     for capability in required:
         binding = bindings[capability]
