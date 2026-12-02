@@ -146,6 +146,7 @@ _PROJECT_IO_ALIASES = frozenset(
         "api.pattern_api.GetPatternPieceName",
         "api.export_api.ExportZPrjW",
         "api.import_api.ImportZprjW",
+        "api.utility_api.Simulate",
     }
 )
 
