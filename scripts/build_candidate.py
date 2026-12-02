@@ -35,7 +35,7 @@ def write_source_snapshot(root: Path, snapshot: Path, manifest: dict):
     if any(row['path'] in reserved for row in manifest['files']):
         raise ValueError('SOURCE_SNAPSHOT_METADATA_PATH_COLLISION')
     snapshot = checked_path(snapshot.absolute(), (snapshot.parent.resolve(),), must_exist=False)
-    snapshot.mkdir(exist_ok=False)
+    snapshot.mkdir(parents=True, exist_ok=False)
     copied = []
     for record in manifest['files']:
         source = checked_path(root / record['path'], (root,))

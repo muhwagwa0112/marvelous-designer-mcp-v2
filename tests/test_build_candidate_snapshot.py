@@ -69,7 +69,7 @@ def test_snapshot_exact_manifest_inventory_and_bytes_including_five_previously_o
     repo, tmp_path
 ):
     manifest = source_manifest(repo)
-    snapshot = tmp_path / 'snapshot'
+    snapshot = tmp_path / 'fresh-artifacts' / 'snapshot'
     assert manifest['working_tree_dirty'] is True
     inventory = builder.write_source_snapshot(repo, snapshot, manifest)
     expected = {row['path'] for row in manifest['files']}
