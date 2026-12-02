@@ -22,7 +22,10 @@ _READS = (
 
 
 def simulation_observation_bindings(runtime, *, profile_id):
-    if runtime.get('md_build') != '2026.1.149.58486' or runtime.get('python_abi') != 'cpython-311':
+    if (
+        runtime.get('md_build') not in {'2026.1.149.58486', '2026.1.263.59265'}
+        or runtime.get('python_abi') != 'cpython-311'
+    ):
         raise ValueError('SIMULATION_OBSERVATION_RUNTIME_UNQUALIFIED')
     fingerprint = runtime_fingerprint(runtime)
     if fingerprint is None:

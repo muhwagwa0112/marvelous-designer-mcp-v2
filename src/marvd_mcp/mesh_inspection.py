@@ -15,7 +15,10 @@ SIGNATURES = [
 
 
 def mesh_inspection_bindings(runtime, *, profile_id):
-    if runtime.get('md_build') != '2026.1.149.58486' or runtime.get('python_abi') != 'cpython-311':
+    if (
+        runtime.get('md_build') not in {'2026.1.149.58486', '2026.1.263.59265'}
+        or runtime.get('python_abi') != 'cpython-311'
+    ):
         raise ValueError('MESH_INSPECTION_RUNTIME_UNQUALIFIED')
     fingerprint = runtime_fingerprint(runtime)
     rows = [
@@ -41,7 +44,10 @@ def mesh_inspection_bindings(runtime, *, profile_id):
         'validators': [{'argument': 'arg0', 'minimum': 0}],
         'runtime_fingerprint': fingerprint,
         'source': (
-            '478 authenticated runtime catalog receipt 2abb2021-5529-4792-8318-4ddf8951f5ad; '
+            'authenticated runtime catalog 4f695d04-2657-4b2b-9b83-559a9825ffa9; '
+            'SHA256 3c5c7b6d0472c1ee703d96da23e71e1c3c8c496fcd59edd60e5763f408039c76'
+            if runtime['md_build'] == '2026.1.263.59265'
+            else '478 authenticated runtime catalog receipt 2abb2021-5529-4792-8318-4ddf8951f5ad; '
             'SHA256 ef7451d285677fb2553a1adbdd9d8982e404f32642dab93f1ce5838b9f3e29c1'
         ),
         'scope': (
