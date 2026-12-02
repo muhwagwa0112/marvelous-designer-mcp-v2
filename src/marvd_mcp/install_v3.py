@@ -74,11 +74,14 @@ def shadow_install(
     profile_version: int = 3,
     authority_root: Path | None = None,
     qt_dependency_root: Path | None = None,
+    python_stable_abi_dll: Path | None = None,
 ) -> dict[str, Any]:
     from .config import PUBLIC_PLUGIN_SETTINGS
     from .install import CODEX_CONFIG, _codex_command
 
     destination = Path(destination).resolve()
+    if python_stable_abi_dll is not None and qt_dependency_root is None:
+        raise ValueError("The Python stable ABI DLL requires Qt dependencies")
     artifact_root = Path(artifact_root).resolve()
     deployment_id = str(uuid.uuid4())
     state_root = destination / "states" / deployment_id / "v3"
@@ -103,6 +106,7 @@ def shadow_install(
         profile_version=profile_version,
         authority_root=authority_root,
         qt_dependency_root=qt_dependency_root,
+        python_stable_abi_dll=python_stable_abi_dll,
     )
     plugin_title = record["plugin_title"]
     record.update(
@@ -465,6 +469,9 @@ def main() -> None:
     parser.add_argument(
         "--qt-dependencies", type=Path, help="matching binding-only dependency source"
     )
+    parser.add_argument(
+        "--python-stable-abi-dll", type=Path, help="CPython 3.11 python3.dll for the Qt bindings"
+    )
     parser.add_argument("--shadow-name", default="marvelous-designer-v3")
     parser.add_argument(
         "--register", action="store_true", help="explicitly register a new shadow; never cut over"
@@ -535,6 +542,7 @@ def main() -> None:
             profile_version=args.profile_version,
             authority_root=args.authority_root,
             qt_dependency_root=args.qt_dependencies,
+            python_stable_abi_dll=args.python_stable_abi_dll,
             shadow_name=args.shadow_name,
         )
     print(json.dumps(result, indent=2, ensure_ascii=False))
