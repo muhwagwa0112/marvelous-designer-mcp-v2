@@ -1010,6 +1010,16 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
             {k: v for k, v in value.items() if k != "contract_sha256"}
         )
         compiled[capability] = value
+    from marvd_mcp.simulation_quality import GETTER, SETTER
+
+    if SETTER in compiled:
+        setter = compiled[SETTER]
+        if setter["readback_contract_sha256"] != bindings[GETTER]["contract_sha256"]:
+            raise ValueError("SIMULATION_QUALITY_GETTER_BINDING_UNQUALIFIED")
+        setter["readback_contract_sha256"] = compiled[GETTER]["contract_sha256"]
+        setter["contract_sha256"] = digest(
+            {key: value for key, value in setter.items() if key != "contract_sha256"}
+        )
     if with_qt:
         from marvd_mcp.bundle import readonly_workflow_bindings
 
