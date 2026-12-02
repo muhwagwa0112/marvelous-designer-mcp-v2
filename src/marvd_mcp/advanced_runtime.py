@@ -120,6 +120,10 @@ def build_advanced_handler(session, profile_id, config):
     A UI semantic observer must observe host state without submitting a nested
     native journal request while this UI request remains inflight.
     """
+    if config.get('kind') == 'native_recording_mode':
+        from .standalone_recording import build_recording_mode_handler
+
+        return build_recording_mode_handler(session, profile_id, config)
     contract = AdvancedContract(**config['contract'])
     selector = contract.selector if type(contract.selector) is dict else {}
     # menu_path: a fixed reviewed menu route with no constants or caller arguments.

@@ -1106,6 +1106,20 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
             FINAL_BINDING_PROFILE, with_qt=True
         ).items():
             compiled.setdefault(capability, binding)
+    from marvd_mcp.standalone_recording import measured_recording_controls
+
+    controls = measured_recording_controls(fingerprint, compiled)
+    if controls:
+        profiles["advanced"].update(controls)
+        if "animation_editor_open" in profiles["advanced"]:
+            row = next(item for item in inventory if item["id"] == "advanced_profiles")
+            row.update(
+                status="resolved",
+                reason_code=None,
+                profile_ids=["animation_editor_open", *controls],
+                native_verified=False,
+                scope="Installed controls requiring an observed transition on every invocation",
+            )
     inventory_doc["compiled_binding_profile_id"] = FINAL_BINDING_PROFILE
     from marvd_mcp.current_recording_profile import install_recording_profile
     from marvd_mcp.native_motion_profiles import (
