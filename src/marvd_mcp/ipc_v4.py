@@ -144,7 +144,7 @@ class DispatcherClientV4:
         request_id: str,
         *,
         submitted: bool,
-        reason: str,
+        reason: str | None,
         native_entry_state: str = "not_entered",
         responded: bool = False,
         result: Mapping[str, Any] | None = None,
@@ -188,7 +188,7 @@ class DispatcherClientV4:
             if observed
             else native_entry_state in {"entry_committed", "returned", "async_pending"},
             "native_entry_state": native_entry_state,
-            "reason_code": reason,
+            "reason_code": reason if reason is not None else operation.get("reason_code"),
             "evidence_origin": (
                 operation.get("evidence_origin") if observed else "host_observation"
             ),

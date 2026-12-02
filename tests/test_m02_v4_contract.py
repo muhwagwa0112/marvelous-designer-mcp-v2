@@ -97,6 +97,19 @@ def test_rw_013_the_read_result_is_the_native_payload_not_a_nested_result(tmp_pa
     )
 
 
+def test_responded_precondition_failure_retains_native_reason():
+    result = DispatcherClientV4.outcome(
+        str(uuid4()),
+        submitted=True,
+        reason=None,
+        responded=True,
+        native_entry_state="entry_committed",
+        result={"api_outcome": "not_called", "reason_code": "DISPATCH_PRECONDITION_FAILED"},
+    )
+    assert result["reason_code"] == "DISPATCH_PRECONDITION_FAILED"
+    assert not result["native_started"]
+
+
 def test_rw_014_artifacts_survive_the_projection(tmp_path):
     harness = Harness(tmp_path)
     request = harness.request()
