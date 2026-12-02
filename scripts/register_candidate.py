@@ -72,6 +72,30 @@ def _mesh_options(scale, *, garment=True):
     return options
 
 
+def _outline_recipe_profile(runtime):
+    from marvd_mcp.shared.build_qualification import installed_build_contracts
+
+    matches = [
+        row
+        for row in installed_build_contracts()
+        if row.feature == "pattern_2d_linear"
+        and row.md_build == runtime.get("md_build")
+        and row.python_abi == runtime.get("python_abi")
+    ]
+    if len(matches) != 1:
+        raise ValueError("RECIPE_NATIVE_UNIT_RECORD_AMBIGUOUS_OR_MISSING")
+    record = matches[0]
+    # Execution independently validates the live executable, API signatures and source contract.
+    return {
+        "native_unit": loads(record.calibration_json)["unit"],
+        "unit_evidence_id": record.evidence_id,
+        "pattern_observer": "straight_paths_v1",
+        "seam_observer": "seam_inventory_v1",
+        "mapping_tolerance_mm": 0.1,
+        "tolerance": {},
+    }
+
+
 def _unit_calibration_profile(runtime, blender_exe, output_root):
     """Measured scale mapping for the owned unit fixture (two 100x150mm patterns).
 
@@ -809,16 +833,7 @@ def register(args):
             **_general_mesh_profiles(runtime, args.blender, args.blender_addon, fixtures),
         }
     }
-    profiles['recipe'] = {
-        'outline_recipe': {
-            'native_unit': 'mm',
-            'unit_evidence_id': 'md2026-pattern-length-mm-ui-cm-20260922',
-            'pattern_observer': 'straight_paths_v1',
-            'seam_observer': 'seam_inventory_v1',
-            'mapping_tolerance_mm': 0.1,
-            'tolerance': {},
-        }
-    }
+    profiles['recipe'] = {'outline_recipe': _outline_recipe_profile(runtime)}
     profiles['advanced'] = _advanced_profiles(runtime)
     if args.route_captures is not None:
         # Installer-captured reviewed UI routes (menu -> form -> confirm), reviewed before

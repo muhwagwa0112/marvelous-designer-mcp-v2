@@ -841,14 +841,14 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
         name in results
         for name in ("geometry_probe_bindings", "geometry_schema_bindings", "sewing_bindings")
     ):
-        profiles["recipe"]["outline_recipe"] = {
-            "native_unit": "mm",
-            "unit_evidence_id": "md2026-pattern-length-mm-ui-cm-20260922",
-            "pattern_observer": "straight_paths_v1",
-            "seam_observer": "seam_inventory_v1",
-            "mapping_tolerance_mm": 0.1,
-            "tolerance": {},
-        }
+        outline = attempt(
+            "outline_recipe",
+            "recipe",
+            lambda: builders._outline_recipe_profile(runtime),
+            shape="profiles",
+        )
+        if outline:
+            profiles["recipe"]["outline_recipe"] = outline
     if runtime.get("md_build") == "2026.1.149.58486" and runtime.get("python_abi") == "cpython-311":
         advanced = attempt(
             "advanced_profiles",
