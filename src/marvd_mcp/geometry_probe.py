@@ -59,14 +59,9 @@ def observed_pattern_unit(runtime: dict, instance) -> dict:
     return unit
 
 
-def geometry_probe_bindings(runtime: dict, *, profile_id: str, for_edit=False) -> dict:
-    # Raw getter ABIs were also observed on .263. Derived edit adapters have
-    # independent postconditions and retain their historical build scope.
-    supported_builds = (
-        {'2026.1.149.58486'} if for_edit else {'2026.1.149.58486', '2026.1.263.59265'}
-    )
+def geometry_probe_bindings(runtime: dict, *, profile_id: str) -> dict:
     if (
-        runtime.get('md_build') not in supported_builds
+        runtime.get('md_build') not in {'2026.1.149.58486', '2026.1.263.59265'}
         or runtime.get('python_abi') != 'cpython-311'
     ):
         raise ValueError('GEOMETRY_PROBE_RUNTIME_UNSUPPORTED')

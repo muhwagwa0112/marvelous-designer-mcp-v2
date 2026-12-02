@@ -14,7 +14,7 @@ SIGNATURE = "MovePatternPoint(arg0: int, arg1: int, arg2: float, arg3: float) ->
 def pattern_dimension_bindings(official, runtime, *, profile_id="final"):
     from .geometry_probe import geometry_probe_bindings
 
-    geometry_probe_bindings(runtime, profile_id=profile_id, for_edit=True)
+    geometry_probe_bindings(runtime, profile_id=profile_id)
     rows = [
         r for r in runtime["modules"]["pattern_api"]["functions"] if r["name"] == "MovePatternPoint"
     ]

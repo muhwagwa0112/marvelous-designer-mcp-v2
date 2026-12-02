@@ -1,0 +1,110 @@
+{
+  "md_build": "2026.1.263.59265",
+  "python_abi": "cpython-311",
+  "fixture_sha256": "8182d7774eb5fb24ed536f4ea9863b4ebd0a7bb6451e2826b5c07327ff975d25",
+  "checkpoint_sha256": "35a35ff25b72684099fc3f8ee3a6832f92b73b89583c4705f01b2cb3c2fb3ca3",
+  "source_pattern": "CanonicalUnit0",
+  "before_outline": [
+    [
+      0.0,
+      0.0
+    ],
+    [
+      100.0,
+      0.0
+    ],
+    [
+      100.0,
+      150.0
+    ],
+    [
+      0.0,
+      150.0
+    ]
+  ],
+  "after_outline": [
+    [
+      1.0,
+      0.0
+    ],
+    [
+      100.0,
+      0.0
+    ],
+    [
+      100.0,
+      150.0
+    ],
+    [
+      0.0,
+      150.0
+    ]
+  ],
+  "internal_shape_observation": {
+    "paths": [
+      {
+        "child_index": 2,
+        "dto_name": "InternalShape_0",
+        "closed": false,
+        "winding": null,
+        "edges": [
+          {
+            "segment_index": 0,
+            "start_mm": [
+              46.0,
+              75.0
+            ],
+            "end_mm": [
+              54.0,
+              75.0
+            ],
+            "length_mm": 8.0,
+            "native_forward_observed": true
+          }
+        ],
+        "transform": "native DTO point + observed pattern position",
+        "native_length_call_verified": true,
+        "length_measurements": [
+          {
+            "segment_index": 0,
+            "native_length": 8.0,
+            "matched": true
+          }
+        ]
+      }
+    ],
+    "unresolved": [],
+    "all_listed_inner_shapes_matched": true,
+    "whole_native_child_inventory_verified": false
+  },
+  "signed_calls": {
+    "MovePatternPoint": {
+      "request_id": "7136280e-13e5-47c3-90e5-70ed56318663",
+      "command_sha256": "e7f0b35d6df5c5991106d8c5b3fedf23e6edf7d1abb074e788cd6f9927ae2d9c",
+      "receipt_sha256": "aa740408d7bb6943d01ec8956a6cb54cf667e784bd2df3cd5c2746415949e108"
+    },
+    "CreateInternalShapeWithPoints": {
+      "request_id": "7a4ce580-21c9-434b-b0b0-2ff9d9d52a34",
+      "command_sha256": "b608bbc71901a75efaa2af4d11df887ddd52db55587192b6d252f3163ac382c6",
+      "receipt_sha256": "1b973e4acf7325a3dec16b35dca9dacac7a9ddc2a4daa7ccbd0bd0b5ef8ed60d"
+    },
+    "g2-read-0-command": {
+      "capability_id": "api.pattern_api.GetPatternInputInformation",
+      "request_id": "58f906a3-345a-4618-8ffd-ab7849e8ccfc",
+      "command_sha256": "e8e350a0272b9b666f9dfc0c25e84eeb2cc7d68077c99fbe135f364df50aa959",
+      "receipt_sha256": "202b3ebeac0b71400b81c652544ac47b5656cccc863da70222b21a05e1a0ff3c"
+    },
+    "g2-read-1-command": {
+      "capability_id": "api.pattern_api.GetLineLength.internal",
+      "request_id": "4bb26aa8-9983-4eff-a2c2-f03966d4af3e",
+      "command_sha256": "0a96d90b53365bbd220d74613360542fba35ddc62a8f3899c326b62cb69205c9",
+      "receipt_sha256": "459b2cedb95eeeec74d8e202de023e46bb5cb2b267ca0a9d4c7019c0b979f75c"
+    },
+    "g2-read-2-command": {
+      "capability_id": "api.pattern_api.GetPatternInputInformation",
+      "request_id": "ab8228f8-d179-49bb-b5e8-7ab46492a059",
+      "command_sha256": "92e8a8a4f275b5a2b82465ae62af890cffba5bc99107729753267d59d0832eb5",
+      "receipt_sha256": "e2d433289351aef1658384447a43216deb1ec8b8cd6c7f9166d065e842877d9c"
+    }
+  }
+}

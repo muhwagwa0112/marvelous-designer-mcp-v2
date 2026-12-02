@@ -7,7 +7,7 @@ INTERNAL_LINE_LENGTH_CAPABILITY = 'api.pattern_api.GetLineLength.internal'
 
 
 def internal_shape_bindings(runtime, *, profile_id):
-    bindings = geometry_probe_bindings(runtime, profile_id=profile_id, for_edit=True)
+    bindings = geometry_probe_bindings(runtime, profile_id=profile_id)
     internal_length = dict(bindings['api.pattern_api.GetLineLength'])
     internal_length.update(
         signature='GetLineLength(arg0: int, arg1: int, arg2: int) -> float',
@@ -54,6 +54,9 @@ def internal_shape_bindings(runtime, *, profile_id):
             'index'
         ),
     }
+    if runtime['md_build'] == '2026.1.263.59265':
+        value['validators'] = [{'argument': 'arg2', 'choices': [False]}]
+        value['scope'] = 'open straight internal path with same-call geometry delta'
     value['contract_sha256'] = digest(value)
     bindings['api.pattern_api.CreateInternalShapeWithPoints'] = value
     expected = 'GetInternalShapeInformation(arg0: int) -> List[Marvelous::CloApiInternalShape]'
@@ -83,7 +86,11 @@ def internal_shape_bindings(runtime, *, profile_id):
         'scope': (
             'pattern-indexed DTO observation; match endpoints against independent input geometry'
         ),
-        'query_role_evidence': 'internal-shape-b0797f35-3597-442e-abe2-ee4b0aab6370',
+        'query_role_evidence': (
+            'geometry_edit_263'
+            if runtime['md_build'] == '2026.1.263.59265'
+            else 'internal-shape-b0797f35-3597-442e-abe2-ee4b0aab6370'
+        ),
     }
     record['contract_sha256'] = digest(record)
     bindings['workflow.internal_shape_records'] = record
