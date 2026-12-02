@@ -95,7 +95,7 @@ class InstalledBuildContract:
 
 
 def installed_build_contracts():
-    """Historical calibration only; no .237 calibration has been acquired."""
+    """Exact installed feature records and separately deployed physical bundles."""
     try:
         from .installed_physical_calibration import BUILD_RECORDS
     except ModuleNotFoundError as error:
@@ -166,6 +166,26 @@ def installed_build_contracts():
             ).decode(),
             "sewing-probe-7e042c5e-4c0e-40c2-a10a-f16be7128b49",
             True,
+        ),
+        InstalledBuildContract(
+            "pattern_2d_linear",
+            "1df67e5b4eef19c06e35769d4660861ee37650345c5d10d2f44fd7bea8fee64a",
+            "2026.1.263.59265",
+            "cpython-311",
+            "ordinary_authoring_v1",
+            "native_readback_source_v1",
+            signature_rows(
+                {("pattern_api", name): docs for name, docs in PATTERN_SIGNATURES.items()}
+            ),
+            canonical_bytes(
+                {
+                    "unit": "mm",
+                    "meters_per_native_unit": 0.001,
+                    "scope": "pattern linear-vertex coordinates and outer edge length",
+                    "native_3d_basis_verified": False,
+                }
+            ).decode(),
+            "measured:2659e9a36a1012047d8ce42e8b91840b4136e9207f1f0f597f331bd98ddadc1c",
         ),
     )
 
