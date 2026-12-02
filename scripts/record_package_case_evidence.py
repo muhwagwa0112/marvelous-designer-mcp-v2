@@ -7,8 +7,6 @@ AC-003: the prior receipt is preserved and the current receipt does not fold its
 
 import argparse
 import json
-import platform
-import sqlite3
 import subprocess
 from pathlib import Path
 
@@ -20,9 +18,14 @@ from marvd_mcp.evidence import (
     evaluate_profile_gate,
     identity_digest,
 )
+from marvd_mcp.qualification.source_identity import source_manifest
 from marvd_mcp.shared.codec import digest, loads
-from marvd_mcp.shared.config_codec import compute_config_digest, load_bridge_config, read_secret
-from marvd_mcp.shared.protocol import validate_receipt, validate_request
+from marvd_mcp.shared.config_codec import load_bridge_config, read_secret
+
+if __package__:
+    from .record_offline_case_evidence import authenticated_case_key
+else:
+    from record_offline_case_evidence import authenticated_case_key
 
 BASE_COMMIT = "5cf02d43223b329ac96f801c33a4a1551efcbb93"
 PRIOR_RECEIPT = "docs/IMPLEMENTATION_RECEIPT_20260915.md"
@@ -40,31 +43,6 @@ def _git(repo, *arguments):
     return completed.stdout.strip()
 
 
-def _journal(database):
-    connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
-    connection.row_factory = sqlite3.Row
-    try:
-        return [
-            dict(row) for row in connection.execute("SELECT * FROM requests ORDER BY updated_at")
-        ]
-    finally:
-        connection.close()
-
-
-def _anchor(rows, capability, request_id):
-    found = []
-    for row in rows:
-        if row["receipt"] is None or row["state"] != "responded":
-            continue
-        request = loads(bytes(row["payload"]))
-        if capability is not None and request["operation"]["capability_id"] != capability:
-            continue
-        if request_id is not None and row["id"] != request_id:
-            continue
-        found.append((row, request, loads(bytes(row["receipt"]))))
-    return found
-
-
 def run(args):
     if not args.execute:
         raise ValueError("Explicit --execute required")
@@ -72,29 +50,8 @@ def run(args):
     deployment = loads(args.deployment.resolve(strict=True).read_bytes())
     config = load_bridge_config(deployment["sidecar_path"])
     secret = read_secret(config)
-    rows = _journal(Path(config["state_root"]) / "state-v3.sqlite3")
-    anchors = _anchor(rows, args.anchor_capability, args.anchor_request)
-    if len(anchors) != 1:
-        raise ValueError("ANCHOR_REQUEST_AMBIGUOUS")
-    anchor_row, anchor_request, anchor_receipt = anchors[0]
-    validate_request(anchor_request, secret)
-    validate_receipt(anchor_receipt, anchor_request, secret)
-    if compute_config_digest(config) != anchor_request["config_sha256"]:
-        raise ValueError("ANCHOR_CONFIG_MISMATCH")
-    key = {
-        "repo_commit": BASE_COMMIT,
-        "server_sha256": config["server_bundle_sha256"],
-        "plugin_sha256": config["plugin_bundle_sha256"],
-        "config_sha256": anchor_request["config_sha256"],
-        "contract_sha256": anchor_request["contract_sha256"],
-        "fixture_sha256": args.fixture_sha256,
-        "dependency_sha256": sha256_file(repo / "uv.lock"),
-        "md_build": loads(args.runtime_manifest_json.read_bytes())["md_build"],
-        "external_python": platform.python_version(),
-        "embedded_python": loads(args.runtime_manifest_json.read_bytes())["python_abi"],
-        "instance_generation": anchor_request["instance"]["plugin_session_nonce"],
-        "source_scope": args.source_scope,
-    }
+    source = source_manifest(repo)
+    key, _, reference = authenticated_case_key(args, repo, source, deployment, config, secret)
     head = _git(repo, "rev-parse", "HEAD")
     porcelain = [
         line for line in _git(repo, "status", "--porcelain=v1").splitlines() if line.strip()
@@ -166,6 +123,12 @@ def run(args):
         },
     }
     store = EvidenceStore(args.evidence_root.resolve(), secret)
+    invalidated = {
+        identifier
+        for row in store.records()
+        if row.get("kind") == "invalidation"
+        for identifier in row["evidence_ids"]
+    }
     record_ids, results = [], {}
     for case_id in args.case:
         if case_id not in checks:
@@ -176,10 +139,16 @@ def run(args):
                 row
                 for row in store.records()
                 if row.get("kind") == "evidence"
+                and row["id"] not in invalidated
                 and row["case_ids"] == [case_id]
                 and row["layer"] == "package"
                 and row["execution_state"] == "verified"
                 and identity_digest(row["key"]) == identity_digest(key)
+                and any(
+                    item.get("name") == "authenticated_deployment_and_source"
+                    and item.get("observed") == reference
+                    for item in row["assertions"]
+                )
             ),
             None,
         )
@@ -193,6 +162,11 @@ def run(args):
             "assertions": [item["name"] for item in outcome["assertions"]],
             "commands": outcome["commands"],
         }
+        if source_manifest(repo) != source:
+            raise ValueError("PACKAGE_SOURCE_CHANGED")
+        outcome["assertions"].append(
+            {"name": "authenticated_deployment_and_source", "passed": True, "observed": reference}
+        )
         record = store.record_evidence(
             key=key,
             case_ids=[case_id],
@@ -217,7 +191,7 @@ def run(args):
         "record_ids": record_ids,
         "cases": list(args.case),
         "checks": results,
-        "anchor_request_id": anchor_row["id"],
+        "anchor_request_id": reference["anchor_request_id"],
         "gates": gates,
     }
     args.output.write_bytes(json.dumps(summary, ensure_ascii=False, indent=2).encode("utf-8"))
