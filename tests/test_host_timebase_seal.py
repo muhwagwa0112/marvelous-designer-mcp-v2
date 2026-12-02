@@ -44,6 +44,25 @@ def test_the_sealed_value_is_what_the_motion_observer_admits(tmp_path):
     assert host_timebase(session) == {"fps": 30.0, "frame_start": 0.0, "evidence_id": "ev-1"}
 
 
+def test_live_qt_control_reads_each_documents_own_rate_and_origin():
+    from types import SimpleNamespace
+
+    measurement = {
+        "available": True,
+        "fps_numerator": 24000,
+        "fps_denominator": 1001,
+        "start_frame": 7,
+    }
+    session = SimpleNamespace(
+        bridge=SimpleNamespace(bindings={"workflow.qt_animation_state": {}}, domain_profiles={}),
+        read=lambda workflow: measurement if workflow == "qt_animation_state" else None,
+    )
+    observed = host_timebase(session)
+    assert observed["fps"] == 24000 / 1001 and observed["frame_start"] == 7
+    measurement["available"] = False
+    assert host_timebase(session) is None
+
+
 @pytest.mark.parametrize(
     "kwargs,reason",
     [

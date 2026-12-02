@@ -905,6 +905,26 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
     if "animation" in profiles and "motion_load" in profiles["animation"]:
         if isinstance(timebase, dict):
             profiles["animation"]["motion_load"]["host_timebase"] = dict(timebase)
+        elif (
+            with_qt
+            and fingerprint == "4cbacf2f48999dbe86a8745ace17c9fb37cabd568118226c56d775a4fd179040"
+        ):
+            # The motion observer reads the actual FPS control and timeline origin on each use.
+            # The signed positive control qualifies the reader, not a default FPS for documents.
+            inventory.append(
+                {
+                    "id": "motion_host_timebase",
+                    "domain": "animation",
+                    "required": True,
+                    "status": "resolved",
+                    "native_verified": False,
+                    "reason_code": None,
+                    "binding_ids": ["workflow.qt_animation_state"],
+                    "control_request_id": "54ad8dba-625f-4f1f-968b-f51c58183b30",
+                    "control_receipt_sha256": "e0e22509b2085c2b750d11244d5eaaa4f8e40b667b7ecb4a7f210afde122c4da",
+                    "scope": "live Qt FPS and start frame required in the active document",
+                }
+            )
         else:
             inventory.append(
                 {
