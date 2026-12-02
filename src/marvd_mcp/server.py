@@ -302,6 +302,29 @@ def create_server(
         """
         return engine.request_status(request_id, pid)
 
+    @register_tool(annotations=READ_ONLY, structured_output=True)
+    def md_animation_cache_inspect(
+        export_request_id: str, start_frame: int, end_frame: int, fps: float
+    ) -> dict[str, Any]:
+        """Check a signed ordinary garment USD export against the intended frame range.
+
+        Returns complete or partial_prefix only for contiguous authored, time-varying geometry.
+        The comparison uses the supplied expected range and FPS. It makes no motion-identity,
+        recording-control, or current live document claim.
+        """
+        from .ordinary_animation_cache import inspect_ordinary_animation_cache
+
+        try:
+            return inspect_ordinary_animation_cache(
+                engine.context, export_request_id, start_frame, end_frame, fps
+            )
+        except (ValueError, OSError, RuntimeError, ImportError) as error:
+            return {
+                "status": "failed",
+                "reason_code": str(getattr(error, "reason_code", error)),
+                "native_mutation_started": False,
+            }
+
     @register_tool(annotations=MUTATING, structured_output=True)
     def md_usd_normalize_normals(source_path: str) -> dict[str, Any]:
         """Create a separate compatibility USD beside an existing local native export.

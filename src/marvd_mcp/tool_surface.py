@@ -33,6 +33,7 @@ LIVE_TOOLS = frozenset(
 )
 AUTHORING_TOOLS = frozenset(
     {
+        "md_animation_cache_inspect",
         "md_api_batch",
         "md_fabric_physics",
         "md_batch_edit",

@@ -168,22 +168,7 @@ def verify_time_samples(
     ):
         raise SimulationError("CACHE_OBSERVATION_STALE")
     sha256(observation.cache_sha256)
-    if (
-        type(tolerance_seconds) not in (int, float)
-        or not math.isfinite(tolerance_seconds)
-        or tolerance_seconds < 0
-    ):
-        raise SimulationError("CACHE_TOLERANCE_INVALID")
-    expected = range_plan["time_samples_seconds"]
-    if len(expected) > 1 and tolerance_seconds >= (expected[1] - expected[0]) / 2:
-        raise SimulationError("CACHE_TOLERANCE_HIDES_GAPS")
     actual = observation.time_samples_seconds
-    if not actual or len(actual) > len(expected):
-        raise SimulationError("CACHE_SAMPLE_COUNT_INVALID")
-    if any(type(value) not in (int, float) or not math.isfinite(value) for value in actual):
-        raise SimulationError("CACHE_TIME_NONFINITE")
-    if any(right <= left for left, right in zip(actual, actual[1:], strict=False)):
-        raise SimulationError("CACHE_TIME_ORDER_INVALID")
     if (
         type(observation.recorded_frame_count) is not int
         or observation.recorded_frame_count != len(actual)
@@ -197,6 +182,37 @@ def verify_time_samples(
             raise SimulationError("CACHE_TOPOLOGY_CHANGED")
     elif topology_policy != "varying":
         raise SimulationError("CACHE_TOPOLOGY_POLICY_REQUIRED")
+    coverage = inspect_sample_schedule(
+        range_plan, actual, tolerance_seconds=tolerance_seconds, allow_partial=allow_partial
+    )
+    return {
+        **coverage,
+        "topology_policy": topology_policy,
+        "cache_sha256": observation.cache_sha256,
+        "evidence_id": observation.evidence_id,
+        "recording_id": recording_id,
+        "stop_request_id": stop_request_id,
+        "consumer_verified": False,
+    }
+
+
+def inspect_sample_schedule(range_plan, actual, *, tolerance_seconds=1e-6, allow_partial=False):
+    """Compare authored times with every requested sample and recognize a contiguous prefix."""
+    if (
+        type(tolerance_seconds) not in (int, float)
+        or not math.isfinite(tolerance_seconds)
+        or tolerance_seconds < 0
+    ):
+        raise SimulationError("CACHE_TOLERANCE_INVALID")
+    expected = range_plan["time_samples_seconds"]
+    if len(expected) > 1 and tolerance_seconds >= (expected[1] - expected[0]) / 2:
+        raise SimulationError("CACHE_TOLERANCE_HIDES_GAPS")
+    if not actual or len(actual) > len(expected):
+        raise SimulationError("CACHE_SAMPLE_COUNT_INVALID")
+    if any(type(value) not in (int, float) or not math.isfinite(value) for value in actual):
+        raise SimulationError("CACHE_TIME_NONFINITE")
+    if any(right <= left for left, right in zip(actual, actual[1:], strict=False)):
+        raise SimulationError("CACHE_TIME_ORDER_INVALID")
     mismatches = [
         index
         for index, value in enumerate(actual)
@@ -215,12 +231,6 @@ def verify_time_samples(
         "first_sample_seconds": actual[0],
         "last_sample_seconds": actual[-1],
         "gaps": [],
-        "topology_policy": topology_policy,
-        "cache_sha256": observation.cache_sha256,
-        "evidence_id": observation.evidence_id,
-        "recording_id": recording_id,
-        "stop_request_id": stop_request_id,
-        "consumer_verified": False,
     }
 
 
