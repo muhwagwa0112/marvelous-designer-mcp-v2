@@ -1,0 +1,24 @@
+{
+  "md_build": "2026.1.263.59265",
+  "python_abi": "cpython-311",
+  "signature": "SetArrangement(arg0: int, arg1: int) -> None",
+  "fixture_sha256": "8182d7774eb5fb24ed536f4ea9863b4ebd0a7bb6451e2826b5c07327ff975d25",
+  "request_id": "674764a0-57b2-483a-9644-126ab354b30b",
+  "command_sha256": "39beb08bb3d5699c876918ea1cdff2466cd89121c1e4b323418937e440711c65",
+  "signed_receipt_sha256": "b35ce490d1b2e6d143275cc1b3f9bf98b4633a3fe3e1bac9132a29f9a11de101",
+  "receipt_hash": "b35ce490d1b2e6d143275cc1b3f9bf98b4633a3fe3e1bac9132a29f9a11de101",
+  "postcondition_state": "passed",
+  "native_return": null,
+  "pattern_index": 0,
+  "point_index": 0,
+  "catalog_count": 110,
+  "catalog_sha256": "4a1611d7dce1ac61d77956386b35f9da72ca79aabcf5ab3da77623af0c6d5106",
+  "prior_selection": "Arrangement Point",
+  "selection": "Arm_Back_1_L",
+  "observed_patterns": [
+    "CanonicalUnit0",
+    "CanonicalUnit1"
+  ],
+  "fixture_bytes_unchanged": true,
+  "scope": "native arrangement association only"
+}

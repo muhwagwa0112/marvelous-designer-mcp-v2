@@ -8,7 +8,7 @@ from .simulation_inspection import simulation_observation_bindings
 
 def arrangement_binding(runtime, *, profile_id):
     # The arrangement setter's same-call postcondition was measured on this build.
-    if runtime.get('md_build') != '2026.1.149.58486':
+    if runtime.get('md_build') not in {'2026.1.149.58486', '2026.1.263.59265'}:
         raise ValueError('ARRANGEMENT_SET_RUNTIME_UNQUALIFIED')
     reads = simulation_observation_bindings(runtime, profile_id=profile_id)
     signature = 'SetArrangement(arg0: int, arg1: int) -> None'
