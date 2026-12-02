@@ -201,6 +201,15 @@ Recipe unit discovery uses this registry too; newly qualified builds require the
 actual manifest's matching API signatures and source pair. Historical v1 geometry
 evidence retains its original projection.
 
+The MD 2026.1.263.59265 calibration was measured on Windows with embedded
+CPython 3.11. Its straight-edge unit readings came from five native 2D edges.
+The joint garment/avatar OBJ profile uses 22 measured landmark distances and
+five UV corners identified in the UV Editor. The installed loader reads
+`shared/installed_physical_calibration.json` from the verified bundle. Each
+measurement profile requires its recorded runtime fingerprint and export
+options. After a plugin update, check the reported qualification before using
+exported coordinates as physical measurements.
+
 `arrange_semantic_pattern` applies only source-qualified landmark-local metadata
 that the native integer position/orientation controls can represent. It checks
 the semantic panel, avatar and arrangement catalogue before and after setting,
