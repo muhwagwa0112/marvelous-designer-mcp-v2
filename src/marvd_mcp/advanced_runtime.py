@@ -254,10 +254,27 @@ def build_advanced_handler(session, profile_id, config):
             raise ValueError('ADVANCED_UI_ARGUMENTS_FORBIDDEN')
         if cancel():
             return {'status': 'cancelled', 'effect_state': 'none'}
-        return dispatcher.invoke(
+        result = dispatcher.invoke(
             contract.name,
             {name: payload[name] for name in declared},
             timeout=payload.get('timeout', 30),
         )
+        # The UI journal returns a signed operation result. The durable domain job
+        # additionally requires a terminal status after its semantic observer passed.
+        if (
+            result.get('evidence_origin') == 'host_observation'
+            and result.get('transport_state') == 'responded'
+            and result.get('api_outcome') == 'success'
+            and result.get('native_started') is True
+            and result.get('effect_state') == 'applied'
+            and result.get('postcondition_state') == 'passed'
+            and result.get('result') is True
+            and result.get('reason_code') is None
+        ):
+            from .shared.protocol import validate_result
+
+            validate_result(result, result['request_id'])
+            return {**result, 'status': 'ok'}
+        return result
 
     return execute

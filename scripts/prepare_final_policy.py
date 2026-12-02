@@ -890,6 +890,30 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
                         "reason_code": reason,
                     }
                 )
+    elif (
+        runtime.get("md_build") == "2026.1.263.59265" and runtime.get("python_abi") == "cpython-311"
+    ):
+        editor = attempt(
+            "animation_editor_open",
+            "advanced",
+            lambda: {
+                "animation_editor_open": builders._advanced_profiles(runtime)[
+                    "animation_editor_open"
+                ]
+            },
+            shape="profiles",
+        )
+        if editor:
+            profiles["advanced"].update(editor)
+        inventory.append(
+            {
+                "id": "advanced_profiles",
+                "domain": "advanced",
+                "required": True,
+                "status": "unresolved",
+                "reason_code": "ANIMATION_RECORD_TOGGLE_TRANSITION_UNCONFIRMED",
+            }
+        )
     else:
         inventory.append(
             {

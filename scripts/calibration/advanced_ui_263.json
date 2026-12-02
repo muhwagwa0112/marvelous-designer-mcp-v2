@@ -1,0 +1,29 @@
+{
+  "md_build": "2026.1.263.59265",
+  "python_abi": "cpython-311",
+  "fixture_sha256": "cc1a973a0cab764ddd60746538ff9720159116cc029a929e109a6409aa732d2d",
+  "probes": {
+    "animation_editor_open": {
+      "request_id": "9f19f11d-1c6a-4283-bba6-b947345121ce",
+      "command_sha256": "64751d5706743fa21d5cfb68430e4c5bb2915fc59cc438a0cfa100d0edbced0f",
+      "signed_receipt_sha256": "55074975ab4728bd8969572e5cbb11f5ac9fe7f0887f522ec7b05e4da582ba02",
+      "before_panel_present": false,
+      "after_panel_present": true,
+      "after_panel_control_count": 70,
+      "before_record_toggle_state": null,
+      "after_record_toggle_state": 0,
+      "postcondition_state": "passed"
+    },
+    "animation_record_on": {
+      "request_id": "97d05583-fee4-4673-a30b-6fc52c3c992c",
+      "command_sha256": "bdf12557a63da3c1654438c47819cb75fb47ca5eee8dcfca78a6ddbb931d3864",
+      "signed_receipt_sha256": "23de50bc6045b2a2a15f327806a23b55b0bcdc2b38e819a045f0e0cb0018f2f2",
+      "before_panel_present": true,
+      "after_panel_present": true,
+      "after_panel_control_count": 73,
+      "before_record_toggle_state": 0,
+      "after_record_toggle_state": 0,
+      "postcondition_state": "failed"
+    }
+  }
+}
