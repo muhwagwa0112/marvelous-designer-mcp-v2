@@ -59,11 +59,11 @@ def _literal(node: ast.AST) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
 
 
-def _imports(path: Path, module: str) -> tuple[set[str], list[str], str | None]:
+def _imports(path: Path, module: str, source: bytes) -> tuple[set[str], list[str], str | None]:
     """Return imported modules, unresolved dynamic-import markers and a parse-error marker."""
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, UnicodeDecodeError) as error:
+        tree = ast.parse(source.decode("utf-8"))
+    except (SyntaxError, UnicodeDecodeError) as error:
         return set(), [], f"{_relative(path, path.parents[0])}:{type(error).__name__}"
     package = module.rsplit(".", 1)[0] if path.name != "__init__.py" else module
     found: set[str] = set()
@@ -131,10 +131,8 @@ def static_closure(
 ) -> ImportClosure:
     """Bounded import closure of one file, with current digests for every repository file.
 
-    ``memo`` lets many closures over the same tree share per-file work (path resolution, digest,
-    import parse). Entries are keyed by path + mtime + size, so a file rewritten between closures
-    is read again; ClosureCache keeps one memo for its own lifetime. Without it, selecting tests
-    for a change re-hashed every source file once per test file (minutes on Windows).
+    ``memo`` shares parsed imports across walks. Each walk reads the current bytes and
+    uses their digest to look up the parse of that exact source.
     """
     resolved_entry = Path(entry).resolve()
     resolved_root = Path(root).resolve()
@@ -145,35 +143,34 @@ def static_closure(
     errors: list[str] = []
     truncated = False
 
-    def facts(path: Path, module: str) -> tuple[str, str, tuple]:
-        stat = path.stat()
-        key = (str(path), module, stat.st_mtime_ns, stat.st_size)
-        cached = memo.get(key)
-        if cached is None:
-            relative = str(path.resolve().relative_to(resolved_root)).replace("\\", "/")
-            cached = memo[key] = (relative, _digest(path), _imports(path, module))
-        return cached
+    visited: set[Path] = set()
+    module_paths: dict[str, Path | None] = {}
 
     def walk(path: Path, module: str, depth: int) -> None:
         nonlocal truncated
-        relative, digest, parsed = facts(path, module)
-        if relative in files:
+        if path in visited:
             return
         if len(files) >= max_files or depth > max_depth:
             truncated = True
             return
+        visited.add(path)
+        relative = path.resolve().relative_to(resolved_root).as_posix()
+        source = path.read_bytes()
+        digest = hashlib.sha256(source).hexdigest()
         files[relative] = digest
         if module:
             modules.add(module)
-        imported, unresolved, error = parsed
+        key = (path, module, digest)
+        if key not in memo:
+            memo[key] = _imports(path, module, source)
+        imported, unresolved, error = memo[key]
         dynamic.extend(unresolved)
         if error:
             errors.append(f"{relative}:{error.split(':', 1)[-1]}")
         for name in sorted(imported):
-            lookup = ("module_file", name)
-            if lookup not in memo:
-                memo[lookup] = module_file(name, root)
-            target = memo[lookup]
+            if name not in module_paths:
+                module_paths[name] = module_file(name, resolved_root)
+            target = module_paths[name]
             if target is not None:
                 walk(target, name, depth + 1)
 

@@ -1,5 +1,6 @@
 """Static import closure: what a case really executes, so a source change invalidates it (R4)."""
 
+import os
 import sys
 from pathlib import Path
 
@@ -109,7 +110,8 @@ def test_dynamic_import_and_parse_error_are_reported_not_dropped(tmp_path):
 def test_closure_cache_reuses_only_an_unchanged_source(tmp_path):
     (tmp_path / "src" / "pkg").mkdir(parents=True)
     (tmp_path / "src" / "pkg" / "__init__.py").write_text("", encoding="utf-8")
-    (tmp_path / "src" / "pkg" / "value.py").write_text("X = 1\n", encoding="utf-8")
+    source = tmp_path / "src" / "pkg" / "value.py"
+    source.write_text("X = 1\n", encoding="utf-8")
     (tmp_path / "tests").mkdir()
     test = tmp_path / "tests" / "test_cache.py"
     test.write_text("from pkg import value\n", encoding="utf-8")
@@ -121,7 +123,10 @@ def test_closure_cache_reuses_only_an_unchanged_source(tmp_path):
     first = closure_for_tests(["tests/test_cache.py"], root=tmp_path, cache=cache)
     second = closure_for_tests(["tests/test_cache.py"], root=tmp_path, cache=cache)
     assert first.files == second.files and cache.hits == 1
-    (tmp_path / "src" / "pkg" / "value.py").write_text("X = 2\n", encoding="utf-8")
+    original_stat = source.stat()
+    source.write_text("X = 2\n", encoding="utf-8")
+    os.utime(source, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+    assert source.stat().st_mtime_ns == original_stat.st_mtime_ns
     third = closure_for_tests(["tests/test_cache.py"], root=tmp_path, cache=cache)
     assert third.files != first.files and cache.misses == 2
 
