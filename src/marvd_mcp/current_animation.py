@@ -18,12 +18,11 @@ from .artifacts.paths import InspectionLimits, checked_path, file_record
 from .artifacts.usd_cache import read_usd_cache
 from .contracts import runtime_fingerprint
 from .ipc_files import QueuePaths, read_envelope
-from .ipc_v4 import CommandPaths
 from .presets.export_profiles import ReviewedExportBinding, profile_from_mapping
 from .recording_candidate import recording_layer_candidate
 from .scene.snapshots import ObservedSnapshot, snapshot_hash
 from .shared.codec import NativeCodec
-from .shared.command_v4 import COMMAND_VERSION, parse_command, validate_receipt_v4
+from .shared.command_v4 import COMMAND_VERSION, validate_receipt_v4
 from .shared.protocol import strict_uuid, validate_receipt, validate_request
 
 __all__ = ["NativeCurrentAnimationRunner"]
@@ -375,15 +374,9 @@ class NativeCurrentAnimationRunner:
             # v3 authenticates document/session/instance, not managed generation.
             # The runner brackets calls with snapshots under this same writer.
         else:
-            paths = CommandPaths(bridge.root / "queue", session.instance)
-            command = parse_command(
-                read_envelope(paths.file("commands", request_id)),
-                bridge.secret,
-                instance=session.instance,
-                authority_root=str(bridge.authority_root),
-                authorize_entry=False,
-                accepted_versions=bridge.accepted_command_versions,
-            )
+            observer = session._native_budget_observer()
+            paths = observer.paths
+            command = observer._parse_published(request_id)
             signed_request = dict(command.raw_envelope)
             request = command.request_view
             receipt = validate_receipt_v4(

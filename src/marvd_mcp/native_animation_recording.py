@@ -17,13 +17,12 @@ from fractions import Fraction
 from .adapters.animation import RecordingState
 from .adapters.simulation import completed_step_count, settled_result
 from .ipc_files import QueuePaths, read_envelope
-from .ipc_v4 import CommandPaths
 from .presets.simulation_profiles import SimulationError
 from .recording_candidate import recording_layer_candidate
 from .scene.snapshots import ObservedSnapshot, snapshot_hash
 from .shared.call_binding import normalize_call
 from .shared.codec import NativeCodec, digest
-from .shared.command_v4 import COMMAND_VERSION, parse_command, validate_receipt_v4
+from .shared.command_v4 import COMMAND_VERSION, validate_receipt_v4
 from .shared.protocol import sha256, strict_uuid, validate_receipt, validate_request
 
 RECORDING_OBSERVER = "native_animation_recording_v1"
@@ -598,15 +597,9 @@ class NativeRecordingContext:
                 bridge.secret,
             )
         else:
-            paths = CommandPaths(bridge.root / "queue", session.instance)
-            command = parse_command(
-                read_envelope(paths.file("commands", request_id)),
-                bridge.secret,
-                instance=session.instance,
-                authority_root=str(bridge.authority_root),
-                authorize_entry=False,
-                accepted_versions=bridge.accepted_command_versions,
-            )
+            observer = session._native_budget_observer()
+            paths = observer.paths
+            command = observer._parse_published(request_id)
             signed_request, request = dict(command.raw_envelope), command.request_view
             signed_receipt = validate_receipt_v4(
                 read_envelope(paths.file("receipts", request_id)),
