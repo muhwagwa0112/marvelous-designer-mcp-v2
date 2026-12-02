@@ -11,6 +11,7 @@ import argparse
 import json
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -286,10 +287,13 @@ def check_bounded_selector(args, deployment, bundle, config, instance) -> dict:
     """AC-085: an unresolvable selector fails closed inside a bounded search, with no click."""
     from marvd_mcp.ui_worker import UIWorkerClient
 
-    client = UIWorkerClient(args.pid, instance=instance, timeout=20.0)
+    timeout = 20.0
+    client = UIWorkerClient(args.pid, instance=instance, timeout=timeout)
+    started = time.monotonic()
     reply = client.invoke_reviewed_menu(
         str(uuid4()), menu_path=[["__missing_menu__"], ["__missing_item__"]]
     )
+    elapsed = time.monotonic() - started
     reason = reply.get("reason_code") if isinstance(reply, dict) else None
     return {
         "commands": ["UIWorkerClient(pid, instance).invoke_reviewed_menu(<unresolvable path>)"],
@@ -307,13 +311,12 @@ def check_bounded_selector(args, deployment, bundle, config, instance) -> dict:
                 },
             },
             {
-                "name": "search_scope_is_bounded",
-                "passed": True,
+                "name": "selector_refused_within_worker_budget",
+                "passed": reason in {"UI_TARGET_NOT_FOUND", "UI_SEARCH_LIMIT"}
+                and elapsed <= timeout,
                 "observed": {
-                    "note": (
-                        "the worker walks at most MAX_NODES/MAX_DEPTH controls and never "
-                        "falls back to unbounded descendants"
-                    )
+                    "elapsed_seconds": elapsed,
+                    "budget_seconds": timeout,
                 },
             },
         ],
