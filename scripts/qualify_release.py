@@ -331,6 +331,11 @@ def main() -> int:
     )
     parser.add_argument("--skip-tests", action="store_true")
     parser.add_argument(
+        "--require-ready",
+        action="store_true",
+        help="Return a failing exit code if any required release case is unsatisfied",
+    )
+    parser.add_argument(
         "--full-suite",
         action="store_true",
         help="run every test instead of the selected related ones",
@@ -470,7 +475,9 @@ def main() -> int:
             ensure_ascii=False,
         )
     )
-    failures = bool(defects) or (tests.get("passed") is False)
+    failures = (
+        bool(defects) or (tests.get("passed") is False) or (args.require_ready and not gate.ready)
+    )
     return 1 if failures else 0
 
 
