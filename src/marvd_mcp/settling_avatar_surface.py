@@ -6,7 +6,9 @@ from pathlib import Path
 
 from .geometry.surface_clearance import measure_surface_clearance
 from .installed_measurement_provider import load_installed_calibration
+from .native_retopology import _partition_mesh
 from .presets.export_profiles import ReviewedExportBinding, profile_from_mapping
+from .scene.snapshots import snapshot_hash
 from .shared import installed_physical_calibration
 from .simulation_geometry import NativeObjGeometryObserver
 from .workflows.export import ExportRunner
@@ -93,10 +95,24 @@ def observe_final_avatar_surface(session, *, simulation_request_id, output_root,
     if _triangles(meshes['joint']) != _triangles(meshes['garment']) + _triangles(meshes['avatar']):
         raise ValueError('AVATAR_SURFACE_JOINT_GEOMETRY_MISMATCH')
     result = measure_surface_clearance({'garment': meshes['garment']}, meshes['avatar'])
+    # Body-only clearance remains usable when separate native panel ownership is ambiguous.
+    snapshot = session.inspect()
+    if (
+        snapshot.source is not session
+        or snapshot_hash(snapshot.value) != document['snapshot_sha256']
+    ):
+        raise ValueError('AVATAR_SURFACE_SNAPSHOT_CHANGED')
+    try:
+        partitions = _partition_mesh(meshes['garment'], snapshot.value)
+    except ValueError as error:
+        including_panels = {'clear': None, 'reason_code': str(error)}
+    else:
+        including_panels = measure_surface_clearance(partitions, meshes['avatar'])
     return {
         'simulation_request_id': simulation_request_id,
         'scope': 'all thin garment triangles against the exported avatar surface and interior',
         'document': document,
         'sources': sources,
         'observation': result,
+        'including_inter_panel_surfaces': including_panels,
     }
