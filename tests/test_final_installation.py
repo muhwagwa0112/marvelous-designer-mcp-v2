@@ -92,10 +92,29 @@ def test_input_identity_and_freshness(inputs, what):
 
 
 def test_qt_candidate_uses_same_extras_as_builder(inputs):
+    from marvd_mcp.shared.codec import digest
+
     receipt = f08.read(inputs[0])
     receipt['extras'] = ['qt', 'usd']
     inputs[0].write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match='SEALED_QT_INPUT_REQUIRED'):
+        f08.load_inputs(*inputs)
+    shim = inputs[0].parent / 'python3.dll'
+    shim.write_bytes(b'fixture shim')
+    manifest = inputs[0].parent / 'qt-manifest.json'
+    files = {'code.py': 'a' * 64, 'dependencies/qt/python3.dll': f08.sha(shim)}
+    f08.write_new(manifest, {'files': files})
+    for key, path in [('qt_bundle_manifest', manifest), ('python_stable_abi_dll', shim)]:
+        receipt[key] = str(path)
+        receipt[key + '_sha256'] = f08.sha(path)
+    inputs[0].write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match='QT_BUNDLE_RUNTIME_MISMATCH'):
+        f08.load_inputs(*inputs)
+    inputs[1].write_text(json.dumps({'plugin_hash': digest({'code.py': 'a' * 64})}))
     assert f08.load_inputs(*inputs)['build']['extras'] == ['qt', 'usd']
+    shim.write_bytes(b'changed')
+    with pytest.raises(ValueError, match='SEALED_QT_INPUT_CHANGED'):
+        f08.load_inputs(*inputs)
     receipt['extras'].append('unreviewed')
     inputs[0].write_text(json.dumps(receipt))
     with pytest.raises(ValueError, match='UNSUPPORTED_EXTRAS'):

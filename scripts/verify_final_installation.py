@@ -54,6 +54,23 @@ def safe_member(root, name):
     return path
 
 
+def sealed_qt_dependencies(inputs, runtime):
+    from marvd_mcp.shared.codec import digest
+
+    for key in ('qt_bundle_manifest', 'python_stable_abi_dll'):
+        if not inputs.get(key) or not inputs.get(key + '_sha256'):
+            raise ValueError('SEALED_QT_INPUT_REQUIRED:' + key)
+        if sha(inputs[key]) != inputs[key + '_sha256']:
+            raise ValueError('SEALED_QT_INPUT_CHANGED:' + key)
+    files = read(inputs['qt_bundle_manifest'])['files']
+    if digest({n: h for n, h in files.items() if n.endswith('.py')}) != runtime.get('plugin_hash'):
+        raise ValueError('QT_BUNDLE_RUNTIME_MISMATCH')
+    dependencies = {n: h for n, h in files.items() if n.startswith('dependencies/qt/')}
+    if dependencies.get('dependencies/qt/python3.dll') != inputs['python_stable_abi_dll_sha256']:
+        raise ValueError('QT_BUNDLE_SHIM_MISMATCH')
+    return dependencies
+
+
 def load_inputs(build_result, runtime_manifest, output_root, bindings=None, domain_profiles=None):
     build = read(build_result)
     required = ('snapshot', 'python', 'wheel', 'wheel_sha256')
@@ -80,7 +97,9 @@ def load_inputs(build_result, runtime_manifest, output_root, bindings=None, doma
     if output.exists():
         raise ValueError('FRESH_OUTPUT_ROOT_REQUIRED')
     runtime = Path(runtime_manifest).resolve(strict=True)
-    read(runtime)
+    runtime_data = read(runtime)
+    if 'qt' in extras:
+        sealed_qt_dependencies(build, runtime_data)
     sealed = {}
     for name, supplied in (('bindings', bindings), ('domain_profiles', domain_profiles)):
         location = supplied or build.get(name)
@@ -357,6 +376,9 @@ def installed_worker(request):
     report = {'status': 'failed', 'production_before': before}
     try:
         runtime = read(request['runtime'])
+        expected_qt = (
+            sealed_qt_dependencies(request, runtime) if 'qt' in request.get('extras', []) else {}
+        )
         fingerprint = runtime_fingerprint(runtime)
         bindings, domain_profiles = read_sealed_policy(request)
         if not fingerprint:
@@ -378,6 +400,7 @@ def installed_worker(request):
             qt_dependency_root=(
                 Path(sysconfig.get_path('platlib')) if 'qt' in request.get('extras', []) else None
             ),
+            python_stable_abi_dll=Path(request['python_stable_abi_dll']) if expected_qt else None,
             profile_version=4,
             authority_root=Path(local_layout['authority_root']),
             register=False,
@@ -387,6 +410,11 @@ def installed_worker(request):
         deployed = Path(record['deployment_path'])
         bundle = Path(record['bundle_root'])
         manifest = read(bundle / 'manifest.json')
+        installed_qt = {
+            n: h for n, h in manifest['files'].items() if n.startswith('dependencies/qt/')
+        }
+        if installed_qt != expected_qt:
+            raise ValueError('INSTALLED_QT_DEPENDENCY_BYTES_MISMATCH')
         plugin_hash = digest(
             {name: sha(bundle / name) for name in manifest['files'] if name.endswith('.py')}
         )
@@ -510,6 +538,16 @@ def execute(inputs):
                     base=str(base),
                     environment=str(environment),
                     extras=extras,
+                    **{
+                        key: inputs['build'][key]
+                        for key in (
+                            'qt_bundle_manifest',
+                            'qt_bundle_manifest_sha256',
+                            'python_stable_abi_dll',
+                            'python_stable_abi_dll_sha256',
+                        )
+                        if 'qt' in extras
+                    },
                     runtime=inputs['runtime'],
                     artifact_root=(inputs.get('artifact_roots') or [None])[0],
                     **{
@@ -560,6 +598,25 @@ def execute(inputs):
                 installer='marvd_mcp.install_v3.shadow_install',
                 source_root=None,
                 extras=inputs['build'].get('extras', []),
+                **(
+                    dict(
+                        qt_dependency_root='site-packages of the new locked Qt environment',
+                        python_stable_abi_dll='bundle/dependencies/qt/python3.dll',
+                        python_stable_abi_dll_sha256=inputs['build'][
+                            'python_stable_abi_dll_sha256'
+                        ],
+                        observed_bundle_manifest_sha256=inputs['build'][
+                            'qt_bundle_manifest_sha256'
+                        ],
+                        qt_dependency_hashes={
+                            n: h
+                            for n, h in reports[0]['bundle_files'].items()
+                            if n.startswith('dependencies/qt/')
+                        },
+                    )
+                    if 'qt' in inputs['build'].get('extras', [])
+                    else {}
+                ),
                 required_inputs=[
                     'same wheel',
                     'same constraints',

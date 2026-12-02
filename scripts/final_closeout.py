@@ -36,6 +36,11 @@ def main(argv=None, *, release_controller=None, authorize_controller=None):
     )
     parser.add_argument("--runtime-manifest", type=Path)
     parser.add_argument(
+        "--qt-deployment",
+        type=Path,
+        help="Observed v4 deployment supplying the exact Qt runtime files",
+    )
+    parser.add_argument(
         "--with-qt",
         action="store_true",
         help="Include the locked Qt bindings in the sealed candidate",
@@ -85,6 +90,8 @@ def main(argv=None, *, release_controller=None, authorize_controller=None):
     args = parser.parse_args(argv)
     if args.with_qt and args.action != "seal":
         parser.error("--with-qt is seal-only")
+    if args.with_qt != bool(args.qt_deployment):
+        parser.error("--with-qt and --qt-deployment must be supplied together")
     if args.action == "release" and (args.submission is None or args.evidence_root is None):
         parser.error("release requires --submission and --evidence-root")
     if args.action != "release" and (args.submission is not None or args.evidence_root is not None):
