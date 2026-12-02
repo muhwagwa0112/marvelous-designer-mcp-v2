@@ -265,7 +265,9 @@ class DispatcherClientV4:
         deadline = self.monotonic() + positive_seconds(timeout)
         if not already_published:
             publish(command_path, encoded)
-            self._wake(request_id, max(0.0, deadline - self.monotonic()))
+            remaining = deadline - self.monotonic()
+            if remaining > 0:
+                self._wake(request_id, remaining)
         return self._wait(request_id, max(0.0, deadline - self.monotonic()))
 
     def _wake(self, request_id: str, timeout: float) -> None:

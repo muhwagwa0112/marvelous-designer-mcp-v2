@@ -169,6 +169,26 @@ def harness(tmp_path):
     return Harness(tmp_path)
 
 
+def test_publication_can_consume_the_wakeup_budget(harness, monkeypatch):
+    from marvd_mcp import ipc_v4
+
+    elapsed = 0.0
+    publish = ipc_v4.publish
+
+    def slow_publish(path, encoded):
+        nonlocal elapsed
+        publish(path, encoded)
+        elapsed += 1.0
+
+    monkeypatch.setattr(ipc_v4, "publish", slow_publish)
+    harness.client.monotonic = lambda: elapsed
+    request = harness.request()
+    outcome = harness.publish(request, timeout=0.01)
+    assert outcome["transport_state"] == "uncertain"
+    assert harness.paths.file("commands", request["request_id"]).is_file()
+    assert not harness.trigger_calls
+
+
 def test_cd014_round_trip_correlates_one_command_hash(harness):
     request = harness.request()
     outcome = harness.publish(request)
