@@ -18,6 +18,7 @@ from . import native_pattern_binding as binding
 from .codec import digest
 from .native_dto import serialize
 from .native_pattern_json import MAX_BYTES, validate_native_pattern_json
+from .seam_cpx import decode_cpx
 from .seam_relations import EVIDENCE_ID, parse_seams
 
 CONTRACT = "straight_outer_sewing_v1"
@@ -39,17 +40,28 @@ SIGNATURES = {
 }
 
 
-def inventory_backend(*, executable_sha256, md_build, python_abi, signatures, source=None):
-    """Select an installed observation source independently of its JSON grammar.
+def relation_signatures(executable_sha256, md_build, python_abi):
+    for row, _ in builds.feature_calibrations("seam_relation_pattern_cpx"):
+        if (row.executable_sha256, row.md_build, row.python_abi) == (
+            executable_sha256,
+            md_build,
+            python_abi,
+        ):
+            return {
+                **builds.PATTERN_SIGNATURES,
+                "ExportPatternCPX": {"ExportPatternCPX(arg0: str) -> bool"},
+                "GetSeamlinePairGroupCount": {"GetSeamlinePairGroupCount() -> int"},
+            }
+    return builds.SEAM_JSON_SIGNATURES
 
-    Count/name/membership and topstitch properties cannot establish seam ends,
-    intervals or traversal. No native relation getter or binary CPX decoder has
-    been qualified on the current build; only the exact historical exporter is
-    installed here. Signature presence alone never selects that old source.
-    """
+
+def inventory_backend(*, executable_sha256, md_build, python_abi, signatures, source=None):
+    methods = relation_signatures(executable_sha256, md_build, python_abi)
+    cpx = "ExportPatternCPX" in methods
+    feature = "seam_relation_pattern_cpx" if cpx else "seam_relation_pattern_json"
     try:
         selected = builds.select_build_contract(
-            "seam_relation_pattern_json",
+            feature,
             executable_sha256=executable_sha256,
             md_build=md_build,
             python_abi=python_abi,
@@ -58,21 +70,17 @@ def inventory_backend(*, executable_sha256, md_build, python_abi, signatures, so
         )
     except ValueError as error:
         raise ValueError("SEAM_RELATION_BACKEND_UNAVAILABLE:" + str(error)) from error
-    calibration = selected["calibration"]
-    if (
-        calibration
-        != {
-            "backend": "pattern_json_md149_v1",
-            "schema": "SeamLinePairGroupList_md149_v1",
-            "endpoints": True,
-            "intervals": True,
-            "directions": True,
-        }
-        or selected["evidence_id"] != EVIDENCE_ID
-    ):
+    expected = {
+        "backend": "pattern_cpx_99_5" if cpx else "pattern_json_md149_v1",
+        "schema": "straight_full_edge_cpx_99_5" if cpx else "SeamLinePairGroupList_md149_v1",
+        "endpoints": True,
+        "intervals": True,
+        "directions": True,
+    }
+    if selected["calibration"] != expected or (not cpx and selected["evidence_id"] != EVIDENCE_ID):
         raise ValueError("SEAM_RELATION_BACKEND_UNSUPPORTED")
     return {
-        **calibration,
+        **expected,
         "evidence_id": selected["evidence_id"],
         "build_qualification": selected["binding"],
     }
@@ -82,16 +90,17 @@ def _backend(api, pattern_contract):
     unit = pattern_contract.get("unit_binding", {}) if type(pattern_contract) is dict else {}
     # Reflection checks execute no SDK calls. The independent source selector
     # must run even when another build has acquired a valid 2D unit calibration.
+    methods = relation_signatures(
+        unit.get("executable_sha256"), unit.get("md_build"), unit.get("python_abi")
+    )
     backend = inventory_backend(
         executable_sha256=unit.get("executable_sha256"),
         md_build=unit.get("md_build"),
         python_abi=unit.get("python_abi"),
-        signatures={
-            ("pattern_api", name): docs for name, docs in builds.SEAM_JSON_SIGNATURES.items()
-        },
+        signatures={("pattern_api", name): docs for name, docs in methods.items()},
         source=(unit.get("build_qualification") or {}).get("source"),
     )
-    binding._signatures(api, builds.SEAM_JSON_SIGNATURES)
+    binding._signatures(api, methods)
     binding._unit(pattern_contract)
     return backend
 
@@ -119,7 +128,12 @@ def qualify(api, pattern_contract):
         backend = _backend(api, pattern_contract)
         result["relation_observation"] = {**backend, "available": True}
         unit = binding._unit(pattern_contract)
-        binding._signatures(api, {**binding.SIGNATURES, **SIGNATURES})
+        binding._signatures(api, {"AddSeamlinePairGroup": SIGNATURES["AddSeamlinePairGroup"]})
+        result["evidence_id"] = backend["evidence_id"]
+        method_names = relation_signatures(
+            unit["executable_sha256"], unit["md_build"], unit["python_abi"]
+        )
+        result["required_methods"] = sorted({*method_names, "AddSeamlinePairGroup"})
         result.update(available=True, reason_code=None, unit_binding=unit)
     except (ValueError, TypeError, AttributeError) as error:
         result["reason_code"] = str(error)
@@ -209,15 +223,19 @@ def _pattern_json_inventory(
         raise ValueError("SEAM_INVENTORY_COUNT_UNOBSERVED")
     root = Path(artifact_root)
     root.mkdir(parents=True, exist_ok=True)
-    path = root / (str(uuid4()) + ".json")
+    cpx = backend["backend"] == "pattern_cpx_99_5"
+    path = root / (str(uuid4()) + (".cpx" if cpx else ".json"))
     if path.exists():
         raise ValueError("SEAM_INVENTORY_PATH_COLLISION")
-    returned = api.ExportPatternJSON(str(path))
+    returned = api.ExportPatternCPX(str(path)) if cpx else api.ExportPatternJSON(str(path))
     if returned is not True:
         raise ValueError("SEAM_INVENTORY_EXPORT_UNCONFIRMED")
     raw = _artifact_bytes(path)
-    validate_native_pattern_json(raw)
-    payload = json.loads(raw.decode("utf-8-sig"))
+    if cpx:
+        payload = decode_cpx(raw)
+    else:
+        validate_native_pattern_json(raw)
+        payload = json.loads(raw.decode("utf-8-sig"))
     if payload.get("Unit") != "mm":
         raise ValueError("SEMANTIC_SEWING_EXPORT_UNIT_UNQUALIFIED")
     shapes = payload["PatternList"]
@@ -299,7 +317,7 @@ def _pattern_json_inventory(
         "source": before,
         "seams": records,
         "complete": True,
-        "evidence_id": EVIDENCE_ID,
+        "evidence_id": backend["evidence_id"],
         "backend": backend,
         "native_readback_layout": layout,
         "artifact": {"path": str(path), "sha256": checksum, "bytes": len(raw)},

@@ -29,7 +29,8 @@ from ..adapters.md2026_geometry import _index, _object, _rows
 from ..adapters.sewing import NativeSeamEnd, NativeSeamObservation, SeamInventory
 from ..shared import build_qualification as builds
 from ..shared.codec import NativeCodec, digest
-from ..shared.native_semantic_sewing import inventory_backend
+from ..shared.native_semantic_sewing import inventory_backend, relation_signatures
+from ..shared.seam_cpx import decode_cpx
 from .model import GeometryError, Point, finite
 from .outline import distance
 from .seam_json import (
@@ -105,13 +106,13 @@ class SeamInventoryObserver:
         self.tolerance_mm, self.max_seams = float(tolerance_mm), max_seams
         self.output_subdirectory = output_subdirectory
 
-    def _fresh_path(self, session) -> Path:
+    def _fresh_path(self, session, suffix=".json") -> Path:
         roots = getattr(session.bridge, "output_roots", ())
         if not roots:
             raise GeometryError("SEAM_INVENTORY_ARTIFACT_ROOT_MISSING")
         directory = Path(roots[0]) / self.output_subdirectory
         directory.mkdir(parents=True, exist_ok=True)
-        path = directory / (str(uuid4()) + ".json")
+        path = directory / (str(uuid4()) + suffix)
         if path.exists():
             raise GeometryError("SEAM_INVENTORY_PATH_COLLISION")
         return path
@@ -130,7 +131,15 @@ class SeamInventoryObserver:
                 md_build=runtime.get("md_build"),
                 python_abi=runtime.get("python_abi"),
                 signatures=builds.runtime_signatures(
-                    runtime, {("pattern_api", name) for name in builds.SEAM_JSON_SIGNATURES}
+                    runtime,
+                    {
+                        ("pattern_api", name)
+                        for name in relation_signatures(
+                            identity.get("executable_identity"),
+                            runtime.get("md_build"),
+                            runtime.get("python_abi"),
+                        )
+                    },
                 ),
                 source=runtime.get("build_source_contract"),
             )
@@ -141,12 +150,13 @@ class SeamInventoryObserver:
             raise GeometryError(reason) from error
 
     def _export(self, session, path: Path) -> dict:
+        function = "ExportPatternCPX" if path.suffix == ".cpx" else EXPORT_FUNCTION
         receipt = session.call(
             {
                 "kind": "api",
-                "capability_id": EXPORT_CAPABILITY,
+                "capability_id": "api.pattern_api." + function,
                 "module": "pattern_api",
-                "function": EXPORT_FUNCTION,
+                "function": function,
                 "workflow": None,
                 "args": [str(path)],
                 "kwargs": {},
@@ -166,7 +176,12 @@ class SeamInventoryObserver:
         if not path.is_file() or path.stat().st_size <= 0:
             raise GeometryError("SEAM_INVENTORY_EXPORT_MISSING")
         try:
-            payload = json.loads(path.read_text(encoding="utf-8-sig"))
+            if path.suffix == ".cpx":
+                if path.stat().st_size > 4 * 1024 * 1024:
+                    raise ValueError("SEAM_CPX_SIZE_LIMIT")
+                payload = decode_cpx(path.read_bytes())
+            else:
+                payload = json.loads(path.read_text(encoding="utf-8-sig"))
         except (ValueError, UnicodeError, OSError) as error:
             raise GeometryError("SEAM_INVENTORY_EXPORT_UNREADABLE") from error
         if type(payload) is not dict or payload.get("Unit") != "mm":
@@ -410,7 +425,9 @@ class SeamInventoryObserver:
         if any(type(row.get("index")) is not int for row in rows):
             raise GeometryError("SEAM_INVENTORY_PATTERN_UNRESOLVED")
         addressing = tuple(self._addressing(session, row["index"]) for row in rows)
-        path = self._fresh_path(session)
+        path = self._fresh_path(
+            session, ".cpx" if backend["backend"] == "pattern_cpx_99_5" else ".json"
+        )
         exported = self._export(session, path)
         payload = exported["payload"]
         shapes = parse_shapes(payload)

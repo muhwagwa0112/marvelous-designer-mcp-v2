@@ -62,6 +62,7 @@ class _NativeSeamCalls:
                 "GetLineLength",
                 "GetSeamlinePairGroupCount",
                 "ExportPatternJSON",
+                "ExportPatternCPX",
             },
             "SEAM_OBSERVATION_READ_ROUTE_REQUIRED",
         )
@@ -85,7 +86,7 @@ class _NativeSeamCalls:
             and receipt.get("effect_state") in {"none", "applied"},
             "SEAM_NATIVE_READ_UNSETTLED",
         )
-        if operation["function"] == "ExportPatternJSON":
+        if operation["function"] in {"ExportPatternJSON", "ExportPatternCPX"}:
             path = Path(operation["args"][0])
             _require(
                 path.is_file() and 0 < path.stat().st_size <= MAX_BYTES,
@@ -200,11 +201,10 @@ class GarmentSeamMeasurementObserver:
         _require(isinstance(context, StageExecutionContext), "PARENT_STAGE_CONTEXT_REQUIRED")
         context.require(self.session)
         _require(self.measurement.admits(observation), "SEAM_MEASUREMENT_NOT_ADMITTED")
-        runtime = getattr(self.session, "_runtime_snapshot", None) or {}
-        _require(
-            runtime.get("md_build") == "2026.1.149.58486"
-            and runtime.get("python_abi") == "cpython-311",
-            "SEAM_NATIVE_READ_SCHEMA_BUILD_UNQUALIFIED",
+        reader = SeamInventoryObserver()
+        backend = reader._backend(self.session)
+        exporter = (
+            "ExportPatternCPX" if backend["backend"] == "pattern_cpx_99_5" else "ExportPatternJSON"
         )
         required = {
             "api.pattern_api." + name
@@ -212,7 +212,7 @@ class GarmentSeamMeasurementObserver:
                 "GetPatternInputInformation",
                 "GetLineLength.internal",
                 "GetSeamlinePairGroupCount",
-                "ExportPatternJSON",
+                exporter,
             )
         }
         _require(
@@ -255,7 +255,6 @@ class GarmentSeamMeasurementObserver:
                 topology_epoch=snapshot.value["topology_epoch"],
                 tolerance_mm=0.001,
             )
-        reader = SeamInventoryObserver()
         inventories = [reader.observe_seams(calls, calls.inspect()) for _ in range(2)]
         for inventory in inventories:
             inventory.require(
@@ -329,7 +328,7 @@ class GarmentSeamMeasurementObserver:
             export_receipts = [
                 deepcopy(row["receipt"])
                 for row in calls.records
-                if row["operation"]["function"] == "ExportPatternJSON"
+                if row["operation"]["function"] in {"ExportPatternJSON", "ExportPatternCPX"}
             ]
             for seam in plan.recipe.seams:
                 row = {
