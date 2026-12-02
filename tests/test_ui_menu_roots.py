@@ -9,8 +9,16 @@ from marvd_mcp.ui_worker import (
     UIWorkerError,
     _menu_roots,
     _owned_menu_popup_matches,
+    _owned_window_blocks_input,
     resolve_scoped_selector,
 )
+
+
+def test_only_a_background_qt_tooltip_is_exempt_from_the_owned_window_guard():
+    assert not _owned_window_blocks_input("Qt6103QWindowToolTipSaveBits", foreground=False)
+    assert _owned_window_blocks_input("Qt6103QWindowToolTipSaveBits", foreground=True)
+    for native_class in ("Qt6103QWindowIcon", "#32770", "", "ToolTip"):
+        assert _owned_window_blocks_input(native_class, foreground=False)
 
 
 class Window:

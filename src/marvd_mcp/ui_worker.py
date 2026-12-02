@@ -1415,6 +1415,11 @@ def _owned_menu_popup_matches(element: Any, window: Any) -> bool:
     return bool(owner_id) and popup_id.startswith(owner_id + ".")
 
 
+def _owned_window_blocks_input(native_class: str, *, foreground: bool) -> bool:
+    # MD exposes its passive Qt toolbar tooltip as a UIA Window.
+    return foreground or re.fullmatch(r"Qt[0-9]+QWindowToolTipSaveBits", native_class) is None
+
+
 def _menu_roots(
     window: Any,
     *,
@@ -1680,9 +1685,23 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         except Exception:  # noqa: BLE001 - an unreadable window is not an accepted popup
             return False
 
-    def check_focus(*, allow_owned_popup: bool = False) -> None:
+    def check_owned_modals() -> None:
         if not user32.IsWindowEnabled(owner):
             raise UIWorkerError("USER_INPUT_REQUIRED")
+        for hwnd in windows():
+            if hwnd == owner or user32.GetAncestor(hwnd, 3) != owner:
+                continue
+            popup = desktop.window(handle=hwnd).wrapper_object()
+            if popup.element_info.control_type == "Window":
+                native_class = ctypes.create_unicode_buffer(128)
+                user32.GetClassNameW(hwnd, native_class, len(native_class))
+                if _owned_window_blocks_input(
+                    native_class.value, foreground=hwnd == user32.GetForegroundWindow()
+                ):
+                    raise UIWorkerError("USER_INPUT_REQUIRED")
+
+    def check_focus(*, allow_owned_popup: bool = False) -> None:
+        check_owned_modals()
         foreground = user32.GetForegroundWindow()
         rooted = (
             pid_of(foreground) == identity["pid"] and user32.GetAncestor(foreground, 3) == owner
@@ -1702,12 +1721,6 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
         current = desktop.window(handle=owner).wrapper_object()
         if (owner, tuple(current.element_info.runtime_id or ())) != generation:
             raise UIWorkerError("UI_WINDOW_GENERATION_CHANGED")
-        # Owned modal windows are never auto-confirmed or navigated through.
-        for hwnd in windows():
-            if hwnd != owner and user32.GetAncestor(hwnd, 3) == owner:
-                popup = desktop.window(handle=hwnd).wrapper_object()
-                if popup.element_info.control_type == "Window":
-                    raise UIWorkerError("USER_INPUT_REQUIRED")
 
     def roots() -> list[Any]:
         # Search menu subtrees, never the entire MD canvas/property tree.
@@ -1827,18 +1840,7 @@ def _windows_action(payload: dict[str, Any]) -> dict[str, Any]:
     with desktop_input_lock(payload["timeout"]):
         if payload["action"] in {"reviewed_menu", "reviewed_control", "reviewed_pointer"}:
             # Refuse modal interaction even before attempting foreground focus.
-            if not user32.IsWindowEnabled(owner):
-                raise UIWorkerError("USER_INPUT_REQUIRED")
-            for hwnd in windows():
-                if (
-                    hwnd != owner
-                    and user32.GetAncestor(hwnd, 3) == owner
-                    and (
-                        desktop.window(handle=hwnd).wrapper_object().element_info.control_type
-                        == "Window"
-                    )
-                ):
-                    raise UIWorkerError("USER_INPUT_REQUIRED")
+            check_owned_modals()
         try:
             _diagnostic_stage("focus")
             window.set_focus()
