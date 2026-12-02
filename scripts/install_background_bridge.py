@@ -88,61 +88,9 @@ def install(
                 runtime, profile_id='final-candidate', retopology_dialog=retopology_dialog
             )
         )
-        cloth_cache_fields = [
-            field
-            for option in runtime.get('option_types', [])
-            if option.get('name') == 'ImportExportOption'
-            for field in option.get('fields', [])
-            if field.get('name') == 'bCreateClothCacheAnimation'
-            and field.get('default_observed') is True
-            and field.get('runtime_type') == 'bool'
-        ]
-        if 'usd_export' in profiles['export'] and len(cloth_cache_fields) == 1:
-            from copy import deepcopy
+        from marvd_mcp.current_recording_profile import install_recording_profile
 
-            # A distinct current-document cache profile. The original fixed
-            # calibration consumer and its expected geometry stay unchanged.
-            cache = deepcopy(profiles['export']['usd_export'])
-            cache['profile'].update(
-                id='usd_animation_cache',
-                animation_scope='cloth_cache',
-                expected_files=['current_animation.usd'],
-                required_level='dependency_closure',
-            )
-            cache['profile'].pop('consumer_id', None)
-            cache['profile'].pop('consumer_expectation', None)
-            cache.pop('consumer', None)
-            cache['profile']['options']['bCreateClothCacheAnimation'] = True
-            # This profile observes recorded geometry; material exports remain
-            # the separate static profiles. Do not ask MD to add a shader graph
-            # to the local authored-mesh cache.
-            cache['profile']['options']['bExportFabric'] = False
-            cache['binding']['option_fields']['ImportExportOption'][
-                'bCreateClothCacheAnimation'
-            ] = 'bool'
-            from marvd_mcp.shared.codec import digest
-
-            usd_binding = bindings['api.export_api.ExportUSDW']
-            usd_binding['option_fields']['ImportExportOption']['bCreateClothCacheAnimation'] = (
-                'bool'
-            )
-            usd_binding['contract_sha256'] = digest(
-                {key: value for key, value in usd_binding.items() if key != 'contract_sha256'}
-            )
-            # MD's simulation-data option adds a static SimMesh with CLO cloth
-            # properties. Recorded points are controlled independently by the
-            # cloth-cache flag; request only those animation meshes here.
-            cache['profile']['usd_options'].update(
-                m_bExportSimulationData=False,
-                m_bAssignAvatar=False,
-                m_bAssignGarment=True,
-                m_bAssignSceneNProp=False,
-            )
-            profiles['export']['usd_animation_cache'] = cache
-            profiles['animation']['record_current'] = {
-                'kind': 'native_current_animation',
-                'export_profile_id': 'usd_animation_cache',
-            }
+        install_recording_profile(runtime, bindings, profiles)
         if {'obj_export', 'usd_export'} <= profiles['export'].keys():
             from marvd_mcp.current_usd_export import install_current_usd_profile
 

@@ -122,7 +122,13 @@ class NativeCurrentAnimationRunner:
     def __init__(self, session, config, export_factory):
         _require(
             type(config) is dict
-            and set(config) == {"kind", "export_profile_id"}
+            and set(config)
+            in ({"kind", "export_profile_id"}, {"kind", "export_profile_id", "qualified_fps"})
+            and (
+                "qualified_fps" not in config
+                or type(config["qualified_fps"]) is int
+                and config["qualified_fps"] == 30
+            )
             and config["kind"] == "native_current_animation"
             and config["export_profile_id"] == "usd_animation_cache",
             "CURRENT_ANIMATION_PROFILE_FIELDS_INVALID",
@@ -186,6 +192,8 @@ class NativeCurrentAnimationRunner:
             "CURRENT_ANIMATION_QT_FPS_INVALID",
         )
         rate = Fraction(numerator, denominator)
+        qualified = self.config.get("qualified_fps")
+        _require(qualified is None or rate == qualified, "CURRENT_ANIMATION_UNQUALIFIED_HOST_FPS")
         _require(
             0 < rate <= 1000 and (expected_rate is None or rate == expected_rate),
             "CURRENT_ANIMATION_QT_FPS_CHANGED",
