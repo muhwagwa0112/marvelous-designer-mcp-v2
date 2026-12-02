@@ -18,6 +18,10 @@ DOMAINS = ("qualification", "export", "recipe", "simulation", "animation", "adva
 BUILTIN_AVATARS = ("MarvelousDesigner/New Assets/Avatar/Female/FV2.1_Mia.avt",)
 FINAL_BINDING_PROFILE = "final-candidate"
 QT_TIMEBASE_CONTROLS = {
+    "4aa2e6b818d9a928f3cc7b06b07cf6800397818744878a99ce830d67c94c3902": (
+        "41b357dd-e99a-4618-9839-dbf8a3def86b",
+        "16a4a93ca98fc09c2ddfd42ea37b5828c96e7caf38c6178629125f03af002728",
+    ),
     "4cbacf2f48999dbe86a8745ace17c9fb37cabd568118226c56d775a4fd179040": (
         "54ad8dba-625f-4f1f-968b-f51c58183b30",
         "e0e22509b2085c2b750d11244d5eaaa4f8e40b667b7ecb4a7f210afde122c4da",
