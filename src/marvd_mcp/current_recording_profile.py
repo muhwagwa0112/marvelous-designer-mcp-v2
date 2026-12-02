@@ -8,7 +8,18 @@ from .shared.codec import digest
 # Signed .263 RunAnimationRecording receipt 6f4f3366-fb05-4433-96d3-f12a68b4630c
 # and USD export ed99d4a4-1dfc-4ee5-8a8f-2acc8d99ef54. Both meshes changed on
 # every frame 0..3 in OpenUSD and independent Blender 4.5.8 imports.
-_MEASURED_RUNTIME = 'dc82c540412f7914be8357143fef7daea0adc0c2042acc70d5071e63f0cd0ac3'
+_MEASURED_CONTRACTS = {
+    'dc82c540412f7914be8357143fef7daea0adc0c2042acc70d5071e63f0cd0ac3': (
+        'e8dcd01fea50fdd08aaebf27129fb1defa811c070ab8e3eedefeddebdc00210f',
+        '8dbd70ad7aee3b58416063975b69c1f0e47824e6ff6d22b398f67824508b61f0',
+    ),
+    # Native recorder bf02a39e-c138-494f-acad-e85c448f48d9 and USD export
+    # 428a7a7d-63e7-43f5-9e7c-12a09e8280eb with the corrected transport.
+    '4aa2e6b818d9a928f3cc7b06b07cf6800397818744878a99ce830d67c94c3902': (
+        '0a0152fd17c68f8f0359df0a2a01d71ce429b7e1d8258c7564797239e139f991',
+        '7acb69f17a66558fc985fb03803ca1eefa25bc6b411d0739ecdc30cfdcb7fc46',
+    ),
+}
 _BINDING_IDS = (
     'workflow.qt_animation_state',
     'workflow.checkpoint',
@@ -22,7 +33,7 @@ _BINDING_IDS = (
 
 
 def install_recording_profile(runtime, bindings, profiles, *, measured_only=False):
-    measured = runtime_fingerprint(runtime) == _MEASURED_RUNTIME
+    measured = _MEASURED_CONTRACTS.get(runtime_fingerprint(runtime))
     if measured_only or runtime.get('md_build') == '2026.1.263.59265':
         base = profiles['export'].get('usd_export', {})
         contracts = {
@@ -35,13 +46,11 @@ def install_recording_profile(runtime, bindings, profiles, *, measured_only=Fals
             )
             for key in _BINDING_IDS
         }
-        if not (
-            measured
-            and digest(contracts)
-            == 'e8dcd01fea50fdd08aaebf27129fb1defa811c070ab8e3eedefeddebdc00210f'
-            and digest({key: value for key, value in base.items() if key != 'output_root'})
-            == '8dbd70ad7aee3b58416063975b69c1f0e47824e6ff6d22b398f67824508b61f0'
-        ):
+        observed = (
+            digest(contracts),
+            digest({key: value for key, value in base.items() if key != 'output_root'}),
+        )
+        if observed != measured:
             return
     cloth_cache_fields = [
         field
