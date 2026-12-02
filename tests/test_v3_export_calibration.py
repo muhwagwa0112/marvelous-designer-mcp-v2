@@ -74,7 +74,11 @@ def test_another_missing_option_cannot_be_silently_omitted():
         build_calibration_binding(observed, profile_id='test-calibration')
 
 
-def test_current_runtime_admits_only_the_observed_obj_overload_and_typed_options():
+def test_current_runtime_admits_only_the_observed_obj_overload_and_typed_options(
+    tmp_path, monkeypatch
+):
+    from scripts.register_candidate import _general_mesh_profiles
+
     observed = runtime()
     observed["md_build"] = "2026.1.263.59265"
     fields = observed["option_types"][0]["fields"]
@@ -89,6 +93,21 @@ def test_current_runtime_admits_only_the_observed_obj_overload_and_typed_options
     ]
     with pytest.raises(ValueError, match="RUNTIME_UNSUPPORTED"):
         build_calibration_binding(observed, profile_id="test", function="ExportFBXW")
+    executable = tmp_path / "blender.exe"
+    executable.write_bytes(b"unmeasured Blender build")
+    with pytest.raises(ValueError, match="OBJ_CONSUMER_CALIBRATION_IDENTITY_CHANGED"):
+        _general_mesh_profiles(observed, executable, None, tmp_path)
+    monkeypatch.setattr(
+        "marvd_mcp.atomic.sha256_file",
+        lambda _: "2157db89aa366f94a6c216078d1457ac0bd141532990c23e4e11ac7019418ed9",
+    )
+    profiles = _general_mesh_profiles(observed, executable, None, tmp_path)
+    assert set(profiles) == {"obj_export"}
+    obj = profiles["obj_export"]
+    assert obj["profile"]["consumer_expectation"] == {"kind": "obj_group_meshes", "tolerance": 1e-6}
+    assert obj["profile"]["options"]["bExportFabric"] is True
+    assert obj["profile"]["options"]["bExportAvatar"] is False
+    assert obj["consumer"]["split_groups"] is True
     fields[0]["value"] = "false"
     with pytest.raises(ValueError, match="OPTION_SCHEMA_CHANGED"):
         build_calibration_binding(observed, profile_id="test")

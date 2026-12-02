@@ -291,16 +291,65 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
             value['fbx_inspector'] = fbx_inspector
         return value
 
+    current_obj = runtime.get('md_build') == '2026.1.263.59265'
+    evidence_id = (
+        'md-.263-obj-9933aeb5-1399-4d3f-8aea-b95661eb1ad8'
+        if current_obj
+        else 'export-consumer-calibration-0ec519b8-objectives'
+    )
+    obj = entry('obj_export', 'obj', 0.001, evidence_id, 'garment.obj', True, True)
+    # MD writes named g records for bSingleObject=False. The measured Blender 4.5
+    # route needs split_groups to retain those pattern identities. At 0.1/0.15 m
+    # dimensions observed float32 error was below 2e-8; 1e-6 also covers OBJ's
+    # six-decimal representation. Axis permutations are deliberately not certified.
+    obj['profile'].update(
+        required_level='consumer',
+        consumer_id='blender-obj-pattern-groups',
+        consumer_expectation={'kind': 'obj_group_meshes', 'tolerance': 1e-6},
+    )
+    obj['consumer'] = {
+        'kind': 'blender_mesh_import',
+        'format': 'obj',
+        'executable': str(blender_exe),
+        'executable_sha256': sha256_file(blender_exe),
+        'import_axes': {'forward': 'NEGATIVE_Y', 'up': 'Z'},
+        'split_groups': True,
+    }
+    if current_obj:
+        from marvd_mcp.export_calibration import calibration_options
+        from marvd_mcp.shared.codec import canonical_bytes, digest
+
+        native = build_calibration_binding(runtime, profile_id='obj_export')
+        fields = calibration_options(native, scale=0.001, axes=(0, 1, 2))['fields']
+        measured = json.loads(
+            Path(__file__).with_name('calibration').joinpath('canonical_obj_263.json').read_bytes()
+        )
+        if (
+            measured['request_id'] not in evidence_id
+            or measured['md_build'] != runtime['md_build']
+            or measured['python_abi'] != runtime['python_abi']
+            or measured['groups']['passed'] is not True
+            or measured['physical_scale_passed'] is not True
+            or measured['tolerance'] != obj['profile']['consumer_expectation']['tolerance']
+            or measured['blender_import']
+            != {
+                'format': obj['consumer']['format'],
+                'import_axes': obj['consumer']['import_axes'],
+                'split_groups': obj['consumer']['split_groups'],
+                'normalize_uv': obj['consumer'].get('normalize_uv', False),
+            }
+            or obj['consumer']['executable_sha256'] != measured['blender_sha256']
+            or digest(fields) != measured['option_values_sha256']
+            or canonical_bytes(fields) != canonical_bytes(obj['profile']['options'])
+        ):
+            raise ValueError('OBJ_CONSUMER_CALIBRATION_IDENTITY_CHANGED')
+        obj['binding']['option_fields'] = native['option_fields']
+        obj['binding']['unavailable_field_evidence'] = {
+            'bExportAnimation': native['observed_signature_source'] + ': AttributeError'
+        }
+        return {'obj_export': obj}
     profiles = {
-        'obj_export': entry(
-            'obj_export',
-            'obj',
-            0.001,
-            'export-consumer-calibration-0ec519b8-objectives',
-            'garment.obj',
-            True,
-            True,
-        ),
+        'obj_export': obj,
         'fbx_export': entry(
             'fbx_export',
             'fbx',
@@ -343,23 +392,6 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root):
             False,
             garment=False,
         ),
-    }
-    # MD writes named g records for bSingleObject=False. The measured Blender 4.5
-    # route needs split_groups to retain those pattern identities. At 0.1/0.15 m
-    # dimensions observed float32 error was below 2e-8; 1e-6 also covers OBJ's
-    # six-decimal representation. Axis permutations are deliberately not certified.
-    profiles['obj_export']['profile'].update(
-        required_level='consumer',
-        consumer_id='blender-obj-pattern-groups',
-        consumer_expectation={'kind': 'obj_group_meshes', 'tolerance': 1e-6},
-    )
-    profiles['obj_export']['consumer'] = {
-        'kind': 'blender_mesh_import',
-        'format': 'obj',
-        'executable': str(blender_exe),
-        'executable_sha256': sha256_file(blender_exe),
-        'import_axes': {'forward': 'NEGATIVE_Y', 'up': 'Z'},
-        'split_groups': True,
     }
     return profiles
 

@@ -746,9 +746,9 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
         }
     blender = consumers["consumers"]["blender"]
     addon = Path(blender["addon_path"]) if blender.get("addon_path") else None
-    if not current_project_io and blender.get("state") == "found" and addon is not None:
+    if blender.get("state") == "found" and (current_project_io or addon is not None):
         general = attempt(
-            "general_mesh_profiles",
+            "obj_export_profile" if current_project_io else "general_mesh_profiles",
             "export",
             lambda: builders._general_mesh_profiles(
                 runtime, Path(blender["executable"]), addon, outputs
@@ -760,7 +760,7 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
                 ("obj_export", "api.export_api.ExportOBJW"),
                 ("fbx_export", "api.export_api.ExportFBXW"),
             ):
-                if capability in bindings:
+                if capability in bindings and name in general:
                     profiles["export"][name] = general[name]
             # The Alembic cache is also an export in its own right: the P04 cache observation
             # exports the fixture garment with ExportAlembicW and re-imports that file, so the
@@ -800,6 +800,18 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
                 if current_project_io
                 else "BLENDER_OR_FBX_INSPECTOR_UNAVAILABLE",
                 "required_profiles": ["obj_export", "fbx_export"],
+                "native_verified": False,
+            }
+        )
+    if current_project_io and blender.get("state") == "found":
+        inventory.append(
+            {
+                "id": "fbx_export_profile",
+                "domain": "export",
+                "required": True,
+                "status": "unresolved",
+                "reason_code": "FBX_FORMAT_AND_CONSUMER_CALIBRATION_REQUIRED",
+                "required_profiles": ["fbx_export"],
                 "native_verified": False,
             }
         )

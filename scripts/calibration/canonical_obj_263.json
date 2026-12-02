@@ -1,0 +1,172 @@
+{
+  "request_id": "9933aeb5-1399-4d3f-8aea-b95661eb1ad8",
+  "md_build": "2026.1.263.59265",
+  "python_abi": "cpython-311",
+  "blender_version": "4.5.8 LTS",
+  "blender_sha256": "2157db89aa366f94a6c216078d1457ac0bd141532990c23e4e11ac7019418ed9",
+  "option_values_sha256": "a02022bce6d532e87af7bd02742f6da6be5b2893b08151295ec8513b04387f90",
+  "observed_options_request_id": "012e8ca6-45b7-4d53-bc03-228f0618d222",
+  "raw_hashes": {
+    "actual-command.json": "b2789e3e37e4acbbc952d66c1e3e368a67f3504be34dcb662f45f19f0841d0af",
+    "actual-receipt.json": "abb8556e8e0686525d11adf64eff53cf6f75266567e6370bc4a725c621c3cfe9",
+    "canonical-consumer.json": "efb3e4bad1504bb8931de9f5a897f5a7e1c2e296ed11c0b0d7cee0f1ecbd744e",
+    "bounds.json": "c3191bf61b41d154578dfaad30a3ff2cdb1c6593a1786f871520de5d80e391b6",
+    "fabrics.json": "2c7bc92d6b6441c904b87146f4b9565c5376601edd25fc29c57a7afeeedb850c"
+  },
+  "blender_response_sha256": "f7b7f8956c5e519819d43e2a9b982ea26803888c8e88c5657a9d4468517113ab",
+  "file_hashes": {
+    "garment.mtl": "64c534f2fde76cb0654c57547658692b5de0ad76a59fc7f4057b76bb5b7047e8",
+    "garment.obj": "38c5e53a0da3fdf4be95abdc5a5b7a24276f9b77d3a7ee638e25445389a49048",
+    "sewn-independent.zprj": "cc1a973a0cab764ddd60746538ff9720159116cc029a929e109a6409aa732d2d"
+  },
+  "groups": {
+    "absolute_axes_verified": false,
+    "errors": [],
+    "groups": [
+      {
+        "checks": {
+          "dimensions": true,
+          "materials": true,
+          "polygons": true,
+          "uv": true,
+          "vertices": true
+        },
+        "dimension_error": [
+          6.6747665172783854e-09,
+          8.613586399697226e-09,
+          5.452632900748711e-09
+        ],
+        "name": "ShippingPanelA"
+      },
+      {
+        "checks": {
+          "dimensions": true,
+          "materials": true,
+          "polygons": true,
+          "uv": true,
+          "vertices": true
+        },
+        "dimension_error": [
+          4.981994622399455e-09,
+          2.1892547552582187e-08,
+          5.452632900748711e-09
+        ],
+        "name": "ShippingPanelB"
+      },
+      {
+        "checks": {
+          "dimensions": true,
+          "materials": true,
+          "polygons": true,
+          "uv": true,
+          "vertices": true
+        },
+        "dimension_error": [
+          0.0,
+          9.083151730759909e-10,
+          8.109629134889218e-09
+        ],
+        "name": "Pattern_1340"
+      }
+    ],
+    "passed": true,
+    "scope": "native_pattern_names_fabric_partition_exported_dimensions_mesh_counts_uv_presence_material_slots",
+    "shader_properties_verified": false
+  },
+  "mtl_details": {
+    "material_values": {
+      "FABRIC_1_FRONT_2311": {
+        "D": 1.0,
+        "ILLUM": 2.0,
+        "KA": [
+          0.257132,
+          0.257132,
+          0.257132
+        ],
+        "KD": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "KS": [
+          0.075,
+          0.075,
+          0.075
+        ],
+        "NS": 28.763239
+      }
+    },
+    "material_values_scope": "declared_Ka/Kd/Ks/Ns/d_only",
+    "materials": [
+      "FABRIC_1_FRONT_2311"
+    ]
+  },
+  "mtl_references": [],
+  "native_bounds_to_blender": {
+    "Pattern_1340": {
+      "actual_m": [
+        0.0,
+        0.14200399909168482,
+        0.22600199189037085
+      ],
+      "error_m": [
+        6.20000000139953e-08,
+        4.699083151760153e-07,
+        2.2610962915892152e-07
+      ],
+      "expected_m": [
+        6.20000000139953e-08,
+        0.142004469,
+        0.226002218
+      ]
+    },
+    "ShippingPanelA": {
+      "actual_m": [
+        5.100667476654053e-05,
+        0.09974300861358643,
+        0.1500299945473671
+      ],
+      "error_m": [
+        2.856747665305211e-07,
+        6.338641356240515e-08,
+        3.6245263287937313e-07
+      ],
+      "expected_m": [
+        5.0721000000010006e-05,
+        0.09974307199999999,
+        0.15003035699999998
+      ]
+    },
+    "ShippingPanelB": {
+      "actual_m": [
+        4.8995018005371094e-05,
+        0.09974402189254761,
+        0.1500299945473671
+      ],
+      "error_m": [
+        3.5198199464048046e-07,
+        7.901074524224727e-07,
+        4.0945263291014555e-07
+      ],
+      "expected_m": [
+        4.9347000000011574e-05,
+        0.09974481200000003,
+        0.150030404
+      ]
+    }
+  },
+  "obj_references": [
+    "garment.mtl"
+  ],
+  "physical_scale_passed": true,
+  "tolerance": 1e-06,
+  "blender_import": {
+    "format": "obj",
+    "import_axes": {
+      "forward": "NEGATIVE_Y",
+      "up": "Z"
+    },
+    "split_groups": true,
+    "normalize_uv": false
+  }
+}
