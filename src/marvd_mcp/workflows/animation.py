@@ -158,6 +158,21 @@ class AnimationRunner:
             raise SimulationError("RECORDING_ALREADY_ACTIVE_APPROVAL_REQUIRED")
         return state
 
+    def _call_lifecycle(self, operation, *, timeout, observed_preconditions):
+        if operation.get("capability_id") == "api.utility_api.SetAnimationRecording":
+            from ..recording_mode_transition import set_recording_mode, supported
+
+            if supported(self.session):
+                return set_recording_mode(
+                    self.session,
+                    operation,
+                    timeout=timeout,
+                    observed_preconditions=observed_preconditions,
+                )
+        return self.session.call(
+            operation, timeout=timeout, observed_preconditions=observed_preconditions
+        )
+
     def _observe_state(
         self, motion: MotionSource, range_plan: dict, snapshot: Any
     ) -> RecordingState:
@@ -467,7 +482,7 @@ class AnimationRunner:
                             report["recording_active"] = None
                             report["recording_start_attempted"] = True
                         report["effect_state"] = "unknown"
-                        last_result = self.session.call(
+                        last_result = self._call_lifecycle(
                             operation,
                             timeout=profile.timeout,
                             observed_preconditions=(
@@ -658,7 +673,7 @@ class AnimationRunner:
                                 self.recording_context.require_owned_mode(plan_id, state)
                             role, stop = plan["operations"][-1]
                             report.update(recording_active=None, effect_state="unknown")
-                            stopped = self.session.call(
+                            stopped = self._call_lifecycle(
                                 stop,
                                 timeout=profile.timeout,
                                 observed_preconditions=(

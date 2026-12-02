@@ -17,6 +17,8 @@ from .native_animation_recording import (
 )
 from .presets.simulation_profiles import SimulationError
 from .qt_dependencies import QT_VERSION
+from .recording_mode_transition import ADAPTER as POST_EVENT_ADAPTER
+from .recording_mode_transition import supported as supports_post_event_mode
 from .scene.snapshots import ObservedSnapshot, snapshot_hash
 from .shared.codec import digest, verify
 from .shared.protocol import ProtocolError, sha256, strict_uuid
@@ -100,7 +102,7 @@ class NativeQtRecordingReader:
             adapter = native.get("postcondition_adapter")
             if adapter is None and isinstance(required, (list, tuple)) and len(required) == 1:
                 adapter = required[0]
-            if adapter != MODE_ADAPTER:
+            if adapter != MODE_ADAPTER and not supports_post_event_mode(session):
                 missing.append("SetAnimationRecording same-call adapter qt_recording_mode_matches")
             if (
                 type(native.get("runtime_fingerprint")) is not str
@@ -318,7 +320,11 @@ class NativeQtRecordingReader:
         )
         if mode_observed:
             observation.update(
-                recording_scope="recording_mode", recording_mode=armed, mode_adapter=MODE_ADAPTER
+                recording_scope="recording_mode",
+                recording_mode=armed,
+                mode_adapter=POST_EVENT_ADAPTER
+                if supports_post_event_mode(session)
+                else MODE_ADAPTER,
             )
         else:
             missing.append(
