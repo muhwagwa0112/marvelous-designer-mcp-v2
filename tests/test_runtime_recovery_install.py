@@ -90,7 +90,8 @@ def layout(tmp_path, monkeypatch):
 
     shared = dispatcher.parent / "shared"
     shared.mkdir()
-    for helper in install.Path(build_qualification.__file__).parent.glob("*.py"):
+    source = install.Path(build_qualification.__file__).parent
+    for helper in [*source.glob("*.py"), source / "installed_physical_calibration.json"]:
         (shared / helper.name).write_bytes(helper.read_bytes())
     paths = {
         "CODEX_CONFIG": tmp_path / "codex" / "config.toml",
