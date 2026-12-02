@@ -755,7 +755,21 @@ def measure_self_collision(mesh, *, allowed_contacts=(), max_work=_MAX_WORK, foc
                         or (i, j) in masks
                     ):
                         continue
-                    kind = _triangle_intersection(triangle, other, budget)
+                    try:
+                        kind = _triangle_intersection(triangle, other, budget)
+                    except _Unavailable as error:
+                        if str(error) not in {
+                            "TRIANGLE_CONTACT_NUMERICALLY_AMBIGUOUS",
+                            "TRIANGLE_CLIP_AMBIGUOUS",
+                            "TRIANGLE_PLANES_NUMERICALLY_PARALLEL",
+                            "GEOMETRY_FLOATING_POINT_AMBIGUITY",
+                        }:
+                            raise
+                        if result["witness"] is None:
+                            result.update(
+                                reason_code=str(error), witness={"triangle_a": i, "triangle_b": j}
+                            )
+                        continue
                     if kind == 1:
                         result.update(
                             clear=False,
