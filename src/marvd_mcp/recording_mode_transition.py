@@ -11,18 +11,22 @@ ADAPTER = 'qt_recording_mode_after_dispatch'
 # Signed paired .263/Qt 6.10.3 controls on an imported motion and sewn garment.
 # The native setter returns void. Its signed receipt never establishes mode by itself.
 _BINDINGS = {
-    MODE: '5c9551ba2e9564780c8d13c1ed04d4bd36539e24d43fb066793231164ff18dd2',
-    QT: '8d741c3d033ba8f16745c09f58f87187b5269f630b92f82cd493436a9bbb598b',
+    MODE: {
+        '5c9551ba2e9564780c8d13c1ed04d4bd36539e24d43fb066793231164ff18dd2',
+        '45ec1cb7664acd13727f344e3ab19beba8fbce93ef50312d44f32cba2d07a87c',
+    },
+    QT: {'8d741c3d033ba8f16745c09f58f87187b5269f630b92f82cd493436a9bbb598b'},
 }
 
 
 def supported(session):
     if getattr(getattr(session, 'bridge', None), 'profile_version', None) != 4:
         return False
-    for capability, expected in _BINDINGS.items():
+    for capability, approved in _BINDINGS.items():
         binding = session.bridge.bindings.get(capability, {})
+        expected = binding.get('contract_sha256')
         if (
-            binding.get('contract_sha256') != expected
+            expected not in approved
             or digest({key: value for key, value in binding.items() if key != 'contract_sha256'})
             != expected
         ):
@@ -50,7 +54,9 @@ def _signed(session, operation, result, document, job):
         and command['document_id'] == receipt['document_id'] == document[0]
         and command['session_id'] == session.bridge.session_id
         and command['config_sha256'] == session.bridge.config_sha256
-        and command['contract_sha256'] == _BINDINGS[operation['capability_id']]
+        and command['contract_sha256']
+        == session.bridge.bindings[operation['capability_id']]['contract_sha256']
+        and command['contract_sha256'] in _BINDINGS[operation['capability_id']]
     )
     actual = command['operation']
     _require(

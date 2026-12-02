@@ -1,0 +1,31 @@
+{
+  "md_build": "2026.1.263.59265",
+  "python_abi": "cpython-311",
+  "plugin_hash": "42ead2fcf22f5f7fd4d096293929e6998ba56c9ebf6d3f0470b36ff3889defc8",
+  "job_id": "365c9f11-961a-4820-ae96-36bf3c4d5ef3",
+  "import_request_id": "e6dfe90d-8522-437e-942f-1b04da576dc8",
+  "source_sha256": "ba7ffb0ce8b42d30213d5762552618111570954965f19fb7282c9ff39e28d7c3",
+  "clip_identity": "da7fbcaf4f279bc8b53eeb2d5c7a802ae30ac5fe9f46c3ca23419662d0664a71",
+  "skeleton_identity": "f4af57627ebd617d9a44316c6d860341bdd76ad863f3eca09b8d89b38f790ec7",
+  "pose_exports": [
+    {
+      "request_id": "ca15a76f-263c-4ea3-8086-021cf748b71c",
+      "sha256": "e0365766c6e143c0dc82d8117bdb7d63fc5d1bd0bd9c7e72e02a7590376707e1",
+      "frame": 0.0
+    },
+    {
+      "request_id": "20fbaee1-43e1-4d1d-9676-bd6ad43de358",
+      "sha256": "9f9171a735b41827eb2b564acfa456701013aa0b75686611c21f81afa1002e5a",
+      "frame": 493.0
+    },
+    {
+      "request_id": "d72a3b62-5f59-4306-a665-0aceb9988fdc",
+      "sha256": "687a96334ede0f6dd5ed849960c5181683e56583ec35c742d345c90d6bee228b",
+      "frame": 985.0
+    }
+  ],
+  "world_unit_class_verified": true,
+  "independent_pose_comparison": true,
+  "blender_sha256": "2157db89aa366f94a6c216078d1457ac0bd141532990c23e4e11ac7019418ed9",
+  "options_sha256": "ecc1b7aad6c0d3a2e2b2b37b168ce2933c7a65beee442f67625b759059de3c0d"
+}

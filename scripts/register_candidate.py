@@ -375,22 +375,37 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root, *, curr
         fbx['binding']['unavailable_field_evidence'] = {
             'bExportAnimation': native['observed_signature_source'] + ': AttributeError'
         }
+        measurements = {
+            'e6c493a60dbaae578d92b3b2d4b63c3f2663ab81f84b4c4ff4552229e6d0dbe7': (
+                'motion_fbx_263.json',
+                '467cbc69b33f9e43adeec0953c8fcbaffb1ec16119f63d9a463d3772057c4de8',
+            ),
+            '42ead2fcf22f5f7fd4d096293929e6998ba56c9ebf6d3f0470b36ff3889defc8': (
+                'motion_fbx_263_publication.json',
+                '9cf88fdc60799a724a1a1003cf782e01f306bc4f6b5bb7277eb8b616371a83f6',
+            ),
+        }
+        measurement = measurements.get(runtime.get('plugin_hash'))
+        if measurement is None:
+            return {'fbx_export': fbx}
+        filename, expected_digest = measurement
+        observed = json.loads(
+            Path(__file__).with_name('calibration').joinpath(filename).read_bytes()
+        )
+        if digest(observed) != expected_digest:
+            return {'fbx_export': fbx}
         motion = entry(
             'motion_export',
             'fbx',
             0.1,
-            'md-.263-avatar-fbx-19b9f007-1f39-486b-b08f-16a3ba10ac9c',
+            'md-.263-avatar-fbx-' + observed['pose_exports'][0]['request_id'],
             'motion.fbx',
             False,
             False,
             garment=False,
         )
-        observed = json.loads(
-            Path(__file__).with_name('calibration').joinpath('motion_fbx_263.json').read_bytes()
-        )
         if (
-            digest(observed) != '467cbc69b33f9e43adeec0953c8fcbaffb1ec16119f63d9a463d3772057c4de8'
-            or observed['md_build'] != runtime['md_build']
+            observed['md_build'] != runtime['md_build']
             or observed['python_abi'] != runtime['python_abi']
             or observed['plugin_hash'] != runtime['plugin_hash']
             or observed['blender_sha256'] != inspector['executable_sha256']
