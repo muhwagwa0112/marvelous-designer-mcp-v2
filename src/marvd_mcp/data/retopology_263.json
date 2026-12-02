@@ -1,0 +1,103 @@
+{
+  "md_build": "2026.1.263.59265",
+  "python_abi": "cpython-311",
+  "runtime_fingerprint": "dc82c540412f7914be8357143fef7daea0adc0c2042acc70d5071e63f0cd0ac3",
+  "actions": {
+    "actionAuto_Retopology": {
+      "request_id": "66e5eaee-bd67-4fb2-a350-ae44e5d82c5d",
+      "signed_receipt_sha256": "20525594f85d2befcaa34148984f2903d0085bd7ed95cf4eae087e3b33667fce",
+      "object_name": "actionAuto_Retopology",
+      "class_name": "QAction",
+      "parent_object_name": "CLO",
+      "enabled": true,
+      "visible": true,
+      "checkable": false
+    },
+    "actionTopologyReplacePatternAll": {
+      "request_id": "afcca3b6-3f74-4d83-a746-4be163faa69d",
+      "signed_receipt_sha256": "c65a88e97a73699b822ffda6860ebdc6e06706d2212252fb2a4a738b1395148a",
+      "object_name": "actionTopologyReplacePatternAll",
+      "class_name": "QAction",
+      "parent_object_name": "CLO",
+      "enabled": true,
+      "visible": true,
+      "checkable": false
+    }
+  },
+  "dialog_capture": {
+    "request_id": "9040be50-ad20-4a06-ad54-9fd3d1776aac",
+    "signed_receipt_sha256": "cffab13d75cda9185df9a3b6fe0c5eca499026af118145dffb70515625b3333b",
+    "capture_completed": true,
+    "dialog_closed": true,
+    "selection_unchanged": true,
+    "document_metadata_unchanged": true,
+    "contract": {
+      "dialog": {
+        "object_name": "DialogInputPolygonCountForRetopology",
+        "class_name": "MVDialog"
+      },
+      "polygon_count": {
+        "object_name": "spinBox",
+        "class_name": "CloUICommon::SpinBox"
+      },
+      "apply": {
+        "object_name": "okButton",
+        "class_name": "MVDialogButton"
+      }
+    }
+  },
+  "verified_document": {
+    "fixture_sha256": "8182d7774eb5fb24ed536f4ea9863b4ebd0a7bb6451e2826b5c07327ff975d25",
+    "job_id": "098547e6-9eb2-41aa-8983-c52a3fc76b3a",
+    "public_job_state": "completed",
+    "request_id": "81b57fcd-43c4-492f-9af6-84921e9fc332",
+    "signed_receipt_sha256": "ee1eb42161c6fccc48c84a91373cadef783ea255c372295a23ea86017753c3c3",
+    "native_applied": true,
+    "geometry_verified": true,
+    "verification_reason": null,
+    "pattern_names": [
+      "CanonicalUnit0",
+      "CanonicalUnit1"
+    ],
+    "target_polygon_count": 200,
+    "before_obj": {
+      "sha256": "ffa3518683801a4abe12d4cbdcbd6ce917ef898ed12a956fd3fe7006aa2672d8",
+      "face_count": 254
+    },
+    "after_obj": {
+      "sha256": "cc0119b70b51c3ede6a397ae83d26de232f102fc8669e57bee96e85489f734eb",
+      "face_count": 234
+    }
+  },
+  "rejected_document": {
+    "fixture_sha256": "cc1a973a0cab764ddd60746538ff9720159116cc029a929e109a6409aa732d2d",
+    "job_id": "824d504b-ae51-403e-8d47-042ab622b348",
+    "public_job_state": "failed",
+    "request_id": "7a97af12-95f2-444b-a417-9baedb38ebe9",
+    "signed_receipt_sha256": "7fc287e1500011c83da273937771ce59c6862441265542783832d3555feeb8bb",
+    "native_applied": true,
+    "geometry_verified": false,
+    "verification_reason": "RETOPOLOGY_DEGENERATE_OR_NONCONVEX_UV_FACE",
+    "pattern_names": [
+      "Pattern_1340",
+      "ShippingPanelA",
+      "ShippingPanelB"
+    ],
+    "target_polygon_count": 200,
+    "before_obj": {
+      "sha256": "b3b0c5754a68981aa2d12e0bb2d2f1c4eac12a0e199c84411e7c58b13955c5a5",
+      "face_count": 467
+    },
+    "after_obj": {
+      "sha256": "0bc093fd7289764911af5eb58e88a8b920feb6b406c1f015f9b413b3ecb5cb71",
+      "face_count": 281
+    },
+    "invalid_uv_faces": [
+      {
+        "line": 522,
+        "group": "Pattern_1340",
+        "issue": "collinear UV corner on quad"
+      }
+    ]
+  }
+}

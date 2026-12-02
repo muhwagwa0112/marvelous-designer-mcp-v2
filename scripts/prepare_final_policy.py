@@ -903,6 +903,23 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
     elif (
         runtime.get("md_build") == "2026.1.263.59265" and runtime.get("python_abi") == "cpython-311"
     ):
+        from marvd_mcp.qt_profiles import measured_retopology_binding
+
+        retopology = attempt(
+            "measured_retopology_binding",
+            "advanced",
+            lambda: measured_retopology_binding(
+                runtime,
+                profiles["export"].get("obj_export", {}),
+                bindings.get("api.export_api.ExportOBJW", {}),
+                profile_id=FINAL_BINDING_PROFILE,
+            ),
+        )
+        if retopology:
+            profiles["advanced"]["native_retopology"] = {
+                "kind": "native_retopology",
+                "export_profile_id": "obj_export",
+            }
         editor = attempt(
             "animation_editor_open",
             "advanced",

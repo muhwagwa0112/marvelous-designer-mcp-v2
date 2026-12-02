@@ -1,16 +1,71 @@
 """Installer-owned bindings for fixed native Qt routes, never caller selectors."""
 
 from copy import deepcopy
+from importlib.resources import files
 
 from .animation_bindings import animation_bindings
 from .contracts import runtime_fingerprint
-from .shared.codec import digest
+from .shared.codec import digest, loads
 
 
 def native_qt_bindings(runtime, *, profile_id, retopology_dialog=None):
     fingerprint = runtime_fingerprint(runtime)
     if not fingerprint or runtime.get('md_build') != '2026.1.149.58486':
         raise ValueError('QT_NATIVE_RUNTIME_UNQUALIFIED')
+    binding = _retopology_binding(fingerprint, profile_id, retopology_dialog)
+    recording = deepcopy(
+        animation_bindings(runtime, profile_id='animation-native-qt')[
+            'api.utility_api.SetAnimationRecording'
+        ]
+    )
+    recording.update(
+        profile_id=profile_id,
+        return_rule='VoidReadback',
+        required_postconditions=['qt_recording_mode_matches'],
+        postcondition_adapter='qt_recording_mode_matches',
+        scope='native recording MODE with same-call QAction observation; no solver-running claim',
+    )
+    recording['contract_sha256'] = digest(
+        {k: v for k, v in recording.items() if k != 'contract_sha256'}
+    )
+    return {'workflow.qt_retopology': binding, 'api.utility_api.SetAnimationRecording': recording}
+
+
+def measured_retopology_binding(runtime, export, export_api, *, profile_id):
+    """Install the observed Qt dialog only with its measured host and native OBJ surface."""
+    record = loads(files('marvd_mcp').joinpath('data/retopology_263.json').read_bytes())
+    fingerprint = runtime_fingerprint(runtime)
+    if (
+        digest(record) != 'd585b0497da8860c86a1433b0a11999c932e1065dbffd4b10733a26a52dca52d'
+        or fingerprint != record['runtime_fingerprint']
+        or runtime.get('md_build') != record['md_build']
+        or runtime.get('python_abi') != record['python_abi']
+    ):
+        raise ValueError('QT_RETOPOLOGY_CAPTURE_RUNTIME_MISMATCH')
+    profile = export.get('profile', {})
+    options = profile.get('options', {})
+    if (
+        export_api.get('runtime_fingerprint') != fingerprint
+        or export_api.get('function') != 'ExportOBJW'
+        or export.get('binding', {}).get('runtime_fingerprint') != fingerprint
+        or profile.get('format') != 'obj'
+        or profile.get('required_level') != 'consumer'
+        or profile.get('require_uv') is not True
+        or profile.get('require_materials') is not True
+        or options.get('bExportAvatar') is not False
+        or options.get('bExportGarment') is not True
+        or options.get('bExportFabric') is not True
+        or export.get('consumer', {}).get('kind') != 'blender_mesh_import'
+    ):
+        raise ValueError('QT_RETOPOLOGY_QUALIFIED_OBJ_REQUIRED')
+    return {
+        'workflow.qt_retopology': _retopology_binding(
+            fingerprint, profile_id, record['dialog_capture']['contract']
+        )
+    }
+
+
+def _retopology_binding(fingerprint, profile_id, retopology_dialog):
     binding = {
         'profile_id': profile_id,
         'kind': 'workflow',
@@ -50,19 +105,4 @@ def native_qt_bindings(runtime, *, profile_id, retopology_dialog=None):
             'selected-pattern sewing is removed by MD'
         )
     binding['contract_sha256'] = digest(binding)
-    recording = deepcopy(
-        animation_bindings(runtime, profile_id='animation-native-qt')[
-            'api.utility_api.SetAnimationRecording'
-        ]
-    )
-    recording.update(
-        profile_id=profile_id,
-        return_rule='VoidReadback',
-        required_postconditions=['qt_recording_mode_matches'],
-        postcondition_adapter='qt_recording_mode_matches',
-        scope='native recording MODE with same-call QAction observation; no solver-running claim',
-    )
-    recording['contract_sha256'] = digest(
-        {k: v for k, v in recording.items() if k != 'contract_sha256'}
-    )
-    return {'workflow.qt_retopology': binding, 'api.utility_api.SetAnimationRecording': recording}
+    return binding
