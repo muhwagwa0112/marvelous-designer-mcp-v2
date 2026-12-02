@@ -77,3 +77,35 @@ def test_zero_area_primitives_remain_in_surface_distance_checks(
     result = observe_clearance(cloth, avatar, clearance=0.001, same_coordinate_frame=True)
     assert result['zero_area_primitives']['avatar_source_face_indices'] == [12]
     assert result['collision_clear'] is expected
+
+
+def test_two_panels_can_touch_at_end_of_matched_open_edge():
+    from marvd_mcp.geometry.surface_clearance import _Budget, _Mesh, _pairs
+
+    def panel(tip, back):
+        return _Mesh(dict(vertices=[(0, 0, 0), (0, 1, 0), tip, back], faces=[(0, 1, 2), (0, 2, 3)]))
+
+    first = panel((-1, 0, 0), (-1, -1, 0))
+    second = panel((1, 0, 1), (1, -1, 1))
+    budget = _Budget(1000)
+    assert _pairs(first, second, budget, shared_boundaries=True) is None
+    assert budget.border > 0
+
+
+@pytest.mark.parametrize(
+    "direction,matched,point_only", [(1, True, False), (-1, True, True), (-1, False, False)]
+)
+def test_border_endpoint_requires_known_seam_and_disjoint_cut_directions(
+    direction, matched, point_only
+):
+    from marvd_mcp.geometry.surface_clearance import _Budget, _Mesh, _only_border_endpoint
+
+    def triangle(p, q):
+        return _Mesh(dict(vertices=[(0, 0, 0), p, q], faces=[(0, 1, 2)])).triangles[0]
+
+    first = triangle((1, 1, 0), (1, -1, 0))
+    second = triangle((direction, 0, 1), (direction, 0, -1))
+    assert (
+        _only_border_endpoint(first, second, {(0, 0)} if matched else set(), _Budget(1000))
+        is point_only
+    )

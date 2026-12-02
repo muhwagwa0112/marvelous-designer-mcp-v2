@@ -42,16 +42,20 @@ class _RayDegenerate(ValueError):
 class _Budget:
     def __init__(self, maximum):
         self.maximum, self.work, self.exact = maximum, 0, 0
+        self.border = 0
 
     def spend(self):
         self.work += 1
         if self.work > self.maximum:
             raise _Unavailable("GEOMETRY_WORK_LIMIT")
 
+    def check_exact_limit(self):
+        if self.exact + self.border > _MAX_EXACT:
+            raise _Unavailable("GEOMETRY_EXACT_PREDICATE_LIMIT")
+
     def exact_sign(self, calculate):
         self.exact += 1
-        if self.exact > _MAX_EXACT:
-            raise _Unavailable("GEOMETRY_EXACT_PREDICATE_LIMIT")
+        self.check_exact_limit()
         value = calculate()
         if value != 0:
             # A near-zero nonzero predicate is conservatively unresolved. Exact
@@ -369,9 +373,69 @@ def _shared_boundary(a, mesh_a, b, mesh_b):
     return True
 
 
+def _matching_border_vertices(a, b):
+    def segments(mesh):
+        edges = {}
+        for (i, j), uses in mesh.edges.items():
+            if len(uses) == 1:
+                p, q = mesh.welded[i], mesh.welded[j]
+                points, ids = ((p, q), (i, j)) if p < q else ((q, p), (j, i))
+                edges[points] = ids if points not in edges else None
+        return edges
+
+    first, second = segments(a), segments(b)
+    return {
+        pair
+        for edge in first.keys() & second.keys()
+        if first[edge] is not None and second[edge] is not None
+        for pair in zip(first[edge], second[edge], strict=True)
+    }
+
+
+def _only_border_endpoint(a, b, matched, budget):
+    """Prove the intersection is a single endpoint of a matching open border.
+
+    For two noncoplanar triangles sharing P, each plane cuts the other
+    triangle in either P alone or a segment from P. Opposite segment
+    directions imply point contact. Arithmetic is exact on the exported
+    coordinates and shares the existing exact-predicate budget.
+    """
+    shared = [(i, j) for i, p in enumerate(a.points) for j, q in enumerate(b.points) if p == q]
+    if len(shared) != 1:
+        return False
+    i, j = shared[0]
+    if (a.indices[i], b.indices[j]) not in matched:
+        return False
+    budget.border += 1
+    budget.check_exact_limit()
+    origin = tuple(map(Fraction, a.points[i]))
+
+    def vectors(triangle, common):
+        return [
+            _sub(tuple(map(Fraction, p)), origin)
+            for k, p in enumerate(triangle.points)
+            if k != common
+        ]
+
+    def cut(v, normal):
+        x, y = (sum(k * n for k, n in zip(p, normal, strict=True)) for p in v)
+        if x == y == 0:
+            return None
+        if x * y > 0:
+            return (0, 0, 0)
+        return tuple((x * q - y * p) / (x - y) for p, q in zip(*v, strict=True))
+
+    va, vb = vectors(a, i), vectors(b, j)
+    ca, cb = cut(va, _cross(*vb)), cut(vb, _cross(*va))
+    return (
+        ca is not None and cb is not None and sum(x * y for x, y in zip(ca, cb, strict=True)) <= 0
+    )
+
+
 def _pairs(a, b, budget, *, shared_boundaries=False, focus_a=None, focus_b=None):
     if _separate(a.box, b.box):
         return None
+    border = _matching_border_vertices(a, b) if shared_boundaries else set()
     for i, triangle in enumerate(a.triangles):
         pending = [b.tree]
         while pending:
@@ -385,7 +449,14 @@ def _pairs(a, b, budget, *, shared_boundaries=False, focus_a=None, focus_b=None)
             for j in node.items:
                 if focus_a is not None and i not in focus_a and j not in focus_b:
                     continue
-                kind = _triangle_intersection(triangle, b.triangles[j], budget)
+                other = b.triangles[j]
+                if (
+                    border
+                    and not _separate(triangle.box, other.box)
+                    and _only_border_endpoint(triangle, other, border, budget)
+                ):
+                    continue
+                kind = _triangle_intersection(triangle, other, budget)
                 if kind == 1:
                     return {
                         "triangle_a": i,
@@ -623,6 +694,7 @@ def measure_surface_clearance(
     finally:
         result["work_items"] = budget.work
         result["exact_zero_predicates"] = budget.exact
+        result["exact_border_predicates"] = budget.border
     return result
 
 
