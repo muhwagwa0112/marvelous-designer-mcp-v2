@@ -27,6 +27,7 @@ from .shared.command_v4 import (
     envelope_v4,
     make_receipt_v4,
     parse_command,
+    parse_strict_json,
     validate_receipt_v4,
 )
 from .shared.fence import FenceAuthority, FenceUnavailable, FenceV4, InstanceGuard
@@ -437,12 +438,26 @@ class DispatcherClientV4:
 
     def _parse_published(self, request_id: str) -> ParsedCommand:
         path = self.paths.file("commands", request_id)
-        if not path.exists():
-            raise LookupError("V4_COMMAND_NOT_PUBLISHED")
+        stored_receipt = None
+        try:
+            envelope = read_envelope(path)
+        except FileNotFoundError:
+            # The kernel can archive a completed command on its next queue scan.
+            # An issued database row alone does not prove publication or entry.
+            command = self.execution.command(request_id)
+            stored_receipt = self.execution.receipt(request_id)
+            if (
+                not command
+                or command["state"] != "receipted"
+                or not stored_receipt
+                or stored_receipt["conflicting"]
+            ):
+                raise LookupError("V4_COMMAND_NOT_PUBLISHED") from None
+            envelope = parse_strict_json(bytes(command["raw_bytes"]))
         # Observation authenticates the stored command; it never re-judges its entry deadline,
         # because a late authentic receipt must still be settlable (M02 D-M02.2).
-        return parse_command(
-            read_envelope(path),
+        parsed = parse_command(
+            envelope,
             self.secret,
             instance=self.paths.instance,
             now=self.clock(),
@@ -450,6 +465,13 @@ class DispatcherClientV4:
             authorize_entry=False,
             accepted_versions=self.accepted_versions,
         )
+        if parsed.request_id != request_id:
+            raise ProtocolError("COMMAND_ID_MISMATCH")
+        if stored_receipt is not None:
+            validate_receipt_v4(
+                stored_receipt["receipt"], parsed, secret=self.secret, **self._receipt_scope()
+            )
+        return parsed
 
     def cancel_queued(
         self, request_id: str, *, reason_code: str = "CANCEL_QUEUED"

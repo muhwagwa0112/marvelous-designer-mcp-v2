@@ -172,6 +172,16 @@ def test_rw_015_a_late_authentic_receipt_is_settled_and_native_is_not_re_run(tmp
         harness.native_calls.append("replay")
     assert refusal.value.reason_code in {"REQUEST_DEADLINE_EXPIRED", "COMMAND_TERMINAL"}
     assert harness.native_calls == [request["request_id"]]
+    # The kernel archives completed envelopes on subsequent queue scans.
+    # Observation must still authenticate the exact terminal journal without another entry.
+    from marvd_mcp.ipc_files import quarantine
+
+    quarantine(harness.paths.quarantine, harness.paths.file("commands", request["request_id"]))
+    observed = harness.client.authenticated_request(request["request_id"])
+    receipt = harness.client.authenticated_receipt(request["request_id"], expected_request=observed)
+    assert receipt["request_id"] == request["request_id"]
+    assert harness.client.observe(request["request_id"])["result"] == {"value": 7}
+    assert harness.native_calls == [request["request_id"]]
 
 
 def test_rw_016_a_signed_receipt_that_names_another_scope_is_refused(tmp_path):
