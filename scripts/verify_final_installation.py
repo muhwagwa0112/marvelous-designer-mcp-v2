@@ -74,7 +74,7 @@ def load_inputs(build_result, runtime_manifest, output_root, bindings=None, doma
     if not constraints.is_file() or not Path(build['python']).is_file():
         raise ValueError('BUILD_ENVIRONMENT_OR_CONSTRAINTS_MISSING')
     extras = build.get('extras', [])
-    if not isinstance(extras, list) or set(extras) - {'usd'}:
+    if not isinstance(extras, list) or any(extra not in ('usd', 'qt') for extra in extras):
         raise ValueError('UNSUPPORTED_EXTRAS')
     output = Path(output_root).resolve()
     if output.exists():
@@ -331,6 +331,8 @@ def verify_installed_policy(bundle, bindings, domain_profiles):
 
 def installed_worker(request):
     """Runs only under installed python -I; uses wheel resources, never checkout source_root."""
+    import sysconfig
+
     import marvd_mcp
     from marvd_mcp.bundle import compute_server_bundle_digest
     from marvd_mcp.config import PUBLIC_PLUGIN_SETTINGS
@@ -372,6 +374,9 @@ def installed_worker(request):
             native_bindings=bindings,
             domain_profiles=domain_profiles,
             profile_id='final-candidate',
+            qt_dependency_root=(
+                Path(sysconfig.get_path('platlib')) if 'qt' in request.get('extras', []) else None
+            ),
             profile_version=4,
             authority_root=Path(local_layout['authority_root']),
             register=False,
@@ -497,6 +502,7 @@ def execute(inputs):
                 dict(
                     base=str(base),
                     environment=str(environment),
+                    extras=extras,
                     runtime=inputs['runtime'],
                     artifact_root=(inputs.get('artifact_roots') or [None])[0],
                     **{
@@ -546,6 +552,7 @@ def execute(inputs):
                 domain_profiles_sha256=inputs['domain_profiles_sha256'],
                 installer='marvd_mcp.install_v3.shadow_install',
                 source_root=None,
+                extras=inputs['build'].get('extras', []),
                 required_inputs=[
                     'same wheel',
                     'same constraints',

@@ -91,6 +91,17 @@ def test_input_identity_and_freshness(inputs, what):
         f08.load_inputs(*inputs)
 
 
+def test_qt_candidate_uses_same_extras_as_builder(inputs):
+    receipt = f08.read(inputs[0])
+    receipt['extras'] = ['qt', 'usd']
+    inputs[0].write_text(json.dumps(receipt))
+    assert f08.load_inputs(*inputs)['build']['extras'] == ['qt', 'usd']
+    receipt['extras'].append('unreviewed')
+    inputs[0].write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match='UNSUPPORTED_EXTRAS'):
+        f08.load_inputs(*inputs)
+
+
 def test_production_rollback_helpers_only_in_sandbox(tmp_path):
     result = f08.rollback_sandbox(tmp_path / 'sandbox')
     assert result['status'] == 'passed'
