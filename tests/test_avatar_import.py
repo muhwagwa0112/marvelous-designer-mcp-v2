@@ -56,10 +56,22 @@ def test_current_avatar_profile_requires_observed_options_and_bool_abi():
         )
         == 'Unresolved'
     )
+    # The opened garment toggles this export preference on .263. Only the
+    # live FBX schema check accepts the measured alternative; send sealed values.
+    from marvd_mcp.avatar_import_profile import avatar_import_binding
+
+    colorway = next(row for row in fields if row['name'] == 'bSaveColorWaysSingleFile')
+    colorway['value'] = False
+    with pytest.raises(ValueError, match='AVATAR_IMPORT_MEASURED_OPTIONS_CHANGED'):
+        avatar_load_profile(runtime, profile_id='test')
+    _, options = avatar_import_binding(runtime, profile_id='test', live_motion_schema=True)
+    assert options['fields'] == record['options']
     scale = next(row for row in fields if row['name'] == 'scale')
     scale['value'] *= 2.0
     with pytest.raises(ValueError, match='AVATAR_IMPORT_MEASURED_OPTIONS_CHANGED'):
         avatar_load_profile(runtime, profile_id='test')
+    with pytest.raises(ValueError, match='AVATAR_IMPORT_MEASURED_OPTIONS_CHANGED'):
+        avatar_import_binding(runtime, profile_id='test', live_motion_schema=True)
 
 
 def runtime_manifest():

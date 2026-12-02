@@ -36,13 +36,15 @@ MOTION_OBSERVER = 'motion_loaded_v1'
 
 
 def motion_load_profile(
-    runtime, *, profile_id, motion_observer=MOTION_OBSERVER, export_profile=None
+    runtime, *, profile_id, motion_observer=MOTION_OBSERVER, export_profile=None, live_schema=False
 ):
     # This existing parser pins every DTO field/type/value to the observed ABI.
     # Its avatar postcondition is deliberately not reused for an FBX import.
     from .avatar_import_profile import avatar_import_binding
 
-    schema, options = avatar_import_binding(runtime, profile_id=profile_id)
+    schema, options = avatar_import_binding(
+        runtime, profile_id=profile_id, live_motion_schema=live_schema
+    )
     joint_field = 'bCreateAvatarJointAnimation'
     import_fields = schema['option_fields'].get('ImportExportOption', {})
     if import_fields.get(joint_field) == 'bool':
@@ -341,7 +343,9 @@ def load_motion(session, config, motion: MotionSource, *, cancel=lambda: False, 
             raise ValueError('MOTION_NATIVE_IMPORT_SCALE_INVALID')
     with session.writer():
         runtime = session.read('runtime_manifest')
-        expected = motion_load_profile(runtime, profile_id='motion-live')['profile']
+        expected = motion_load_profile(runtime, profile_id='motion-live', live_schema=True)[
+            'profile'
+        ]
         sealed, live = _route_settings(config, expected, suffix)
         route_binding = session.bridge.bindings.get(sealed['capability_id'], {})
         if (

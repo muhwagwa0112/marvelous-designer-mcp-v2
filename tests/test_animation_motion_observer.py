@@ -260,7 +260,7 @@ def test_fbx_route_does_not_require_the_alembic_import(monkeypatch):
 
     monkeypatch.setattr(
         "marvd_mcp.avatar_import_profile.avatar_import_binding",
-        lambda runtime, profile_id: (
+        lambda runtime, profile_id, live_motion_schema=False: (
             {"option_fields": {}, "runtime_fingerprint": "a" * 64},
             {"$codec": "native", "type": "ImportExportOption", "fields": {}},
         ),

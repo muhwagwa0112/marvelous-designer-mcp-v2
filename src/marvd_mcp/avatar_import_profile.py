@@ -66,7 +66,9 @@ _FIELD_TYPES = {
 }
 
 
-def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict]:
+def avatar_import_binding(
+    runtime: dict, *, profile_id: str, live_motion_schema: bool = False
+) -> tuple[dict, dict]:
     """Return the binding and explicit native-codec options from observations.
 
     Preserve all supported observed values without coercion or export-specific
@@ -158,11 +160,19 @@ def avatar_import_binding(runtime: dict, *, profile_id: str) -> tuple[dict, dict
         if type(value) is not python_types[kind] or (kind == 'float' and not math.isfinite(value)):
             raise ValueError('AVATAR_IMPORT_OPTION_VALUE_INVALID:' + name)
         values[name] = value
-    if (
-        current
-        and digest(values) != '46eabc9710a50a3a5f222f7b3b4bb7fa7caf078bc92a7ff0924244ac7a167f0a'
-    ):
-        raise ValueError('AVATAR_IMPORT_MEASURED_OPTIONS_CHANGED')
+    if current:
+        observed_digest = digest(values)
+        if (
+            live_motion_schema
+            and observed_digest
+            == 'f9a5ddcecb61209c6e71376c70ae6697d4354520e7b5e938b439debda86964a6'
+        ):
+            # Signed .263 read 36f520e1-fdbc-4c7b-9d3a-70698685090e after opening
+            # the matched garment. A scene read changed this export preference.
+            # Retain the qualified sealed value in every outgoing DTO.
+            values['bSaveColorWaysSingleFile'] = True
+        if digest(values) != '46eabc9710a50a3a5f222f7b3b4bb7fa7caf078bc92a7ff0924244ac7a167f0a':
+            raise ValueError('AVATAR_IMPORT_MEASURED_OPTIONS_CHANGED')
     fingerprint = runtime_fingerprint(runtime)
     if fingerprint is None:
         raise ValueError('AVATAR_IMPORT_RUNTIME_FINGERPRINT_UNRESOLVED')

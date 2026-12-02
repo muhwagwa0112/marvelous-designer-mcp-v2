@@ -375,7 +375,35 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root, *, curr
         fbx['binding']['unavailable_field_evidence'] = {
             'bExportAnimation': native['observed_signature_source'] + ': AttributeError'
         }
-        return {'fbx_export': fbx}
+        motion = entry(
+            'motion_export',
+            'fbx',
+            0.1,
+            'md-.263-avatar-fbx-19b9f007-1f39-486b-b08f-16a3ba10ac9c',
+            'motion.fbx',
+            False,
+            False,
+            garment=False,
+        )
+        observed = json.loads(
+            Path(__file__).with_name('calibration').joinpath('motion_fbx_263.json').read_bytes()
+        )
+        if (
+            digest(observed) != '467cbc69b33f9e43adeec0953c8fcbaffb1ec16119f63d9a463d3772057c4de8'
+            or observed['md_build'] != runtime['md_build']
+            or observed['python_abi'] != runtime['python_abi']
+            or observed['plugin_hash'] != runtime['plugin_hash']
+            or observed['blender_sha256'] != inspector['executable_sha256']
+            or observed['options_sha256'] != digest(motion['profile']['options'])
+            or observed['world_unit_class_verified'] is not True
+            or observed['independent_pose_comparison'] is not True
+        ):
+            return {'fbx_export': fbx}
+        motion['binding']['option_fields'] = native['option_fields']
+        motion['binding']['unavailable_field_evidence'] = fbx['binding'][
+            'unavailable_field_evidence'
+        ]
+        return {'fbx_export': fbx, 'motion_export': motion}
 
     current_obj = runtime.get('md_build') == '2026.1.263.59265'
     evidence_id = (

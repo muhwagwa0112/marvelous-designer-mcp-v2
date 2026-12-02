@@ -828,6 +828,8 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
         )
         if fbx:
             profiles["export"]["fbx_export"] = fbx["fbx_export"]
+            if "motion_export" in fbx and "motion_load" in profiles["animation"]:
+                profiles["animation"]["motion_load"]["export_profile"] = fbx["motion_export"]
     if "api.export_api.ExportUSDW" in bindings:
         usd = attempt(
             "usd_export_profile",
