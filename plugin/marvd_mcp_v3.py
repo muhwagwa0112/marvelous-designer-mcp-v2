@@ -2632,7 +2632,7 @@ def dispatch_one_v4(
         except ValueError:
             continue
         issued_ids.add(str(row["request_id"]))
-        candidates.append((str(row["request_id"]), source))
+        candidates.append((str(row["request_id"]), source, row["expires_at"]))
     # A v4 command file the database never issued can never be entered (entry is a CAS over the
     # issued row), so it is inventoried once instead of being re-scanned on every tick.
     orphans = []
@@ -2648,6 +2648,17 @@ def dispatch_one_v4(
                 orphans.append(Path(entry.path))
     for orphan in orphans:
         try:
+            permit = execution.permit(strict_uuid(orphan.stem))
+        except ValueError:
+            permit = None
+        if (
+            permit
+            and permit["physical_instance_key"] == instance.key
+            and permit["state"] == "issued"
+        ):
+            # Its file may have appeared after the issued-row snapshot or beyond its scan limit.
+            continue
+        try:
             quarantine(paths.quarantine, orphan)
         except OSError as error:
             # Cleanup of a finished file must never abort the dispatch of a pending one: when the
@@ -2659,11 +2670,11 @@ def dispatch_one_v4(
                 error=error,
                 detail={"file": orphan.name},
             )
-    for request_id, source in candidates:
+    for request_id, source, expires_at in candidates:
         if not source.is_file():
-            # The database says this command was issued but its bytes are gone: record the refusal
-            # instead of re-scanning the same dead row on every tick.
-            execution.revoke_issued(request_id, reason_code="COMMAND_FILE_MISSING")
+            # The publisher commits the permit before it atomically exposes the signed file.
+            if clock() >= expires_at:
+                execution.revoke_issued(request_id, reason_code="COMMAND_FILE_MISSING")
             continue
         try:
             request_id = strict_uuid(request_id)

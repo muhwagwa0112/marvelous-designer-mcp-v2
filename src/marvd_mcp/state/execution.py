@@ -169,9 +169,10 @@ class ExecutionStore:
             raise ValueError("QUEUE_LIMIT_INVALID")
         with self.database.connection() as db:
             rows = db.execute(
-                "SELECT request_id, permit_id, created_at, updated_at FROM commands_v4 "
-                "WHERE instance_process_key=? AND state='issued' "
-                "ORDER BY created_at ASC, rowid ASC LIMIT ?",
+                "SELECT c.request_id, c.permit_id, c.created_at, c.updated_at, p.expires_at "
+                "FROM commands_v4 c JOIN permits_v4 p ON p.permit_id=c.permit_id "
+                "WHERE c.instance_process_key=? AND c.state='issued' "
+                "ORDER BY c.created_at ASC, c.rowid ASC LIMIT ?",
                 (str(instance_process_key), int(limit)),
             ).fetchall()
         return [dict(row) for row in rows]

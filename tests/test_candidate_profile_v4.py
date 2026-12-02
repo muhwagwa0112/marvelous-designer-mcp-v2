@@ -284,6 +284,34 @@ def test_candidate_entry_runs_native_once_and_writes_one_receipt(plugin, candida
     _leadership(candidate, identity, broker_id=broker_id)
     client = _client(candidate, identity, database, broker_id)
     fields = _fence_fields()
+    dispatch_args = dict(
+        config=config,
+        instance=identity,
+        secret=SECRET,
+        bindings={CAPABILITY: binding},
+        helpers={},
+        database=database,
+        authority_root=candidate["authority_root"],
+        accepted_versions=(4,),
+    )
+    wire = sys.modules[type(client).__module__]
+    publish_file = wire.publish
+
+    def publish_during_pump(path, envelope):
+        if path.parent != client.paths.commands:
+            return publish_file(path, envelope)
+        # The permit already exists while the filesystem publication is still pending.
+        assert plugin.dispatch_one_v4(**dispatch_args) is None
+        assert client.execution.permit(request["request_id"])["state"] == "issued"
+        publish_file(path, envelope)
+        # A different tick may have sampled its issued-row list before this publication.
+        execution_type = sys.modules[plugin.__package__ + ".state.execution"].ExecutionStore
+        with monkeypatch.context() as patch:
+            patch.setattr(execution_type, "issued_commands", lambda self, **kwargs: [])
+            assert plugin.dispatch_one_v4(**dispatch_args) is None
+        assert path.is_file()
+
+    monkeypatch.setattr(wire, "publish", publish_during_pump)
     published = client.publish(
         request,
         fence_fields=fields,
