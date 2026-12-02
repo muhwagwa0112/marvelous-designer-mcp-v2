@@ -129,7 +129,8 @@ import sys as _s
 SIDECAR_PATH = {str(sidecar)!r}
 BUNDLE_ID = {bundle_id!r}
 _root = _p.Path(__file__).resolve().parent
-_raw = (_root / "manifest.json").read_bytes()
+_io_root = local_io_root(_root)
+_raw = (_io_root / "manifest.json").read_bytes()
 if len(_raw) > 131072:
     raise RuntimeError("Bundle manifest too large")
 _manifest = _j.loads(_raw)
@@ -138,8 +139,8 @@ allow_nan=False).encode("utf-8")
 if _h.sha256(_canonical).hexdigest() != BUNDLE_ID:
     raise RuntimeError("Bundle manifest mismatch")
 for _name, _hash in _manifest["files"].items():
-    _path = (_root / _name).resolve()
-    if _root not in _path.parents or _h.sha256(_path.read_bytes()).hexdigest() != _hash:
+    _path = (_io_root / _name).resolve()
+    if _io_root not in _path.parents or _h.sha256(_path.read_bytes()).hexdigest() != _hash:
         raise RuntimeError("Bundle file mismatch")
 _entry_diagnostic("bundle_verified")
 _diagnostic_stage = "entry_import"
@@ -176,13 +177,13 @@ else:
 _entry_diagnostic("main_return")
 '''
     header, body = text.split('_root = ', 1)
-    diagnostic = (
-        importlib.resources.files("marvd_mcp")
-        .joinpath("_wrapper_diagnostic.py")
-        .read_text(encoding="utf-8")
-    )
+    package = importlib.resources.files("marvd_mcp")
+    diagnostic = package.joinpath("_wrapper_diagnostic.py").read_text(encoding="utf-8")
+    windows_paths = package.joinpath("shared", "windows_paths.py").read_text(encoding="utf-8")
     text = (
         header
+        + windows_paths
+        + "\n"
         + diagnostic
         + '\n_entry_diagnostic("wrapper_entry")\n'
         + '_diagnostic_stage = "bundle_verify"\ntry:\n'

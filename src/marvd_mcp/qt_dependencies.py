@@ -219,6 +219,7 @@ class LoadedQtBinding:
 def _verified_qt_files(root):
     from .shared.bootstrap import MAX_BOOTSTRAP_BYTES, verify_bundle
     from .shared.codec import digest, loads
+    from .shared.windows_paths import local_io_root
 
     bundle = root.parent.parent
     if root != bundle / 'dependencies' / 'qt' or (
@@ -245,8 +246,9 @@ def _verified_qt_files(root):
         for package, names in PACKAGE_FILES.items()
         for name in names + MSVC_DLLS
     }
+    io_root = local_io_root(root)
     if not required.issubset(files) or any(
-        not (root / name).resolve(strict=True).is_relative_to(root) for name in files
+        not (io_root / name).resolve(strict=True).is_relative_to(io_root) for name in files
     ):
         raise QtDependencyError('QT_BINDING_REUSE_MANIFEST_FILES_MISMATCH')
     return files

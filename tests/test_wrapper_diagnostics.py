@@ -21,12 +21,13 @@ SENSITIVE = "secret-argument-token-must-not-appear"
 def make_wrapper(tmp_path):
     names = []
 
-    def make(entry=None):
+    def make(entry=None, extra_files=None):
         # Real production dependencies and (when entry=None) real plugin main.
         # Final-candidate dependency set includes ipc_files/ipc_v4; legacy bundle
         # omissions must not turn this pre-receipt-main case into an import case.
         files, server_hash = _source_files(REPO, profile_version=4)
         files["native_bindings.json"] = canonical_bytes({})
+        files.update(extra_files or {})
         if entry is not None:
             files["marvd_mcp_v3.py"] = entry.encode()
         manifest = {
@@ -91,6 +92,34 @@ def main(*args):
     CALLS += 1
     {operation}
 '''
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows MAX_PATH host contract")
+def test_long_member_is_verified_by_wrapper_and_host(make_wrapper, monkeypatch):
+    from marvd_mcp.shared.bootstrap import BootstrapMismatch, verify_bundle
+
+    relative = "/".join(["dependencies", "qt", "distribution" * 8, "licenses", "license" * 15])
+    wrapper, _, bid, _ = make_wrapper(
+        ENTRY.format(operation="return None"), {relative: b"sealed license"}
+    )
+    member = wrapper.parent / relative
+    assert len(str(member)) >= 260
+    native_open = Path.open
+
+    def legacy_host_open(path, *args, **kwargs):
+        if len(str(path)) >= 260 and not str(path).startswith("\\\\?\\"):
+            raise FileNotFoundError(str(path))
+        return native_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", legacy_host_open)
+    runpy.run_path(str(wrapper))
+    assert relative in verify_bundle(wrapper.parent, bid)["files"]
+    with native_open(member, "wb") as stream:
+        stream.write(b"changed")
+    with pytest.raises(BootstrapMismatch, match="BUNDLE_FILE_MISMATCH"):
+        verify_bundle(wrapper.parent, bid)
+    with pytest.raises(RuntimeError, match="Bundle file mismatch"):
+        runpy.run_path(str(wrapper))
 
 
 def test_main_once_return_bounded_snapshot_and_actual_process(make_wrapper):

@@ -38,6 +38,7 @@ from .shared.native_call_budget import CONTRACT as NATIVE_BUDGET_CONTRACT
 from .shared.pattern_dimension import point_move_readback_bound
 from .shared.pattern_exchange import is_scene_replacing_pattern_api
 from .shared.protocol import InstanceIdentity, strict_uuid, validate_request
+from .shared.windows_paths import local_io_root
 from .state.coordinator import InstanceCoordinator
 from .state.db import StateDatabase
 
@@ -2423,7 +2424,7 @@ def dispatch_one(
     retries or discards a claimed request after a crash or an unknown native call.
     """
     _main_thread()
-    paths = QueuePaths(Path(config["state_root"]) / "queue", instance)
+    paths = QueuePaths(local_io_root(Path(config["state_root"]) / "queue"), instance)
     paths.ensure()
 
     def record_refusal(request_id, error):
@@ -2632,7 +2633,7 @@ def dispatch_one_v4(
     from .shared.fence import FenceAuthority
     from .state.execution import ExecutionStore
 
-    paths = CommandPaths(Path(config["state_root"]) / "queue", instance)
+    paths = CommandPaths(local_io_root(Path(config["state_root"]) / "queue"), instance)
     paths.ensure()
     execution = ExecutionStore(database, clock=clock)
     # Eligible issued commands come from the database in issue order, not from the first 128 file
@@ -3025,9 +3026,13 @@ def main(
         if profile["version"] == CANDIDATE_PROFILE_VERSION:
             from .ipc_v4 import CommandPaths
 
-            directory = CommandPaths(Path(config["state_root"]) / "queue", instance).commands
+            directory = CommandPaths(
+                local_io_root(Path(config["state_root"]) / "queue"), instance
+            ).commands
         else:
-            directory = QueuePaths(Path(config["state_root"]) / "queue", instance).inbox
+            directory = QueuePaths(
+                local_io_root(Path(config["state_root"]) / "queue"), instance
+            ).inbox
         return directory.is_dir() and next(directory.glob("*.json"), None) is not None
 
     def drain() -> dict[str, Any] | None:

@@ -13,6 +13,7 @@ from typing import Any
 
 from .codec import canonical_bytes, digest, loads, sign, verify
 from .config_codec import absolute_path, compute_config_digest, load_bridge_config, read_secret
+from .windows_paths import local_io_root
 
 MAX_BOOTSTRAP_BYTES = 128 * 1024
 LEGACY_PROFILE_VERSION = 3
@@ -438,7 +439,7 @@ def bundled_profile(manifest: Any) -> dict[str, Any]:
 
 
 def verify_bundle(bundle_root: str | Path, bundle_id: str) -> dict[str, Any]:
-    root = absolute_path(str(bundle_root))
+    root = local_io_root(absolute_path(str(bundle_root)))
     with (root / "manifest.json").open("rb") as stream:
         raw = stream.read(MAX_BOOTSTRAP_BYTES + 1)
     if len(raw) > MAX_BOOTSTRAP_BYTES:
