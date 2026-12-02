@@ -110,6 +110,22 @@ def test_bundle_is_self_contained_and_does_not_provision_state(deployment):
     }
     assert deployment["registration_performed"] is False
 
+    # The native runtime manifest imports these fields inside the standalone bundle.
+    bundle = Path(deployment["bundle_root"])
+    subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            "import importlib, sys; sys.path.insert(0, sys.argv[1]); "
+            "module = importlib.import_module(sys.argv[2] + '.presets.export_profiles'); "
+            "assert module.EXPORT_FIELD_TYPES",
+            str(bundle.parent),
+            bundle.name,
+        ],
+        check=True,
+    )
+
 
 def test_existing_version_and_changed_sidecar_are_not_overwritten(deployment, tmp_path):
     original = Path(deployment["wrapper_path"]).read_bytes()

@@ -105,6 +105,7 @@ def _source_files(
     files["adapters/__init__.py"] = b'"""Reviewed native adapters."""\n'
     files["adapters/project.py"] = package.joinpath("adapters").joinpath("project.py").read_bytes()
     files["presets/__init__.py"] = b'"""Reviewed option metadata."""\n'
+    files["output_quality.py"] = package.joinpath("output_quality.py").read_bytes()
     files["presets/export_profiles.py"] = (
         package.joinpath("presets").joinpath("export_profiles.py").read_bytes()
     )
