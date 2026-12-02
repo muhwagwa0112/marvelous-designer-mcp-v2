@@ -145,9 +145,9 @@ def validate_output_path(
 ) -> dict[str, Any]:
     lexical = lexical_path(value)
     for reserved in reserved_roots:
-        if _within(lexical, PureWindowsPath(str(reserved))):
+        if lexical.is_relative_to(PureWindowsPath(reserved)):
             raise ValueError("PATH_RESERVED")
-    if not any(_within(lexical, PureWindowsPath(str(root))) for root in output_roots):
+    if not any(lexical.is_relative_to(PureWindowsPath(root)) for root in output_roots):
         raise ValueError("PATH_OUTSIDE_APPROVED_ROOT")
     if not host_check or os.name != "nt":
         return {"path": str(lexical), "host_state": "unchecked"}
