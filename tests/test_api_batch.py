@@ -476,6 +476,7 @@ def test_destructive_batch_needs_one_confirmation(engine):
 )
 def test_simulation_quality_uses_global_exact_tuple_readback(observed, passed):
     from types import SimpleNamespace
+
     from marvd_mcp.shared.api_returns import resolve_return_contract, verify_void_return
 
     def getter():
