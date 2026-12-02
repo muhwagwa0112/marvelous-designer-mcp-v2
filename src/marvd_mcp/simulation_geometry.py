@@ -136,16 +136,27 @@ class NativeObjGeometryObserver:
         if getattr(s.bridge, 'profile_version', 4) == 3:
             return self._authenticated_v3(request_id, capability, scope)
         paths = CommandPaths(s.bridge.root / "queue", s.instance)
-        command_path = checked_path(paths.file("commands", request_id), (s.bridge.root,))
         receipt_path = checked_path(paths.file("receipts", request_id), (s.bridge.root,))
-        command = parse_command(
-            read_command(command_path),
-            s.bridge.secret,
-            instance=s.instance,
-            authority_root=str(s.bridge.verify_authority_root()),
-            authorize_entry=False,
-            accepted_versions=(4,),
-        )
+        try:
+            command_path = checked_path(paths.file("commands", request_id), (s.bridge.root,))
+            command_file = file_record(command_path, self.limits)
+            command = parse_command(
+                read_command(command_path),
+                s.bridge.secret,
+                instance=s.instance,
+                authority_root=str(s.bridge.verify_authority_root()),
+                authorize_entry=False,
+                accepted_versions=(4,),
+            )
+        except FileNotFoundError:
+            # The kernel retires the delivery file on a later queue scan. Only a
+            # receipted, nonconflicting journal entry can replace that file.
+            command = s._native_budget_observer()._parse_published(request_id)
+            command_file = {
+                'stored': 'execution_journal',
+                'request_id': request_id,
+                'command_sha256': command.command_sha256,
+            }
         receipt = validate_receipt_v4(
             read_command(receipt_path),
             command,
@@ -184,7 +195,7 @@ class NativeObjGeometryObserver:
             receipt,
             {
                 "request_id": request_id,
-                "command": file_record(command_path, self.limits),
+                "command": command_file,
                 "receipt": file_record(receipt_path, self.limits),
                 "receipt_hash": digest(receipt),
                 "command_sha256": command.command_sha256,
