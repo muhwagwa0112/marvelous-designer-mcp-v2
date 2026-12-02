@@ -469,3 +469,40 @@ def test_destructive_batch_needs_one_confirmation(engine):
         calls, checkpoint=False, confirmation_token=first["confirmation_token"]
     )
     assert second["status"] == "ok" and len(engine.fake.operations) == 1
+
+
+@pytest.mark.parametrize(
+    "observed,passed", [((0, 0), True), ([0, 1], False), ((False, 0), False), (None, False)]
+)
+def test_simulation_quality_uses_global_exact_tuple_readback(observed, passed):
+    from types import SimpleNamespace
+    from marvd_mcp.shared.api_returns import resolve_return_contract, verify_void_return
+
+    def getter():
+        """GetSimulationQuality() -> Tuple[int, int]"""
+
+    calls = []
+
+    def read(op):
+        calls.append(op)
+        return observed
+
+    op = {"module": "utility_api", "function": "SetSimulationQuality", "args": [0, 0]}
+    rule = resolve_return_contract(
+        op["module"], op["function"], "SetSimulationQuality(arg0: int, arg1: int) -> None"
+    )
+    result = verify_void_return(
+        op, None, rule, lambda _: SimpleNamespace(GetSimulationQuality=getter), read
+    )
+    assert (result["state"] == "passed") is passed
+    assert calls == [
+        {"module": "utility_api", "function": "GetSimulationQuality", "args": [], "kwargs": {}}
+    ]
+    assert (
+        resolve_return_contract("utility_api", "Simulate", "Simulate(arg0: int) -> bool")
+        == "BooleanSuccess"
+    )
+    assert (
+        resolve_return_contract("utility_api", "Simulate", "Simulate(arg0: int) -> int")
+        == "Unresolved"
+    )

@@ -35,6 +35,11 @@ def exact_primary_path_returned(requested, returned):
 # native MD 2026.1.149/219 manifests. A present function with another signature
 # remains unresolved. This table grants no execution authority or effect evidence.
 _SIGNATURES = {
+    ("utility_api", "Simulate"): ("BooleanSuccess", ("Simulate(arg0: int) -> bool",)),
+    ("utility_api", "SetSimulationQuality"): (
+        "VoidReadback",
+        ("SetSimulationQuality(arg0: int, arg1: int) -> None",),
+    ),
     ("import_api", "ImportOBJW"): (
         "BooleanSuccess",
         ("ImportOBJW(arg0: str, arg1: Marvelous::ImportExportOption) -> bool",),
@@ -228,6 +233,11 @@ def return_contract_available(module, function, rule):
 
 
 _SETTER_READBACKS = {
+    ("utility_api", "SetSimulationQuality"): (
+        "GetSimulationQuality",
+        "GetSimulationQuality() -> Tuple[int, int]",
+        "quality_pair",
+    ),
     ("pattern_api", "SetPatternPieceName"): (
         "GetPatternPieceName",
         "GetPatternPieceName(arg0: int) -> str",
@@ -272,10 +282,24 @@ def verify_void_return(operation, value, rule, import_module, invoke):
     expected = args[1] if len(args) > 1 else kwargs.get("arg1")
     if type(target) is not int or target < 0:
         return {"state": "unavailable", "reason_code": "READBACK_TARGET_UNRESOLVED"}
+    quality_pair = kind == "quality_pair"
     observed = invoke(
-        {"module": operation["module"], "function": getter, "args": [target], "kwargs": {}}
+        {
+            "module": operation["module"],
+            "function": getter,
+            "args": [] if quality_pair else [target],
+            "kwargs": {},
+        }
     )
-    if kind == "float":
+    if quality_pair:
+        expected = [target, expected]
+        good = (
+            type(observed) in (tuple, list)
+            and len(observed) == 2
+            and all(type(v) is int for v in (*observed, *expected))
+            and list(observed) == expected
+        )
+    elif kind == "float":
         import math
 
         good = (
