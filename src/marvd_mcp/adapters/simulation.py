@@ -32,6 +32,9 @@ class NativeBindingMap:
         self.bindings = loads(canonical_bytes(bindings))
         self.roles = loads(canonical_bytes(roles))
         self._signatures = {}
+        from ..current_recording_profile import measured_recording_roles
+
+        recording_pairs = measured_recording_roles(runtime_manifest, self.bindings)
         for role, mapping in self.roles.items():
             if set(mapping) != {"capability_id", "parameters", "constants"}:
                 raise SimulationError("ROLE_BINDING_INVALID")
@@ -62,6 +65,17 @@ class NativeBindingMap:
                     signature_key(parse_signature(raw)) == signature_key(signature)
                     for raw in signatures
                 ):
+                    pair = recording_pairs.get(mapping["capability_id"])
+                    if (
+                        manifest is official_manifest
+                        and pair
+                        and len(signatures) == 1
+                        and signature_key(parse_signature(signatures[0]))
+                        == signature_key(parse_signature(pair[0]))
+                        and signature_key(signature) == signature_key(parse_signature(pair[1]))
+                    ):
+                        adapted_signature = True
+                        continue
                     # Approval comes from the code-owned pair table, never binding
                     # dictionary fields supplied by a caller. Runtime stays exact.
                     if not (

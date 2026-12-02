@@ -31,6 +31,39 @@ _BINDING_IDS = (
     'api.export_api.ExportUSDW',
 )
 
+_FRAME_ROLE_PARAMETERS = {
+    'MoveAnimationFrame': ('_frame: double', 'arg0: float'),
+    'SetStartAnimationFrame': ('_frame: double', 'arg0: float'),
+    'SetEndAnimationFrame': ('_frame: double', 'arg0: float'),
+    'SetAnimationRecording': ('_bStart: bool', 'arg0: bool'),
+    'RunAnimationRecording': ('_startFrame: double, _endFrame: double', 'arg0: float, arg1: float'),
+}
+
+
+def measured_recording_roles(runtime, bindings):
+    """Frame controls exercised by the recorded .263 SDK and post-event measurements."""
+    if (
+        runtime.get('python_abi') != 'cpython-311'
+        or runtime_fingerprint(runtime) not in _MEASURED_CONTRACTS
+    ):
+        return {}
+    contracts = {}
+    for name in _FRAME_ROLE_PARAMETERS:
+        binding = bindings.get('api.utility_api.' + name, {})
+        checksum = digest({k: v for k, v in binding.items() if k != 'contract_sha256'})
+        if checksum != binding.get('contract_sha256'):
+            return {}
+        contracts[name] = checksum
+    if digest(contracts) not in {
+        'f2733d0bbdebf78748c07d2b81353faa09f7fc0bae1bfe0b56874fa704b63315',
+        '851661cf6a68804dcde1473ad8ff185a584fa974e564576b522adc2352bcaa53',
+    }:
+        return {}
+    return {
+        'api.utility_api.' + name: (f'{name}({documented}) -> None', f'{name}({observed}) -> None')
+        for name, (documented, observed) in _FRAME_ROLE_PARAMETERS.items()
+    }
+
 
 def install_recording_profile(runtime, bindings, profiles, *, measured_only=False):
     measured = _MEASURED_CONTRACTS.get(runtime_fingerprint(runtime))
