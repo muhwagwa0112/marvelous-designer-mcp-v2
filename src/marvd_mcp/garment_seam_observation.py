@@ -24,7 +24,6 @@ from .scene.snapshots import ObservedSnapshot
 from .shared.codec import canonical_bytes
 from .shared.native_pattern_json import MAX_BYTES
 from .shared.protocol import ProtocolError
-from .shared.seam_relations import EVIDENCE_ID
 from .workflows.recipes import StageExecutionContext
 
 
@@ -364,7 +363,7 @@ class GarmentSeamMeasurementObserver:
                 "seams": records,
                 "native_relation_observation": {
                     "native_calls": deepcopy(calls.records),
-                    "evidence_id": EVIDENCE_ID,
+                    "evidence_id": inventory.backend["evidence_id"],
                     "artifacts": deepcopy(calls.artifacts),
                 },
                 **{
