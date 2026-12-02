@@ -2062,7 +2062,9 @@ def _shared_root() -> Path:
 
 def _source_stamp() -> tuple:
     """(name, mtime_ns, size) of this dispatcher and every shared helper: the code generation."""
-    files = [Path(__file__).resolve(), *sorted(_shared_root().glob("*.py"))]
+    shared = _shared_root()
+    files = [Path(__file__).resolve(), *sorted(shared.glob("*.py"))]
+    files.extend(shared.glob("installed_physical_calibration.json"))
     stamp = tuple((path.name, path.stat().st_mtime_ns, path.stat().st_size) for path in files)
     declaration = STATE_ROOT / "ordinary-qt-binding.json"
     try:

@@ -102,7 +102,7 @@ def installed_build_contracts():
         if error.name != __package__ + ".installed_physical_calibration":
             raise
         BUILD_RECORDS = ()
-    return tuple(BUILD_RECORDS) + (
+    historical = (
         InstalledBuildContract(
             "pattern_2d_linear",
             LEGACY_EXECUTABLE,
@@ -167,27 +167,37 @@ def installed_build_contracts():
             "sewing-probe-7e042c5e-4c0e-40c2-a10a-f16be7128b49",
             True,
         ),
-        InstalledBuildContract(
-            "pattern_2d_linear",
-            "1df67e5b4eef19c06e35769d4660861ee37650345c5d10d2f44fd7bea8fee64a",
-            "2026.1.263.59265",
-            "cpython-311",
-            "ordinary_authoring_v1",
-            "native_readback_source_v1",
-            signature_rows(
-                {("pattern_api", name): docs for name, docs in PATTERN_SIGNATURES.items()}
-            ),
-            canonical_bytes(
-                {
-                    "unit": "mm",
-                    "meters_per_native_unit": 0.001,
-                    "scope": "pattern linear-vertex coordinates and outer edge length",
-                    "native_3d_basis_verified": False,
-                }
-            ).decode(),
-            "measured:2659e9a36a1012047d8ce42e8b91840b4136e9207f1f0f597f331bd98ddadc1c",
-        ),
     )
+    measured_pattern = InstalledBuildContract(
+        "pattern_2d_linear",
+        "1df67e5b4eef19c06e35769d4660861ee37650345c5d10d2f44fd7bea8fee64a",
+        "2026.1.263.59265",
+        "cpython-311",
+        "ordinary_authoring_v1",
+        "native_readback_source_v1",
+        signature_rows({("pattern_api", name): docs for name, docs in PATTERN_SIGNATURES.items()}),
+        canonical_bytes(
+            {
+                "unit": "mm",
+                "meters_per_native_unit": 0.001,
+                "scope": "pattern linear-vertex coordinates and outer edge length",
+                "native_3d_basis_verified": False,
+            }
+        ).decode(),
+        "measured:2659e9a36a1012047d8ce42e8b91840b4136e9207f1f0f597f331bd98ddadc1c",
+    )
+    if any(
+        (row.feature, row.executable_sha256, row.md_build, row.python_abi)
+        == (
+            measured_pattern.feature,
+            measured_pattern.executable_sha256,
+            measured_pattern.md_build,
+            measured_pattern.python_abi,
+        )
+        for row in BUILD_RECORDS
+    ):
+        return historical + tuple(BUILD_RECORDS)
+    return (*historical, measured_pattern, *BUILD_RECORDS)
 
 
 def _records():

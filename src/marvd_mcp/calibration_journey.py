@@ -303,6 +303,22 @@ def _installation_payload(review, *, accepted_evidence_id):
     be set by numeric completion or candidate callers.
     """
     candidate = deepcopy(review["candidate"])
+
+    # The signed originals, screenshots and project paths are held in the
+    # installation review. Ship content addresses so the bundle is portable.
+    def receipt_references(rows):
+        return [
+            {
+                "reviewed_source_sha256": digest(row),
+                **{
+                    key: row[key]
+                    for key in ("request_id", "request_sha256", "receipt_sha256", "capture_sha256")
+                    if key in row
+                },
+            }
+            for row in rows
+        ]
+
     configs = candidate["measurement_config_candidates"]
     coordinate_id = accepted_evidence_id + ":coordinates"
     for config in configs.values():
@@ -315,14 +331,20 @@ def _installation_payload(review, *, accepted_evidence_id):
         calibration = loads(fields["calibration_json"])
         calibration.pop("candidate_only", None)
         fields["evidence_id"] = accepted_evidence_id + ":" + fields["feature"]
+        for key in ("validation_receipts", "transform_validation_receipts"):
+            if key in calibration:
+                calibration[key] = receipt_references(calibration[key])
         if fields["feature"] == "uv_native_mapping":
-            calibration["linear_rule"]["measurement_profiles"] = profile_hashes
+            rule = calibration["linear_rule"]
+            rule["measurement_profiles"] = profile_hashes
+            rule["validation_receipts"] = receipt_references(rule["validation_receipts"])
         fields["calibration_json"] = canonical_bytes(calibration).decode()
-        fields["signatures"] = tuple(
-            (module, name, tuple(overloads)) for module, name, overloads in fields["signatures"]
-        )
+        fields["signatures"] = [
+            [module, name, list(overloads)] for module, name, overloads in fields["signatures"]
+        ]
         records.append(fields)
     coordinates = deepcopy(candidate["coordinate_source_candidate"])
+    coordinates["validation_receipts"] = receipt_references(coordinates["validation_receipts"])
     coordinates.update(
         evidence_id=coordinate_id, physical_units_verified=True, axis_basis_verified=True
     )
@@ -333,10 +355,15 @@ def _installation_payload(review, *, accepted_evidence_id):
         "source_tables": deepcopy(review["source_tables"]),
         "source_evidence": {
             "review_sha256": digest(review),
-            "import": review["import"],
-            "ui_images": review["ui_images"],
-            "source_hashes": review["source_hashes"],
-            "native_sources": candidate["source_evidence"],
+            "import_receipt_sha256": digest(review["import"]),
+            "ui_image_hashes": sorted(review["ui_images"].values()),
+            "implementation_hashes": sorted(review["source_hashes"].values()),
+            "native_sources": {
+                **candidate["source_evidence"],
+                "source_receipts": receipt_references(
+                    candidate["source_evidence"]["source_receipts"]
+                ),
+            },
         },
     }
 
@@ -425,31 +452,28 @@ def install_reviewed_calibration_bundle(
     evidence_id = "measured:" + expected_review_sha256
     payload = _installation_payload(review, accepted_evidence_id=evidence_id)
     bundle_id = digest(payload)
-    source = (
-        "# Generated only after exact original-evidence installation review.\n"
-        "from .build_qualification import InstalledBuildContract\n"
-        f"BUNDLE_ID = {bundle_id!r}\n"
-        f"_RECORD_FIELDS = {payload['records']!r}\n"
-        "BUILD_RECORDS = tuple(InstalledBuildContract(**row) for row in _RECORD_FIELDS)\n"
-        f"MEASUREMENT_CONFIGS = {payload['measurement_configs']!r}\n"
-        f"COORDINATES = {payload['coordinates']!r}\n"
-        f"SOURCE_EVIDENCE = {payload['source_evidence']!r}\n"
-        + "".join(
-            f"{name} = {value!r}\n" for name, value in sorted(payload["source_tables"].items())
-        )
-    ).encode()
+    loader = Path(__file__).parent / "shared" / "installed_physical_calibration.py"
+    source = loader.read_bytes()
+    data = canonical_bytes(payload)
     paths = []
+    data_paths = []
     for directory in (server_staging_directory, native_staging_directory):
         directory = Path(directory).resolve()
         directory.mkdir(parents=True, exist_ok=True)
-        path = directory / "installed_physical_calibration.py"
+        path = directory / loader.name
+        data_path = path.with_suffix(".json")
         with path.open("xb") as stream:
             stream.write(source)
+        with data_path.open("xb") as stream:
+            stream.write(data)
         paths.append(str(path))
+        data_paths.append(str(data_path))
     return {
         "state": "paired_source_staged",
         "paths": paths,
         "bundle_id": bundle_id,
+        "data_paths": data_paths,
+        "data_sha256": hashlib.sha256(data).hexdigest(),
         "source_sha256": hashlib.sha256(source).hexdigest(),
         "approval": approval,
         "runtime_registration_performed": False,

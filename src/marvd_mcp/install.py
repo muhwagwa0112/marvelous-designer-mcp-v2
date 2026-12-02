@@ -307,8 +307,16 @@ def install_authoring(
     # Every shared producer/entry guard participates in the installed source.
     # Matching only the registry could pair new leases with an old native case.
     server_shared = server_registry.parent
-    source_modules = {path.name: sha256_file(path) for path in sorted(server_shared.glob("*.py"))}
-    native_modules = {path.name: sha256_file(path) for path in sorted(shared.glob("*.py"))}
+
+    def shared_inventory(directory):
+        return {
+            path.name: sha256_file(path)
+            for path in directory.iterdir()
+            if path.suffix == ".py" or path.name == "installed_physical_calibration.json"
+        }
+
+    source_modules = shared_inventory(server_shared)
+    native_modules = shared_inventory(shared)
     if native_modules != source_modules:
         raise ValueError("INSTALL_SHARED_SOURCE_SERVER_DISPATCHER_MISMATCH")
     if (

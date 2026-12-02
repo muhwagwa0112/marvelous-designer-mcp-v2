@@ -872,7 +872,10 @@ def _record_fields(feature, runtime, executable_sha256, signatures, calibration,
         "python_abi": runtime["python_abi"],
         "dispatcher_version": source["dispatcher_version"],
         "source_version": source["source_version"],
-        "signatures": builds.signature_rows(signatures),
+        "signatures": [
+            [module, name, list(overloads)]
+            for module, name, overloads in builds.signature_rows(signatures)
+        ],
         "calibration_json": canonical_bytes(calibration).decode("utf-8"),
         "evidence_id": evidence_id,
         "legacy": False,
@@ -993,7 +996,16 @@ def complete_calibration_candidate(
     signatures = builds.runtime_signatures(
         runtime_manifest, [("pattern_api", name) for name in builds.PATTERN_SIGNATURES]
     )
-    executable = scope["instance"]["executable_identity"]
+    # The ordinary document scope identifies a running plugin session. The
+    # signed disposable-host policy is where the launcher bound its PE image.
+    process = producer["process_identity"]
+    _require(
+        process == pattern["host_policy"]["process_identity"]
+        and process["pid"] == scope["instance"]["pid"]
+        and process["executable_version"] == runtime_manifest.get("md_build"),
+        "CALIBRATION_HOST_EXECUTABLE_CHANGED",
+    )
+    executable = process["executable_identity"]
     unit_calibration = {
         "unit": "mm",
         "meters_per_native_unit": 0.001,

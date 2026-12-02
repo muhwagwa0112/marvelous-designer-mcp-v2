@@ -78,7 +78,11 @@ def _source_files(
         package = importlib.resources.files("marvd_mcp")
         plugins = package.joinpath("plugin")
     shared = package.joinpath("shared")
-    entries = {item.name: item for item in shared.iterdir() if item.name.endswith(".py")}
+    entries = {
+        item.name: item
+        for item in shared.iterdir()
+        if item.name.endswith(".py") or item.name == "installed_physical_calibration.json"
+    }
     if not REQUIRED_SHARED.issubset(entries):
         raise FileNotFoundError(
             "Shared codec/protocol/config/bootstrap are required in the package"

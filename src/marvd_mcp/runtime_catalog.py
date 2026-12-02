@@ -26,7 +26,11 @@ def plugin_build_digest(dispatcher: Path, shared: Path) -> str:
     return digest(
         {
             "dispatcher": file_digest(dispatcher),
-            "shared": {p.name: file_digest(p) for p in sorted(shared.glob("*.py"))},
+            "shared": {
+                p.name: file_digest(p)
+                for p in sorted(shared.glob("*"))
+                if p.suffix == ".py" or p.name == "installed_physical_calibration.json"
+            },
         }
     )
 

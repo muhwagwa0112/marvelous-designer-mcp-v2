@@ -88,6 +88,19 @@ def _probe(deployment, identity):
     )
 
 
+def test_shipped_calibration_is_bound_to_bundle_and_changes_to_it_are_rejected(deployment):
+    root = Path(deployment["bundle_root"])
+    manifest = verify_bundle(root, deployment["bundle_id"])
+    data_path = "shared/installed_physical_calibration.json"
+    assert "shared/installed_physical_calibration.py" in manifest["files"]
+    assert (root / data_path).read_bytes() == (REPO / "src" / "marvd_mcp" / data_path).read_bytes()
+    original = loads((root / data_path).read_bytes())
+    original["coordinates"]["axis_transform"][0][0] = -1
+    (root / data_path).write_bytes(canonical_bytes(original))
+    with pytest.raises(BootstrapMismatch, match="BUNDLE_FILE_MISMATCH"):
+        verify_bundle(root, deployment["bundle_id"])
+
+
 def test_bundle_is_self_contained_and_does_not_provision_state(deployment):
     config = deployment["config"]
     assert not Path(config["state_root"]).exists()
