@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import math
 from collections.abc import Callable
 from copy import deepcopy
@@ -82,6 +83,7 @@ def run_step_chunks(
     *,
     cancel: Callable[[], bool] = lambda: False,
     geometry_observer: Callable[[str | None], Any] | None = None,
+    collision_observer: Callable[..., Any] | None = None,
     observed_preconditions: tuple[str, ...] = ("simulation_preconditions_observed",),
 ) -> dict:
     """One native call per planned chunk; cooperative cancellation only at boundaries.
@@ -121,10 +123,14 @@ def run_step_chunks(
     from ..simulation_geometry import ExportGeometrySample, NativeObjGeometryObserver
 
     report["geometry_samples"] = []
+    report["collisions_clear"] = None
     export_observation = None
     export_scope = None
     area_reference = None
     requested_metric_samples = []
+    last_simulation_request_id = None
+    collision_cache: dict[str, dict] = {}
+    collision_uncertain = False
     observe_geometry = geometry_observer is not None and (
         profile.mode == "observed_settling"
         or isinstance(geometry_observer, NativeObjGeometryObserver)
@@ -201,7 +207,64 @@ def run_step_chunks(
             settling_state="geometry_unusable",
         )
 
-    def calibrated_observation(status="completed"):
+    def observe_collisions(request_id):
+        nonlocal collision_uncertain
+        if request_id in collision_cache:
+            return collision_cache[request_id]
+        try:
+            params = inspect.signature(collision_observer).parameters
+            observed = (
+                collision_observer(request_id, cancel=cancel)
+                if "cancel" in params
+                else collision_observer(request_id)
+            )
+        except Exception as error:
+            records = deepcopy(getattr(collision_observer, "records", []))
+            report["collision_exports"] = records
+            read_axes = (getattr(error, "host_failure_diagnostic", None) or {}).get(
+                "reported_result_axes", {}
+            )
+            unknown = uncertain_result(read_axes) or any(
+                (row.get("export") or {}).get("effect_state") == "unknown"
+                or (row.get("export") or {}).get("native_inflight_possible") is True
+                or uncertain_result((row.get("export") or {}).get("native_result") or {})
+                for row in records
+            )
+            reason = (
+                getattr(error, "reason_code", None) or str(error) or "COLLISION_OBSERVATION_FAILED"
+            )
+            if unknown:
+                collision_uncertain = True
+                report.update(
+                    status="recovery_required",
+                    reason_code=reason,
+                    effect_state="unknown",
+                    native_inflight_possible=True,
+                    native_inflight=None,
+                    settled=None,
+                    collisions_clear=None,
+                    settling_state="collision_observation_uncertain",
+                )
+            failed = {"clear": None, "reason_code": reason, "simulation_request_id": request_id}
+            collision_cache[request_id] = failed
+            report["collision_observation"] = deepcopy(failed)
+            report["collisions_clear"] = None
+            return failed
+        records = deepcopy(getattr(collision_observer, "records", []))
+        if records:
+            report["collision_exports"] = records
+        if not isinstance(observed, dict) or observed.get("clear") not in {True, False, None}:
+            observed = {
+                "clear": None,
+                "reason_code": "COLLISION_OBSERVATION_INVALID",
+                "simulation_request_id": request_id,
+            }
+        collision_cache[request_id] = observed
+        report["collision_observation"] = deepcopy(observed)
+        report["collisions_clear"] = observed["clear"]
+        return observed
+
+    def calibrated_observation(status="completed", *, check_collisions=False):
         trajectory = export_observation.finish(status)
         calibration = calibrate_settling(
             trajectory, expected_area_mm2=area_reference["expected_area_mm2"]
@@ -237,19 +300,84 @@ def run_step_chunks(
         )
         physical_rest = calibrated_rest is True and profile_rest
         report["physical_rest_observed"] = physical_rest
-        # The SimulationProfile settling contract also requires a measured
-        # collision-clear state. An OBJ export cannot establish that state.
-        settled = None
         differences = calibration["chunk_differences_mm"]
         value_mm = differences[-1]["linf"] if differences else None
         tolerance_mm = calibration["rest_tolerance"]["value_mm"]
+        if collision_observer is None:
+            # The SimulationProfile settling contract also requires a measured
+            # collision-clear state. An OBJ export alone cannot establish that state.
+            settled = None
+            collisions_clear = None
+            state = (
+                "calibrated_rest_collision_unobserved"
+                if physical_rest
+                else "calibrated_not_settled"
+                if qualified
+                else "calibration_unverified"
+            )
+            remaining = [*area_reference["limits"], *limits, "COLLISION_OBSERVER_UNAVAILABLE"]
+        else:
+            collisions_clear = None
+            collision_reason = None
+            if (
+                last_simulation_request_id is not None
+                and not collision_uncertain
+                and (physical_rest or check_collisions)
+            ):
+                observed = observe_collisions(last_simulation_request_id)
+                collisions_clear = observed.get("clear")
+                collision_reason = observed.get("reason_code")
+            if not qualified:
+                settled = None
+                state = "calibration_unverified"
+                remaining = [*area_reference["limits"], *limits]
+                if collisions_clear is False:
+                    remaining.append(collision_reason or "COLLISION_DETECTED")
+            elif physical_rest:
+                if collisions_clear is True:
+                    settled = True
+                    state = "calibrated_rest_and_collisions_clear"
+                    remaining = []
+                elif collisions_clear is False:
+                    settled = False
+                    state = "calibrated_rest_collision_detected"
+                    remaining = [collision_reason or "COLLISION_DETECTED"]
+                else:
+                    settled = None
+                    state = (
+                        "collision_observation_uncertain"
+                        if collision_uncertain
+                        else "calibrated_rest_collision_unobserved"
+                    )
+                    remaining = [collision_reason or "COLLISION_OBSERVATION_UNAVAILABLE"]
+            else:
+                rest_remaining = list(limits)
+                if calibrated_rest is True and not profile_rest:
+                    rest_remaining.append("SETTLING_PROFILE_THRESHOLD_NOT_MET")
+                if collisions_clear is False:
+                    settled = False
+                    state = "calibrated_not_settled_collision_detected"
+                    remaining = [*rest_remaining, collision_reason or "COLLISION_DETECTED"]
+                elif collisions_clear is True:
+                    settled = False
+                    state = "calibrated_not_settled"
+                    remaining = rest_remaining
+                else:
+                    settled = False
+                    state = (
+                        "collision_observation_uncertain"
+                        if collision_uncertain
+                        else "calibrated_not_settled"
+                    )
+                    remaining = (
+                        [*rest_remaining, collision_reason or "COLLISION_OBSERVATION_UNAVAILABLE"]
+                        if check_collisions
+                        else rest_remaining
+                    )
+            report["collisions_clear"] = collisions_clear
         return {
             "settled": settled,
-            "state": "calibrated_rest_collision_unobserved"
-            if physical_rest
-            else "calibrated_not_settled"
-            if qualified
-            else "calibration_unverified",
+            "state": state,
             "metric": "linf_coordinate_displacement_m",
             "value_m": None if value_mm is None else value_mm / 1000.0,
             "threshold_m": None if tolerance_mm is None else tolerance_mm / 1000.0,
@@ -258,19 +386,31 @@ def run_step_chunks(
             "requested_metric": profile.settling_metric,
             "requested_threshold_m": profile.settling_threshold_m,
             "requested_consecutive_samples": profile.consecutive_samples,
-            "collisions_clear": None,
-            "remaining": [*area_reference["limits"], *limits, "COLLISION_OBSERVER_UNAVAILABLE"],
+            "collisions_clear": collisions_clear,
+            "remaining": remaining,
         }
 
     def finish_report():
-        if export_observation is not None:
+        if export_observation is not None and not collision_uncertain:
             status = report["status"]
             observation = calibrated_observation(
-                "completed" if status in {"completed", "budget_exhausted"} else status
+                "completed" if status in {"completed", "budget_exhausted"} else status,
+                check_collisions=(
+                    collision_observer is not None and status in {"completed", "budget_exhausted"}
+                ),
             )
             report["settled"] = observation["settled"]
             report["settling_state"] = observation["state"]
+            if report["status"] == "budget_exhausted" and report.get("reason_code") is None:
+                if observation["collisions_clear"] is False and observation["remaining"]:
+                    report["reason_code"] = observation["remaining"][-1]
+                else:
+                    report["reason_code"] = "SIMULATION_BUDGET_EXHAUSTED"
+        elif report["status"] == "budget_exhausted" and report.get("reason_code") is None:
+            report["reason_code"] = "SIMULATION_BUDGET_EXHAUSTED"
         report["geometry_exports"] = deepcopy(getattr(geometry_observer, "records", []))
+        if collision_observer is not None and "collision_exports" not in report:
+            report["collision_exports"] = deepcopy(getattr(collision_observer, "records", []))
         report["observation_cancel_requested"] = bool(cancel())
         report["execution_state"] = report["status"]
         report["convergence_state"] = (
@@ -281,6 +421,36 @@ def run_step_chunks(
             else "unknown"
         )
         report["quality_state"] = "unknown"  # Settling alone does not measure garment fit.
+        attempts = report["attempted_chunks"]
+        if attempts:
+            started_values = [row["result"].get("native_started") for row in attempts]
+            report["native_started"] = (
+                True
+                if any(value is True for value in started_values)
+                else False
+                if report["effect_state"] != "unknown"
+                and all(value is False for value in started_values)
+                else None
+            )
+            if report["effect_state"] == "unknown" or report["native_inflight_possible"] is True:
+                report["postcondition_state"] = "unavailable"
+            elif all(
+                settled_result(row["result"])
+                and row["result"].get("native_started") is True
+                and completed_step_count(row["result"], row["requested_steps"])
+                == row["requested_steps"]
+                for row in attempts
+            ):
+                report["postcondition_state"] = "passed"
+            elif any(row["result"].get("postcondition_state") == "failed" for row in attempts):
+                report["postcondition_state"] = "failed"
+            else:
+                report["postcondition_state"] = "unavailable"
+        else:
+            report["native_started"] = False if report["effect_state"] == "none" else None
+            report["postcondition_state"] = (
+                "not_applicable" if report["effect_state"] == "none" else "unavailable"
+            )
         return report
 
     before = None
@@ -357,6 +527,7 @@ def run_step_chunks(
         report["completed_steps"] += confirmed
         report["completed_chunks"].append(count)
         report["effect_state"] = "applied"
+        last_simulation_request_id = result["request_id"]
         after = None
         if observe_geometry:
             if export_observation is not None and cancel():
@@ -420,6 +591,8 @@ def run_step_chunks(
                     else None
                 )
             before = after
+            if collision_uncertain:
+                break
             if report["settled"] is True:
                 report["status"] = "completed"
                 break
@@ -596,11 +769,13 @@ class SimulationRunner:
         arrangement_observer: Callable,
         continuity: ContinuityEvidence | None = None,
         geometry_observer: Callable | None = None,
+        collision_observer: Callable | None = None,
         settings_observer: Callable | None = None,
     ):
         self.session, self.bindings, self.runtime = session, bindings, runtime
         self.arrangement_observer, self.continuity = arrangement_observer, continuity
-        self.geometry_observer, self.settings_observer = geometry_observer, settings_observer
+        self.geometry_observer, self.collision_observer = geometry_observer, collision_observer
+        self.settings_observer = settings_observer
         self._plans, self._lock = {}, Lock()
 
     def prepare(self, profile: SimulationProfile, avatar: AvatarSource) -> dict:
@@ -614,6 +789,10 @@ class SimulationRunner:
         )
         if self.runtime.settings and self.settings_observer is None:
             raise SimulationError("SETTINGS_BEFORE_STATE_OBSERVER_REQUIRED")
+        if self.collision_observer is not None:
+            preflight = getattr(self.collision_observer, "preflight", None)
+            if callable(preflight):
+                preflight()
         snapshot = self.session.inspect()
         arrangement = validate_arrangement(
             avatar, self.arrangement_observer(snapshot), snapshot=snapshot, source=self.session
@@ -638,22 +817,61 @@ class SimulationRunner:
 
     def apply_settings(self, profile: SimulationProfile, report: dict) -> dict:
         """Caller holds writer and has a valid checkpoint. Save real before-values."""
-        transaction = {"before": {}, "applied": []}
+        transaction = {"before": {}, "applied": [], "unrestorable_before": {}}
         if not self.runtime.settings:
             return transaction
         if self.settings_observer is None:
             raise SimulationError("SETTINGS_BEFORE_STATE_OBSERVER_REQUIRED")
         before = deepcopy(self.settings_observer())
+        pending = []
         for item in self.runtime.settings:
-            if item["role"] not in before:
+            role = item["role"]
+            if role not in before:
                 raise SimulationError("SETTINGS_BEFORE_STATE_INCOMPLETE")
-            self.bindings.operation(item["role"], before[item["role"]])
+            if before[role] == item["values"]:
+                continue
+            try:
+                self.bindings.operation(role, before[role])
+            except Exception:
+                capability_id = self.bindings.roles.get(role, {}).get("capability_id")
+                prior = before[role]
+                if (
+                    capability_id == "api.utility_api.SetSimulationQuality"
+                    and item["values"] == {"quality": 0, "mode": 0}
+                    and isinstance(prior, dict)
+                    and set(prior) == {"quality", "mode"}
+                    and type(prior["quality"]) is int
+                    and 0 <= prior["quality"] <= 2
+                    and type(prior["mode"]) is int
+                    and 0 <= prior["mode"] <= 1
+                ):
+                    transaction["unrestorable_before"][role] = deepcopy(prior)
+                else:
+                    raise
+            pending.append(item)
         transaction["before"] = before
-        for item in self.runtime.settings:
+        report["settings_before"] = deepcopy(before)
+        if not pending:
+            report["settings_restore"] = "not_needed"
+            return transaction
+        for item in pending:
             report["settings_restore"] = "not_attempted_unknown_native_state"
             report["effect_state"] = "unknown"
+            capability_id = self.bindings.roles[item["role"]]["capability_id"]
+            binding_preconditions = tuple(
+                self.bindings.bindings.get(capability_id, {}).get("preconditions", ())
+            )
+            observed = (
+                ("owned_fixture_checkpoint",)
+                if "owned_fixture_checkpoint" in binding_preconditions
+                else ()
+            )
             result = self.bindings.call(
-                self.session, item["role"], item["values"], timeout=profile.timeout
+                self.session,
+                item["role"],
+                item["values"],
+                timeout=profile.timeout,
+                observed_preconditions=observed,
             )
             if not settled_result(result):
                 report.update(
@@ -670,6 +888,7 @@ class SimulationRunner:
     def restore_settings(self, transaction: dict, profile: SimulationProfile, report: dict) -> None:
         """Restore only unchanged observed settings, while still holding the writer."""
         applied, before = transaction["applied"], transaction["before"]
+        unrestorable = transaction.get("unrestorable_before") or {}
         if not applied:
             return
         if (
@@ -687,11 +906,29 @@ class SimulationRunner:
                 reason_code="SETTINGS_RESTORE_CONFLICT",
             )
             return
+        restorable = [item for item in applied if item["role"] not in unrestorable]
+        if not restorable:
+            report["settings_restore"] = "retained_qualified_cpu_prior_unqualified"
+            report["settings_after"] = deepcopy(current)
+            return
         prior_effect = report.get("effect_state", "unknown")
-        for item in reversed(applied):
+        for item in reversed(restorable):
             report["effect_state"] = "unknown"
+            capability_id = self.bindings.roles[item["role"]]["capability_id"]
+            binding_preconditions = tuple(
+                self.bindings.bindings.get(capability_id, {}).get("preconditions", ())
+            )
+            observed = (
+                ("owned_fixture_checkpoint",)
+                if "owned_fixture_checkpoint" in binding_preconditions
+                else ()
+            )
             restored = self.bindings.call(
-                self.session, item["role"], before[item["role"]], timeout=profile.timeout
+                self.session,
+                item["role"],
+                before[item["role"]],
+                timeout=profile.timeout,
+                observed_preconditions=observed,
             )
             if not settled_result(restored):
                 report.update(
@@ -703,13 +940,15 @@ class SimulationRunner:
                 return
             report["effect_state"] = prior_effect
         final = self.settings_observer()
-        report["settings_restore"] = (
-            "restored"
-            if all(final.get(item["role"]) == before[item["role"]] for item in applied)
-            else "conflict"
-        )
-        if report["settings_restore"] != "restored":
+        report["settings_after"] = deepcopy(final)
+        restored_ok = all(final.get(item["role"]) == before[item["role"]] for item in restorable)
+        if not restored_ok:
+            report["settings_restore"] = "conflict"
             report["status"] = "recovery_required"
+        elif unrestorable:
+            report["settings_restore"] = "partial_retained_qualified_cpu_prior_unqualified"
+        else:
+            report["settings_restore"] = "restored"
 
     def run(self, plan_id: str, *, cancel: Callable[[], bool] = lambda: False) -> dict:
         with self._lock:
@@ -757,6 +996,7 @@ class SimulationRunner:
                         plan["chunks"],
                         cancel=cancel,
                         geometry_observer=self.geometry_observer,
+                        collision_observer=self.collision_observer,
                     )
                     report.update(chunks)
                     self.restore_settings(transaction, profile, report)

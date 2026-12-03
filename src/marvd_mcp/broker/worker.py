@@ -241,6 +241,14 @@ def classify_job_result(
             "effect_state": effect or "none",
             "reason_code": result.get("reason_code") or str(status).upper(),
         }
+    if status == "budget_exhausted":
+        return {
+            **outcome,
+            "state": "unknown" if effect in {None, "unknown"} else "failed",
+            "classification": "budget_exhausted",
+            "effect_state": effect or "unknown",
+            "reason_code": result.get("reason_code") or "SIMULATION_BUDGET_EXHAUSTED",
+        }
     if status in {"error", "failed"}:
         return {
             **outcome,

@@ -187,19 +187,44 @@ def _install_motion_lifecycle(runtime, bindings, profiles, *, measured, prior_jo
         'constants': {},
     }
     steps = bindings['api.utility_api.Simulate']['max_call_steps']
-    profiles['simulation']['external_motion_preview'] = {
-        'motion_load_profile': 'motion_load',
-        'roles': deepcopy(roles),
-        'runtime': {
+    simulate_qual = bindings['api.utility_api.Simulate'].get('simulation_build_qualification')
+    cpu_qualified = (
+        measured
+        and isinstance(simulate_qual, dict)
+        and 'api.utility_api.SetSimulationQuality' in bindings
+        and 'api.utility_api.GetSimulationQuality' in bindings
+    )
+    if cpu_qualified:
+        roles['set_simulation_quality'] = {
+            'capability_id': 'api.utility_api.SetSimulationQuality',
+            'parameters': {'quality': 'arg0', 'mode': 'arg1'},
+            'constants': {},
+        }
+        sim_runtime = {
+            'runtime_fingerprint': fingerprint,
+            'backend': 'cpu',
+            'hardware_observed': True,
+            'evidence_id': simulate_qual['evidence_id'],
+            'settings': [{'role': 'set_simulation_quality', 'values': {'quality': 0, 'mode': 0}}],
+        }
+        sim_backend = 'cpu'
+    else:
+        sim_runtime = {
             'runtime_fingerprint': fingerprint,
             'backend': 'current',
             'evidence_id': 'installed-current-solver:' + fingerprint,
             'settings': [],
-        },
+        }
+        sim_backend = 'current'
+    profiles['simulation']['external_motion_preview'] = {
+        'motion_load_profile': 'motion_load',
+        'roles': deepcopy(roles),
+        'runtime': sim_runtime,
         'profile': {
             'id': 'external_motion_preview',
             'purpose': 'preview',
             'mode': 'fixed_steps',
+            'backend': sim_backend,
             'total_steps': steps,
             'chunk_steps': steps,
             'max_call_steps': steps,
@@ -214,6 +239,7 @@ def _install_motion_lifecycle(runtime, bindings, profiles, *, measured, prior_jo
             'kind': 'native_obj_export',
             'export_profile_id': 'arrangement_garment_obj',
         },
+        **({'settings_observer': 'native_simulation_quality_v1'} if cpu_qualified else {}),
     }
     profiles['animation']['external_motion'] = {
         'motion_load_profile': 'motion_load',
@@ -235,7 +261,14 @@ def _install_motion_lifecycle(runtime, bindings, profiles, *, measured, prior_jo
     if prior_job:
         config = profiles['animation']['external_motion']
         del config['cadence_profile']
-        config.update(requires_cadence_job=True, qualification_only=True)
+        alembic_pose_refresh = isinstance(source.get('alembic_export_profile'), dict)
+        qualified_cadence = (
+            profiles['animation'].get('record_current', {}).get('qualified_fps') == 30
+        )
+        if measured and cpu_qualified and alembic_pose_refresh and qualified_cadence:
+            config.update(requires_cadence_job=True)
+        else:
+            config.update(requires_cadence_job=True, qualification_only=True)
         return
     # Calibration records its own bounded scene mutation. A later full journey
     # can start again from its original garment with the measured host cadence.

@@ -337,13 +337,68 @@ def build_domain_factories(bridge):
             )
         else:
             geometry_observer = bridge.observation_adapters.get(geometry_config)
+        collision_config = config.get("collision_observer")
+        if isinstance(collision_config, dict):
+            if (
+                set(collision_config) != {"kind", "export_profile_id"}
+                or collision_config["kind"] != "signed_avatar_surface_and_self_collision"
+            ):
+                raise ValueError("SIMULATION_COLLISION_OBSERVER_CONFIG_INVALID")
+            from .settling_avatar_surface import SignedSettlingCollisionObserver
+
+            collision_export = configuration("export", collision_config["export_profile_id"])
+            collision_root = Path(collision_export["output_root"]).resolve()
+            if collision_root not in tuple(path.resolve() for path in bridge.output_roots):
+                raise ValueError("SIMULATION_COLLISION_OUTPUT_ROOT_NOT_APPROVED")
+            collision_observer = SignedSettlingCollisionObserver(
+                session,
+                runtime_fingerprint=roles.runtime_fingerprint,
+                output_root=collision_root,
+            )
+        else:
+            collision_observer = bridge.observation_adapters.get(collision_config)
+        settings_config = config.get("settings_observer")
+        if settings_config == "native_simulation_quality_v1":
+            from .adapters.simulation import native_value, settled_result
+            from .simulation_quality import GETTER
+
+            if GETTER not in bridge.bindings:
+                raise ValueError("SIMULATION_QUALITY_OBSERVER_UNAVAILABLE")
+
+            def settings_observer():
+                session.inspect()
+                result = session.call(
+                    {
+                        "kind": "api",
+                        "capability_id": GETTER,
+                        "module": "utility_api",
+                        "function": "GetSimulationQuality",
+                        "workflow": None,
+                        "args": [],
+                        "kwargs": {},
+                    },
+                    observed_preconditions=("scene_observed",),
+                )
+                if not settled_result(result):
+                    raise ValueError("SIMULATION_QUALITY_OBSERVATION_FAILED")
+                pair = native_value(result)
+                if (
+                    type(pair) not in (list, tuple)
+                    or len(pair) != 2
+                    or any(type(v) is not int for v in pair)
+                ):
+                    raise ValueError("SIMULATION_QUALITY_OBSERVATION_INVALID")
+                return {"set_simulation_quality": {"quality": pair[0], "mode": pair[1]}}
+        else:
+            settings_observer = bridge.observation_adapters.get(settings_config)
         runner = SimulationRunner(
             session,
             roles,
             runtime,
             arrangement_observer=arrangement_observer,
             geometry_observer=geometry_observer,
-            settings_observer=bridge.observation_adapters.get(config.get("settings_observer")),
+            collision_observer=collision_observer,
+            settings_observer=settings_observer,
             continuity=continuity,
         )
         runner.arrangement_context = arrangement_context
@@ -367,6 +422,7 @@ def build_domain_factories(bridge):
             loaded = None
             if runner.arrangement_context is not None:
                 from .adapters.animation import MotionSource
+                from .adapters.simulation import settled_result
                 from .animation_motion import load_motion
 
                 motion = MotionSource(avatar.path, avatar.source_sha256, avatar.pose_sha256, True)
@@ -379,6 +435,32 @@ def build_domain_factories(bridge):
                 )
                 if loaded.get('loaded_verified') is not True:
                     return loaded
+                if 'api.utility_api.MoveAnimationFrame' in bridge.bindings:
+                    samples = ((loaded.get('observation') or {}).get('frame_range') or {}).get(
+                        'sample_frames'
+                    )
+                    start_frame = float(samples[0]['host_frame']) if samples else 0.0
+                    moved = session.call(
+                        {
+                            'kind': 'api',
+                            'capability_id': 'api.utility_api.MoveAnimationFrame',
+                            'module': 'utility_api',
+                            'function': 'MoveAnimationFrame',
+                            'workflow': None,
+                            'args': [start_frame],
+                            'kwargs': {},
+                        },
+                        observed_preconditions=('owned_fixture_checkpoint',),
+                    )
+                    if not settled_result(moved):
+                        return {
+                            'status': 'recovery_required',
+                            'motion_load': loaded,
+                            'initial_frame_result': moved,
+                            'effect_state': moved.get('effect_state', 'unknown'),
+                            'reason_code': moved.get('reason_code')
+                            or 'SIMULATION_INITIAL_FRAME_UNSETTLED',
+                        }
                 runner.arrangement_context.bind_loaded_motion(avatar, motion, loaded)
             plan = runner.prepare(profile, avatar)
             result = runner.run(plan['id'], cancel=cancel)

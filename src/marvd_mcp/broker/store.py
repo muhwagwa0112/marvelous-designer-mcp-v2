@@ -580,6 +580,10 @@ class JobStore:
         self.path = self.root / "jobs.sqlite3"
         self.clock = clock
         self.read_only = False
+        self._wal_enabled = False
+        if self.path.is_file() and self._schema_current():
+            self._wal_enabled = True
+            return
         with closing(self.connect()) as connection, connection:
             # Lock before version admission: a competing new writer cannot be downgraded
             # between the version read and this writer's additive migration.
@@ -609,11 +613,73 @@ class JobStore:
                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (AUTHORING_SCHEMA_VERSION,),
                 )
+                connection.execute(
+                    "INSERT INTO meta(key,value) VALUES('schema_ddl_fingerprint',?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (self._schema_ddl_fingerprint(),),
+                )
                 connection.execute("COMMIT")
             except Exception:
                 if connection.in_transaction:
                     connection.execute("ROLLBACK")
                 raise
+
+    @staticmethod
+    def _schema_ddl_fingerprint() -> int:
+        raw = (SCHEMA + "\n" + AUTHORING_SCHEMA).encode("utf-8")
+        return int.from_bytes(hashlib.sha256(raw).digest()[:7], "big")
+
+    def _schema_current(self) -> bool:
+        """Read-only fast path so opening an initialized store avoids DDL write locks."""
+        required_tables = (
+            "jobs",
+            "events",
+            "ownership",
+            "permits",
+            "documents",
+            "authoring_sessions",
+            "authoring_dispatches",
+            "meta",
+        )
+        try:
+            connection = sqlite3.connect(
+                self.path.resolve().as_uri() + "?mode=ro",
+                timeout=10.0,
+                isolation_level=None,
+                uri=True,
+            )
+        except sqlite3.Error:
+            return False
+        try:
+            connection.execute("PRAGMA query_only=ON")
+            connection.execute("PRAGMA busy_timeout=10000")
+            mode = connection.execute("PRAGMA journal_mode").fetchone()
+            if not mode or str(mode[0]).lower() != "wal":
+                return False
+            tables = {
+                row[0]
+                for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            if not set(required_tables) <= tables:
+                return False
+            version = connection.execute(
+                "SELECT value FROM meta WHERE key='authoring_schema_version'"
+            ).fetchone()
+            ddl_fp = connection.execute(
+                "SELECT value FROM meta WHERE key='schema_ddl_fingerprint'"
+            ).fetchone()
+            return bool(
+                version
+                and version[0] == AUTHORING_SCHEMA_VERSION
+                and ddl_fp
+                and ddl_fp[0] == self._schema_ddl_fingerprint()
+            )
+        except sqlite3.Error:
+            return False
+        finally:
+            connection.close()
 
     def connect(self) -> sqlite3.Connection:
         connection = sqlite3.connect(
@@ -623,9 +689,12 @@ class JobStore:
             uri=self.read_only,
         )
         connection.row_factory = sqlite3.Row
-        if not self.read_only:
-            connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA busy_timeout=10000")
+        if not self.read_only and not self._wal_enabled:
+            mode = connection.execute("PRAGMA journal_mode").fetchone()
+            if not mode or str(mode[0]).lower() != "wal":
+                connection.execute("PRAGMA journal_mode=WAL")
+            self._wal_enabled = True
         return connection
 
     @staticmethod

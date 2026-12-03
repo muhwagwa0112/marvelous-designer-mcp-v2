@@ -76,6 +76,32 @@ class NativeBindingMap:
                     ):
                         adapted_signature = True
                         continue
+                    if (
+                        manifest is official_manifest
+                        and mapping["capability_id"] == "api.utility_api.SetSimulationQuality"
+                        and binding.get("simulation_build_qualification")
+                        and len(signatures) == 1
+                        and runtime_manifest.get("python_abi") == "cpython-311"
+                        and signature_key(parse_signature(signatures[0]))
+                        == signature_key(
+                            parse_signature(
+                                "SetSimulationQuality(_quality: int, _simulationMode: int) -> None"
+                            )
+                        )
+                        and signature_key(signature)
+                        == signature_key(
+                            parse_signature("SetSimulationQuality(arg0: int, arg1: int) -> None")
+                        )
+                    ):
+                        from ..simulation_quality import MEASURED_BUILD, measured_cpu_control
+
+                        if (
+                            runtime_manifest.get("md_build") == MEASURED_BUILD
+                            and binding["simulation_build_qualification"]
+                            == measured_cpu_control(runtime_manifest)["binding"]
+                        ):
+                            adapted_signature = True
+                            continue
                     # Approval comes from the code-owned pair table, never binding
                     # dictionary fields supplied by a caller. Runtime stays exact.
                     if not (

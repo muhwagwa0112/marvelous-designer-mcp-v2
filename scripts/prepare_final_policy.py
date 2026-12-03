@@ -377,6 +377,7 @@ def _refresh_lifecycle_inventory(inventory, profiles):
         name
         for name in simulation_wired
         if simulations[name]['profile'].get('mode') == 'observed_settling'
+        and simulations[name].get('collision_observer') is not None
     ]
     animation_ready = [
         name
@@ -835,6 +836,14 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
             profiles["export"]["fbx_export"] = fbx["fbx_export"]
             if "motion_export" in fbx and "motion_load" in profiles["animation"]:
                 profiles["animation"]["motion_load"]["export_profile"] = fbx["motion_export"]
+            if "api.export_api.ExportAlembicW" in bindings and isinstance(
+                fbx.get("alembic_export"), dict
+            ):
+                profiles["export"]["alembic_export"] = fbx["alembic_export"]
+                if "motion_load" in profiles["animation"]:
+                    profiles["animation"]["motion_load"]["alembic_export_profile"] = fbx[
+                        "alembic_export"
+                    ]
     if "api.export_api.ExportUSDW" in bindings:
         usd = attempt(
             "usd_export_profile",

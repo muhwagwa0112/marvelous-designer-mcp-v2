@@ -418,7 +418,36 @@ def _general_mesh_profiles(runtime, blender_exe, fbx_addon, output_root, *, curr
         motion['binding']['unavailable_field_evidence'] = fbx['binding'][
             'unavailable_field_evidence'
         ]
-        return {'fbx_export': fbx, 'motion_export': motion}
+        result = {'fbx_export': fbx, 'motion_export': motion}
+        alembic_rows = [
+            row
+            for row in runtime.get('modules', {}).get('export_api', {}).get('functions', [])
+            if row.get('name') == 'ExportAlembicW'
+        ]
+        alembic_sigs = (alembic_rows[0].get('signatures') if len(alembic_rows) == 1 else None) or []
+        if len(alembic_rows) == 1 and len(alembic_sigs) == 1:
+            alembic_native = build_calibration_binding(
+                runtime,
+                profile_id='alembic_export',
+                function='ExportAlembicW',
+                signature=alembic_sigs[0],
+            )
+            alembic = entry(
+                'alembic_export',
+                'alembic',
+                0.1,
+                motion['binding']['coordinate_evidence_id'],
+                'motion.abc',
+                False,
+                False,
+                garment=False,
+            )
+            alembic['binding']['option_fields'] = alembic_native['option_fields']
+            alembic['binding']['unavailable_field_evidence'] = {
+                'bExportAnimation': alembic_native['observed_signature_source'] + ': AttributeError'
+            }
+            result['alembic_export'] = alembic
+        return result
 
     current_obj = runtime.get('md_build') == '2026.1.263.59265'
     evidence_id = (

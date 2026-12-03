@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import json
 import secrets
+import sqlite3
 import threading
 import time
 import uuid
@@ -98,7 +99,35 @@ class BrokerService:
         self._stop = threading.Event()
         self._lock = InterProcessLock("broker", timeout=0.0, directory=self.root)
         self._threads: list[threading.Thread] = []
+        self._wal_anchor: sqlite3.Connection | None = None
         self._started_at = time.time()
+
+    def _open_wal_anchor(self) -> None:
+        """Keep WAL -shm mapped while the broker is live to prevent teardown lock races."""
+        if self._wal_anchor is not None or not self.store.path.is_file():
+            return
+        anchor = sqlite3.connect(
+            self.store.path.resolve().as_uri() + "?mode=ro",
+            timeout=10.0,
+            isolation_level=None,
+            uri=True,
+            check_same_thread=False,
+        )
+        try:
+            anchor.execute("PRAGMA query_only=ON")
+            anchor.execute("PRAGMA busy_timeout=10000")
+            anchor.execute("SELECT 1 FROM meta LIMIT 1").fetchone()
+        except Exception:
+            anchor.close()
+            raise
+        self._wal_anchor = anchor
+
+    def _close_wal_anchor(self) -> None:
+        anchor = self._wal_anchor
+        self._wal_anchor = None
+        if anchor is not None:
+            with contextlib.suppress(Exception):
+                anchor.close()
 
     # -- lifecycle ---------------------------------------------------------------
     def start(self) -> dict[str, Any]:
@@ -107,6 +136,7 @@ class BrokerService:
         try:
             identity = current_identity()
             epoch = self.store.claim_epoch()
+            self._open_wal_anchor()
             self.descriptor = {
                 "schema_version": SCHEMA_VERSION,
                 "pid": identity.pid,
@@ -142,6 +172,7 @@ class BrokerService:
                 thread.start()
             self.log("started", {"epoch": epoch, "instance_id": self.descriptor["instance_id"]})
         except BaseException:
+            self._close_wal_anchor()
             self._lock.__exit__(None, None, None)
             clear_descriptor(self.root)
             raise
@@ -154,6 +185,7 @@ class BrokerService:
         deadline = time.monotonic() + max(0.0, timeout)
         for thread in self._threads:
             thread.join(max(0.0, deadline - time.monotonic()))
+        self._close_wal_anchor()
         clear_descriptor(self.root)
         self.log("stopped", None)
         # Stopping twice is allowed.

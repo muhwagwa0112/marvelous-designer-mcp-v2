@@ -4,7 +4,7 @@ from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 
-from .geometry.surface_clearance import measure_surface_clearance
+from .geometry.surface_clearance import measure_self_collision, measure_surface_clearance
 from .installed_measurement_provider import load_installed_calibration
 from .native_retopology import _partition_mesh
 from .presets.export_profiles import ReviewedExportBinding, profile_from_mapping
@@ -106,8 +106,41 @@ def observe_final_avatar_surface(session, *, simulation_request_id, output_root,
         partitions = _partition_mesh(meshes['garment'], snapshot.value)
     except ValueError as error:
         including_panels = {'clear': None, 'reason_code': str(error)}
+        per_panel_self = {'clear': None, 'reason_code': str(error), 'panels': {}}
     else:
         including_panels = measure_surface_clearance(partitions, meshes['avatar'])
+        panel_checks = {name: measure_self_collision(panel) for name, panel in partitions.items()}
+        if any(check.get('clear') is False for check in panel_checks.values()):
+            first_fail = next(
+                (name, check) for name, check in panel_checks.items() if check.get('clear') is False
+            )
+            per_panel_self = {
+                'clear': False,
+                'reason_code': first_fail[1].get('reason_code') or 'CLOTH_SELF_INTERSECTION',
+                'panel': first_fail[0],
+                'panels': panel_checks,
+            }
+        elif panel_checks and all(check.get('clear') is True for check in panel_checks.values()):
+            per_panel_self = {
+                'clear': True,
+                'reason_code': None,
+                'panels': panel_checks,
+            }
+        else:
+            first_amb = next(
+                (
+                    (name, check)
+                    for name, check in panel_checks.items()
+                    if check.get('clear') is not True
+                ),
+                (None, {}),
+            )
+            per_panel_self = {
+                'clear': None,
+                'reason_code': first_amb[1].get('reason_code') or 'SELF_COLLISION_UNAVAILABLE',
+                'panel': first_amb[0],
+                'panels': panel_checks,
+            }
     return {
         'simulation_request_id': simulation_request_id,
         'scope': 'all thin garment triangles against the exported avatar surface and interior',
@@ -115,4 +148,59 @@ def observe_final_avatar_surface(session, *, simulation_request_id, output_root,
         'sources': sources,
         'observation': result,
         'including_inter_panel_surfaces': including_panels,
+        'per_panel_self_collision': per_panel_self,
     }
+
+
+class SignedSettlingCollisionObserver:
+    """Three-export avatar, inter-panel, and per-panel self-collision observer for settling.
+
+    Strictly three-valued: ``clear`` is True only when body clearance, inter-panel surface
+    clearance (allowing sewn shared boundaries), and every individual panel's intra-panel
+    self-collision check all return True; False if any returns False; None otherwise.
+    """
+
+    def __init__(self, session, *, runtime_fingerprint, output_root):
+        self.session = session
+        self.runtime_fingerprint = runtime_fingerprint
+        self.output_root = Path(output_root)
+        self.records = []
+
+    def preflight(self):
+        require_avatar_surface_calibration(self.session, self.runtime_fingerprint)
+
+    def __call__(self, simulation_request_id, *, cancel=lambda: False):
+        if type(simulation_request_id) is not str or not simulation_request_id:
+            raise ValueError('COLLISION_OBSERVATION_REQUEST_ID_REQUIRED')
+        surface = observe_final_avatar_surface(
+            self.session,
+            simulation_request_id=simulation_request_id,
+            output_root=self.output_root,
+            cancel=cancel,
+            records=self.records,
+        )
+        checks = (
+            ('body', surface.get('observation') or {}),
+            ('inter_panel', surface.get('including_inter_panel_surfaces') or {}),
+            ('per_panel_self', surface.get('per_panel_self_collision') or {}),
+        )
+        failing = [(name, item) for name, item in checks if item.get('clear') is False]
+        if failing:
+            clear = False
+            reason_code = failing[0][1].get('reason_code') or 'COLLISION_DETECTED'
+        elif all(item.get('clear') is True for _, item in checks):
+            clear = True
+            reason_code = None
+        else:
+            unresolved = [(name, item) for name, item in checks if item.get('clear') is not True]
+            clear = None
+            reason_code = (
+                unresolved[0][1].get('reason_code') if unresolved else None
+            ) or 'COLLISION_OBSERVATION_UNAVAILABLE'
+        return {
+            'clear': clear,
+            'reason_code': reason_code,
+            'simulation_request_id': simulation_request_id,
+            'scope': 'signed_three_export_avatar_inter_panel_and_per_panel_self_collision',
+            'avatar_surface': surface,
+        }
