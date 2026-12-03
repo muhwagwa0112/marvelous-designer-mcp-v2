@@ -551,13 +551,164 @@ def create_server(
             return {"status": "precondition_failed", "error": f"{type(error).__name__}: {error}"}
 
     @register_tool(annotations=GUARDED, structured_output=True, offload=True)
+    def md_visual_capture(
+        mode: Literal[
+            "multi_view",
+            "snapshot_3d",
+            "snapshot_2d",
+            "turntable",
+            "render",
+            "video",
+        ],
+        output_dir: str,
+        width: int = 1024,
+        height: int = 1024,
+        views: list[str] | None = None,
+        count: int = 8,
+        camera_index: int = 0,
+        max_render_time: float = 30.0,
+        start_frame: int = 0,
+        end_frame: int = 30,
+        fps: int = 30,
+        show_avatar: bool = True,
+        pid: int | None = None,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Capture verified 3D/2D PNG snapshots, turntables, raytraced renders, or video from MD.
+
+        Works across both unified V4 deployments and resident Windows sessions; verifies every
+        emitted image via PNG IHDR + zlib non-blank pixel entropy check (or MP4/AVI header check).
+        """
+        from .policy.paths import is_within
+        from .workflows.visual import VisualCaptureRunner
+
+        out_root = Path(output_dir)
+        if not out_root.is_absolute():
+            return {
+                "status": "precondition_failed",
+                "reason_code": "VISUAL_OUTPUT_DIR_MUST_BE_ABSOLUTE",
+            }
+        if context.mode == "offline" and context.bridge is None:
+            return {
+                "status": "precondition_failed",
+                "reason_code": "VISUAL_CAPTURE_REQUIRES_LIVE_RUNTIME",
+            }
+        allowed_roots = (
+            tuple(context.bridge.output_roots)
+            if context.bridge is not None
+            else tuple(context.output_roots)
+        )
+        resolved_out = out_root.resolve(strict=False)
+        if not allowed_roots or not any(
+            is_within(resolved_out, Path(root).resolve(strict=False)) for root in allowed_roots
+        ):
+            return {
+                "status": "precondition_failed",
+                "reason_code": "VISUAL_OUTPUT_OUTSIDE_ALLOWED_ROOTS",
+            }
+
+        def _adapt_v4_to_v2(value: Any) -> Any:
+            if isinstance(value, list):
+                return [_adapt_v4_to_v2(item) for item in value]
+            if isinstance(value, tuple):
+                return [_adapt_v4_to_v2(item) for item in value]
+            if isinstance(value, dict):
+                tag = value.get("$codec")
+                if tag == "native" and isinstance(value.get("type"), str):
+                    fields = value.get("fields") or {}
+                    return {
+                        "$type": value["type"],
+                        **{k: _adapt_v4_to_v2(v) for k, v in fields.items()},
+                    }
+                if tag == "enum":
+                    return value.get("value", value.get("name"))
+                if tag == "tuple" and isinstance(value.get("items"), list):
+                    return [_adapt_v4_to_v2(item) for item in value["items"]]
+                if tag == "map" and isinstance(value.get("items"), list):
+                    return {
+                        _adapt_v4_to_v2(pair[0]): _adapt_v4_to_v2(pair[1])
+                        for pair in value["items"]
+                        if isinstance(pair, (list, tuple)) and len(pair) == 2
+                    }
+                return {k: _adapt_v4_to_v2(v) for k, v in value.items()}
+            return value
+
+        session = (
+            context.bridge.session(pid)
+            if context.bridge is not None
+            else SimpleNamespace(
+                call=lambda op, timeout=timeout: engine.api_invoke(
+                    op["module"],
+                    op["function"],
+                    _adapt_v4_to_v2(op.get("args", [])),
+                    _adapt_v4_to_v2(op.get("kwargs", {})),
+                    pid=pid,
+                    checkpoint=False,
+                    timeout=timeout,
+                )
+            )
+        )
+        runner = VisualCaptureRunner(session, output_root=resolved_out)
+        try:
+            if mode == "multi_view":
+                result = runner.capture_multi_view(
+                    views=tuple(views) if views else ("front", "back", "left", "right"),
+                    width=width,
+                    height=height,
+                    show_avatar=show_avatar,
+                    output_dir=out_root,
+                    timeout=timeout,
+                )
+            elif mode == "snapshot_3d":
+                result = runner.capture_snapshot_3d(out_root / "snapshot_3d.png", timeout=timeout)
+            elif mode == "snapshot_2d":
+                result = runner.capture_pattern_2d(
+                    out_root / "pattern_2d.png",
+                    width=width,
+                    height=height,
+                    timeout=timeout,
+                )
+            elif mode == "turntable":
+                result = runner.capture_turntable(
+                    out_root / "turntable.png",
+                    count=count,
+                    width=width,
+                    height=height,
+                    timeout=timeout,
+                )
+            elif mode == "render":
+                result = runner.render_raytraced(
+                    out_root / "render.png",
+                    camera_index=camera_index,
+                    max_render_time=max_render_time,
+                    timeout=timeout,
+                )
+            else:
+                result = runner.export_animation_video(
+                    out_root / "animation.mp4",
+                    start_frame=start_frame,
+                    end_frame=end_frame,
+                    fps=fps,
+                    width=width,
+                    height=height,
+                    timeout=timeout,
+                )
+        except (OSError, ValueError, RuntimeError) as error:
+            return {
+                "status": "precondition_failed",
+                "reason_code": str(error),
+            }
+        return {"status": "ok", "mode": mode, "result": result}
+
+    @register_tool(annotations=GUARDED, structured_output=True, offload=True)
     def md_fabric_physics(
-        source_path: str,
+        source_path: str = "",
         output_path: str | None = None,
         set: dict[str, float] | None = None,  # noqa: A002 - tool argument name
         scale: dict[str, float] | None = None,
         load: Literal["add", "replace"] | None = None,
         fabric_index: int | None = None,
+        apply_to_fabric_index: int | None = None,
         pid: int | None = None,
         confirmation_token: str | None = None,
         timeout: float = 120.0,
@@ -571,7 +722,63 @@ def create_server(
         edited copy (default under the state root); load='add' adds it as a new fabric,
         load='replace' swaps it into fabric_index in place (patterns keep their assignment;
         the fabric's name and look become the file's, so re-apply colour afterwards).
+        In unified V4 mode, pass ``apply_to_fabric_index`` to export, patch, and replace in-place.
         """
+        if apply_to_fabric_index is not None and context.bridge is not None:
+            from .models import Capability, Risk, Route
+            from .policy.paths import is_within
+            from .workflows.material_ops import MaterialAuthoringRunner
+
+            allowed_roots = tuple(context.bridge.output_roots)
+            staging = (
+                Path(output_path).parent.resolve(strict=False)
+                if output_path
+                else (Path(allowed_roots[0]) / "fabric-physics").resolve(strict=False)
+                if allowed_roots
+                else None
+            )
+            if (
+                staging is None
+                or not allowed_roots
+                or not any(
+                    is_within(staging, Path(root).resolve(strict=False)) for root in allowed_roots
+                )
+            ):
+                return {
+                    "status": "precondition_failed",
+                    "reason_code": "FABRIC_PHYSICS_OUTPUT_OUTSIDE_ALLOWED_ROOTS",
+                }
+            if not getattr(context.bridge, "allow_local_edits", False):
+                cap = Capability(
+                    id="workflow.fabric_physics_v4",
+                    title="Apply live fabric physics patch",
+                    domain="material_ops",
+                    route=Route.WORKFLOW,
+                    risk=Risk.DESTRUCTIVE,
+                )
+                guarded = engine._guard(
+                    cap,
+                    {
+                        "apply_to_fabric_index": apply_to_fabric_index,
+                        "set": set,
+                        "scale": scale,
+                        "staging": str(staging),
+                    },
+                    confirmation_token,
+                    pid=pid,
+                )
+                if guarded:
+                    return guarded
+            session = context.bridge.session(pid)
+            runner = MaterialAuthoringRunner(session, staging_root=staging, timeout=timeout)
+            return {
+                "status": "ok",
+                "result": runner.apply_fabric_physics_live(
+                    apply_to_fabric_index,
+                    set_values=set,
+                    scale=scale,
+                ),
+            }
         return engine.fabric_physics(
             source_path,
             output_path=output_path,
@@ -648,6 +855,35 @@ def create_server(
             simulation_steps([chunk_steps], {})
         except ValueError as error:
             return {"status": "precondition_failed", "error": str(error), "effect_state": "none"}
+        if context.bridge is not None:
+            from .domain_services import deployment_anchor, submit_domain_job
+
+            deployment = deployment_anchor(context)
+            if deployment is None:
+                return {
+                    "status": "precondition_failed",
+                    "reason_code": "DEPLOYMENT_ANCHOR_REQUIRED",
+                    "requires": "an installed deployment runtime",
+                }
+            sim_profiles = context.bridge.domain_profiles.get("simulation") or {}
+            profile_id = next(iter(sim_profiles), "default")
+            return submit_domain_job(
+                kind="domain.simulation",
+                request={
+                    "deployment": deployment,
+                    "domain": "simulation",
+                    "profile_id": str(profile_id),
+                    "payload": {
+                        "steps": steps,
+                        "chunk_steps": chunk_steps,
+                        "timeout_per_chunk": timeout_per_chunk,
+                        "checkpoint": checkpoint,
+                        "intent_id": intent_id,
+                    },
+                    "pid": pid,
+                },
+                **broker_submission_target(),
+            )
         arguments = {"steps": steps, "chunk": chunk_steps}
         operation = DispatchOperation(
             kind="workflow",
@@ -907,8 +1143,8 @@ def create_server(
         Ordinary authoring: list_graphic_styles reads the full indexed browser;
         place_graphic requires pattern_index, expected_pattern_name, x, y, width,
         height, rotation, z_offset; image_path OR style_index+expected_style_name;
-        face_raw OR face+face_mapping=MD<running build> (MD2026.1.149, MD2026.1.219; never
-        reassigns an existing item).
+        face_raw OR face+face_mapping=MD<running build> (MD2026.1.149, MD2026.1.219,
+        MD2026.1.263; never reassigns an existing item).
         import_obj_trim takes an absolute path and positive scale (1 = native mm).
         arrangement_context reads the API catalog, which may belong to the last
         loaded avatar. arrange_pattern takes pattern_index, pattern_name,
@@ -1679,7 +1915,22 @@ changes."""
 
     @register_tool(annotations=GUARDED, structured_output=True)
     def md_domain_run(
-        domain: Literal["recipe", "export", "simulation", "animation", "advanced", "avatar"],
+        domain: Literal[
+            "recipe",
+            "export",
+            "simulation",
+            "animation",
+            "advanced",
+            "avatar",
+            "visual",
+            "pattern_ops",
+            "sewing_ops",
+            "material_ops",
+            "physics",
+            "hardware_graphics",
+            "avatar_arrange",
+            "uv_mesh_io",
+        ],
         profile_id: str,
         payload: dict[str, Any],
         pid: int | None = None,

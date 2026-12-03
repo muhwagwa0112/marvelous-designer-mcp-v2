@@ -326,6 +326,18 @@ def verify_void_return(operation, value, rule, import_module, invoke):
     }
 
 
+SEAMLINE_PAIR_RESULT_CODES = {
+    0: "SEAMLINE_PAIR_SUCCESS",
+    1: "SEAMLINE_PAIR_ERROR_NO_PATTERN_EDITOR",
+    2: "SEAMLINE_PAIR_ERROR_INVALID_PATTERN",
+    3: "SEAMLINE_PAIR_ERROR_INVALID_LINE",
+    4: "SEAMLINE_PAIR_ERROR_INVALID_INNER_SHAPE",
+    5: "SEAMLINE_PAIR_ERROR_RATIO_OUT_OF_RANGE",
+    6: "SEAMLINE_PAIR_ERROR_EMPTY_SEGMENT",
+    7: "SEAMLINE_PAIR_ERROR_CREATE_FAILED",
+}
+
+
 def _result(api_outcome, reason_code=None):
     return {"api_outcome": api_outcome, "reason_code": reason_code}
 
@@ -345,6 +357,43 @@ def evaluate_api_return(value, rule):
         if status.lower() in {"error", "failed", "failure"}:
             return _result("failed", "API_REPORTED_FAILURE")
         return _result("unknown", "RETURN_STATUS_UNRESOLVED")
+    if rule == "JsonSuccessPayload":
+        from .codec import CodecError, loads
+
+        if type(value) is not str or not value.strip():
+            return _result("unknown", "RETURN_STATUS_UNRESOLVED")
+        try:
+            parsed = loads(value)
+        except (CodecError, ValueError):
+            return _result("unknown", "RETURN_STATUS_UNRESOLVED")
+        if type(parsed) is dict:
+            status = parsed.get("status") or parsed.get("result")
+            if type(status) is str:
+                low = status.lower()
+                if low in {"success", "ok"}:
+                    return _result("success")
+                if low in {"error", "failed", "failure"}:
+                    return _result("failed", "API_REPORTED_FAILURE")
+            if type(parsed.get("success")) is bool:
+                return (
+                    _result("success")
+                    if parsed["success"]
+                    else _result("failed", "API_REPORTED_FAILURE")
+                )
+            if parsed.get("error"):
+                return _result("failed", "API_REPORTED_FAILURE")
+            return _result("success")
+        if type(parsed) is list:
+            return _result("success")
+        return _result("unknown", "RETURN_STATUS_UNRESOLVED")
+    if rule == "SeamlineResultCode":
+        if type(value) is not int:
+            return _result("unknown", "RETURN_TYPE_MISMATCH")
+        if value == 0:
+            return _result("success")
+        return _result(
+            "failed", SEAMLINE_PAIR_RESULT_CODES.get(value, f"SEAMLINE_PAIR_ERROR_{value}")
+        )
     if rule == "BooleanSuccess":
         if type(value) is not bool:
             return _result("unknown", "RETURN_TYPE_MISMATCH")
@@ -366,7 +415,7 @@ def evaluate_api_return(value, rule):
             return _result("unknown", "RETURN_TYPE_MISMATCH")
         valid = bool(value.strip()) and "\x00" not in value
         return _result("success" if valid else "failed", None if valid else "EMPTY_RETURN_PATH")
-    if rule == "ArtifactSet":
+    if rule in {"ArtifactSet", "NestedPathList"}:
         if type(value) not in (list, tuple):
             return _result("unknown", "RETURN_TYPE_MISMATCH")
         # Nested path arrays are documented (e.g. snapshot3D). Limit inspection even

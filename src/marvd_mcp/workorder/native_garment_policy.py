@@ -153,7 +153,7 @@ def _validated_session_grant(session):
     if grant.get("policy_type") != POLICY_TYPE:
         return None
     if (
-        session.bridge.profile_version != 3
+        session.bridge.profile_version not in (3, 4)
         or not verify_mapping(grant, session.bridge.secret)
         or grant.get("job_id") != binding.get("job_id")
         or grant.get("job_kind") != KIND

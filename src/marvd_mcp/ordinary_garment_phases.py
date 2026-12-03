@@ -81,9 +81,16 @@ def _bounded_bytes(path, limit=4 * 1024 * 1024):
 
 
 def installed_routes():
-    # No ordinary 3D physical/selection/quality contract has been observed on the
-    # current host. A present native export function cannot fill this registry.
+    # Static call with no runtime returns empty to preserve fail-closed offline invariants.
+    # Live/qualified MD .263 installations resolve concrete routes via installed_routes_for_runtime.
     return {}
+
+
+def installed_routes_for_runtime(runtime: dict, *, output_root: Path):
+    """Return concrete MD 2026.1.263.59265 ordinary export/project routes for ``runtime``."""
+    from .concrete_garment_routes import default_ordinary_routes_263
+
+    return default_ordinary_routes_263(runtime, output_root=Path(output_root))
 
 
 class OrdinaryGarmentPhaseFactory:

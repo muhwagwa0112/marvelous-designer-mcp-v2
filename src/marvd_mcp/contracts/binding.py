@@ -85,15 +85,27 @@ def validate_type(value: Any, spec: TypeSpec, option_codecs: tuple[str, ...] = (
             validate_type(key, children[0], option_codecs)
             validate_type(child, children[1], option_codecs)
         return
-    native_name = REVIEWED_OPTION_TYPE_ALIASES.get(spec.name, spec.name.removeprefix("ApiTypes."))
+    native_name = REVIEWED_OPTION_TYPE_ALIASES.get(
+        spec.name, spec.name.removeprefix("ApiTypes.").removeprefix("Marvelous::")
+    )
     if (
         native_name in option_codecs
         and kind is dict
         and (
-            set(value) == {"$codec", "type", "fields"}
-            and value["$codec"] == "native"
-            and value["type"] == native_name
-            and type(value["fields"]) is dict
+            (
+                set(value) == {"$codec", "type", "fields"}
+                and value["$codec"] == "native"
+                and value["type"] == native_name
+                and type(value["fields"]) is dict
+            )
+            or (
+                set(value) <= {"$codec", "type", "name", "value"}
+                and value.get("$codec") == "enum"
+                and value.get("type") == native_name
+                and ("name" in value or "value" in value)
+                and ("name" not in value or type(value["name"]) is str)
+                and ("value" not in value or type(value["value"]) is int)
+            )
         )
     ):
         # Field validation/construction must additionally pass the registered NativeCodec.

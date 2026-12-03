@@ -18,8 +18,90 @@ class FixtureDocumentRefused(ValueError):
     pass
 
 
+ORDINARY_POLICY_TYPES = frozenset({"native_garment_v1", "ordinary_authoring_v1"})
+
+
+def require_ordinary_document(job, bridge, *, pid=None, session=None):
+    """Verify signed grant, authority root, live instance, session, and protected original."""
+    import time
+
+    from ..security import verify_mapping
+    from ..shared.codec import digest
+    from .authoring import validate_v4_authoring_grant
+
+    policy = job.get("policy") or {}
+    policy_type = policy.get("policy_type")
+    if policy_type not in ORDINARY_POLICY_TYPES:
+        raise FixtureDocumentRefused("ORDINARY_POLICY_TYPE_INVALID")
+    store = job.get("_store")
+    if (
+        isinstance(store, JobStore)
+        and Path(bridge.verify_authority_root()).resolve() != Path(store.root).resolve()
+    ):
+        raise FixtureDocumentRefused("ORDINARY_BROKER_ROOT_MISMATCH")
+    scope = policy.get("scope")
+    if type(scope) is not dict:
+        raise FixtureDocumentRefused("ORDINARY_POLICY_SCOPE_REQUIRED")
+    if (
+        scope.get("config_sha256") != bridge.config_sha256
+        or scope.get("document_id") is None
+        or type(scope.get("document_generation")) is not int
+    ):
+        raise FixtureDocumentRefused("ORDINARY_POLICY_SCOPE_MISMATCH")
+    expected_instance = scope.get("instance")
+    if type(expected_instance) is not dict or not expected_instance:
+        raise FixtureDocumentRefused("ORDINARY_INSTANCE_REQUIRED")
+    session = session if session is not None else bridge.session(pid)
+    try:
+        snapshot = session.inspect().value
+    except InstanceBusy as error:
+        raise FixtureDocumentRefused("INSTANCE_BUSY") from error
+    observation = snapshot.get("document_observation") or {}
+    if snapshot.get("document_id") != scope.get("document_id") or observation.get(
+        "document_generation"
+    ) != scope.get("document_generation"):
+        raise FixtureDocumentRefused("ORDINARY_DOCUMENT_GENERATION_STALE")
+    if expected_instance != session.instance.to_dict():
+        raise FixtureDocumentRefused("ORDINARY_INSTANCE_MISMATCH")
+    if policy_type == "ordinary_authoring_v1":
+        try:
+            validate_v4_authoring_grant(
+                policy,
+                bridge=bridge,
+                observed_document_id=snapshot.get("document_id"),
+                observed_generation=observation.get("document_generation"),
+            )
+        except (ValueError, OSError) as error:
+            raise FixtureDocumentRefused(str(error)) from error
+    else:
+        secret = getattr(bridge, "secret", None)
+        if secret is None:
+            secret = (Path(bridge.root) / "secret.bin").read_bytes()
+        if (
+            not verify_mapping(policy, secret)
+            or type(policy.get("expires_at")) not in (int, float)
+            or policy["expires_at"] <= time.time()
+            or scope.get("contracts_sha256") != digest(bridge.bindings)
+        ):
+            raise FixtureDocumentRefused("NATIVE_GARMENT_GRANT_REJECTED")
+    protected = policy.get("protected_original")
+    if isinstance(protected, str) and protected:
+        active_path = observation.get("active_path")
+        if (
+            isinstance(active_path, str)
+            and active_path
+            and active_path != "NULL"
+            and normalize_path(active_path) == normalize_path(protected)
+            and policy.get("allow_in_place_overwrite") is not True
+        ):
+            raise FixtureDocumentRefused("PROTECTED_ORIGINAL_OVERWRITE_REFUSED")
+    return snapshot
+
+
 def require_project_document(job, bridge, *, pid=None, session=None):
     policy = job.get('policy') or {}
+    if policy.get('policy_type') in ORDINARY_POLICY_TYPES and not policy.get('fixture_ref'):
+        return require_ordinary_document(job, bridge, pid=pid, session=session)
     reference = policy.get('fixture_ref')
     if not reference:
         return

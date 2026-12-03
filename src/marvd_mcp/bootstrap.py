@@ -117,6 +117,26 @@ def create_v3_runtime(
         from .installed_generated_bundle import GENERATED_BUNDLE
 
         install_generated_journey(bridge, installed_bundle=GENERATED_BUNDLE)
+    # Register concrete MD .263 garment authoring route ONLY when all required .263
+    # capabilities AND an installed recipe profile are present, without clobbering any
+    # explicitly installed route registry.
+    existing_routes = bridge.observation_adapters.get("native_garment_routes_v1")
+    recipe_profiles = bridge.domain_profiles.get("recipe") or {}
+    if not existing_routes and recipe_profiles:
+        from .concrete_garment_routes import (
+            DEFAULT_CAPABILITY_IDS_263,
+            build_concrete_garment_route_263,
+        )
+
+        if set(DEFAULT_CAPABILITY_IDS_263).issubset(bridge.bindings):
+            installed_recipe_profile_id = next(iter(recipe_profiles))
+            concrete_route = build_concrete_garment_route_263(
+                recipe_profile_id=str(installed_recipe_profile_id),
+                capability_ids=tuple(sorted(bridge.bindings)),
+            )
+            bridge.observation_adapters["native_garment_routes_v1"] = {
+                concrete_route.profile_id: concrete_route
+            }
     from .domain_runtime import build_domain_factories
 
     return RuntimeContext(

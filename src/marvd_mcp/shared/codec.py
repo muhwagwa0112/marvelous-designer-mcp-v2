@@ -202,19 +202,38 @@ class NativeType:
     factory: Callable[[], Any] | None = None
 
 
+@dataclass(frozen=True)
+class NativeEnum:
+    name: str
+    python_type: type
+    members: dict[str, Any]
+
+
 class NativeCodec:
     """Per-adapter allowlist; constructing a codec never constructs native objects."""
 
-    def __init__(self, registrations: tuple[NativeType, ...] = ()) -> None:
+    def __init__(
+        self,
+        registrations: tuple[NativeType, ...] = (),
+        enums: tuple[NativeEnum, ...] = (),
+    ) -> None:
         self._by_name: dict[str, NativeType] = {}
         self._by_type: dict[type, NativeType] = {}
+        self._enum_by_name: dict[str, NativeEnum] = {}
+        self._enum_by_type: dict[type, NativeEnum] = {}
         for registration in registrations:
             self.register(registration)
+        for enum_reg in enums:
+            self.register_enum(enum_reg)
 
     def register(self, registration: NativeType) -> None:
         if not re.fullmatch(r"[A-Za-z_]\w*", registration.name):
             raise CodecError("Invalid registered native type name")
-        if registration.name in self._by_name or registration.python_type in self._by_type:
+        if (
+            registration.name in self._by_name
+            or registration.python_type in self._by_type
+            or registration.name in self._enum_by_name
+        ):
             raise CodecError("Duplicate native registration")
         names = [field.name for field in registration.fields]
         if len(set(names)) != len(names) or any(
@@ -223,6 +242,23 @@ class NativeCodec:
             raise CodecError("Invalid native field registration")
         self._by_name[registration.name] = registration
         self._by_type[registration.python_type] = registration
+
+    def register_enum(self, registration: NativeEnum) -> None:
+        if not re.fullmatch(r"[A-Za-z_]\w*", registration.name):
+            raise CodecError("Invalid registered native enum name")
+        if (
+            registration.name in self._enum_by_name
+            or registration.python_type in self._enum_by_type
+            or registration.name in self._by_name
+        ):
+            raise CodecError("Duplicate native enum registration")
+        if not isinstance(registration.members, dict) or not registration.members:
+            raise CodecError("Invalid native enum members")
+        for member_name in registration.members:
+            if not isinstance(member_name, str) or not re.fullmatch(r"[A-Za-z_]\w*", member_name):
+                raise CodecError("Invalid native enum member name")
+        self._enum_by_name[registration.name] = registration
+        self._enum_by_type[registration.python_type] = registration
 
     def encode(self, value: Any) -> Any:
         active: set[int] = set()
@@ -253,6 +289,20 @@ class NativeCodec:
                             [visit(k, depth + 1), visit(v, depth + 1)] for k, v in item.items()
                         ],
                     }
+                enum_reg = self._enum_by_type.get(kind)
+                if enum_reg is not None:
+                    for member_name, member_value in enum_reg.members.items():
+                        if item == member_value:
+                            raw_val = getattr(item, "value", None)
+                            if type(raw_val) is not int:
+                                raw_val = int(item)
+                            return {
+                                "$codec": "enum",
+                                "type": enum_reg.name,
+                                "name": member_name,
+                                "value": raw_val,
+                            }
+                    return {"$codec": "opaque", "type": kind.__name__, "executable": False}
                 registration = self._by_type.get(kind)
                 if registration is None:
                     # No repr/getattr/dir on opaque objects, including hostile properties.
@@ -282,6 +332,49 @@ class NativeCodec:
             tag = item.get("$codec")
             if tag == "opaque":
                 raise CodecError("Opaque diagnostics are not executable handles")
+            if tag == "enum":
+                keys = set(item)
+                if (
+                    not keys <= {"$codec", "type", "name", "value"}
+                    or "type" not in item
+                    or type(item["type"]) is not str
+                    or not ("name" in item or "value" in item)
+                ):
+                    raise CodecError("Malformed enum envelope")
+                enum_reg = self._enum_by_name.get(item["type"])
+                if enum_reg is None:
+                    raise CodecError("Native enum is not approved")
+                resolved_name = None
+                resolved_member = None
+                if "name" in item:
+                    if type(item["name"]) is not str or item["name"] not in enum_reg.members:
+                        raise CodecError("Unknown native enum member")
+                    resolved_name = item["name"]
+                    resolved_member = enum_reg.members[resolved_name]
+                    if "value" in item:
+                        if type(item["value"]) is not int:
+                            raise CodecError("Native enum value must be int")
+                        member_raw = getattr(resolved_member, "value", resolved_member)
+                        if type(member_raw) is not int:
+                            member_raw = int(resolved_member)
+                        if member_raw != item["value"]:
+                            raise CodecError("Native enum name/value mismatch")
+                else:
+                    if type(item["value"]) is not int:
+                        raise CodecError("Native enum value must be int")
+                    for m_name, m_val in enum_reg.members.items():
+                        candidate = getattr(m_val, "value", m_val)
+                        if type(candidate) is not int:
+                            candidate = int(m_val)
+                        if candidate == item["value"]:
+                            resolved_name = m_name
+                            resolved_member = m_val
+                            break
+                    if resolved_name is None:
+                        raise CodecError("Unknown native enum value")
+                if not construct:
+                    return {"$codec": "enum", "type": enum_reg.name, "name": resolved_name}
+                return resolved_member
             if tag in ("tuple", "map"):
                 if set(item) != {"$codec", "items"} or type(item["items"]) is not list:
                     raise CodecError("Malformed container envelope")

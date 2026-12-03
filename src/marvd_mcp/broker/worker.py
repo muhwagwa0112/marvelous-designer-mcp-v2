@@ -548,6 +548,12 @@ def mutation_allowed(job: dict) -> bool:
     grant = job.get("policy") or {}
     if grant.get("policy_type") == "native_garment_v1":
         return grant.get("mutation") is True and grant.get("job_id") == job.get("job_id")
+    if grant.get("policy_type") == "ordinary_authoring_v1":
+        return (
+            grant.get("mutation") is True
+            and bool(grant.get("intent_id"))
+            and bool(grant.get("signature"))
+        )
     if grant.get("policy_type") == "authoring_v1":
         return bool(grant.get("mutation")) and bool(grant.get("grant_id"))
     return bool(grant.get("mutation")) and bool(grant.get("fixture_ref"))

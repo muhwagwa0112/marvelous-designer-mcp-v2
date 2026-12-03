@@ -32,7 +32,15 @@ from .shared.bootstrap import (
     verify_bundle,
     write_bootstrap_receipt,
 )
-from .shared.codec import NativeCodec, NativeField, NativeType, canonical_bytes, digest, loads
+from .shared.codec import (
+    NativeCodec,
+    NativeEnum,
+    NativeField,
+    NativeType,
+    canonical_bytes,
+    digest,
+    loads,
+)
 from .shared.config_codec import compute_config_digest, load_bridge_config, read_secret
 from .shared.native_call_budget import CONTRACT as NATIVE_BUDGET_CONTRACT
 from .shared.pattern_dimension import point_move_readback_bound
@@ -137,6 +145,20 @@ _NATIVE_READBACK_BOUNDS = {
     "fresh_project_artifact": 1,
     "internal_shape_geometry_delta": 2,
     "pattern_point_absolute_moved": point_move_readback_bound(32),
+    "visual_artifact_written": 0,
+    "pattern_count_delta": 1,
+    "pattern_geometry_readback": 2,
+    "pattern_property_matches": 1,
+    "seam_count_delta": 1,
+    "topstitch_assigned_matches": 2,
+    "fabric_catalog_delta": 2,
+    "fabric_pbr_matches": 2,
+    "physics_property_matches": 1,
+    "button_pair_info_readback": 1,
+    "graphic_placement_readback": 2,
+    "avatar_count_delta": 1,
+    "uv_space_readback": 1,
+    "arrangement_property_readback": 2,
 }
 
 
@@ -414,22 +436,107 @@ def _runtime_manifest(helpers: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _field_validator(kind: str):
-    expected = {"bool": bool, "int": int, "float": float, "str": str}
-    if kind not in expected:
-        raise ValueError("OPTION_FIELD_CONTRACT_UNRESOLVED")
+def _field_validator(
+    kind: str,
+    *,
+    registered_types: dict[str, type] | None = None,
+    registered_enums: dict[str, type] | None = None,
+):
+    expected = {"bool": bool, "int": int, "float": float, "str": str, "list": list}
+    if kind in expected:
+        target = expected[kind]
 
-    def validate(value: Any) -> None:
-        if type(value) is not expected[kind]:
-            raise ValueError("OPTION_FIELD_TYPE_MISMATCH")
-        canonical_bytes(value)
+        def validate_scalar(value: Any) -> None:
+            if type(value) is not target:
+                raise ValueError("OPTION_FIELD_TYPE_MISMATCH")
+            if target is list:
+                allowed_objs = tuple((registered_types or {}).values()) + tuple(
+                    (registered_enums or {}).values()
+                )
+                for item in value:
+                    if allowed_objs and type(item) in allowed_objs:
+                        continue
+                    canonical_bytes(item)
+                return
+            canonical_bytes(value)
 
-    return validate
+        return validate_scalar
+    if kind.startswith("list[") and kind.endswith("]"):
+        inner_kind = kind[5:-1].strip()
+        elem_validator = _field_validator(
+            inner_kind,
+            registered_types=registered_types,
+            registered_enums=registered_enums,
+        )
+
+        def validate_typed_list(value: Any) -> None:
+            if type(value) is not list:
+                raise ValueError("OPTION_FIELD_TYPE_MISMATCH")
+            for item in value:
+                elem_validator(item)
+
+        return validate_typed_list
+    if registered_types and kind in registered_types:
+        nested_type = registered_types[kind]
+
+        def validate_nested(value: Any) -> None:
+            if (
+                type(value) is dict
+                and value.get("$codec") == "native"
+                and value.get("type") == kind
+            ):
+                canonical_bytes(value)
+                return
+            if type(value) is not nested_type:
+                raise ValueError("OPTION_FIELD_TYPE_MISMATCH")
+
+        return validate_nested
+    if registered_enums and kind in registered_enums:
+        enum_type = registered_enums[kind]
+
+        def validate_enum(value: Any) -> None:
+            if type(value) is dict and value.get("$codec") == "enum" and value.get("type") == kind:
+                canonical_bytes(value)
+                return
+            if type(value) is not enum_type:
+                raise ValueError("OPTION_FIELD_TYPE_MISMATCH")
+
+        return validate_enum
+    raise ValueError("OPTION_FIELD_CONTRACT_UNRESOLVED")
 
 
 def _native_codec(binding: dict[str, Any]) -> NativeCodec:
-    registrations = []
-    for type_name, fields in binding.get("option_fields", {}).items():
+    option_specs = binding.get("option_fields", {})
+    enum_specs = binding.get("enum_types", {})
+    if not option_specs and not enum_specs:
+        return NativeCodec()
+    module = _native_import("ApiTypes")
+    registered_enums: dict[str, type] = {}
+    enum_regs: list[NativeEnum] = []
+    for enum_name, allowed_members in enum_specs.items():
+        if (
+            not isinstance(enum_name, str)
+            or not enum_name.isidentifier()
+            or enum_name.startswith("_")
+        ):
+            raise ValueError("OPTION_ENUM_NOT_ALLOWED")
+        native_enum = getattr(module, enum_name, None)
+        members = getattr(native_enum, "__members__", None)
+        if not isinstance(native_enum, type) or not hasattr(members, "items"):
+            raise ValueError("OPTION_ENUM_UNAVAILABLE")
+        if allowed_members is not None:
+            if not isinstance(allowed_members, (list, tuple)) or any(
+                not isinstance(m, str) or m not in members for m in allowed_members
+            ):
+                raise ValueError("OPTION_ENUM_MEMBERS_INVALID")
+            filtered = {m: members[m] for m in allowed_members}
+        else:
+            filtered = dict(members.items())
+        registered_enums[enum_name] = native_enum
+        enum_regs.append(NativeEnum(enum_name, native_enum, filtered))
+
+    registered_types: dict[str, type] = {}
+    for type_name, fields in option_specs.items():
         if (
             not isinstance(type_name, str)
             or not type_name.isidentifier()
@@ -438,10 +545,14 @@ def _native_codec(binding: dict[str, Any]) -> NativeCodec:
             raise ValueError("OPTION_TYPE_NOT_ALLOWED")
         if not isinstance(fields, dict):
             raise ValueError("OPTION_FIELDS_INVALID")
-        module = _native_import("ApiTypes")
         native_type = getattr(module, type_name, None)
         if not isinstance(native_type, type):
             raise ValueError("OPTION_TYPE_UNAVAILABLE")
+        registered_types[type_name] = native_type
+
+    registrations: list[NativeType] = []
+    for type_name, fields in option_specs.items():
+        native_type = registered_types[type_name]
         approved_fields = []
         for name, kind in fields.items():
             if not isinstance(name, str) or not name.isidentifier() or name.startswith("_"):
@@ -450,7 +561,11 @@ def _native_codec(binding: dict[str, Any]) -> NativeCodec:
                 NativeField(
                     name,
                     lambda value, field=name: _native_instrumentation.field_get(value, field),
-                    _field_validator(kind),
+                    _field_validator(
+                        kind,
+                        registered_types=registered_types,
+                        registered_enums=registered_enums,
+                    ),
                     lambda value, item, field=name: _native_instrumentation.field_set(
                         value, field, item
                     ),
@@ -464,7 +579,7 @@ def _native_codec(binding: dict[str, Any]) -> NativeCodec:
                 lambda native_type=native_type: _native_instrumentation.invoke(native_type),
             )
         )
-    return NativeCodec(tuple(registrations))
+    return NativeCodec(tuple(registrations), tuple(enum_regs))
 
 
 def _argument_wire(value: Any) -> Any:
@@ -519,9 +634,13 @@ def _binding(request: dict[str, Any], bindings: dict[str, Any], profile: str) ->
         "GetterValue",
         "BooleanSuccess",
         "JSONStatusSuccess",
+        "JsonSuccessPayload",
+        "SeamlineResultCode",
+        "ZeroSuccess",
         "NonNegativeIndex",
         "NonEmptyPath",
         "ArtifactSet",
+        "NestedPathList",
         "VoidReadback",
     }:
         raise ValueError("RETURN_CONTRACT_UNRESOLVED")
@@ -648,7 +767,9 @@ def _validate_bound_arguments(operation: dict[str, Any], binding: dict[str, Any]
                 raise ValueError("ARGUMENT_REQUIRED")
             continue
         validate_type(
-            values[parameter.name], parameter.type, tuple(binding.get("option_fields", {}))
+            values[parameter.name],
+            parameter.type,
+            tuple(binding.get("option_fields", {})) + tuple(binding.get("enum_types", {})),
         )
     for raw in binding.get("validators", []):
         validator = ArgumentValidator(**raw)
@@ -1481,7 +1602,10 @@ def _prepare_postcondition(
             "Simulate",
         ):
             raise ValueError("READBACK_CONTRACT_MISMATCH")
-        steps = _argument(operation, 0, "_steps")
+        try:
+            steps = _argument(operation, 0, "_steps")
+        except ValueError:
+            steps = _argument(operation, 0, "arg0")
         maximum = binding.get("max_call_steps")
         if type(steps) is not int or steps < 1 or type(maximum) is not int or steps > maximum:
             raise ValueError("SIMULATION_STEP_BUDGET_INVALID")
@@ -1737,6 +1861,8 @@ def _prepare_postcondition(
                         "ExportAlembicW",
                         "ExportZPrjW",
                         "ExportZPacW",
+                        "ExportAVTW",
+                        "ExportPoseW",
                     }
                 )
                 or (operation['module'] == 'fabric_api' and operation['function'] == 'ExportZFabW')
@@ -1744,7 +1870,11 @@ def _prepare_postcondition(
                 raise ValueError("READBACK_CONTRACT_MISMATCH")
             from .shared.config_codec import absolute_path
 
-            expected = absolute_path(_argument(operation, 0, "_filePath"))
+            try:
+                raw_path = _argument(operation, 0, "_filePath")
+            except ValueError:
+                raw_path = _argument(operation, 0, "arg0")
+            expected = absolute_path(raw_path)
             if expected.exists() or not any(
                 Path(root) in expected.parents for root in config["artifact_roots"]
             ):
@@ -1868,6 +1998,166 @@ def _prepare_postcondition(
             }
 
         return readback
+    if adapter == "visual_artifact_written":
+        from .shared.config_codec import absolute_path
+
+        roots = [Path(root).resolve() for root in config.get("artifact_roots", [])]
+        if not roots:
+            raise ValueError("ARTIFACT_ROOTS_REQUIRED")
+        for spec in binding.get("paths", []):
+            if spec.get("direction") != "output":
+                continue
+            pos = spec.get("position")
+            name = spec.get("name")
+            try:
+                raw_target = (
+                    _argument(operation, pos, name)
+                    if type(pos) is int and isinstance(name, str)
+                    else operation["kwargs"].get(name)
+                )
+            except ValueError:
+                raw_target = None
+            if isinstance(raw_target, str) and raw_target.strip():
+                target_path = absolute_path(raw_target)
+                if not any(r == target_path or r in target_path.parents for r in roots):
+                    raise ValueError("ARTIFACT_OUTPUT_ROOT_REJECTED")
+
+        def visual_readback(value):
+            paths: list[Path] = []
+            stack: list[Any] = [value]
+            while stack:
+                item = stack.pop()
+                if isinstance(item, (list, tuple)):
+                    stack.extend(item)
+                elif isinstance(item, str) and item.strip():
+                    resolved = absolute_path(item)
+                    if not any(r in resolved.parents for r in roots):
+                        raise ValueError("EXPORT_ARTIFACT_OUTSIDE_ARTIFACT_ROOTS")
+                    paths.append(resolved)
+            verified = [p for p in paths if p.is_file() and p.stat().st_size > 0]
+            artifacts = []
+            for p in verified:
+                before_stat = p.stat()
+                checksum = file_digest(p)
+                after_stat = p.stat()
+                identity = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+                if before_stat.st_size <= 0 or any(
+                    getattr(before_stat, key) != getattr(after_stat, key) for key in identity
+                ):
+                    raise ValueError("EXPORT_ARTIFACT_CHANGED_DURING_READBACK")
+                artifacts.append(
+                    {
+                        "path": str(p),
+                        "sha256": checksum,
+                        "verification_level": "presence",
+                    }
+                )
+            return {
+                "matched": bool(paths) and len(verified) == len(paths),
+                "changed": bool(verified),
+                "observation": {
+                    "adapter": adapter,
+                    "returned_count": len(paths),
+                    "verified_count": len(verified),
+                    "artifact_roots_enforced": True,
+                },
+                "artifacts": artifacts,
+            }
+
+        return visual_readback
+    if adapter in {
+        "pattern_count_delta",
+        "seam_count_delta",
+        "fabric_catalog_delta",
+        "avatar_count_delta",
+    }:
+        counter_map = {
+            "pattern_count_delta": ("pattern_api", "GetPatternCount"),
+            "seam_count_delta": ("pattern_api", "GetSeamlinePairGroupCount"),
+            "fabric_catalog_delta": ("fabric_api", "GetFabricCount"),
+            "avatar_count_delta": ("export_api", "GetAvatarCount"),
+        }
+        mod_name, getter_name = counter_map[adapter]
+        getter = getattr(_native_import(mod_name), getter_name, None)
+        if not callable(getter):
+            raise ValueError("COUNT_DELTA_READBACK_UNAVAILABLE")
+        before = getter()
+        op_fn = operation.get("function", "")
+        grow_fns = {
+            "CreatePatternWithPoints",
+            "CopyPatternPieceMove",
+            "CopyPatternPiecePos",
+            "SymmetryPatternPiece",
+            "SymmetryPatternPieceWithPatternName",
+            "CutPatternAlongInternalShapes",
+            "InstancePatternPiece",
+            "InstancePatternPieceWithPatternName",
+            "LayerClonePatternPieceMove",
+            "LayerClonePatternPiecePos",
+            "AddSeamlinePairGroup",
+            "AddSeamlinePairGroupPartial",
+            "AddFabricW",
+            "ImportAvatar",
+        }
+        shrink_fns = {
+            "DeletePatternPiece",
+            "MergeSewnPatterns",
+            "DeleteFabric",
+            "DeleteAvatar",
+        }
+        replace_fns = {"ReplaceFabric"}
+        if op_fn not in grow_fns | shrink_fns | replace_fns:
+            raise ValueError("READBACK_CONTRACT_MISMATCH")
+        replace_info_getter = None
+        replace_before = None
+        replace_idx = None
+        if op_fn in replace_fns:
+            replace_idx = _argument(operation, 0, "arg0")
+            replace_info_getter = getattr(_native_import("fabric_api"), "GetFabricInfoW", None)
+            if not callable(replace_info_getter):
+                raise ValueError("COUNT_DELTA_READBACK_UNAVAILABLE")
+            replace_before = replace_info_getter(replace_idx)
+
+        def count_delta_readback(value):
+            after = getter()
+            valid_return = value is None or value is True or (type(value) is int and value >= 0)
+            counts_int = type(before) is int and type(after) is int
+            if not (counts_int and valid_return):
+                delta_ok = False
+                changed = False
+            elif op_fn in grow_fns:
+                delta_ok = after > before
+                changed = after != before
+            elif op_fn in shrink_fns:
+                delta_ok = after < before
+                changed = after != before
+            else:  # ReplaceFabric
+                replace_after = replace_info_getter(replace_idx)
+                delta_ok = (
+                    value is True
+                    and after == before
+                    and isinstance(replace_after, str)
+                    and bool(replace_after.strip())
+                )
+                changed = replace_after != replace_before
+            return {
+                "matched": delta_ok,
+                "changed": changed,
+                "observation": {
+                    "adapter": adapter,
+                    "function": op_fn,
+                    "before": before,
+                    "after": after,
+                    "delta": (after - before) if counts_int else None,
+                },
+                "artifacts": [],
+            }
+
+        return count_delta_readback
+    from .shared.domain_readbacks import DOMAIN_READBACK_ADAPTERS, prepare_domain_readback
+
+    if adapter in DOMAIN_READBACK_ADAPTERS:
+        return prepare_domain_readback(operation, adapter, _native_import, config)
     raise ValueError("POSTCONDITION_ADAPTER_UNAVAILABLE")
 
 

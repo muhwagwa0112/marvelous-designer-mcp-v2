@@ -29,6 +29,7 @@ LIVE_TOOLS = frozenset(
         "md_job_find",
         "md_garment_run",
         "md_garment_status",
+        "md_visual_capture",
     }
 )
 AUTHORING_TOOLS = frozenset(
@@ -40,6 +41,17 @@ AUTHORING_TOOLS = frozenset(
         "md_batch_get",
         "md_simulation_run",
         "md_request_status",
+        "md_transaction_begin",
+        "md_transaction_commit",
+        "md_transaction_rollback",
+        "md_transaction_recover",
+    }
+)
+QUALIFIED_AUTHORING_TOOLS = frozenset(
+    {
+        "md_animation_cache_inspect",
+        "md_fabric_physics",
+        "md_simulation_run",
         "md_transaction_begin",
         "md_transaction_commit",
         "md_transaction_rollback",
@@ -84,7 +96,9 @@ def tool_visible(name: str, *, mode: str, runtime: str, qualified: bool) -> bool
     if mode == "advanced" and name == "md_ui_catalog":
         return True
     if qualified:
-        return name in QUALIFIED_TOOLS or (
-            mode == "advanced" and name in {"md_broker_submit", "md_profile_status"}
+        return (
+            name in QUALIFIED_TOOLS
+            or name in QUALIFIED_AUTHORING_TOOLS
+            or (mode == "advanced" and name in {"md_broker_submit", "md_profile_status"})
         )
     return name in AUTHORING_TOOLS

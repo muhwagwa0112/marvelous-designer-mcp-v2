@@ -16,6 +16,16 @@ from .shared import build_qualification as builds
 from .shared.codec import canonical_bytes, digest, loads
 from .shared.fabric_readback import material_properties
 
+
+def create_observable_preservation(session, checkpoint_dir):
+    """Return the concrete ``observable_checkpoint_v1`` preservation adapter for MD .263."""
+    from pathlib import Path
+
+    from .concrete_garment_routes import ObservableCheckpointPreservation
+
+    return ObservableCheckpointPreservation(session, checkpoint_dir=Path(checkpoint_dir))
+
+
 _SIGNATURES = builds.PRESERVATION_SIGNATURES
 _READS = tuple(key for key in _SIGNATURES if key[1] != "SetPatternLayer")
 _BLOCKERS = (

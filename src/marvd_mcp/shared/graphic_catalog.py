@@ -9,6 +9,7 @@ from .codec import loads
 GRAPHIC_FACE_MAPPINGS = {
     "MD2026.1.149": {"both": 0, "front": 1, "back": 2},
     "MD2026.1.219": {"both": 0, "front": 1, "back": 2},
+    "MD2026.1.263": {"both": 0, "front": 1, "back": 2},
 }
 
 

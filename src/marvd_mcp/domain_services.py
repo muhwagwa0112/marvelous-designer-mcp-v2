@@ -140,7 +140,24 @@ def submit_domain_job(
     }
 
 
-MUTATION_DOMAINS = frozenset({"recipe", "export", "simulation", "animation", "advanced", "avatar"})
+MUTATION_DOMAINS = frozenset(
+    {
+        "recipe",
+        "export",
+        "simulation",
+        "animation",
+        "advanced",
+        "avatar",
+        "visual",
+        "pattern_ops",
+        "sewing_ops",
+        "material_ops",
+        "physics",
+        "hardware_graphics",
+        "avatar_arrange",
+        "uv_mesh_io",
+    }
+)
 
 
 def plan_store_root(context, plan_id: str | None = None) -> Path:

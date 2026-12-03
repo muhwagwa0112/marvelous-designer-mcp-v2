@@ -1,0 +1,645 @@
+"""Visual capture, turntable, animation video & offline render orchestration (WP-2)."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from ..adapters.visual import (
+    build_pattern_snapshot_options,
+    build_render_options,
+    build_video_options,
+    verify_image_artifact,
+    verify_video_artifact,
+)
+from ..modal_hazards import modal_hazard
+from ..policy.paths import is_within
+
+STD_VIEW_INDICES: dict[str, int] = {
+    "front": 0,
+    "back": 1,
+    "left": 2,
+    "right": 3,
+    "top": 4,
+    "bottom": 5,
+    "three_quarter_left": 6,
+    "three_quarter_right": 7,
+}
+
+RENDER_QUALITY_PRESETS: dict[str, dict[str, Any]] = {
+    "preview": {"m_LightQuality": 0, "m_MaterialQuality": 0, "m_NoiseThreshold": 0.08},
+    "standard": {"m_LightQuality": 1, "m_MaterialQuality": 1, "m_NoiseThreshold": 0.05},
+    "high": {"m_LightQuality": 2, "m_MaterialQuality": 2, "m_NoiseThreshold": 0.02},
+}
+
+
+def _api_operation(
+    module: str,
+    function: str,
+    args: Sequence[Any],
+    *,
+    capability_suffix: str | None = None,
+) -> dict[str, Any]:
+    cap = f"api.{module}.{function}"
+    if capability_suffix:
+        cap = f"{cap}.{capability_suffix}"
+    return {
+        "kind": "api",
+        "capability_id": cap,
+        "module": module,
+        "function": function,
+        "workflow": None,
+        "args": list(args),
+        "kwargs": {},
+    }
+
+
+def _unwrap_receipt(receipt: Mapping[str, Any], *, capability_id: str) -> Any:
+    if not isinstance(receipt, Mapping):
+        raise ValueError(f"VISUAL_RECEIPT_INVALID:{capability_id}")
+    from ..shared.v4_unwrap import V4ReceiptError, unwrap_session_result
+
+    try:
+        return unwrap_session_result(receipt, capability_id=capability_id)
+    except V4ReceiptError as exc:
+        raise ValueError(f"VISUAL_API_FAILED:{capability_id}:{exc.reason_code}") from exc
+
+
+def _flatten_paths(value: Any) -> list[str]:
+    result: list[str] = []
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (list, tuple)):
+            # Push reversed to preserve original left-to-right ordering.
+            stack.extend(reversed(item))
+        elif isinstance(item, str) and item.strip() and "\x00" not in item:
+            result.append(item)
+        else:
+            raise ValueError(f"VISUAL_RETURN_PATH_INVALID:{item!r}")
+    return result
+
+
+class VisualCaptureRunner:
+    """Executes verified visual captures, turntables, videos, and raytraced renders."""
+
+    def __init__(
+        self,
+        session: Any,
+        output_root: Path | str,
+        *,
+        max_render_time_ceiling: float = 120.0,
+    ) -> None:
+        if session is None or not callable(getattr(session, "call", None)):
+            raise ValueError("VISUAL_SESSION_INVALID")
+        self.session = session
+        self.output_root = Path(output_root).resolve(strict=False)
+        if (
+            type(max_render_time_ceiling) not in (int, float)
+            or not math.isfinite(float(max_render_time_ceiling))
+            or float(max_render_time_ceiling) <= 0.0
+        ):
+            raise ValueError("VISUAL_MAX_RENDER_TIME_CEILING_INVALID")
+        self.max_render_time_ceiling = float(max_render_time_ceiling)
+
+    def _require_within_root(self, candidate: Path | str, *, label: str = "output") -> Path:
+        raw = str(candidate)
+        if not raw.strip() or "\x00" in raw:
+            raise ValueError(f"VISUAL_PATH_EMPTY:{label}")
+        path = Path(raw)
+        if not path.is_absolute():
+            path = self.output_root / path
+        if ".." in path.parts:
+            raise ValueError(f"VISUAL_PATH_TRAVERSAL_REFUSED:{label}")
+        resolved = path.resolve(strict=False)
+        if not is_within(resolved, self.output_root):
+            raise ValueError(
+                f"VISUAL_OUTPUT_OUTSIDE_ROOT:{label}:{resolved} not within {self.output_root}"
+            )
+        return resolved
+
+    def _call(
+        self,
+        module: str,
+        function: str,
+        args: Sequence[Any],
+        *,
+        capability_suffix: str | None = None,
+        timeout: float = 120.0,
+    ) -> Any:
+        if type(timeout) not in (int, float) or not math.isfinite(float(timeout)) or timeout <= 0:
+            raise ValueError("VISUAL_TIMEOUT_INVALID")
+        hazard = modal_hazard(module, function, list(args), {})
+        if hazard is not None:
+            raise ValueError(hazard)
+        operation = _api_operation(module, function, args, capability_suffix=capability_suffix)
+        receipt = self.session.call(operation, timeout=float(timeout))
+        return _unwrap_receipt(receipt, capability_id=operation["capability_id"])
+
+    def capture_multi_view(
+        self,
+        views: Sequence[str | int] = ("front", "back", "left", "right"),
+        *,
+        width: int = 1024,
+        height: int = 1024,
+        show_avatar: bool = True,
+        output_dir: Path | str | None = None,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Capture standard camera views via ExportStdViewImage and verify every PNG."""
+        if not views:
+            raise ValueError("VISUAL_VIEWS_EMPTY")
+        if type(width) is not int or width < 64 or type(height) is not int or height < 64:
+            raise ValueError("VISUAL_DIMENSIONS_INVALID")
+        target_dir = self._require_within_root(
+            output_dir if output_dir is not None else self.output_root / "multi_view",
+            label="output_dir",
+        )
+        target_dir.mkdir(parents=True, exist_ok=True)
+
+        files: list[str] = []
+        sha256_map: dict[str, str] = {}
+        dimensions: dict[str, dict[str, int]] = {}
+        artifacts: list[dict[str, Any]] = []
+        resolved_views: list[str] = []
+
+        for view in views:
+            if isinstance(view, str):
+                key = view.strip().lower()
+                if key not in STD_VIEW_INDICES:
+                    raise ValueError(f"VISUAL_UNKNOWN_VIEW:{view}")
+                view_idx = STD_VIEW_INDICES[key]
+                view_label = key
+            elif type(view) is int and 0 <= view <= 32:
+                view_idx = view
+                view_label = f"view_{view}"
+            else:
+                raise ValueError(f"VISUAL_INVALID_VIEW_SPEC:{view!r}")
+
+            out_path = self._require_within_root(target_dir / f"{view_label}.png", label=view_label)
+            returned = self._call(
+                "export_api",
+                "ExportStdViewImage",
+                [view_idx, str(out_path), width, height, 0, bool(show_avatar)],
+                timeout=timeout,
+            )
+            emitted = self._require_within_root(
+                returned if isinstance(returned, str) and returned.strip() else out_path,
+                label=f"{view_label}_returned",
+            )
+            verified = verify_image_artifact(emitted, min_width=64, min_height=64)
+            resolved_views.append(view_label)
+            files.append(verified["path"])
+            sha256_map[view_label] = verified["sha256"]
+            dimensions[view_label] = {"width": verified["width"], "height": verified["height"]}
+            artifacts.append({"view": view_label, **verified})
+
+        return {
+            "mode": "multi_view",
+            "views": resolved_views,
+            "files": files,
+            "sha256": sha256_map,
+            "dimensions": dimensions,
+            "artifacts": artifacts,
+        }
+
+    def capture_snapshot_3d(
+        self,
+        output_path: Path | str,
+        *,
+        view_point: int | None = None,
+        zoom_fit: bool = True,
+        refresh: bool = True,
+        min_width: int = 64,
+        min_height: int = 64,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Capture 3D viewport snapshot via ExportSnapshot3DW and verify all emitted images."""
+        target = self._require_within_root(output_path, label="snapshot_3d")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if view_point is not None:
+            if type(view_point) is not int or not (0 <= view_point <= 32):
+                raise ValueError("VISUAL_VIEW_POINT_INVALID")
+            self._call("utility_api", "SetViewPoint", [view_point], timeout=timeout)
+        if zoom_fit:
+            self._call("utility_api", "SetZoomView", [], timeout=timeout)
+        if refresh:
+            self._call("utility_api", "Refresh3DWindow", [], timeout=timeout)
+
+        returned = self._call("export_api", "ExportSnapshot3DW", [str(target)], timeout=timeout)
+        raw_paths = _flatten_paths(returned)
+        if not raw_paths:
+            raise ValueError("VISUAL_SNAPSHOT_3D_EMPTY")
+
+        files: list[str] = []
+        sha256_map: dict[str, str] = {}
+        dimensions: dict[str, dict[str, int]] = {}
+        artifacts: list[dict[str, Any]] = []
+        for raw_p in raw_paths:
+            emitted = self._require_within_root(raw_p, label="snapshot_3d_returned")
+            verified = verify_image_artifact(emitted, min_width=min_width, min_height=min_height)
+            files.append(verified["path"])
+            sha256_map[verified["path"]] = verified["sha256"]
+            dimensions[verified["path"]] = {
+                "width": verified["width"],
+                "height": verified["height"],
+            }
+            artifacts.append(verified)
+
+        return {
+            "mode": "snapshot_3d",
+            "files": files,
+            "sha256": sha256_map,
+            "dimensions": dimensions,
+            "artifacts": artifacts,
+        }
+
+    def capture_pattern_2d(
+        self,
+        output_path: Path | str,
+        *,
+        width: int = 2048,
+        height: int = 2048,
+        show_annotations: bool = True,
+        show_grainline: bool = True,
+        show_line_length: bool = True,
+        show_pattern_name: bool = True,
+        show_fabric_texture: bool = True,
+        show_internal_line: bool = True,
+        snapshot_mode: int = 0,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Configure 2D snapshot options, export via ExportSnapshot2D, and verify PNGs."""
+        if type(snapshot_mode) is not int or not (0 <= snapshot_mode <= 10):
+            raise ValueError("VISUAL_SNAPSHOT_MODE_INVALID")
+        target = self._require_within_root(output_path, label="snapshot_2d")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        options = build_pattern_snapshot_options(
+            width=width,
+            height=height,
+            show_annotations=show_annotations,
+            show_grainline=show_grainline,
+            show_line_length=show_line_length,
+            show_pattern_name=show_pattern_name,
+            show_fabric_texture=show_fabric_texture,
+            show_internal_line=show_internal_line,
+        )
+        self._call(
+            "utility_api",
+            "SetPatternSnapShotImageOption",
+            [options["image"], snapshot_mode],
+            timeout=timeout,
+        )
+        self._call(
+            "utility_api",
+            "SetPatternSnapShotInformationOption",
+            [options["information"], snapshot_mode],
+            timeout=timeout,
+        )
+        self._call(
+            "utility_api",
+            "SetPatternSnapShotLineOption",
+            [options["line"], snapshot_mode],
+            timeout=timeout,
+        )
+        self._call(
+            "utility_api",
+            "SetPatternSnapShotSizeOption",
+            [options["size"], snapshot_mode],
+            timeout=timeout,
+        )
+        returned = self._call(
+            "export_api", "ExportSnapshot2D", [str(target), snapshot_mode], timeout=timeout
+        )
+        raw_paths = _flatten_paths(returned)
+        if not raw_paths:
+            raise ValueError("VISUAL_SNAPSHOT_2D_EMPTY")
+
+        files: list[str] = []
+        sha256_map: dict[str, str] = {}
+        dimensions: dict[str, dict[str, int]] = {}
+        artifacts: list[dict[str, Any]] = []
+        for raw_p in raw_paths:
+            emitted = self._require_within_root(raw_p, label="snapshot_2d_returned")
+            verified = verify_image_artifact(emitted, min_width=64, min_height=64)
+            files.append(verified["path"])
+            sha256_map[verified["path"]] = verified["sha256"]
+            dimensions[verified["path"]] = {
+                "width": verified["width"],
+                "height": verified["height"],
+            }
+            artifacts.append(verified)
+
+        return {
+            "mode": "snapshot_2d",
+            "files": files,
+            "sha256": sha256_map,
+            "dimensions": dimensions,
+            "options": options,
+            "artifacts": artifacts,
+        }
+
+    def capture_turntable(
+        self,
+        output_prefix: Path | str,
+        *,
+        count: int = 8,
+        width: int = 1024,
+        height: int = 1024,
+        start_index: int = 0,
+        timeout: float = 180.0,
+    ) -> dict[str, Any]:
+        """Export turntable frames and prove every frame is valid and hash-distinct."""
+        if type(count) is not int or not (1 <= count <= 360):
+            raise ValueError("VISUAL_TURNTABLE_COUNT_INVALID")
+        if type(width) is not int or width < 64 or type(height) is not int or height < 64:
+            raise ValueError("VISUAL_DIMENSIONS_INVALID")
+        if type(start_index) is not int or not (0 <= start_index <= 360):
+            raise ValueError("VISUAL_TURNTABLE_START_INDEX_INVALID")
+
+        prefix_path = self._require_within_root(output_prefix, label="turntable_prefix")
+        prefix_path.parent.mkdir(parents=True, exist_ok=True)
+        returned = self._call(
+            "export_api",
+            "ExportTurntableImagesW",
+            [str(prefix_path), count, width, height, start_index],
+            timeout=timeout,
+        )
+        raw_paths = _flatten_paths(returned)
+        if len(raw_paths) != count:
+            raise ValueError(
+                f"TURNTABLE_FRAME_COUNT_MISMATCH: expected {count}, got {len(raw_paths)}"
+            )
+
+        files: list[str] = []
+        sha256_map: dict[str, str] = {}
+        dimensions: dict[str, dict[str, int]] = {}
+        artifacts: list[dict[str, Any]] = []
+        seen_hashes: dict[str, str] = {}
+
+        for raw_p in raw_paths:
+            emitted = self._require_within_root(raw_p, label="turntable_frame")
+            verified = verify_image_artifact(emitted, min_width=64, min_height=64)
+            digest_hex = verified["sha256"]
+            if digest_hex in seen_hashes:
+                raise ValueError(
+                    "TURNTABLE_DUPLICATE_FRAMES: frame "
+                    f"{verified['path']} is byte-identical to {seen_hashes[digest_hex]} "
+                    f"(sha256={digest_hex})"
+                )
+            seen_hashes[digest_hex] = verified["path"]
+            files.append(verified["path"])
+            sha256_map[verified["path"]] = digest_hex
+            dimensions[verified["path"]] = {
+                "width": verified["width"],
+                "height": verified["height"],
+            }
+            artifacts.append(verified)
+
+        return {
+            "mode": "turntable",
+            "count": count,
+            "files": files,
+            "sha256": sha256_map,
+            "dimensions": dimensions,
+            "distinct_frame_hashes": len(seen_hashes),
+            "artifacts": artifacts,
+        }
+
+    def render_raytraced(
+        self,
+        output_path: Path | str,
+        *,
+        camera_index: int = 0,
+        custom_view_name: str | None = None,
+        zcmr_path: Path | str | None = None,
+        colorway_index: int = 0,
+        quality_preset: str = "preview",
+        max_render_time: float = 30.0,
+        render_overrides: Mapping[str, Any] | None = None,
+        timeout: float = 180.0,
+    ) -> dict[str, Any]:
+        """Configure bounded RenderPropertyOptions, run offline raytrace, verify output PNG."""
+        if quality_preset not in RENDER_QUALITY_PRESETS:
+            raise ValueError(f"VISUAL_UNKNOWN_QUALITY_PRESET:{quality_preset}")
+        if type(colorway_index) is not int or colorway_index < 0:
+            raise ValueError("VISUAL_COLORWAY_INDEX_INVALID")
+
+        target = self._require_within_root(output_path, label="render_output")
+        target.parent.mkdir(parents=True, exist_ok=True)
+
+        merged_overrides: dict[str, Any] = dict(RENDER_QUALITY_PRESETS[quality_preset])
+        merged_overrides["m_MaxRenderTime"] = float(max_render_time)
+        if render_overrides:
+            merged_overrides.update(render_overrides)
+        render_options = build_render_options(
+            merged_overrides, max_render_time_ceiling=self.max_render_time_ceiling
+        )
+        self._call("utility_api", "SetRenderingProperties", [render_options], timeout=timeout)
+
+        if zcmr_path is not None:
+            cam_path = Path(zcmr_path)
+            if not str(cam_path).strip():
+                raise ValueError("VISUAL_ZCMR_PATH_EMPTY")
+            returned = self._call(
+                "export_api",
+                "ExportRenderingImageForZcmrFile",
+                [str(target), str(cam_path), colorway_index],
+                timeout=timeout,
+            )
+        elif custom_view_name is not None:
+            if not isinstance(custom_view_name, str) or not custom_view_name.strip():
+                raise ValueError("VISUAL_CUSTOM_VIEW_NAME_EMPTY")
+            returned = self._call(
+                "export_api",
+                "ExportRenderingImageForCustomView",
+                [str(target), custom_view_name, colorway_index],
+                capability_suffix="by_name",
+                timeout=timeout,
+            )
+        else:
+            if type(camera_index) is not int or camera_index < 0:
+                raise ValueError("VISUAL_CAMERA_INDEX_INVALID")
+            returned = self._call(
+                "export_api",
+                "ExportRenderingImageForCustomView",
+                [str(target), camera_index, colorway_index],
+                timeout=timeout,
+            )
+
+        emitted = self._require_within_root(
+            returned if isinstance(returned, str) and returned.strip() else target,
+            label="render_returned",
+        )
+        verified = verify_image_artifact(emitted, min_width=64, min_height=64)
+        return {
+            "mode": "render_raytraced",
+            "file": verified["path"],
+            "sha256": verified["sha256"],
+            "dimensions": {"width": verified["width"], "height": verified["height"]},
+            "quality_preset": quality_preset,
+            "render_options": render_options,
+            "artifact": verified,
+        }
+
+    def export_animation_video(
+        self,
+        output_path: Path | str,
+        *,
+        start_frame: int,
+        end_frame: int,
+        fps: int = 30,
+        width: int = 1280,
+        height: int = 720,
+        validate_timeline: bool = False,
+        timeout: float = 240.0,
+    ) -> dict[str, Any]:
+        """Export animation video via ExportAnimationVideoW and verify MP4/AVI container."""
+        target = self._require_within_root(output_path, label="animation_video")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        video_options = build_video_options(
+            start_frame, end_frame, fps=fps, width=width, height=height
+        )
+        if validate_timeline:
+            tl_start = self._call("utility_api", "GetStartAnimationFrame", [], timeout=timeout)
+            tl_end = self._call("utility_api", "GetEndAnimationFrame", [], timeout=timeout)
+            if (
+                type(tl_start) in (int, float)
+                and type(tl_end) in (int, float)
+                and (start_frame < tl_start or end_frame > tl_end)
+            ):
+                raise ValueError(
+                    f"VIDEO_FRAME_RANGE_OUTSIDE_TIMELINE: requested [{start_frame}, {end_frame}] "
+                    f"outside timeline [{tl_start}, {tl_end}]"
+                )
+        returned = self._call(
+            "export_api",
+            "ExportAnimationVideoW",
+            [str(target), video_options],
+            timeout=timeout,
+        )
+        emitted = self._require_within_root(
+            returned if isinstance(returned, str) and returned.strip() else target,
+            label="animation_video_returned",
+        )
+        verified = verify_video_artifact(emitted)
+        return {
+            "mode": "animation_video",
+            "file": verified["path"],
+            "format": verified["format"],
+            "size_bytes": verified["size_bytes"],
+            "sha256": verified["sha256"],
+            "video_options": video_options,
+            "artifact": verified,
+        }
+
+    def set_display_style(
+        self,
+        *,
+        rendering_style: int | None = None,
+        quality_render: bool | None = None,
+        schematic_render: bool | None = None,
+        background_rgb: tuple[float, float, float] | None = None,
+        crop_background: bool | None = None,
+        garment_display: Mapping[int, bool] | None = None,
+        environment_display: Mapping[int, bool] | None = None,
+        refresh: bool = True,
+        timeout: float = 60.0,
+    ) -> dict[str, Any]:
+        """Apply 3D viewport display/schematic/background styling and read back verifiable state."""
+        applied: dict[str, Any] = {}
+        readback: dict[str, Any] = {}
+
+        if rendering_style is not None:
+            if type(rendering_style) is not int or not (0 <= rendering_style <= 10):
+                raise ValueError("VISUAL_RENDERING_STYLE_INVALID")
+            self._call(
+                "utility_api", "Set3DGarmentRenderingStyle", [rendering_style], timeout=timeout
+            )
+            observed = self._call("utility_api", "Get3DGarmentRenderingStyle", [], timeout=timeout)
+            if observed != rendering_style:
+                raise ValueError(
+                    f"VISUAL_STYLE_READBACK_MISMATCH: expected {rendering_style}, got {observed}"
+                )
+            applied["rendering_style"] = rendering_style
+            readback["rendering_style"] = observed
+
+        if quality_render is not None:
+            if type(quality_render) is not bool:
+                raise ValueError("VISUAL_QUALITY_RENDER_TYPE_INVALID")
+            self._call("utility_api", "SetQualityRender", [quality_render], timeout=timeout)
+            observed = self._call("utility_api", "GetQualityRenderStatus", [], timeout=timeout)
+            if observed != quality_render:
+                raise ValueError(
+                    f"VISUAL_QUALITY_RENDER_READBACK_MISMATCH: "
+                    f"expected {quality_render}, got {observed}"
+                )
+            applied["quality_render"] = quality_render
+            readback["quality_render"] = observed
+
+        if schematic_render is not None:
+            if type(schematic_render) is not bool:
+                raise ValueError("VISUAL_SCHEMATIC_RENDER_TYPE_INVALID")
+            self._call("utility_api", "SetSchematicRender", [schematic_render], timeout=timeout)
+            observed = self._call("utility_api", "GetSchematicRender", [], timeout=timeout)
+            if observed != schematic_render:
+                raise ValueError(
+                    f"VISUAL_SCHEMATIC_RENDER_READBACK_MISMATCH: "
+                    f"expected {schematic_render}, got {observed}"
+                )
+            applied["schematic_render"] = schematic_render
+            readback["schematic_render"] = observed
+
+        if background_rgb is not None:
+            if (
+                not isinstance(background_rgb, (tuple, list))
+                or len(background_rgb) != 3
+                or any(
+                    type(c) not in (int, float)
+                    or not math.isfinite(float(c))
+                    or not (0.0 <= float(c) <= 255.0)
+                    for c in background_rgb
+                )
+            ):
+                raise ValueError("VISUAL_BACKGROUND_RGB_INVALID")
+            rgb = [float(c) for c in background_rgb]
+            self._call("utility_api", "SetFormat3DBackground", rgb, timeout=timeout)
+            applied["background_rgb"] = rgb
+
+        if crop_background is not None:
+            if type(crop_background) is not bool:
+                raise ValueError("VISUAL_CROP_BACKGROUND_TYPE_INVALID")
+            self._call("utility_api", "SetCropBackground", [crop_background], timeout=timeout)
+            applied["crop_background"] = crop_background
+
+        if garment_display:
+            applied_garment: dict[int, bool] = {}
+            for opt_idx, flag in garment_display.items():
+                if type(opt_idx) is not int or not (0 <= opt_idx <= 64) or type(flag) is not bool:
+                    raise ValueError("VISUAL_GARMENT_DISPLAY_OPTION_INVALID")
+                self._call(
+                    "utility_api", "SetGarmentDisplayProperties", [opt_idx, flag], timeout=timeout
+                )
+                applied_garment[opt_idx] = flag
+            applied["garment_display"] = applied_garment
+
+        if environment_display:
+            applied_env: dict[int, bool] = {}
+            for opt_idx, flag in environment_display.items():
+                if type(opt_idx) is not int or not (0 <= opt_idx <= 64) or type(flag) is not bool:
+                    raise ValueError("VISUAL_ENV_DISPLAY_OPTION_INVALID")
+                self._call(
+                    "utility_api",
+                    "SetEnvironmentDisplayProperties",
+                    [opt_idx, flag],
+                    timeout=timeout,
+                )
+                applied_env[opt_idx] = flag
+            applied["environment_display"] = applied_env
+
+        if refresh and applied:
+            self._call("utility_api", "Refresh3DWindow", [], timeout=timeout)
+
+        return {"mode": "display_style", "applied": applied, "readback": readback}

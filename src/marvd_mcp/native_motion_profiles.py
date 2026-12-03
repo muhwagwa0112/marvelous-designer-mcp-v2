@@ -1,11 +1,96 @@
 """Compose existing export, simulation and animation contracts without probing MD."""
 
+import math
 from copy import deepcopy
 
 from .contracts import runtime_fingerprint
 from .native_animation_cache import CACHE_OBSERVER, USD_CACHE_READER
 from .native_animation_recording import RECORDING_OBSERVER
 from .shared.codec import digest
+
+CONTINUITY_CONTRACT = 'simulation_split_call_continuity_v1'
+
+
+def validate_simulation_continuity_receipt(receipt, *, runtime):
+    """Validate a signed split-call Simulate continuity receipt strictly against ``runtime``."""
+    fingerprint = runtime_fingerprint(runtime)
+    if fingerprint is None:
+        raise ValueError('SIMULATION_CONTINUITY_RUNTIME_UNRESOLVED')
+    if type(receipt) is not dict:
+        raise ValueError('SIMULATION_CONTINUITY_RECEIPT_INVALID')
+    supplied_sha = receipt.get('receipt_sha256')
+    body = {key: value for key, value in receipt.items() if key != 'receipt_sha256'}
+    if type(supplied_sha) is not str or not supplied_sha or digest(body) != supplied_sha:
+        raise ValueError('SIMULATION_CONTINUITY_RECEIPT_TAMPERED')
+    if (
+        receipt.get('contract') != CONTINUITY_CONTRACT
+        or receipt.get('runtime_fingerprint') != fingerprint
+        or receipt.get('md_build') != runtime.get('md_build')
+        or receipt.get('quality_pair') != [0, 0]
+        or receipt.get('same_vertex_count') is not True
+        or receipt.get('same_face_topology') is not True
+        or receipt.get('passed') is not True
+    ):
+        raise ValueError('SIMULATION_CONTINUITY_RECEIPT_UNQUALIFIED')
+    max_delta = receipt.get('max_delta_mm')
+    tolerance = receipt.get('tolerance_mm')
+    if (
+        type(max_delta) not in (int, float)
+        or type(tolerance) not in (int, float)
+        or not math.isfinite(max_delta)
+        or not math.isfinite(tolerance)
+        or max_delta < 0
+        or tolerance < 0
+        or max_delta > tolerance
+    ):
+        raise ValueError('SIMULATION_CONTINUITY_DELTA_EXCEEDED')
+    return deepcopy(receipt)
+
+
+def install_observed_settling_lifecycle_profile(runtime, bindings, profiles, continuity_receipt):
+    """Install the full-lifecycle ``observed_settling`` profile once continuity is proved."""
+    if continuity_receipt is None:
+        return
+    validated = validate_simulation_continuity_receipt(continuity_receipt, runtime=runtime)
+    required_caps = (
+        'api.utility_api.Simulate',
+        'api.utility_api.GetSimulationQuality',
+        'api.utility_api.SetSimulationQuality',
+        'api.export_api.ExportOBJW',
+        'workflow.checkpoint',
+    )
+    if not all(cap in bindings for cap in required_caps):
+        return
+    if 'obj_export' not in profiles.get('export', {}):
+        return
+    profiles.setdefault('simulation', {})['observed_settling_lifecycle'] = {
+        'kind': 'observed_settling_lifecycle',
+        'roles': {
+            'simulate': 'api.utility_api.Simulate',
+            'get_quality': 'api.utility_api.GetSimulationQuality',
+            'set_quality': 'api.utility_api.SetSimulationQuality',
+        },
+        'runtime': {
+            'md_build': runtime.get('md_build'),
+            'runtime_fingerprint': validated['runtime_fingerprint'],
+            'quality_pair': [0, 0],
+        },
+        'profile': {
+            'id': 'observed_settling_lifecycle',
+            'mode': 'observed_settling',
+            'quality_pair': [0, 0],
+            'continuity_verified': True,
+            'continuity_evidence': validated,
+            'max_steps': 280,
+            'slice_steps': 14,
+            'convergence_mm': 0.05,
+        },
+        'arrangement_observer': 'native_arrangement_clearance_v1',
+        'geometry_observer': 'signed_garment_obj_v1',
+        'collision_observer': 'signed_avatar_surface_and_self_collision',
+        'export_profile_id': 'obj_export',
+        'timeout': 120,
+    }
 
 
 def install_measured_settling_profile(runtime, bindings, profiles):

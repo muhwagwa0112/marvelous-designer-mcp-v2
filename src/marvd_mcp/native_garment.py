@@ -233,7 +233,7 @@ class NativeGarmentAuthoringFactory:
         )
 
     def observe(self, engine, spec, *, pid=None):
-        if engine.context.bridge is not self.bridge or self.bridge.profile_version != 3:
+        if engine.context.bridge is not self.bridge or self.bridge.profile_version not in (3, 4):
             raise ValueError("NATIVE_GARMENT_PROFILE_UNAVAILABLE")
         session = self.bridge.session(pid)
         if type(session) is not NativeSession or self.bridge.job_context is not None:

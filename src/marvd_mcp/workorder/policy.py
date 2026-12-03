@@ -46,6 +46,14 @@ JOB_KINDS = (
     "recovery.inspect",
     "qualification.fixture",
     "domain.avatar",
+    "domain.visual",
+    "domain.pattern_ops",
+    "domain.sewing_ops",
+    "domain.material_ops",
+    "domain.physics",
+    "domain.hardware_graphics",
+    "domain.avatar_arrange",
+    "domain.uv_mesh_io",
 )
 READ_ONLY_JOB_KINDS = ("broker.selftest", "domain.read", "recovery.inspect")
 MUTATION_JOB_KINDS = tuple(kind for kind in JOB_KINDS if kind not in READ_ONLY_JOB_KINDS)

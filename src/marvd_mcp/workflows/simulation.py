@@ -1024,18 +1024,90 @@ class SimulationRunner:
 
 
 def adaptive_simulation_phase(
-    runtime_factory=None, *, convergence, slice_steps, max_steps, minimum_improvement=0
+    runtime_factory=None,
+    *,
+    convergence,
+    slice_steps,
+    max_steps,
+    minimum_improvement=0,
+    drape_schedule=None,
+    collision_observer=None,
+    checkpoint_fn=None,
+    restore_fn=None,
+    visual_capture_fn=None,
 ):
     """Garment runner phase handler using its existing writer, journal and checkpoint.
 
-    The code-owned factory must use context.stages.call for native work and enforce
-    each callback's native_call_budget before invoking a native action. No nested
-    writer/checkpoint transaction is acquired by this handler.
+    When a concrete ``collision_observer`` (e.g. ``SignedSettlingCollisionObserver``) is
+    provided or registered on ``context.references['adaptive_drape_collision_observer']``,
+    executes the closed-loop ``AdaptiveDrapeRunner`` directly on MD .263. When neither a
+    ``runtime_factory`` nor a concrete ``collision_observer`` is installed, fails closed
+    with explicit ``ADAPTIVE_SOURCE_GAPS`` before touching MD.
     """
     from ..garment_repair import AdaptiveRuntime, run_adaptive
 
     def handler(job_context, plan, context):
         context.require(context.session)
+        resolved_observer = collision_observer or context.references.get(
+            "adaptive_drape_collision_observer"
+        )
+        if runtime_factory is None and resolved_observer is not None:
+            from .adaptive_drape import AdaptiveDrapeRunner, DrapeSchedule, DrapeStage
+
+            schedule = drape_schedule
+            if schedule is None:
+                target_disp = float(
+                    (convergence or {}).get("max_displacement_mm")
+                    or (convergence or {}).get("target_disp_mm")
+                    or 0.15
+                )
+                windows = max(1, int(max_steps) // max(1, int(slice_steps)))
+                schedule = DrapeSchedule(
+                    stages=(
+                        DrapeStage(
+                            name="adaptive_settle",
+                            pd_mm=float((convergence or {}).get("pd_mm", 15.0)),
+                            strengthen=False,
+                            steps_per_window=int(slice_steps),
+                            max_windows=windows,
+                            target_disp_mm=target_disp,
+                        ),
+                    ),
+                    total_step_budget=int(max_steps),
+                )
+            resolved_ckpt = checkpoint_fn
+            resolved_restore = restore_fn
+            if resolved_ckpt is None or resolved_restore is None:
+                from pathlib import Path
+
+                from ..concrete_garment_routes import ObservableCheckpointPreservation
+
+                ckpt_dir = Path(
+                    (convergence or {}).get("checkpoint_dir")
+                    or getattr(context.session.bridge, "output_roots", (Path("."),))[0]
+                )
+                preservation = ObservableCheckpointPreservation(
+                    context.session, checkpoint_dir=ckpt_dir
+                )
+                if resolved_ckpt is None:
+                    resolved_ckpt = lambda stage: preservation.checkpoint(  # noqa: E731
+                        ckpt_dir / f"drape_{stage}.zprj"
+                    )
+                if resolved_restore is None:
+                    resolved_restore = preservation.rollback
+            runner = AdaptiveDrapeRunner(
+                context.session,
+                collision_observer=resolved_observer,
+                checkpoint_fn=resolved_ckpt,
+                restore_fn=resolved_restore,
+                visual_capture_fn=visual_capture_fn,
+            )
+            pattern_indices = list(
+                (convergence or {}).get("pattern_indices")
+                or context.references.get("pattern_indices")
+                or []
+            )
+            return runner.run(pattern_indices=pattern_indices, schedule=schedule)
         if runtime_factory is None:
             # The concrete native controls do not manufacture physical units,
             # vertex identity, strain/contact or a best-checkpoint restore route.

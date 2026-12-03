@@ -45,8 +45,8 @@ def _open_source(request, store):
     runtime = create_v3_runtime(Path(request["deployment"]), allow_local_edits=False)
     try:
         bridge = runtime.bridge
-        if bridge.profile_version != 3:
-            raise ValueError("NATIVE_GARMENT_V4_ORDINARY_GRANT_UNAVAILABLE")
+        if bridge.profile_version not in (3, 4):
+            raise ValueError("NATIVE_GARMENT_PROFILE_VERSION_UNSUPPORTED")
         if Path(bridge.authority_root).resolve() != store.root.resolve():
             raise ValueError("NATIVE_GARMENT_BROKER_ROOT_MISMATCH")
         if Path(request["runtime_root"]).resolve() != Path(runtime.state_root).resolve():

@@ -1049,6 +1049,205 @@ def build_domain_factories(bridge):
 
         return FixtureRunner(session, configuration('qualification', profile_id)).handler()
 
+    def _require_bridge_output_path(candidate, *, label: str) -> Path:
+        from .policy.paths import is_within
+
+        resolved = Path(str(candidate)).resolve(strict=False)
+        allowed = tuple(Path(r).resolve(strict=False) for r in bridge.output_roots)
+        if not allowed or not any(is_within(resolved, root) for root in allowed):
+            raise ValueError(f"OUTPUT_PATH_OUTSIDE_ALLOWED_ROOTS:{label}")
+        return resolved
+
+    def visual_factory(session, profile_id):
+        from .workflows.visual import VisualCaptureRunner
+
+        config = configuration("visual", profile_id)
+        root = _require_bridge_output_path(
+            config.get("output_root") or bridge.output_roots[0], label="output_root"
+        )
+        runner = VisualCaptureRunner(session, output_root=root)
+
+        def execute_visual(payload, *, cancel=lambda: False):
+            if cancel():
+                return {"status": "cancelled", "effect_state": "none"}
+            action = str((payload or {}).get("action") or config.get("action") or "multi_view")
+            kwargs = {k: v for k, v in (payload or {}).items() if k != "action"}
+            dispatch = {
+                "multi_view": runner.capture_multi_view,
+                "snapshot_3d": runner.capture_snapshot_3d,
+                "snapshot_2d": runner.capture_pattern_2d,
+                "turntable": runner.capture_turntable,
+                "render_raytraced": runner.render_raytraced,
+                "animation_video": runner.export_animation_video,
+                "display_style": runner.set_display_style,
+            }
+            if action not in dispatch:
+                raise ValueError(f"VISUAL_ACTION_UNSUPPORTED:{action}")
+            return dispatch[action](**kwargs)
+
+        return execute_visual
+
+    def pattern_ops_factory(session, profile_id):
+        from .workflows.pattern_ops import PatternTopologyRunner
+
+        config = configuration("pattern_ops", profile_id)
+        runner = PatternTopologyRunner(session)
+
+        def execute_pattern_ops(payload, *, cancel=lambda: False):
+            if cancel():
+                return {"status": "cancelled", "effect_state": "none"}
+            action = str((payload or {}).get("action") or config.get("action") or "")
+            kwargs = {k: v for k, v in (payload or {}).items() if k != "action"}
+            method = getattr(runner, action, None)
+            if not callable(method) or action.startswith("_"):
+                raise ValueError(f"PATTERN_OPS_ACTION_UNSUPPORTED:{action}")
+            return method(**kwargs)
+
+        return execute_pattern_ops
+
+    def sewing_ops_factory(session, profile_id):
+        from .workflows.sewing_ops import SewingAndTopstitchRunner
+
+        config = configuration("sewing_ops", profile_id)
+        runner = SewingAndTopstitchRunner(session)
+
+        def execute_sewing_ops(payload, *, cancel=lambda: False):
+            if cancel():
+                return {"status": "cancelled", "effect_state": "none"}
+            action = str((payload or {}).get("action") or config.get("action") or "")
+            kwargs = {k: v for k, v in (payload or {}).items() if k != "action"}
+            method = getattr(runner, action, None)
+            if not callable(method) or action.startswith("_"):
+                raise ValueError(f"SEWING_OPS_ACTION_UNSUPPORTED:{action}")
+            return method(**kwargs)
+
+        return execute_sewing_ops
+
+    def material_ops_factory(session, profile_id):
+        from .workflows.material_ops import MaterialAuthoringRunner
+
+        config = configuration("material_ops", profile_id)
+        staging_root = _require_bridge_output_path(
+            config.get("staging_root") or bridge.output_roots[0], label="staging_root"
+        )
+        runner = MaterialAuthoringRunner(session, staging_root=staging_root)
+
+        def execute_material_ops(payload, *, cancel=lambda: False):
+            if cancel():
+                return {"status": "cancelled", "effect_state": "none"}
+            action = str((payload or {}).get("action") or config.get("action") or "")
+            kwargs = {k: v for k, v in (payload or {}).items() if k != "action"}
+            for path_key in ("staging_dir", "output_dir", "output_path"):
+                if path_key in kwargs and kwargs[path_key] is not None:
+                    kwargs[path_key] = _require_bridge_output_path(kwargs[path_key], label=path_key)
+            method = getattr(runner, action, None)
+            if not callable(method) or action.startswith("_"):
+                raise ValueError(f"MATERIAL_OPS_ACTION_UNSUPPORTED:{action}")
+            return method(**kwargs)
+
+        return execute_material_ops
+
+    def physics_factory(session, profile_id):
+        from .concrete_garment_routes import ObservableCheckpointPreservation
+        from .workflows.adaptive_drape import AdaptiveDrapeRunner
+
+        config = configuration("physics", profile_id)
+        observer = bridge.observation_adapters.get(
+            config.get("collision_observer", "signed_avatar_surface_and_self_collision")
+        )
+        ckpt_dir = _require_bridge_output_path(
+            config.get("checkpoint_dir") or bridge.output_roots[0] / "drape-ckpt",
+            label="checkpoint_dir",
+        )
+        preservation = ObservableCheckpointPreservation(session, checkpoint_dir=ckpt_dir)
+
+        def _default_checkpoint(stage_name: str):
+            return preservation.checkpoint(ckpt_dir / f"{stage_name}.zprj")
+
+        def _default_restore(receipt):
+            return preservation.rollback(receipt)
+
+        runner = AdaptiveDrapeRunner(
+            session,
+            collision_observer=observer,
+            checkpoint_fn=_default_checkpoint,
+            restore_fn=_default_restore,
+        )
+
+        def execute_physics(payload, *, cancel=lambda: False):
+            if cancel():
+                return {"status": "cancelled", "effect_state": "none"}
+            action = str((payload or {}).get("action") or config.get("action") or "run")
+            kwargs = {k: v for k, v in (payload or {}).items() if k != "action"}
+            method = getattr(runner, action, None)
+            if not callable(method) or action.startswith("_"):
+                raise ValueError(f"PHYSICS_ACTION_UNSUPPORTED:{action}")
+            return method(**kwargs)
+
+        return execute_physics
+
+    def hardware_graphics_factory(session, profile_id):
+        from .workflows.hardware_graphics import HardwareAndGraphicsRunner
+
+        config = configuration("hardware_graphics", profile_id)
+        runner = HardwareAndGraphicsRunner(session)
+
+        def execute_hardware(payload, *, cancel=lambda: False):
+            if cancel():
+                return {"status": "cancelled", "effect_state": "none"}
+            action = str((payload or {}).get("action") or config.get("action") or "")
+            kwargs = {k: v for k, v in (payload or {}).items() if k != "action"}
+            method = getattr(runner, action, None)
+            if not callable(method) or action.startswith("_"):
+                raise ValueError(f"HARDWARE_ACTION_UNSUPPORTED:{action}")
+            return method(**kwargs)
+
+        return execute_hardware
+
+    def avatar_arrange_factory(session, profile_id):
+        from .workflows.avatar_arrange import AvatarAndArrangementRunner
+
+        config = configuration("avatar_arrange", profile_id)
+        runner = AvatarAndArrangementRunner(session)
+
+        def execute_avatar_arrange(payload, *, cancel=lambda: False):
+            if cancel():
+                return {"status": "cancelled", "effect_state": "none"}
+            action = str((payload or {}).get("action") or config.get("action") or "")
+            kwargs = {k: v for k, v in (payload or {}).items() if k != "action"}
+            method = getattr(runner, action, None)
+            if not callable(method) or action.startswith("_"):
+                raise ValueError(f"AVATAR_ARRANGE_ACTION_UNSUPPORTED:{action}")
+            return method(**kwargs)
+
+        return execute_avatar_arrange
+
+    def uv_mesh_io_factory(session, profile_id):
+        from .workflows.uv_mesh_io import UvMeshAndIoRunner
+
+        config = configuration("uv_mesh_io", profile_id)
+        default_output_root = _require_bridge_output_path(
+            config.get("output_root") or bridge.output_roots[0], label="output_root"
+        )
+        runner = UvMeshAndIoRunner(session)
+
+        def execute_uv_mesh_io(payload, *, cancel=lambda: False):
+            if cancel():
+                return {"status": "cancelled", "effect_state": "none"}
+            action = str((payload or {}).get("action") or config.get("action") or "")
+            kwargs = {k: v for k, v in (payload or {}).items() if k != "action"}
+            if action in {"bake_pbr_textures", "export_production_bundle"}:
+                kwargs.setdefault("output_dir", default_output_root)
+            for path_key in ("output_dir", "output_path"):
+                if path_key in kwargs and kwargs[path_key] is not None:
+                    kwargs[path_key] = _require_bridge_output_path(kwargs[path_key], label=path_key)
+            method = getattr(runner, action, None)
+            if not callable(method) or action.startswith("_"):
+                raise ValueError(f"UV_MESH_IO_ACTION_UNSUPPORTED:{action}")
+            return method(**kwargs)
+
+        return execute_uv_mesh_io
+
     from .motion_observation import bind_motion_domain_factory
     from .native_garment import NativeGarmentAuthoringFactory
 
@@ -1061,4 +1260,12 @@ def build_domain_factories(bridge):
         "qualification": qualification_factory,
         "avatar": avatar_factory,
         "garment_authoring": NativeGarmentAuthoringFactory(bridge, recipe_factory),
+        "visual": visual_factory,
+        "pattern_ops": pattern_ops_factory,
+        "sewing_ops": sewing_ops_factory,
+        "material_ops": material_ops_factory,
+        "physics": physics_factory,
+        "hardware_graphics": hardware_graphics_factory,
+        "avatar_arrange": avatar_arrange_factory,
+        "uv_mesh_io": uv_mesh_io_factory,
     }

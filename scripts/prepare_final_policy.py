@@ -1134,17 +1134,30 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
     from marvd_mcp.native_motion_profiles import (
         install_candidate_motion_lifecycle,
         install_measured_settling_profile,
+        install_observed_settling_lifecycle_profile,
     )
 
     install_recording_profile(runtime, compiled, profiles, measured_only=True)
     install_measured_settling_profile(runtime, compiled, profiles)
+    install_observed_settling_lifecycle_profile(
+        runtime,
+        compiled,
+        profiles,
+        (fixture_assets or {}).get("simulation_continuity_receipt"),
+    )
     install_candidate_motion_lifecycle(runtime, compiled, profiles)
     _refresh_lifecycle_inventory(inventory_doc, profiles)
     return {"bindings": compiled, "domain_profiles": profiles, "inventory": inventory_doc}
 
 
 def prepare_policy(
-    runtime_path, output_root, *, route_captures=None, timebase_control=None, with_qt=False
+    runtime_path,
+    output_root,
+    *,
+    route_captures=None,
+    timebase_control=None,
+    simulation_continuity_receipt=None,
+    with_qt=False,
 ):
     """Generate complete scope inventory and only supported bindings/profiles.
 
@@ -1192,6 +1205,13 @@ def prepare_policy(
         control = loads(Path(timebase_control).read_bytes())
         host_inputs["host_timebase"] = seal_host_timebase(
             control["export_evidence"], control["reader_result"]
+        )
+    if simulation_continuity_receipt is not None:
+        from marvd_mcp.native_motion_profiles import validate_simulation_continuity_receipt
+
+        raw_continuity = loads(Path(simulation_continuity_receipt).read_bytes())
+        host_inputs["simulation_continuity_receipt"] = validate_simulation_continuity_receipt(
+            raw_continuity, runtime=runtime
         )
     fixture_assets = {**fixture_assets, **host_inputs}
     consumers = _consumers()
@@ -1330,6 +1350,7 @@ if __name__ == "__main__":
     parser.add_argument("--route-captures", type=Path, default=None)
     parser.add_argument("--with-qt", action="store_true")
     parser.add_argument("--timebase-control", type=Path, default=None)
+    parser.add_argument("--simulation-continuity-receipt", type=Path, default=None)
     args = parser.parse_args()
     print(
         json.dumps(
@@ -1339,6 +1360,7 @@ if __name__ == "__main__":
                 with_qt=args.with_qt,
                 route_captures=args.route_captures,
                 timebase_control=args.timebase_control,
+                simulation_continuity_receipt=args.simulation_continuity_receipt,
             ),
             ensure_ascii=False,
         )

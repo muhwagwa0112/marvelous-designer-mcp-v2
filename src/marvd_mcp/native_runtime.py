@@ -1137,6 +1137,17 @@ class NativeSession:
         from .shared.call_binding import normalize_call
 
         operation = normalize_call(operation, binding)
+        from .modal_hazards import modal_hazard
+
+        if operation.get("kind") == "api":
+            hazard = modal_hazard(
+                str(operation.get("module") or ""),
+                str(operation.get("function") or ""),
+                list(operation.get("args") or []),
+                dict(operation.get("kwargs") or {}),
+            )
+            if hazard is not None:
+                raise ValueError(hazard)
         from .shared.pattern_exchange import is_scene_replacing_pattern_api
 
         if (

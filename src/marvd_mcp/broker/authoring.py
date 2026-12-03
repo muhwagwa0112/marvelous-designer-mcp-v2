@@ -1312,3 +1312,92 @@ def reconcile_pending(store, *, max_requests=8, deadline=None):
                 )
             )
     return reconciled
+
+
+def issue_v4_authoring_grant(
+    bridge,
+    *,
+    intent_id: str,
+    plan: dict,
+    checkpoint_root: str | Path,
+    pid: int | None = None,
+    session=None,
+    protected_original: str | Path | None = None,
+    allow_in_place_overwrite: bool = False,
+    ttl_seconds: float = 600.0,
+) -> dict:
+    """Issue a signed ``ordinary_authoring_v1`` grant for durable V4 ordinary document edits.
+
+    Unlike ``fixture_v1`` grants, this binds to the live observed MD document without requiring
+    a pre-registered ``project_copy`` fixture manifest, while keeping full broker WAL, fence,
+    HMAC signature, and protected-original safeguards intact.
+    """
+    from ..security import sign_mapping
+    from ..shared.protocol import positive_seconds
+    from ..workorder.native_garment_policy import native_scope
+
+    if type(intent_id) is not str or not 0 < len(intent_id) <= 256:
+        raise ValueError("AUTHORING_V4_INTENT_ID_INVALID")
+    if type(plan) is not dict or not plan:
+        raise ValueError("AUTHORING_V4_PLAN_INVALID")
+    positive_seconds(ttl_seconds)
+    session = session if session is not None else bridge.session(pid)
+    snapshot = session.inspect().value
+    scope = native_scope(session, snapshot)
+    now = time.time()
+    grant = {
+        "policy_type": "ordinary_authoring_v1",
+        "policy_id": "local_authoring_v1",
+        "mutation": True,
+        "intent_id": intent_id,
+        "plan_sha256": hashlib.sha256(canonical_json_bytes(plan)).hexdigest(),
+        "scope": scope,
+        "checkpoint_root": str(Path(checkpoint_root).resolve()),
+        "protected_original": (
+            str(Path(protected_original).resolve()) if protected_original is not None else None
+        ),
+        "allow_in_place_overwrite": bool(allow_in_place_overwrite),
+        "issued_at": now,
+        "expires_at": now + float(ttl_seconds),
+    }
+    secret = _secret(bridge.root)
+    return {**grant, "signature": sign_mapping(grant, secret)}
+
+
+def validate_v4_authoring_grant(
+    grant: dict,
+    *,
+    bridge,
+    intent_id: str | None = None,
+    plan: dict | None = None,
+    observed_document_id: str | None = None,
+    observed_generation: int | None = None,
+) -> dict:
+    """Verify signature, TTL, intent/plan digest, and live document scope of a V4 grant."""
+    if type(grant) is not dict:
+        raise ValueError("AUTHORING_V4_GRANT_INVALID")
+    secret = _secret(bridge.root)
+    if not verify_mapping(grant, secret):
+        raise ValueError("AUTHORING_V4_GRANT_SIGNATURE_INVALID")
+    if grant.get("policy_type") != "ordinary_authoring_v1":
+        raise ValueError("AUTHORING_V4_GRANT_TYPE_INVALID")
+    if type(grant.get("expires_at")) not in (int, float) or grant["expires_at"] <= time.time():
+        raise ValueError("AUTHORING_V4_GRANT_EXPIRED")
+    if intent_id is not None and grant.get("intent_id") != intent_id:
+        raise ValueError("AUTHORING_V4_GRANT_INTENT_MISMATCH")
+    if plan is not None:
+        expected_sha = hashlib.sha256(canonical_json_bytes(plan)).hexdigest()
+        if grant.get("plan_sha256") != expected_sha:
+            raise ValueError("AUTHORING_V4_GRANT_PLAN_MISMATCH")
+    scope = grant.get("scope")
+    if (
+        type(scope) is not dict
+        or scope.get("config_sha256") != bridge.config_sha256
+        or scope.get("contracts_sha256") != digest(bridge.bindings)
+    ):
+        raise ValueError("AUTHORING_V4_GRANT_SCOPE_MISMATCH")
+    if observed_document_id is not None and scope.get("document_id") != observed_document_id:
+        raise ValueError("AUTHORING_V4_GRANT_DOCUMENT_CHANGED")
+    if observed_generation is not None and scope.get("document_generation") != observed_generation:
+        raise ValueError("AUTHORING_V4_GRANT_GENERATION_STALE")
+    return grant

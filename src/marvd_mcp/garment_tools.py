@@ -140,7 +140,7 @@ def observe_environment(engine, spec, pid=None):
             type(factory) is not NativeGarmentAuthoringFactory
             or factory.bridge is not engine.context.bridge
             or engine.context.mode != "windows_v3"
-            or factory.bridge.profile_version != 3
+            or factory.bridge.profile_version not in (3, 4)
         ):
             raise ValueError("GARMENT_ORDINARY_AUTHORING_PROFILE_UNAVAILABLE")
     canonical_bytes(environment.capabilities)
