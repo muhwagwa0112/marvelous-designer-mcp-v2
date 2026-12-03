@@ -1,3 +1,6 @@
+> [!WARNING]
+> **SUPERSEDED (2026-12-03):** 이 적용 전 초안 문서는 대체되었습니다. 최신 단일 코드 수준 구현 계획은 [`docs/MASTER_IMPLEMENTATION_PLAN.md`](../MASTER_IMPLEMENTATION_PLAN.md)를 참조하십시오.
+
 # 실제 host 차단 해제: 적용 코드 계획
 
 기준 커밋: `37d354e719c8e717f2bcb8500e513980bfa6bc4d`  

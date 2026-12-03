@@ -1,5 +1,12 @@
 # MarvD MCP — v2 compatibility / v3 alpha
 
+> [!IMPORTANT]
+> **Active Master Implementation Plan (2026-12-03):**
+> All legacy planning documents (`docs/implementation_20261115/*`, `docs/OFFICIAL_API_INTEGRATION_PLAN.md`, `docs/full_completion_20260927/PROGRESS.md`) are **superseded**.
+> Follow the single code-level implementation blueprint grounded verbatim in MD `2026.1.263.59265` (`639` SDK APIs + `88` `ApiTypes` structs):
+> - [Master Implementation Plan (`WP-0`–`WP-10`)](docs/MASTER_IMPLEMENTATION_PLAN.md)
+> - [Machine-Readable Task Graph (`MASTER_TASKS.json`)](docs/MASTER_TASKS.json)
+
 ## Ordinary garment authoring
 
 Use the ordinary document runtime for making garments. Fixture deployments are

@@ -1,3 +1,6 @@
+> [!WARNING]
+> **SUPERSEDED (2026-12-03):** 이 2026-09-15 초기 계획 문서는 대체되었습니다. MD `2026.1.263.59265` 639개 SDK 기준 단일 코드 수준 구현 계획은 [`docs/MASTER_IMPLEMENTATION_PLAN.md`](MASTER_IMPLEMENTATION_PLAN.md) 및 [`docs/MASTER_TASKS.json`](MASTER_TASKS.json)을 참조하십시오.
+
 # Official API integration: implementation authority
 
 기준일: 2026-09-15  

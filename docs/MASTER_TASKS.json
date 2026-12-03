@@ -1,0 +1,264 @@
+{
+  "schema_version": "marvd_master_plan_v1",
+  "status": "active_single_source_of_truth",
+  "created_at": "2026-12-03",
+  "baseline_branch": "codex/md-completion-20261202",
+  "baseline_commit": "bb2737086e143a4fc1c8f4e64d4d7291cea64a1a",
+  "target_runtime": {
+    "md_build": "2026.1.263.59265",
+    "executable_sha256": "1df67e5b4eef19c06e35769d4660861ee37650345c5d10d2f44fd7bea8fee64a",
+    "python_abi": "cpython-311",
+    "sdk_function_total": 639,
+    "sdk_bound_baseline": 75,
+    "sdk_bound_target": 321,
+    "api_types_total": 88,
+    "baseline_plugin_hash": "42ead2fc"
+  },
+  "supersedes": [
+    "docs/implementation_20261115/README.md",
+    "docs/implementation_20261115/IMPLEMENTATION_SPEC.md",
+    "docs/implementation_20261115/IMPLEMENTATION_TASKS.json",
+    "docs/implementation_20261115/ADDITIONAL_IMPLEMENTATION_PLAN.md",
+    "docs/implementation_20261115/IMPLEMENTATION_PROGRESS_AND_BLOCKERS.md",
+    "docs/implementation_20261115/HOST_UNBLOCK_CODE_PLAN.md",
+    "docs/implementation_20261115/SOURCE_INTEGRATION_20261116.md",
+    "docs/OFFICIAL_API_INTEGRATION_PLAN.md",
+    "docs/full_completion_20260927/PROGRESS.md"
+  ],
+  "explicit_sdk_boundaries": [
+    "interactive_3d_viewport_brushes_steam_tack_grab",
+    "arbitrary_3d_vertex_pin_dragging",
+    "interactive_vray_live_ipr_tweaking",
+    "native_retopology_and_joint_animation_import_via_reviewed_ui_route_only",
+    "protected_closet_library_jfab_export_modal_blocked",
+    "deprecated_pattern_json_import_export_replaced_by_cpx_and_getters",
+    "multi_colorway_not_present_in_md_personal_always_use_index_0"
+  ],
+  "work_packages": [
+    {
+      "id": "WP-0",
+      "title": "Close Out Current V4 Shipping Gate (simulation_full_lifecycle_profile)",
+      "depends_on": [],
+      "plugin_hash_impact": "none",
+      "target_files": [
+        "scripts/probe_263_sim_continuity.py",
+        "scripts/prepare_final_policy.py",
+        "src/marvd_mcp/domain_runtime.py",
+        "tests/test_final_policy.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_final_policy.py tests/test_shipping_lifecycle_fixes.py -q"
+      ],
+      "live_acceptance_gate": "Split-call continuity proof Simulate(2) vs Simulate(1)+Simulate(1) on MD .263 + final_closeout.py seal yields CANDIDATE_BUILD.json policy_unresolved == []."
+    },
+    {
+      "id": "WP-1A",
+      "title": "Unify V4 + Ordinary Authoring, Expand modal_hazards, Fix MD2026.1.263 Face Mapping & Verify 17 Workflows",
+      "depends_on": ["WP-0"],
+      "plugin_hash_impact": "none",
+      "target_files": [
+        "src/marvd_mcp/tool_surface.py",
+        "src/marvd_mcp/broker/garment.py",
+        "src/marvd_mcp/broker/fixture_document.py",
+        "src/marvd_mcp/broker/authoring.py",
+        "src/marvd_mcp/modal_hazards.py",
+        "src/marvd_mcp/native_runtime.py",
+        "src/marvd_mcp/shared/graphic_catalog.py",
+        "src/marvd_mcp/server.py",
+        "scripts/verify_authoring_workflows_263.py",
+        "tests/test_tool_surface.py",
+        "tests/test_modal_hazards.py",
+        "tests/test_v4_ordinary_authoring.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_tool_surface.py tests/test_modal_hazards.py tests/test_v4_ordinary_authoring.py -q"
+      ],
+      "live_acceptance_gate": "All 17 unverified authoring workflows live_verified on MD .263; md_coverage_report gate_passed == true; V4 md_garment_run + md_api_batch execute on ordinary user document without fixture_ref."
+    },
+    {
+      "id": "WP-1B",
+      "title": "Single Versioned Plugin Bundle v4.1 (Nested ApiTypes Codec, $enum Support, Declarative Readback Bounds)",
+      "depends_on": ["WP-1A"],
+      "plugin_hash_impact": "intentional_single_bump_v4_1",
+      "target_files": [
+        "src/marvd_mcp/shared/native_dto.py",
+        "src/marvd_mcp/shared/codec.py",
+        "src/marvd_mcp/contracts/binding.py",
+        "src/marvd_mcp/contracts/return_rules.py",
+        "plugin/marvd_mcp_v3.py",
+        "plugin/marvd_mcp_dispatcher.py",
+        "tests/test_native_dto.py",
+        "tests/test_codec_nested_apitypes.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_native_dto.py tests/test_codec_nested_apitypes.py -q"
+      ],
+      "live_acceptance_gate": "Bundle v4.1 installs and loads cleanly on MD .263; nested 4-level MaterialPropertyOptions, ButtonPairPlacementOption, WindControllerOptions, and $enum values roundtrip through V4 dispatcher."
+    },
+    {
+      "id": "WP-2",
+      "title": "Visual Feedback, 3D/2D Snapshots, Turntable, Video & Offline Raytraced Rendering",
+      "depends_on": ["WP-1B"],
+      "plugin_hash_impact": "none",
+      "sdk_apis_count": 28,
+      "target_files": [
+        "src/marvd_mcp/visual_bindings.py",
+        "src/marvd_mcp/adapters/visual.py",
+        "src/marvd_mcp/workflows/visual.py",
+        "src/marvd_mcp/domain_runtime.py",
+        "src/marvd_mcp/server.py",
+        "tests/test_visual_capture.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_visual_capture.py -q"
+      ],
+      "live_acceptance_gate": "4-view 3D PNGs, 2D pattern PNG, 4-frame distinct-hash turntable PNGs, and bounded raytraced PNG verified non-blank with exact dimensions on MD .263."
+    },
+    {
+      "id": "WP-3",
+      "title": "Complete 2D Pattern Authoring, Curves (Bezier/Curve), Editing & Topology",
+      "depends_on": ["WP-1B"],
+      "plugin_hash_impact": "none",
+      "sdk_apis_count": 38,
+      "target_files": [
+        "src/marvd_mcp/shared/curve_lowering.py",
+        "src/marvd_mcp/pattern_ops_bindings.py",
+        "src/marvd_mcp/adapters/pattern_ops.py",
+        "src/marvd_mcp/workflows/pattern_ops.py",
+        "src/marvd_mcp/shared/installed_physical_calibration.json",
+        "tests/test_pattern_ops.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_pattern_ops.py -q"
+      ],
+      "live_acceptance_gate": "Curved bodice created, unfolded (area_after == 2*area_before), symmetrically cloned, cut along internal line, and verified via GetPatternPieceArea/GetPatternOutlinePoints + 2D PNG."
+    },
+    {
+      "id": "WP-4",
+      "title": "Complete Sewing, Partial Seams, Connectivity Inspection, Seamtaping & Topstitching",
+      "depends_on": ["WP-1B"],
+      "plugin_hash_impact": "none",
+      "sdk_apis_count": 36,
+      "target_files": [
+        "src/marvd_mcp/sewing_ops_bindings.py",
+        "src/marvd_mcp/adapters/sewing_ops.py",
+        "src/marvd_mcp/workflows/sewing_ops.py",
+        "tests/test_sewing_ops.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_sewing_ops.py -q"
+      ],
+      "live_acceptance_gate": "Partial sleeve-cap ease seam (SeamlinePairGroupResult == 0), pocket-to-internal-line seam, stay tape, and twin-needle topstitch verified via GetPatternGroupsBySeamlineConnectivity + CPX + PNG."
+    },
+    {
+      "id": "WP-5",
+      "title": "Complete Fabric Management, .zfab Physics, PBR Materials, Textures & Substance",
+      "depends_on": ["WP-1B"],
+      "plugin_hash_impact": "none",
+      "sdk_apis_count": 56,
+      "target_files": [
+        "src/marvd_mcp/material_ops_bindings.py",
+        "src/marvd_mcp/adapters/material_ops.py",
+        "src/marvd_mcp/workflows/material_ops.py",
+        "src/marvd_mcp/server.py",
+        "tests/test_material_ops.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_material_ops.py -q"
+      ],
+      "live_acceptance_gate": "2 custom .zfab fabrics with PBR diffuse/normal/roughness maps and texture scaling assigned to panels and verified via PBR getters + OBJ/MTL + 3D PNG."
+    },
+    {
+      "id": "WP-6",
+      "title": "Complete Simulation Controls, Garment Physics/Constraints & Real Adaptive Draping",
+      "depends_on": ["WP-2", "WP-3", "WP-4", "WP-5"],
+      "plugin_hash_impact": "none",
+      "sdk_apis_count": 45,
+      "target_files": [
+        "src/marvd_mcp/physics_bindings.py",
+        "src/marvd_mcp/workflows/adaptive_drape.py",
+        "src/marvd_mcp/garment_simulation.py",
+        "src/marvd_mcp/workflows/simulation.py",
+        "scripts/probe_263_gpu_sim.py",
+        "tests/test_adaptive_drape.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_adaptive_drape.py tests/test_shipping_lifecycle_fixes.py -q"
+      ],
+      "live_acceptance_gate": "AdaptiveDrapeRunner completes 2-layer elastic + wind drape (PD 20->15->5mm) with settled==True, body_clear==True, inter_panel_clear==True, self_collision_clear==True, zero ADAPTIVE_SOURCE_GAPS refusal."
+    },
+    {
+      "id": "WP-7",
+      "title": "Trims, Buttons, Buttonholes, Zippers & Graphics End-to-End",
+      "depends_on": ["WP-2", "WP-3", "WP-4"],
+      "plugin_hash_impact": "none",
+      "sdk_apis_count": 58,
+      "target_files": [
+        "src/marvd_mcp/hardware_bindings.py",
+        "src/marvd_mcp/adapters/hardware_graphics.py",
+        "src/marvd_mcp/workflows/hardware_graphics.py",
+        "src/marvd_mcp/domain_runtime.py",
+        "tests/test_hardware_graphics.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_hardware_graphics.py -q"
+      ],
+      "live_acceptance_gate": "5 placket button/buttonhole pairs distributed & fastened (FastenButtons == 5), front-only graphic verified via front/back 3D PNGs on MD2026.1.263, OBJ trim imported and read back."
+    },
+    {
+      "id": "WP-8",
+      "title": "Avatar, Pose, Body Measurements & Real 3D Arrangement / Landmark Provider",
+      "depends_on": ["WP-2", "WP-3"],
+      "plugin_hash_impact": "none",
+      "sdk_apis_count": 34,
+      "target_files": [
+        "src/marvd_mcp/avatar_arrange_bindings.py",
+        "src/marvd_mcp/adapters/avatar_landmarks.py",
+        "src/marvd_mcp/workflows/avatar_arrange.py",
+        "src/marvd_mcp/shared/native_semantic_arrangement.py",
+        "src/marvd_mcp/domain_runtime.py",
+        "tests/test_avatar_arrange.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_avatar_arrange.py -q"
+      ],
+      "live_acceptance_gate": "FV2.1_Mia.avt loaded, GetAvatarMeasurements + posed OBJ slices derive live landmark frames (no empty installed_landmark_frames), front/back/sleeves arranged with arrangement_clear == True pre-sim."
+    },
+    {
+      "id": "WP-9",
+      "title": "Mesh Topology, UV Packing/UDIM, Texture Baking, Full Format I/O & Concrete Garment Routes",
+      "depends_on": ["WP-5", "WP-6", "WP-7", "WP-8"],
+      "plugin_hash_impact": "none",
+      "sdk_apis_count": 23,
+      "target_files": [
+        "src/marvd_mcp/uv_mesh_bindings.py",
+        "src/marvd_mcp/workflows/uv_mesh_io.py",
+        "src/marvd_mcp/concrete_garment_routes.py",
+        "src/marvd_mcp/bootstrap.py",
+        "src/marvd_mcp/ordinary_garment_phases.py",
+        "src/marvd_mcp/native_preservation.py",
+        "tests/test_uv_mesh_io.py",
+        "tests/test_concrete_garment_routes.py"
+      ],
+      "offline_tests": [
+        "pytest tests/test_uv_mesh_io.py tests/test_concrete_garment_routes.py -q"
+      ],
+      "live_acceptance_gate": "Quad mesh verified, UDIM 1001/1002 packed with zero tile leakage, 2048px PBR maps baked, ZPRJ/ZPAC/OBJ/FBX/USD verified in MD + Blender 4.5.8 + OpenUSD, md_garment_run succeeds out-of-the-box."
+    },
+    {
+      "id": "WP-10",
+      "title": "Complex Real-Garment Qualification Benchmarks (BM-1..BM-4) & Final Release Gate",
+      "depends_on": ["WP-9"],
+      "plugin_hash_impact": "none",
+      "target_files": [
+        "scripts/run_full_garment_benchmarks_263.py"
+      ],
+      "offline_tests": [
+        "pytest -q",
+        "ruff check .",
+        "ruff format --check ."
+      ],
+      "live_acceptance_gate": "BM-1 (Tailored Collared Shirt), BM-2 (Layered Elastic+Wind), BM-3 (External Rigged Motion Cache), BM-4 (Existing User ZPRJ Non-Destructive Edit+Rollback) all PASS on MD .263 + Blender 4.5.8 + OpenUSD; marvd-mcp-doctor --strict PASS; policy_unresolved == []."
+    }
+  ]
+}

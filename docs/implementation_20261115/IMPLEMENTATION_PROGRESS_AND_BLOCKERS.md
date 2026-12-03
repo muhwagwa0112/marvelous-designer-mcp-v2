@@ -1,3 +1,7 @@
+> [!WARNING]
+> **SUPERSEDED (2026-12-03):** 이 문서의 `.237` 기준 상태 및 차단 기록은 구버전입니다.
+> 현재 MD `2026.1.263.59265` (`bb27370`) 기준 실측 상태, 639개 SDK 감사 결과, 그리고 전체 코드 수준 구현 계획(`WP-0`~`WP-10`)은 [`docs/MASTER_IMPLEMENTATION_PLAN.md`](../MASTER_IMPLEMENTATION_PLAN.md) 및 [`docs/MASTER_TASKS.json`](../MASTER_TASKS.json)을 참조하십시오.
+
 # 구현 진행 및 현재 차단 사항
 
 갱신일: 2026-11-16 (Asia/Seoul)

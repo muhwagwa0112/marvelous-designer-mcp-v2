@@ -1,3 +1,6 @@
+> [!WARNING]
+> **SUPERSEDED (2026-12-03):** 이 2026-10-03 진행 기록은 역사 아카이브입니다. 현재 MD `2026.1.263.59265` 기준 단일 코드 수준 구현 계획(`WP-0`~`WP-10`)은 [`docs/MASTER_IMPLEMENTATION_PLAN.md`](../MASTER_IMPLEMENTATION_PLAN.md) 및 [`docs/MASTER_TASKS.json`](../MASTER_TASKS.json)을 참조하십시오.
+
 # 현재 작업 — Final Candidate Work Order, 2026-10-03
 
 기준 소스는 `f5d1c9b7f36c4bbe8dfe56d5a54d551096748b62`이다. T01 consumer 입력

@@ -1,3 +1,6 @@
+> [!WARNING]
+> **SUPERSEDED (2026-12-03):** 이 문서는 역사 기록이며 실행 기준이 아닙니다. 최신 단일 코드 수준 구현 계획은 [`docs/MASTER_IMPLEMENTATION_PLAN.md`](../MASTER_IMPLEMENTATION_PLAN.md) 및 [`docs/MASTER_TASKS.json`](../MASTER_TASKS.json)을 참조하십시오.
+
 # Marvelous Designer MCP 추가 구현 계획
 
 ## 최신 구현 푸시 7fdaf57 기준

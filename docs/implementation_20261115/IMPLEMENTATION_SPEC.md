@@ -1,3 +1,6 @@
+> [!WARNING]
+> **SUPERSEDED (2026-12-03):** 이 문서는 역사 기록이며 실행 기준이 아닙니다. 최신 단일 코드 수준 구현 계획은 [`docs/MASTER_IMPLEMENTATION_PLAN.md`](../MASTER_IMPLEMENTATION_PLAN.md) 및 [`docs/MASTER_TASKS.json`](../MASTER_TASKS.json)을 참조하십시오.
+
 # Marvelous Designer MCP 코드 수정 명세
 
 최종 모델링 품질, 사람의 개입 없는 작업 진행, 중단 복구의 안정성을 함께 높이기 위한 구현 명세다. 기존의 패턴·봉제 adapter, native return 계약, checkpoint, broker, export 검증을 재사용한다. 기능을 성공으로 호출하는 것과 의도한 의상이 올바르게 완성되는 것을 각각 판정한다.
