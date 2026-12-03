@@ -225,6 +225,35 @@ class PatternTopologyRunner:
         observed_outline = self._call(
             "pattern_api", "GetPatternOutlinePoints", [pattern_index], timeout=timeout
         )
+        if not observed_outline:
+            # Observed live on MD 2026.1.263: newly created curved patterns can return []
+            # from GetPatternOutlinePoints while GetPatternInputInformation returns the JSON.
+            try:
+                raw_info = self._call(
+                    "pattern_api", "GetPatternInputInformation", [pattern_index], timeout=timeout
+                )
+            except Exception:
+                raw_info = None
+            if isinstance(raw_info, str) and raw_info.strip().startswith("{"):
+                import json as _json
+
+                try:
+                    info_obj = _json.loads(raw_info)
+                except ValueError:
+                    info_obj = None
+                if isinstance(info_obj, Mapping):
+                    extracted: list[tuple[float, float]] = []
+                    for shape in info_obj.get("ShapeList") or []:
+                        if not isinstance(shape, Mapping):
+                            continue
+                        for line in shape.get("LineList") or []:
+                            if not isinstance(line, Mapping):
+                                continue
+                            for pt in line.get("PointList") or []:
+                                if isinstance(pt, Mapping) and "x" in pt and "y" in pt:
+                                    extracted.append((float(pt["x"]), float(pt["y"])))
+                    if extracted:
+                        observed_outline = extracted
         observed_area = self._call(
             "pattern_api", "GetPatternPieceArea", [pattern_index], timeout=timeout
         )

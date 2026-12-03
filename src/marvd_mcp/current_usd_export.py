@@ -32,6 +32,8 @@ PROFILE_ID = 'usd_current'
 KIND = 'native_current_garment_usd'
 REFERENCE_ID = 'obj_export'
 REFERENCE_CALIBRATION = 'export-consumer-calibration-0ec519b8-objectives'
+REFERENCE_CALIBRATION_263 = 'md-.263-obj-9933aeb5-1399-4d3f-8aea-b95661eb1ad8'
+REFERENCE_CALIBRATIONS = frozenset({REFERENCE_CALIBRATION, REFERENCE_CALIBRATION_263})
 
 
 def install_current_usd_profile(profiles):
@@ -66,7 +68,7 @@ def _profiles(config, reference):
         and source.format == 'obj'
         and source.required_level == 'consumer'
         and (source.consumer_expectation or {}).get('kind') == 'obj_group_meshes'
-        and source.coordinates.evidence_id == REFERENCE_CALIBRATION,
+        and source.coordinates.evidence_id in REFERENCE_CALIBRATIONS,
         'CURRENT_USD_CALIBRATED_OBJ_REFERENCE_REQUIRED',
     )
     require(

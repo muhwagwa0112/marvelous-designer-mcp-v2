@@ -205,9 +205,23 @@ class _FakeVisualSession:
         fn = operation["function"]
         args = operation["args"]
         if fn == "ExportStdViewImage":
-            view_idx, out_path, width, height = args[0], Path(args[1]), args[2], args[3]
+            view_idx, out_path, scale_arg, width, height = (
+                args[0],
+                Path(args[1]),
+                args[2],
+                args[3],
+                args[4],
+            )
+            assert scale_arg == 100
             _make_png(out_path, width=width, height=height, seed=view_idx + 1)
-            return self._ok(str(out_path))
+            return self._ok(
+                json.dumps(
+                    {
+                        "imageExtension": "png",
+                        "images": [{"imagePath": str(out_path)}],
+                    }
+                )
+            )
         if fn == "ExportSnapshot3DW":
             out_path = Path(args[0])
             _make_png(out_path, width=256, height=256, seed=11)
@@ -518,3 +532,46 @@ def test_verify_image_artifact_png_paeth_and_up_and_avg_filters(tmp_path):
         assert meta["height"] == 64
         assert meta["non_blank"] is True
         assert meta["pixel_variance"] > 0.0
+
+
+def test_live_263_visual_and_mesh_regressions(tmp_path):
+    """Regressions observed live on MD 2026.1.263.59265."""
+    from marvd_mcp.shared.api_returns import evaluate_api_return
+    from marvd_mcp.workflows.uv_mesh_io import _parse_mesh_counts
+
+    # 1. NonEmptyPath must reject MD's "Failed to Save Image - ..." error string.
+    res = evaluate_api_return(
+        "Failed to Save Image - Image Path C:\\tmp\\front.png", "NonEmptyPath"
+    )
+    assert res == {"api_outcome": "failed", "reason_code": "API_REPORTED_FAILURE"}
+
+    # 2. capture_multi_view rejects "Failed to Save Image" returned by ExportStdViewImage.
+    class _FailStdViewSession(_FakeVisualSession):
+        def call(self, operation: dict[str, Any], *, timeout: float = 120.0) -> dict[str, Any]:
+            if operation["function"] == "ExportStdViewImage":
+                return self._ok(f"Failed to Save Image - Image Path {operation['args'][1]}")
+            return super().call(operation, timeout=timeout)
+
+    runner = VisualCaptureRunner(_FailStdViewSession(), output_root=tmp_path)
+    with pytest.raises(ValueError, match="VISUAL_STD_VIEW_EXPORT_FAILED"):
+        runner.capture_multi_view(["front"], width=256, height=256)
+
+    # 3. capture_pattern_2d accepts target on disk when ExportSnapshot2D returns [].
+    class _EmptyReturnSnap2DSession(_FakeVisualSession):
+        def call(self, operation: dict[str, Any], *, timeout: float = 120.0) -> dict[str, Any]:
+            if operation["function"] == "ExportSnapshot2D":
+                _make_png(Path(operation["args"][0]), width=256, height=256, seed=7)
+                return self._ok([])
+            return super().call(operation, timeout=timeout)
+
+    runner2 = VisualCaptureRunner(_EmptyReturnSnap2DSession(), output_root=tmp_path)
+    snap = runner2.capture_pattern_2d(tmp_path / "pattern_2d.png")
+    assert snap["files"] == [str((tmp_path / "pattern_2d.png").resolve())]
+
+    # 4. GetMeshCountByType live MD .263 string-keyed dict format.
+    tri_count, quad_count = _parse_mesh_counts(
+        {"Mesh Type": "Quad", "Face Count": "494", "Vertex Count": "543"}
+    )
+    assert tri_count == 0
+    assert quad_count == 494
+

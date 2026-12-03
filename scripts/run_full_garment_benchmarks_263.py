@@ -550,8 +550,15 @@ class _MockMD263Session:
         if fn == "ExportStdViewImage":
             self.render_counter += 1
             out = Path(args[1])
-            _write_synthetic_png(out, int(args[2]), int(args[3]), self.render_counter)
-            return self._ok(str(out))
+            _write_synthetic_png(out, int(args[3]), int(args[4]), self.render_counter)
+            return self._ok(
+                json.dumps(
+                    {
+                        "imageExtension": "png",
+                        "images": [{"imagePath": str(out)}],
+                    }
+                )
+            )
         if fn == "ExportSnapshot2D":
             self.render_counter += 1
             out = Path(args[0])

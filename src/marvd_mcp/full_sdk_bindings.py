@@ -94,7 +94,6 @@ BASELINE_GOVERNED_CAPABILITIES: frozenset[str] = frozenset(
         "api.pattern_api.GetSeamlinePairGroupListInPattern",
         "api.utility_api.GetAvatarProperties",
         "api.utility_api.GetEndAnimationFrame",
-        "api.utility_api.GetInternalShapeInformation",
         "api.utility_api.GetSimulationQuality",
         "api.utility_api.GetStartAnimationFrame",
     }

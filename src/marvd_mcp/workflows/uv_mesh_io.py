@@ -346,6 +346,22 @@ def _parse_mesh_counts(raw: Mapping[str, Any]) -> tuple[int, int]:
     """Extract ``(triangle_count, quad_count)`` from ``GetMeshCountByType`` dict."""
     tri_count = 0
     quad_count = 0
+    # MD 2026.1.263 live GetMeshCountByType(pattern_index) returns:
+    # {'Mesh Type': 'Triangle'|'Quad', 'Face Count': '<int>', 'Vertex Count': '<int>'}.
+    mesh_type_raw = raw.get("Mesh Type") or raw.get("mesh_type")
+    face_count_raw = raw.get("Face Count") or raw.get("face_count")
+    if isinstance(mesh_type_raw, str):
+        try:
+            faces = int(float(str(face_count_raw).strip())) if face_count_raw is not None else 0
+        except (TypeError, ValueError):
+            faces = 0
+        low_mt = mesh_type_raw.strip().lower()
+        if "quad" in low_mt:
+            quad_count += max(faces, 1 if face_count_raw is None else faces)
+        elif "tri" in low_mt:
+            tri_count += max(faces, 1 if face_count_raw is None else faces)
+        if tri_count > 0 or quad_count > 0:
+            return tri_count, quad_count
     for key, val in raw.items():
         low = str(key).strip().lower()
         try:

@@ -17,15 +17,21 @@ from ..adapters.visual import (
 from ..modal_hazards import modal_hazard
 from ..policy.paths import is_within
 
+# Measured live on MD 2026.1.219 and MD 2026.1.263.59265.
 STD_VIEW_INDICES: dict[str, int] = {
-    "front": 0,
-    "back": 1,
-    "left": 2,
-    "right": 3,
-    "top": 4,
+    "top": 0,
+    "three_quarter_left": 1,
+    "three_quarter_a": 1,
+    "front": 2,
+    "three_quarter_right": 3,
+    "three_quarter_b": 3,
+    "left": 4,
+    "side_a": 4,
     "bottom": 5,
-    "three_quarter_left": 6,
-    "three_quarter_right": 7,
+    "right": 6,
+    "side_b": 6,
+    "scene": 7,
+    "back": 8,
 }
 
 RENDER_QUALITY_PRESETS: dict[str, dict[str, Any]] = {
@@ -179,14 +185,40 @@ class VisualCaptureRunner:
                 raise ValueError(f"VISUAL_INVALID_VIEW_SPEC:{view!r}")
 
             out_path = self._require_within_root(target_dir / f"{view_label}.png", label=view_label)
+            # Measured live on MD 2026.1.219/263: arg2 is framing scale (100), arg3=width,
+            # arg4=height, arg5=transparent_bg flag. Passing 0 in arg4 fails to save.
             returned = self._call(
                 "export_api",
                 "ExportStdViewImage",
-                [view_idx, str(out_path), width, height, 0, bool(show_avatar)],
+                [view_idx, str(out_path), 100, width, height, False],
                 timeout=timeout,
             )
+            emitted_candidate: Path | str = out_path
+            if isinstance(returned, str) and returned.strip():
+                text = returned.strip()
+                if text.lower().startswith(("failed ", "failed:", "error:", "error ")):
+                    raise ValueError(f"VISUAL_STD_VIEW_EXPORT_FAILED:{view_label}:{text}")
+                if text.startswith("{"):
+                    import json as _json
+
+                    try:
+                        payload = _json.loads(text)
+                    except ValueError:
+                        payload = None
+                    if isinstance(payload, Mapping):
+                        imgs = payload.get("images")
+                        if (
+                            isinstance(imgs, list)
+                            and imgs
+                            and isinstance(imgs[0], Mapping)
+                            and isinstance(imgs[0].get("imagePath"), str)
+                            and imgs[0]["imagePath"].strip()
+                        ):
+                            emitted_candidate = imgs[0]["imagePath"].strip()
+                else:
+                    emitted_candidate = text
             emitted = self._require_within_root(
-                returned if isinstance(returned, str) and returned.strip() else out_path,
+                emitted_candidate,
                 label=f"{view_label}_returned",
             )
             verified = verify_image_artifact(emitted, min_width=64, min_height=64)
@@ -314,6 +346,10 @@ class VisualCaptureRunner:
             "export_api", "ExportSnapshot2D", [str(target), snapshot_mode], timeout=timeout
         )
         raw_paths = _flatten_paths(returned)
+        if not raw_paths and target.is_file():
+            # Observed live on MD 2026.1.263: ExportSnapshot2D writes the PNG cleanly
+            # to target on disk while returning an empty list.
+            raw_paths = [str(target)]
         if not raw_paths:
             raise ValueError("VISUAL_SNAPSHOT_2D_EMPTY")
 

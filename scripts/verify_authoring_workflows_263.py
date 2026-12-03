@@ -193,12 +193,12 @@ def workflow_arguments(
         "arrangement_context": {},
         "create_semantic_pattern": {
             "name": panel_a,
-            "width_mm": 220.0,
-            "height_mm": 320.0,
-            "origin_x_mm": 0.0,
-            "origin_y_mm": 0.0,
+            "points": [[0.0, 0.0], [220.0, 0.0], [220.0, 320.0], [0.0, 320.0]],
         },
-        "observe_pattern_binding": {"pattern_name": panel_a},
+        "observe_pattern_binding": {
+            "pattern_index": 0,
+            "expected_pattern_name": panel_a,
+        },
         "semantic_sew": {
             "source_pattern": panel_a,
             "source_edge": "right",
@@ -208,13 +208,12 @@ def workflow_arguments(
         "set_semantic_grainline": {"pattern_name": panel_a, "angle_deg": 90.0},
         "observe_semantic_arrangement": {"pattern_name": panel_a},
         "arrange_pattern": {
+            "pattern_index": 0,
             "pattern_name": panel_a,
             "arrangement_name": plate_name,
-            "offset_x": 0,
-            "offset_y": 0,
-            "offset_z": 25,
+            "position": [0, 0, 25],
             "orientation": 0,
-            "shape_style": "Curved",
+            "shape": "Curved",
         },
         "arrange_semantic_pattern": {
             "pattern_name": panel_a,
@@ -224,30 +223,35 @@ def workflow_arguments(
         "observe_material_inventory": {},
         "list_graphic_styles": {},
         "place_graphic": {
-            "pattern_name": panel_a,
+            "pattern_index": 0,
+            "expected_pattern_name": panel_a,
             "image_path": str(png_path),
-            "x_mm": 110.0,
-            "y_mm": 160.0,
-            "width_mm": 50.0,
-            "height_mm": 50.0,
+            "x": 110.0,
+            "y": 160.0,
+            "width": 50.0,
+            "height": 50.0,
+            "rotation": 0.0,
+            "z_offset": 0.0,
             "face": "front",
             "face_mapping": "MD2026.1.263",
         },
         "import_obj_trim": {
-            "obj_path": str(obj_path),
+            "path": str(obj_path),
             "scale": 1.0,
-            "load_as_trim": True,
         },
         "pattern_bounds_3d": {
-            "pattern_names": [panel_a],
-            "output_dir": str(output_root / "bounds_3d"),
+            "name_prefix": panel_a,
         },
         "simulate_for": {"steps": 4, "chunk": 4},
         "morph_patterns": {
-            "pattern_name": panel_a,
-            "point_deltas": [{"point_index": 1, "dx_mm": 5.0, "dy_mm": 0.0}],
+            "edits": [
+                {
+                    "pattern_name": panel_a,
+                    "points": [[0.0, 0.0], [225.0, 0.0], [225.0, 320.0], [0.0, 320.0]],
+                }
+            ]
         },
-        "delete_patterns": {"pattern_names": [panel_b, panel_a]},
+        "delete_patterns": {"names": [panel_b, panel_a]},
     }
     return args_map[workflow]
 

@@ -424,6 +424,12 @@ def project_workflow_result(workflow, envelope):
     """Conservatively project old dispatchers too, without erasing transport failures."""
     if workflow not in REGISTERED_WORKFLOWS or "result" not in envelope:
         return envelope
+    if (
+        envelope.get("status") == "precondition_failed"
+        and envelope.get("effect_state") == "none"
+        and envelope.get("result") is None
+    ):
+        return envelope
     normalized = normalize_workflow_result(
         workflow, envelope["result"], native_started=envelope.get("native_started", False)
     )
