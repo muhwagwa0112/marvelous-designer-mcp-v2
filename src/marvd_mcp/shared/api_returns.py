@@ -539,6 +539,30 @@ _SIGNATURES = {
 }
 
 
+def _load_md263_contracts():
+    from .md263_return_contracts import (
+        MD263_DOMAIN_VOID_ADAPTERS,
+        MD263_EXTRA_SIGNATURES,
+        MD263_SPECIAL_VOID_READBACKS,
+    )
+
+    return MD263_EXTRA_SIGNATURES, MD263_DOMAIN_VOID_ADAPTERS, MD263_SPECIAL_VOID_READBACKS
+
+
+def _merge_md263_signatures():
+    extra, _, _ = _load_md263_contracts()
+    for key, (rule, sigs) in extra.items():
+        if key not in _SIGNATURES:
+            _SIGNATURES[key] = (rule, sigs)
+        else:
+            prev_rule, prev_sigs = _SIGNATURES[key]
+            merged = tuple(dict.fromkeys((*prev_sigs, *sigs)))
+            _SIGNATURES[key] = (prev_rule, merged)
+
+
+_merge_md263_signatures()
+
+
 def resolve_return_contract(module, function, signature_text):
     """Resolve only a code-owned exact native signature, independent of call expect."""
     rule, signatures = _SIGNATURES.get((module, function), ("Unresolved", ()))
@@ -555,9 +579,231 @@ def resolve_return_contract(module, function, signature_text):
 
 
 def return_contract_available(module, function, rule):
-    return rule != "Unresolved" and (
-        rule != "VoidReadback" or (module, function) in _SETTER_READBACKS
-    )
+    if rule == "Unresolved":
+        return False
+    if rule in {"VoidReadback", "BoolOrVoidReadback"}:
+        _, domain_adapters, special_voids = _load_md263_contracts()
+        key = (module, function)
+        return key in _SETTER_READBACKS or key in domain_adapters or key in special_voids
+    return True
+
+
+def _prepare_special_void_readback(operation, kind, import_module):
+    args = operation.get("args", [])
+    kwargs = operation.get("kwargs", {})
+
+    if kind in {
+        "pattern_count_decrement",
+        "pattern_count_increment",
+        "pattern_count_zero",
+        "pattern_count_stable",
+    }:
+        pat = import_module("pattern_api")
+        before = pat.GetPatternCount()
+
+        def verify(value):
+            after = pat.GetPatternCount()
+            if kind == "pattern_count_decrement":
+                ok = value is None and type(after) is int and after == before - 1
+            elif kind == "pattern_count_increment":
+                ok = value is None and type(after) is int and after > before
+            elif kind == "pattern_count_zero":
+                ok = value is None and after == 0
+            else:
+                ok = value is None and type(after) is int and after == before
+            return {
+                "state": "passed" if ok else "failed",
+                "reason_code": None if ok else "READBACK_MISMATCH",
+                "before": before,
+                "after": after,
+            }
+
+        return verify
+
+    if kind == "arrangement_of_pattern":
+        pat = import_module("pattern_api")
+        pidx = args[0] if args else kwargs.get("arg0")
+        if type(pidx) is not int or pidx < 0:
+            raise ValueError("READBACK_TARGET_UNRESOLVED")
+        before = pat.GetArrangementOfPattern(pidx)
+
+        def verify(value):
+            after = pat.GetArrangementOfPattern(pidx)
+            ok = value is None and isinstance(after, dict)
+            return {
+                "state": "passed" if ok else "failed",
+                "reason_code": None if ok else "READBACK_MISMATCH",
+                "before": before,
+                "after": after,
+            }
+
+        return verify
+
+    if kind.startswith("pattern_bool_getter:"):
+        getter_name = kind.split(":", 1)[1]
+        pat = import_module("pattern_api")
+        pidx = args[0] if args else kwargs.get("arg0")
+        expected = args[1] if len(args) > 1 else kwargs.get("arg1")
+        if type(pidx) is not int or pidx < 0 or type(expected) is not bool:
+            raise ValueError("READBACK_TARGET_UNRESOLVED")
+        getter = getattr(pat, getter_name)
+
+        def verify(value):
+            observed = getter(pidx)
+            ok = value is None and type(observed) is bool and observed == expected
+            return {
+                "state": "passed" if ok else "failed",
+                "reason_code": None if ok else "READBACK_MISMATCH",
+                "expected": expected,
+                "observed": observed,
+            }
+
+        return verify
+
+    if kind == "avatar_count_stable":
+        exp = import_module("export_api")
+        before = exp.GetAvatarCount()
+
+        def verify(value):
+            after = exp.GetAvatarCount()
+            ok = value is None and type(after) is int and after == before
+            return {
+                "state": "passed" if ok else "failed",
+                "reason_code": None if ok else "READBACK_MISMATCH",
+                "before": before,
+                "after": after,
+            }
+
+        return verify
+
+    if kind == "avatar_properties_readback":
+        util = import_module("utility_api")
+        aidx = args[0] if args else kwargs.get("arg0")
+        if type(aidx) is not int or aidx < 0:
+            raise ValueError("READBACK_TARGET_UNRESOLVED")
+
+        def verify(value):
+            after = util.GetAvatarProperties(aidx)
+            ok = value is None and isinstance(after, dict)
+            return {
+                "state": "passed" if ok else "failed",
+                "reason_code": None if ok else "READBACK_MISMATCH",
+            }
+
+        return verify
+
+    if kind.startswith("avatar_float_getter:"):
+        import math
+
+        getter_name = kind.split(":", 1)[1]
+        util = import_module("utility_api")
+        aidx = args[0] if args else kwargs.get("arg0")
+        expected = args[1] if len(args) > 1 else kwargs.get("arg1")
+        if (
+            type(aidx) is not int
+            or aidx < 0
+            or type(expected) not in (int, float)
+            or not math.isfinite(expected)
+        ):
+            raise ValueError("READBACK_TARGET_UNRESOLVED")
+        getter = getattr(util, getter_name)
+
+        def verify(value):
+            observed = getter(aidx)
+            ok = (
+                value is None
+                and type(observed) in (int, float)
+                and math.isfinite(observed)
+                and math.isclose(observed, expected, rel_tol=1e-3, abs_tol=1e-2)
+            )
+            return {
+                "state": "passed" if ok else "failed",
+                "reason_code": None if ok else "READBACK_MISMATCH",
+                "expected": expected,
+                "observed": observed,
+            }
+
+        return verify
+
+    if kind.startswith("avatar_list_getter:"):
+        getter_name = kind.split(":", 1)[1]
+        util = import_module("utility_api")
+        aidx = args[1] if len(args) > 1 else kwargs.get("arg1")
+        if type(aidx) is not int or aidx < 0:
+            raise ValueError("READBACK_TARGET_UNRESOLVED")
+        getter = getattr(util, getter_name)
+
+        def verify(value):
+            observed = getter(aidx)
+            ok = value is None and isinstance(observed, (list, tuple))
+            return {
+                "state": "passed" if ok else "failed",
+                "reason_code": None if ok else "READBACK_MISMATCH",
+            }
+
+        return verify
+
+    if kind == "avatar_opacity_maps_readback":
+        util = import_module("utility_api")
+
+        def verify(value):
+            observed = util.GetAvatarOpacityMaps()
+            ok = value is None and isinstance(observed, (list, tuple))
+            return {
+                "state": "passed" if ok else "failed",
+                "reason_code": None if ok else "READBACK_MISMATCH",
+            }
+
+        return verify
+
+    return None
+
+
+def prepare_void_return(operation, rule, import_module):
+    """Prepare pre-mutation domain/special readbacks for VoidReadback operations.
+
+    Returns a callable ``verify(value) -> dict`` if the operation uses a pre-captured
+    readback adapter, or ``None`` when standard post-call ``verify_void_return`` applies.
+    """
+    if rule not in {"VoidReadback", "BoolOrVoidReadback"}:
+        return None
+    key = (operation.get("module"), operation.get("function"))
+    if key in _SETTER_READBACKS:
+        return None
+    _, domain_adapters, special_voids = _load_md263_contracts()
+    adapter = domain_adapters.get(key)
+    if adapter is not None:
+        from .domain_readbacks import prepare_domain_readback
+
+        try:
+            readback = prepare_domain_readback(
+                {"kind": "api", **operation}, adapter, import_module, {}
+            )
+        except Exception as error:
+            err_msg = str(error)
+            return lambda _value: {"state": "unavailable", "reason_code": err_msg}
+
+        def verify_domain(value):
+            res = readback(value)
+            matched = bool(res.get("matched"))
+            return {
+                "state": "passed" if matched else "failed",
+                "reason_code": None if matched else "READBACK_MISMATCH",
+                "adapter": adapter,
+                "changed": bool(res.get("changed", matched)),
+                "observation": res.get("observation"),
+            }
+
+        return verify_domain
+
+    special = special_voids.get(key)
+    if special is not None:
+        try:
+            return _prepare_special_void_readback(operation, special, import_module)
+        except Exception as error:
+            err_msg = str(error)
+            return lambda _value: {"state": "unavailable", "reason_code": err_msg}
+    return None
 
 
 _SETTER_READBACKS = {
@@ -584,7 +830,7 @@ _SETTER_READBACKS = {
     ("pattern_api", "SetPatternPieceGrainDirection"): (
         "GetPatternPieceGrainDirection",
         "GetPatternPieceGrainDirection(arg0: int) -> float",
-        "float",
+        "angle_mod360",
     ),
     ("pattern_api", "SetMeshTypeW"): (
         "GetMeshCountByType",
@@ -825,6 +1071,16 @@ def verify_void_return(operation, value, rule, import_module, invoke):
             and isinstance(expected, str)
             and str(observed.get("Mesh Type", "")).strip().lower() == expected.strip().lower()
         )
+    elif kind == "angle_mod360":
+        import math
+
+        good = (
+            type(observed) in (int, float)
+            and type(expected) in (int, float)
+            and math.isfinite(observed)
+            and math.isfinite(expected)
+            and abs((observed - expected + 180.0) % 360.0 - 180.0) <= 1e-4
+        )
     elif kind == "float":
         import math
 
@@ -964,6 +1220,15 @@ def evaluate_api_return(value, rule):
             else:
                 return _result("failed", "INVALID_ARTIFACT_PATH")
         return _result("success" if paths else "failed", None if paths else "EMPTY_ARTIFACT_SET")
+    if rule == "BoolOrVoidReadback":
+        if type(value) is bool:
+            return _result(
+                "success" if value else "failed",
+                None if value else "API_REPORTED_FAILURE",
+            )
+        if value is None:
+            return _result("unknown", "READBACK_REQUIRED")
+        return _result("unknown", "RETURN_TYPE_MISMATCH")
     if rule == "VoidReadback":
         if value is not None:
             return _result("unknown", "RETURN_TYPE_MISMATCH")

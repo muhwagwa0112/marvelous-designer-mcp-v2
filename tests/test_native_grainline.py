@@ -130,6 +130,12 @@ def test_semantic_grainline_requires_source_basis_and_verifies_once_under_budget
         design, api, contract=pattern_contract, source=lambda: deepcopy(identity)
     )["binding"]
     calls.clear()
+    # Installed .263 basis must never qualify an uncalibrated synthetic .149 runtime.
+    assert (
+        grain.qualify(api, pattern_contract)["reason_code"]
+        == "NATIVE_GRAINLINE_RUNTIME_UNQUALIFIED"
+    )
+    monkeypatch.setattr(grain, "installed_angle_bases", lambda: ())
     assert (
         grain.qualify(api, pattern_contract)["reason_code"]
         == "NATIVE_GRAINLINE_ANGLE_BASIS_UNQUALIFIED"

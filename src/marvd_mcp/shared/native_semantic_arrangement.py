@@ -13,7 +13,12 @@ from dataclasses import dataclass
 from . import build_qualification as builds
 from . import native_call_budget as budget_api
 from . import native_pattern_binding as binding
-from .arrangement import arrangement_catalog, select_arrangement
+from .arrangement import (
+    arrangement_catalog,
+    match_pattern_arrangement,
+    select_arrangement,
+    validate_pattern_arrangement,
+)
 from .codec import canonical_bytes, digest, loads
 
 CONTRACT = "semantic_arrangement_metadata_v1"
@@ -69,8 +74,43 @@ class InstalledLandmarkFrame:
 
 
 def installed_landmark_frames():
-    """No current ordinary avatar/frame ownership calibration is installed."""
-    return ()
+    """Installation source registry for qualified build + avatar landmark frames."""
+    result = []
+    for record, calibration in builds.feature_calibrations("arrangement_metadata_basis"):
+        selected = builds.select_build_contract(
+            "arrangement_metadata_basis",
+            executable_sha256=record.executable_sha256,
+            md_build=record.md_build,
+            python_abi=record.python_abi,
+            source=builds.source_contract(),
+        )
+        entries = calibration.get("avatars")
+        avatar_rows = entries if type(entries) is list else [calibration]
+        for row in avatar_rows:
+            landmarks_raw = row.get("landmarks_json")
+            if type(landmarks_raw) is not str:
+                landmarks_raw = canonical_bytes(row.get("landmarks", {})).decode("utf-8")
+            result.append(
+                InstalledLandmarkFrame(
+                    executable_sha256=record.executable_sha256,
+                    md_build=record.md_build,
+                    python_abi=record.python_abi,
+                    scope_sha256=str(row.get("scope_sha256") or ""),
+                    avatar_ref=row["avatar_ref"],
+                    avatar_index=row["avatar_index"],
+                    avatar_properties_sha256=row["avatar_properties_sha256"],
+                    arrangement_catalog_sha256=row["arrangement_catalog_sha256"],
+                    landmarks_json=landmarks_raw,
+                    mm_per_native_offset=row["mm_per_native_offset"],
+                    orientation_zero_degrees=row["orientation_zero_degrees"],
+                    orientation_sign=row["orientation_sign"],
+                    orientation_period_degrees=row["orientation_period_degrees"],
+                    evidence_id=record.evidence_id,
+                    validation_receipts=tuple(row["validation_receipts"]),
+                    build_qualification=selected["binding"],
+                )
+            )
+    return tuple(result)
 
 
 def _vector(value):
@@ -98,20 +138,22 @@ def _landmarks(frame):
     rows = loads(frame.landmarks_json)
     if type(rows) is not dict or not rows or len(rows) > 128:
         raise ValueError("SEMANTIC_ARRANGEMENT_LANDMARKS_INVALID")
+    required_keys = {
+        "position_mm",
+        "world_axes",
+        "offset_to_native",
+        "arrangement_index",
+        "arrangement_name",
+        "shape",
+    }
+    optional_keys = {"native_base_position", "mm_per_native_axes"}
     for name, row in rows.items():
         if (
             type(name) is not str
             or not name
             or type(row) is not dict
-            or set(row)
-            != {
-                "position_mm",
-                "world_axes",
-                "offset_to_native",
-                "arrangement_index",
-                "arrangement_name",
-                "shape",
-            }
+            or not required_keys.issubset(set(row))
+            or not set(row).issubset(required_keys | optional_keys)
             or type(row["arrangement_index"]) is not int
             or not 0 <= row["arrangement_index"] <= 16383
             or type(row["arrangement_name"]) is not str
@@ -122,27 +164,22 @@ def _landmarks(frame):
         _vector(row["position_mm"])
         _matrix(row["world_axes"])
         _matrix(row["offset_to_native"])
+        if "native_base_position" in row:
+            base_pos = row["native_base_position"]
+            if (
+                type(base_pos) is not list
+                or len(base_pos) != 3
+                or any(type(v) is not int or not -(2**31) <= v < 2**31 for v in base_pos)
+            ):
+                raise ValueError("SEMANTIC_ARRANGEMENT_LANDMARKS_INVALID")
+        if "mm_per_native_axes" in row:
+            axes_scale = _vector(row["mm_per_native_axes"])
+            if any(v <= 0 for v in axes_scale):
+                raise ValueError("SEMANTIC_ARRANGEMENT_LANDMARKS_INVALID")
     return rows
 
 
-def _qualified(load_module, pattern_contract, source):
-    records = installed_landmark_frames()
-    if not records:
-        raise ValueError("SEMANTIC_ARRANGEMENT_LANDMARK_FRAME_UNQUALIFIED")
-    unit, scope = binding._unit(pattern_contract), binding._identity(source())
-    matches = [
-        record
-        for record in records
-        if type(record) is InstalledLandmarkFrame
-        and record.scope_sha256 == digest(scope)
-        and all(
-            getattr(record, field) == unit.get(field)
-            for field in ("executable_sha256", "md_build", "python_abi")
-        )
-    ]
-    if len(matches) != 1:
-        raise ValueError("SEMANTIC_ARRANGEMENT_SOURCE_SCOPE_UNQUALIFIED")
-    frame = matches[0]
+def _validate_frame(frame, unit, load_module):
     builds.validate_feature_binding(
         "arrangement_metadata_basis",
         frame.build_qualification,
@@ -197,6 +234,47 @@ def _qualified(load_module, pattern_contract, source):
     return frame
 
 
+def _qualified_candidates(load_module, pattern_contract, source, *, avatar_ref=None):
+    records = installed_landmark_frames()
+    if not records:
+        raise ValueError("SEMANTIC_ARRANGEMENT_LANDMARK_FRAME_UNQUALIFIED")
+    unit, scope = binding._unit(pattern_contract), binding._identity(source())
+    scope_hex = digest(scope)
+    build_matches = [
+        record
+        for record in records
+        if type(record) is InstalledLandmarkFrame
+        and all(
+            getattr(record, field) == unit.get(field)
+            for field in ("executable_sha256", "md_build", "python_abi")
+        )
+    ]
+    scoped_matches = [r for r in build_matches if r.scope_sha256 == scope_hex]
+    if scoped_matches:
+        matches = scoped_matches
+    else:
+        # Build + avatar-catalog bound calibrations (scope_sha256 == "") match live
+        # scenes by exact avatar_ref, avatar_properties_sha256, and arrangement_catalog_sha256.
+        matches = [r for r in build_matches if r.scope_sha256 == ""]
+        if avatar_ref is not None:
+            matches = [r for r in matches if r.avatar_ref == avatar_ref]
+    if not matches:
+        raise ValueError("SEMANTIC_ARRANGEMENT_SOURCE_SCOPE_UNQUALIFIED")
+    validated = [_validate_frame(frame, unit, load_module) for frame in matches]
+    if len(validated) > 1 and any(frame.scope_sha256 != "" for frame in validated):
+        raise ValueError("SEMANTIC_ARRANGEMENT_SOURCE_SCOPE_UNQUALIFIED")
+    return validated
+
+
+def _qualified(load_module, pattern_contract, source, *, avatar_ref=None):
+    candidates = _qualified_candidates(
+        load_module, pattern_contract, source, avatar_ref=avatar_ref
+    )
+    if len(candidates) != 1:
+        raise ValueError("SEMANTIC_ARRANGEMENT_SOURCE_SCOPE_UNQUALIFIED")
+    return candidates[0]
+
+
 def qualify(load_module, pattern_contract, source):
     result = {
         "contract": CONTRACT,
@@ -208,15 +286,17 @@ def qualify(load_module, pattern_contract, source):
         "required_methods": REQUIRED_METHODS,
     }
     try:
-        frame = _qualified(load_module, pattern_contract, source)
+        candidates = _qualified_candidates(load_module, pattern_contract, source)
+        primary = candidates[0]
         result.update(
             available=True,
             contract_checked=True,
             reason_code=None,
-            evidence_id=frame.evidence_id,
-            avatar_ref=frame.avatar_ref,
-            scope_sha256=frame.scope_sha256,
-            landmarks=sorted(_landmarks(frame)),
+            evidence_id=primary.evidence_id,
+            avatar_ref=primary.avatar_ref if len(candidates) == 1 else None,
+            avatar_refs=sorted({frame.avatar_ref for frame in candidates}),
+            scope_sha256=primary.scope_sha256,
+            landmarks=sorted({name for frame in candidates for name in _landmarks(frame)}),
             rotation_scope="landmark_local_z_only",
             offset_scope="exact_integer_native_offsets",
             unit_binding=binding._unit(pattern_contract),
@@ -226,9 +306,15 @@ def qualify(load_module, pattern_contract, source):
     return result
 
 
-def _observation(load_module, frame, source):
+def _observation(load_module, frame_or_frames, source):
+    frames = (
+        list(frame_or_frames)
+        if isinstance(frame_or_frames, (list, tuple))
+        else [frame_or_frames]
+    )
     scope = binding._identity(source())
-    if digest(scope) != frame.scope_sha256:
+    scope_hex = digest(scope)
+    if len(frames) == 1 and frames[0].scope_sha256 and scope_hex != frames[0].scope_sha256:
         raise ValueError("SEMANTIC_ARRANGEMENT_SOURCE_CHANGED")
     avatars, utility, patterns = (
         load_module(name) for name in ("export_api", "utility_api", "pattern_api")
@@ -240,11 +326,20 @@ def _observation(load_module, frame, source):
         or type(names) is not list
         or len(names) != count
         or any(type(name) is not str for name in names)
-        or frame.avatar_index >= count
-        or names[frame.avatar_index] != frame.avatar_ref
-        or names.count(frame.avatar_ref) != 1
     ):
         raise ValueError("SEMANTIC_ARRANGEMENT_AVATAR_TARGET_CHANGED")
+    name_matches = [
+        frame
+        for frame in frames
+        if frame.avatar_index < count
+        and names[frame.avatar_index] == frame.avatar_ref
+        and names.count(frame.avatar_ref) == 1
+    ]
+    if len(name_matches) != 1:
+        raise ValueError("SEMANTIC_ARRANGEMENT_AVATAR_TARGET_CHANGED")
+    frame = name_matches[0]
+    if frame.scope_sha256 and scope_hex != frame.scope_sha256:
+        raise ValueError("SEMANTIC_ARRANGEMENT_SOURCE_CHANGED")
     properties = utility.GetAvatarProperties(frame.avatar_index)
     raw_catalog = patterns.GetArrangementList()
     catalog = arrangement_catalog(raw_catalog)
@@ -305,9 +400,9 @@ def observe(kwargs, load_module, *, pattern_contract, source, budget=None):
         start = counter.used
         if kwargs:
             raise ValueError("SEMANTIC_ARRANGEMENT_OBSERVATION_INPUT_INVALID")
-        frame = _qualified(modules, pattern_contract, source)
+        candidates = _qualified_candidates(modules, pattern_contract, source)
         result.update(
-            observation=_observation(modules, frame, source),
+            observation=_observation(modules, candidates, source),
             status="ok",
             postcondition_state="passed",
             success_scope="avatar_landmark_arrangement_metadata_readback",
@@ -407,7 +502,14 @@ def _placement_values(placement, avatar_ref, landmarks, scale, zero, sign, perio
     def multiply(matrix, vector):
         return [sum(a * b for a, b in zip(row, vector, strict=False)) for row in matrix]
 
-    native = [value / scale for value in multiply(landmark["offset_to_native"], offset)]
+    base_native = landmark.get("native_base_position", [0, 0, 0])
+    axis_scales = landmark.get("mm_per_native_axes", [scale, scale, scale])
+    native = [
+        base + (value / axis_scale)
+        for base, value, axis_scale in zip(
+            base_native, multiply(landmark["offset_to_native"], offset), axis_scales, strict=False
+        )
+    ]
     orientation = (zero + sign * rotation[2]) % period
     if any(
         abs(value - round(value)) > 1e-8 or not -(2**31) <= round(value) < 2**31
@@ -441,7 +543,12 @@ def execute(kwargs, load_module, *, pattern_contract, source, budget=None):
         start = counter.used
         if type(kwargs) is not dict or set(kwargs) != {"binding", "placement"}:
             raise ValueError("SEMANTIC_ARRANGEMENT_INPUT_INVALID")
-        frame = _qualified(modules, pattern_contract, source)
+        req_avatar = (
+            kwargs["placement"].get("avatar_ref")
+            if isinstance(kwargs["placement"], dict)
+            else None
+        )
+        frame = _qualified(modules, pattern_contract, source, avatar_ref=req_avatar)
         landmark, position, orientation, world_target = placement_values(kwargs["placement"], frame)
         previous, scope = binding.decode_binding(kwargs["binding"]), binding._identity(source())
         if not binding.matches_previous_binding(previous, source()):
@@ -461,7 +568,7 @@ def execute(kwargs, load_module, *, pattern_contract, source, budget=None):
         prior_metadata, prior_layer = api.GetArrangementOfPattern(index), api.GetPatternLayer(index)
         if type(prior_metadata) is not dict or type(prior_layer) is not int:
             raise ValueError("SEMANTIC_ARRANGEMENT_PATTERN_READBACK_INVALID")
-        arrangement_catalog([prior_metadata])
+        validate_pattern_arrangement(prior_metadata)
         catalog = binding._catalog(api)
         if (
             index >= len(catalog)
@@ -492,8 +599,8 @@ def execute(kwargs, load_module, *, pattern_contract, source, budget=None):
             if getattr(api, method)(*arguments) is not None:
                 raise ValueError("SEMANTIC_ARRANGEMENT_SET_RETURN_UNCONFIRMED")
         after_metadata, after_layer = api.GetArrangementOfPattern(index), api.GetPatternLayer(index)
-        selected = select_arrangement(
-            [after_metadata], index=landmark["arrangement_index"], name=landmark["arrangement_name"]
+        selected = match_pattern_arrangement(
+            after_metadata, index=landmark["arrangement_index"], name=landmark["arrangement_name"]
         )
         if (
             selected["ArrangementType"] != landmark["shape"]

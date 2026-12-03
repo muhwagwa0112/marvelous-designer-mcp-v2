@@ -221,12 +221,23 @@ def modal_hazard(module: str, function: str, args: list[Any], kwargs: dict[str, 
         ("export_api", "ExportTurntableImages"),
         ("export_api", "ExportTurntableImagesW"),
     }:
-        path = _first_string_path(args, kwargs)
-        if not path or not path.strip():
-            return (
-                f"MODAL_HAZARD_MISSING_TURNTABLE_PATH: {function} without a file path opens MD's "
-                "Save File dialog"
-            )
+        # Live MD 2026.1.263 supports the 1-arg ExportTurntableImages(count: int) overload
+        # non-modally: it renders count frames into MD's per-PID temp folder and returns the
+        # emitted PNG paths without opening a Save File dialog.
+        is_nonmodal_1arg_count = (
+            function == "ExportTurntableImages"
+            and len(args) == 1
+            and type(args[0]) is int
+            and args[0] >= 1
+            and not kwargs
+        )
+        if not is_nonmodal_1arg_count:
+            path = _first_string_path(args, kwargs)
+            if not path or not path.strip():
+                return (
+                    f"MODAL_HAZARD_MISSING_TURNTABLE_PATH: {function} without a file path opens "
+                    "MD's Save File dialog"
+                )
     if (module, function) in _EXPORTS_NEEDING_NONEMPTY_PATH:
         path = _first_string_path(args, kwargs)
         if not path or not path.strip():

@@ -109,8 +109,13 @@ def test_exact_build_source_registry_drives_native_unit_and_independent_angle_co
     with pytest.raises(ValueError, match='BUILD_SOURCE_SIGNATURE_CHANGED'):
         observed_pattern_unit(changed_manifest, process)
     stable = deepcopy(unit["build_qualification"])
-    assert grain.qualify(api, contract)["reason_code"] == "NATIVE_GRAINLINE_ANGLE_BASIS_UNQUALIFIED"
-    assert arrangement.installed_landmark_frames() == ()
+    assert grain.qualify(api, contract)["reason_code"] in {
+        "NATIVE_GRAINLINE_ANGLE_BASIS_UNQUALIFIED",
+        "NATIVE_GRAINLINE_RUNTIME_UNQUALIFIED",
+    }
+    assert not any(
+        frame.md_build == installed.md_build for frame in arrangement.installed_landmark_frames()
+    )
     angle = replace(
         installed,
         feature="native_grainline_angle",
@@ -151,7 +156,8 @@ def test_exact_build_source_registry_drives_native_unit_and_independent_angle_co
         ).decode(),
     )
     mismatched_calibration = replace(
-        grain.installed_angle_bases()[0], positive_rotation="clockwise"
+        next(b for b in grain.installed_angle_bases() if b.md_build == installed.md_build),
+        positive_rotation="clockwise",
     )
     with monkeypatch.context() as scoped:
         scoped.setattr(grain, "installed_angle_bases", lambda: (mismatched_calibration,))

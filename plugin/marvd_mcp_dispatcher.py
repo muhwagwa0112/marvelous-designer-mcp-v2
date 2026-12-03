@@ -755,13 +755,14 @@ def _project_change_readback(name: str, path: str | None = None) -> dict[str, An
             and scene["pattern_count"] == 0
             and type(avatars) is int
             and avatars == 0
-            and actual_path == ""
+            and actual_path in {"", "NULL"}
         )
         scope = "empty_scene_and_project_path_readback"
     else:
         verified = (
             isinstance(actual_path, str)
             and bool(actual_path)
+            and actual_path != "NULL"
             and os.path.normcase(str(Path(actual_path).resolve()))
             == os.path.normcase(str(Path(path).resolve()))
         )
@@ -1112,6 +1113,9 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
             evaluate_return=returns.evaluate_api_return,
             verify_return=lambda operation, value, rule: returns.verify_void_return(
                 operation, value, rule, importlib.import_module, _invoke_api
+            ),
+            prepare_return=lambda operation, rule: returns.prepare_void_return(
+                operation, rule, _guarded_import
             ),
         )
     if name == "simulate_for":
@@ -1774,6 +1778,7 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                     response["changed"] = request.get("risk") != "read_only"
                     response["effect_state"] = "unknown" if response["changed"] else "none"
 
+                prepared_post = None
                 if request.get("risk") != "read_only":
                     returns = _shared_module("api_returns")
                     native = getattr(
@@ -1786,6 +1791,7 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                         operation["module"], operation["function"], rule
                     ):
                         raise NativeInputError("RETURN_CONTRACT_UNAVAILABLE")
+                    prepared_post = returns.prepare_void_return(operation, rule, _guarded_import)
                 pattern_fresh_path = _pattern_export_path(request, must_exist=False)
                 value = _invoke_api(operation, before_native=entered)
                 if request.get("risk") != "read_only":
@@ -1801,9 +1807,12 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                         evaluation["api_outcome"] == "unknown"
                         and evaluation.get("reason_code") == "READBACK_REQUIRED"
                     ):
-                        post = returns.verify_void_return(
-                            operation, value, rule, _guarded_import, _invoke_api
-                        )
+                        if prepared_post is not None:
+                            post = prepared_post(value)
+                        else:
+                            post = returns.verify_void_return(
+                                operation, value, rule, _guarded_import, _invoke_api
+                            )
                         if post.get("state") == "passed":
                             evaluation = {"api_outcome": "success"}
                     response["api_outcome"] = evaluation["api_outcome"]
@@ -1814,9 +1823,21 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                         if evaluation["api_outcome"] == "failed"
                         else "not_checked"
                     )
-                    response["effect_state"] = (
-                        "applied" if evaluation["api_outcome"] == "success" else "unknown"
+                    pure_export_no_effect = (
+                        operation["module"] == "export_api"
+                        and evaluation["api_outcome"] == "failed"
+                        and evaluation.get("reason_code")
+                        in {"EMPTY_RETURN_PATH", "EMPTY_ARTIFACT_SET", "API_REPORTED_FAILURE"}
                     )
+                    response["effect_state"] = (
+                        "applied"
+                        if evaluation["api_outcome"] == "success"
+                        else "none"
+                        if pure_export_no_effect
+                        else "unknown"
+                    )
+                    if pure_export_no_effect:
+                        response["changed"] = False
                     response["reason_code"] = evaluation.get("reason_code")
             elif kind == "workflow":
                 value = _workflow(str(operation.get("workflow")), operation.get("kwargs", {}))

@@ -386,6 +386,7 @@ class VisualCaptureRunner:
         height: int = 1024,
         start_index: int = 0,
         fallback_to_std_views: bool = False,
+        allow_1arg_native: bool = True,
         timeout: float = 180.0,
     ) -> dict[str, Any]:
         """Export turntable frames and prove every frame is valid and hash-distinct."""
@@ -398,17 +399,59 @@ class VisualCaptureRunner:
 
         prefix_path = self._require_within_root(output_prefix, label="turntable_prefix")
         prefix_path.parent.mkdir(parents=True, exist_ok=True)
-        returned = self._call(
-            "export_api",
-            "ExportTurntableImagesW",
-            [str(prefix_path), count, width, height, start_index],
-            timeout=timeout,
-        )
-        raw_paths = _flatten_paths(returned)
+        try:
+            returned = self._call(
+                "export_api",
+                "ExportTurntableImagesW",
+                [str(prefix_path), count, width, height, start_index],
+                timeout=timeout,
+            )
+            raw_paths = _flatten_paths(returned)
+        except ValueError as exc:
+            if "EMPTY_ARTIFACT_SET" not in str(exc):
+                raise
+            raw_paths = []
+
         turntable_source = "native_turntable"
+        if not raw_paths and allow_1arg_native:
+            # Measured live on MD Personal 2026.1.263: 5-arg ExportTurntableImagesW returns [],
+            # whereas 1-arg ExportTurntableImages(count) natively renders N hash-distinct 360-deg
+            # 2500x2500 PNG frames into MD's per-PID temp folder. Copy (and resize if requested)
+            # into the caller's approved output_prefix directory.
+            try:
+                one_arg = self._call(
+                    "export_api",
+                    "ExportTurntableImages",
+                    [count],
+                    capability_suffix="by_count",
+                    timeout=timeout,
+                )
+                emitted_1arg = _flatten_paths(one_arg)
+            except Exception:
+                emitted_1arg = []
+            if len(emitted_1arg) == count:
+                import shutil
+
+                copied: list[str] = []
+                stem = prefix_path.stem or "turntable"
+                for idx, src_str in enumerate(emitted_1arg):
+                    src_file = Path(src_str)
+                    verified_src = verify_image_artifact(src_file, min_width=64, min_height=64)
+                    dst_file = prefix_path.parent / f"{stem}_{start_index + idx:03d}.png"
+                    if verified_src["width"] != width or verified_src["height"] != height:
+                        from PIL import Image
+
+                        with Image.open(src_file) as img:
+                            resized = img.resize((width, height), Image.Resampling.LANCZOS)
+                            resized.save(dst_file, format="PNG")
+                    else:
+                        shutil.copy2(src_file, dst_file)
+                    copied.append(str(dst_file))
+                raw_paths = copied
+                turntable_source = "native_turntable_1arg"
+
         if not raw_paths and fallback_to_std_views and count <= 8:
-            # Observed live on MD Personal 2026.1.263: ExportTurntableImagesW can return []
-            # while ExportStdViewImage succeeds across all 8 distinct standard camera angles.
+            # Secondary fallback if both native turntable overloads are unavailable.
             std_views = [
                 "front",
                 "three_quarter_left",
@@ -480,6 +523,9 @@ class VisualCaptureRunner:
         quality_preset: str = "preview",
         max_render_time: float = 30.0,
         render_overrides: Mapping[str, Any] | None = None,
+        auto_zcmr_from_3d_window: bool = False,
+        view_point: int | str | None = None,
+        fallback_to_snapshot_3d: bool = False,
         timeout: float = 180.0,
     ) -> dict[str, Any]:
         """Configure bounded RenderPropertyOptions, run offline raytrace, verify output PNG."""
@@ -500,37 +546,100 @@ class VisualCaptureRunner:
         )
         self._call("utility_api", "SetRenderingProperties", [render_options], timeout=timeout)
 
+        render_source = "raytraced_custom_view"
+        generated_zcmr: Path | None = None
+        returned: Any = ""
+
+        def _call_render(fn: str, args: list[Any], *, suffix: str | None = None) -> Any:
+            try:
+                return self._call("export_api", fn, args, capability_suffix=suffix, timeout=timeout)
+            except ValueError as exc:
+                if "EMPTY_RETURN_PATH" in str(exc):
+                    return ""
+                raise
+
         if zcmr_path is not None:
             cam_path = Path(zcmr_path)
             if not str(cam_path).strip():
                 raise ValueError("VISUAL_ZCMR_PATH_EMPTY")
-            returned = self._call(
-                "export_api",
+            render_source = "raytraced_zcmr"
+            returned = _call_render(
                 "ExportRenderingImageForZcmrFile",
                 [str(target), str(cam_path), colorway_index],
-                timeout=timeout,
             )
         elif custom_view_name is not None:
             if not isinstance(custom_view_name, str) or not custom_view_name.strip():
                 raise ValueError("VISUAL_CUSTOM_VIEW_NAME_EMPTY")
-            returned = self._call(
-                "export_api",
+            returned = _call_render(
                 "ExportRenderingImageForCustomView",
                 [str(target), custom_view_name, colorway_index],
-                capability_suffix="by_name",
-                timeout=timeout,
+                suffix="by_name",
             )
         else:
             if type(camera_index) is not int or camera_index < 0:
                 raise ValueError("VISUAL_CAMERA_INDEX_INVALID")
-            returned = self._call(
-                "export_api",
+            returned = _call_render(
                 "ExportRenderingImageForCustomView",
                 [str(target), camera_index, colorway_index],
-                timeout=timeout,
             )
 
+        if (
+            not (isinstance(returned, str) and returned.strip())
+            and not target.is_file()
+            and auto_zcmr_from_3d_window
+            and zcmr_path is None
+            and custom_view_name is None
+        ):
+            if view_point is not None:
+                vp_idx = (
+                    STD_VIEW_INDICES[view_point]
+                    if isinstance(view_point, str) and view_point in STD_VIEW_INDICES
+                    else int(view_point)
+                )
+                self._call("utility_api", "SetViewPoint", [vp_idx], timeout=timeout)
+                self._call("utility_api", "SetZoomView", [], timeout=timeout)
+            auto_cam = target.parent / f".{target.stem}_auto.zcmr"
+            gen_res = self._call(
+                "export_api",
+                "GenerateZcmrFrom3DWindow",
+                [str(auto_cam), False],
+                timeout=timeout,
+            )
+            gen_paths = _flatten_paths(gen_res)
+            if gen_paths and Path(gen_paths[0]).is_file():
+                generated_zcmr = Path(gen_paths[0])
+                render_source = "raytraced_generated_zcmr"
+                returned = _call_render(
+                    "ExportRenderingImageForZcmrFile",
+                    [str(target), str(generated_zcmr), colorway_index],
+                )
+
         if not (isinstance(returned, str) and returned.strip()) and not target.is_file():
+            if fallback_to_snapshot_3d:
+                vp_int = (
+                    STD_VIEW_INDICES[view_point]
+                    if isinstance(view_point, str) and view_point in STD_VIEW_INDICES
+                    else view_point
+                )
+                snap = self.capture_snapshot_3d(target, view_point=vp_int, timeout=timeout)
+                first_file = snap["files"][0]
+                return {
+                    "mode": "render_raytraced",
+                    "render_source": "viewport_snapshot_fallback",
+                    "file": first_file,
+                    "sha256": snap["sha256"][first_file],
+                    "dimensions": snap["dimensions"][first_file],
+                    "quality_preset": quality_preset,
+                    "render_options": render_options,
+                    "artifact": snap["artifacts"][0],
+                }
+            if generated_zcmr is not None or zcmr_path is not None:
+                raise ValueError(
+                    "VISUAL_RAYTRACE_UNAVAILABLE_IN_EDITION: ExportRenderingImageForZcmrFile "
+                    "returned empty even with a valid .zcmr camera (MD Personal omits offline "
+                    "V-Ray raytracing; pass fallback_to_snapshot_3d=True or use snapshot_3d/"
+                    "multi_view)"
+                )
             if zcmr_path is None:
                 try:
                     cv_info = self._call(
@@ -552,6 +661,7 @@ class VisualCaptureRunner:
         verified = verify_image_artifact(emitted, min_width=64, min_height=64)
         return {
             "mode": "render_raytraced",
+            "render_source": render_source,
             "file": verified["path"],
             "sha256": verified["sha256"],
             "dimensions": {"width": verified["width"], "height": verified["height"]},

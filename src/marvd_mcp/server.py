@@ -571,6 +571,11 @@ def create_server(
         end_frame: int = 30,
         fps: int = 30,
         show_avatar: bool = True,
+        fallback_to_std_views: bool = True,
+        custom_view_name: str | None = None,
+        zcmr_path: str | None = None,
+        auto_zcmr_from_3d_window: bool = True,
+        fallback_to_snapshot_3d: bool = False,
         pid: int | None = None,
         timeout: float = 120.0,
     ) -> dict[str, Any]:
@@ -618,7 +623,7 @@ def create_server(
                     fields = value.get("fields") or {}
                     return {
                         "$type": value["type"],
-                        **{k: _adapt_v4_to_v2(v) for k, v in fields.items()},
+                        "fields": {k: _adapt_v4_to_v2(v) for k, v in fields.items()},
                     }
                 if tag == "enum":
                     return value.get("value", value.get("name"))
@@ -674,13 +679,18 @@ def create_server(
                     count=count,
                     width=width,
                     height=height,
+                    fallback_to_std_views=fallback_to_std_views,
                     timeout=timeout,
                 )
             elif mode == "render":
                 result = runner.render_raytraced(
                     out_root / "render.png",
                     camera_index=camera_index,
+                    custom_view_name=custom_view_name,
+                    zcmr_path=zcmr_path,
                     max_render_time=max_render_time,
+                    auto_zcmr_from_3d_window=auto_zcmr_from_3d_window,
+                    fallback_to_snapshot_3d=fallback_to_snapshot_3d,
                     timeout=timeout,
                 )
             else:

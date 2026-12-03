@@ -911,4 +911,19 @@ Preserve these exact spellings in all bindings (never "autocorrect" them):
 
 ---
 
+## 5. Remaining-Boundary Closeout Addendum (MD `2026.1.263.59265` Live-Verified)
+
+All remaining boundaries identified after WP-0..WP-10 live verification have been empirically measured, resolved, and verified against live MD Personal `2026.1.263.59265`:
+
+1. **Full WP-2..WP-9 Authoring Return-Contract Bridge (`648/648`):** Added `shared/md263_return_contracts.py` and wired pre-mutation `prepare_void_return` + `domain_readbacks.py` into `authoring_batch.py` and `plugin/marvd_mcp_dispatcher.py` so every compiled WP-2..WP-9 binding executes cleanly in ordinary authoring mode (`0` `RETURN_CONTRACT_UNAVAILABLE`). Also prevented failed pure-export calls (`export_api` returning `""`/`[]`) from marking `effect_state="unknown"` and locking broker sessions.
+2. **Visual `.263` Native 1-Arg Turntable & Raytrace Edition Diagnostics:**
+   - Live-verified that 1-arg `export_api.ExportTurntableImages(count: int) -> List[str]` runs **non-modally** on MD Personal `.263` (~1.6 s for 4 frames) and emits `N` hash-distinct `2500x2500` 360-degree PNGs into MD's per-PID temp folder (`modal_hazards.py` updated to allow 1-arg positive `int`, `visual_bindings.py` updated to `478` unique SDK functions, `VisualCaptureRunner.capture_turntable` copies & resizes to approved output root with `turntable_source="native_turntable_1arg"`).
+   - Live-verified `GenerateZcmrFrom3DWindow` + `ExportRenderingImageForZcmrFile` (0 V-Ray/Chaos DLLs in MD Personal) -> surfaces actionable `VISUAL_RAYTRACE_UNAVAILABLE_IN_EDITION` and supports opt-in `fallback_to_snapshot_3d=True`.
+   - Fixed `server.py::_adapt_v4_to_v2` to emit nested `{"$type": ..., "fields": {...}}` DTOs and updated `domain_readbacks.py` for MD Personal `GetViewPoint() == -1`.
+3. **Phase 2 (`set_semantic_grainline`) Live-Calibrated & Verified:** Measured UV-vs-pattern least-squares fit (`<= 5e-6 deg` error across `0°, 30°, 90°, 180°, 270°`): `zero_axis=[0.0, 1.0]`, `positive_rotation="counterclockwise"`, `period_degrees=360`. Registered in `shared/installed_physical_calibration.json`, added `angle_mod360` readback in `api_returns.py`/`domain_readbacks.py`, and live-verified `workflow.set_semantic_grainline` (`vector=[-1,0] -> 90°`, `vector=[1,1] -> 315°`, `status=ok`, `postcondition_state=passed`).
+4. **Phase 3 (`observe_semantic_arrangement` & `arrange_semantic_pattern`) Live-Calibrated & Verified:** Measured 10 core 3D OBJ landmark frames each on both `FV2.1_Mia.avt` (`Mara_09_eye_Joint`, `110` plates) and `MV2.1_Luka.avt` (`MV2_Thomas_1_eye_Joint`, `110` plates), with `mm_per_native_offset=2.0`, `orientation_zero_degrees=180.0`, `orientation_sign=-1`, and per-landmark `native_base_position`. Fixed live MD `.263` 6-field `GetArrangementOfPattern` schema (no `ArrangementIndex`) in `shared/arrangement.py`, `shared/native_semantic_arrangement.py`, and `semantic_phase_handlers.py`, plus MD `.263`'s `"NULL"` unsaved project path sentinel in `plugin/marvd_mcp_dispatcher.py::_project_change_readback`. Live-verified `observe_semantic_arrangement` (Mia & Luka), `arrange_semantic_pattern` (`front_chest`, `offset_mm=[0,0,20] -> [50,75,60]`, `status=ok`, `postcondition_state=passed`), and `workflow.new_project` (`status=ok`, `postcondition_state=passed`).
+5. **Phase 4 (`NativeBootstrap` V4.1 & Desktop Isolation Diagnostics):** Added `shared/desktop.py`, `NATIVE_BOOTSTRAP_DESKTOP_ISOLATED` (`native_runtime.py`), `DESKTOP_ISOLATED` (`ipc.py`), and reproducible interactive-desktop smoke script `scripts/smoke_native_bootstrap_263.py` (with automatic `pluginSettings.json` SHA-256 backup/restore; dry-run verified).
+
+---
+
 *Machine-readable task graph: [MASTER_TASKS.json](MASTER_TASKS.json)*

@@ -259,7 +259,7 @@ def _placement_projection(measurement, context, plan, requested, frame, descript
 
 
 def arrange(parent, plan, context, installed_bundle):
-    from marvd_mcp.shared.arrangement import select_arrangement
+    from marvd_mcp.shared.arrangement import match_pattern_arrangement
     from marvd_mcp.shared.native_semantic_arrangement import (
         EXPORT_SIGNATURES,
         PATTERN_SIGNATURES,
@@ -387,8 +387,8 @@ def arrange(parent, plan, context, installed_bundle):
             [index],
         )
         sources.append(source)
-        observed = select_arrangement(
-            [metadata], index=landmark["arrangement_index"], name=landmark["arrangement_name"]
+        observed = match_pattern_arrangement(
+            metadata, index=landmark["arrangement_index"], name=landmark["arrangement_name"]
         )
         _require(
             observed["ArrangementType"] == landmark["shape"]

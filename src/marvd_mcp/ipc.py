@@ -531,6 +531,17 @@ class DispatcherClient:
                 if info is not None:
                     return info
             age = time.time() - float(previous.get("heartbeat") or 0)
+            from .shared.desktop import is_isolated_desktop
+            from .shared.pump_protocol import FRESH_SECONDS, _window_matches
+
+            isolated, desktop_name = is_isolated_desktop()
+            if isolated and age <= FRESH_SECONDS and not _window_matches(previous):
+                raise RuntimeError(
+                    f"DESKTOP_ISOLATED:{desktop_name}: resident pump heartbeat is fresh "
+                    f"({age:.1f} s old), but caller runs on isolated desktop {desktop_name!r} "
+                    "and cannot inspect/wake MD's pump HWND on WinSta0\\Default. "
+                    "Run from the interactive desktop or through the MCP server on Default."
+                )
             raise RuntimeError(
                 f"NATIVE_BUSY: MD's UI thread has not serviced the resident pump for {age:.0f} s "
                 "(a long MD operation, loading or simulation is running); nothing was sent. "

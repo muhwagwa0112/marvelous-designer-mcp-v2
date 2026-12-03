@@ -281,6 +281,7 @@ def execute(
     return_contracts=None,
     evaluate_return=None,
     verify_return=None,
+    prepare_return=None,
 ):
     """invoke(operation) runs one native call; serialize(value) makes it JSON-safe."""
     compiled = compile_batch(kwargs.get("calls"), return_contracts)
@@ -334,15 +335,17 @@ def execute(
             hazard = _hazard(call.get("module"), call.get("function"), args)
             if hazard:
                 raise ValueError(hazard)
+            op = {
+                "module": call.get("module"),
+                "function": call.get("function"),
+                "args": args,
+                "kwargs": kw,
+            }
+            prepared_post = None
+            if prepare_return is not None and cid in contracts:
+                prepared_post = prepare_return(op, contracts[cid])
             invoking = True
-            value = invoke(
-                {
-                    "module": call.get("module"),
-                    "function": call.get("function"),
-                    "args": args,
-                    "kwargs": kw,
-                }
-            )
+            value = invoke(op)
             attempted = True
             invoking = False
             values[cid] = value
@@ -359,18 +362,16 @@ def execute(
                     if isinstance(evaluation, dict)
                     else evaluation.reason_code
                 )
-                if outcome == "unknown" and code == "READBACK_REQUIRED" and verify_return:
+                if (
+                    outcome == "unknown"
+                    and code == "READBACK_REQUIRED"
+                    and (prepared_post is not None or verify_return)
+                ):
                     try:
-                        post = verify_return(
-                            {
-                                "module": call["module"],
-                                "function": call["function"],
-                                "args": args,
-                                "kwargs": kw,
-                            },
-                            value,
-                            contracts[cid],
-                        )
+                        if prepared_post is not None:
+                            post = prepared_post(value)
+                        else:
+                            post = verify_return(op, value, contracts[cid])
                     except Exception as error:
                         post = {"state": "unavailable", "error": str(error)}
                     entry["postcondition"] = post

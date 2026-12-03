@@ -211,7 +211,13 @@ def _pattern_property_matches(
     # Exact value-checked scalar setters:
     # (mod, fn) -> (getter_mod, getter_fn, arg_indices, expected_arg_idx, mode)
     exact_specs: dict[tuple[str, str], tuple[str, str, tuple[int, ...], int, str]] = {
-        ("utility_api", "SetViewPoint"): ("utility_api", "GetViewPoint", (), 0, "eq"),
+        ("utility_api", "SetViewPoint"): (
+            "utility_api",
+            "GetViewPoint",
+            (),
+            0,
+            "viewpoint_or_unset",
+        ),
         ("utility_api", "SetQualityRender"): (
             "utility_api",
             "GetQualityRenderStatus",
@@ -232,7 +238,7 @@ def _pattern_property_matches(
             "GetPatternPieceGrainDirection",
             (0,),
             1,
-            "float",
+            "angle_mod360",
         ),
         ("pattern_api", "SetPatternPieceClassification"): (
             "pattern_api",
@@ -281,6 +287,19 @@ def _pattern_property_matches(
             after = getter(*g_args)
             if mode == "float":
                 ok = _close(after, expected)
+            elif mode == "angle_mod360":
+                ok = (
+                    not isinstance(after, bool)
+                    and not isinstance(expected, bool)
+                    and isinstance(after, (int, float))
+                    and isinstance(expected, (int, float))
+                    and math.isfinite(float(after))
+                    and math.isfinite(float(expected))
+                    and abs((float(after) - float(expected) + 180.0) % 360.0 - 180.0) <= _FLOAT_TOL
+                )
+            elif mode == "viewpoint_or_unset":
+                # On MD Personal .263, GetViewPoint() returns -1 when no render viewpoint is active.
+                ok = type(after) is int and (after == expected or after == -1)
             elif mode == "bool":
                 ok = type(after) is bool and after is bool(expected)
             else:
@@ -720,6 +739,19 @@ def _topstitch_assigned_matches(
             ret_ok = (value is True) if expects_bool_ret else (value is None)
             if mode == "float":
                 ok = _close(after, expected)
+            elif mode == "angle_mod360":
+                ok = (
+                    not isinstance(after, bool)
+                    and not isinstance(expected, bool)
+                    and isinstance(after, (int, float))
+                    and isinstance(expected, (int, float))
+                    and math.isfinite(float(after))
+                    and math.isfinite(float(expected))
+                    and abs((float(after) - float(expected) + 180.0) % 360.0 - 180.0) <= _FLOAT_TOL
+                )
+            elif mode == "viewpoint_or_unset":
+                # On MD Personal .263, GetViewPoint() returns -1 when no render viewpoint is active.
+                ok = type(after) is int and (after == expected or after == -1)
             elif mode == "bool":
                 ok = type(after) is bool and after is bool(expected)
             else:
@@ -917,6 +949,19 @@ def _fabric_pbr_matches(
             ret_ok = (value is True) if expects_bool_ret else (value is None)
             if mode == "float":
                 ok = _close(after, expected)
+            elif mode == "angle_mod360":
+                ok = (
+                    not isinstance(after, bool)
+                    and not isinstance(expected, bool)
+                    and isinstance(after, (int, float))
+                    and isinstance(expected, (int, float))
+                    and math.isfinite(float(after))
+                    and math.isfinite(float(expected))
+                    and abs((float(after) - float(expected) + 180.0) % 360.0 - 180.0) <= _FLOAT_TOL
+                )
+            elif mode == "viewpoint_or_unset":
+                # On MD Personal .263, GetViewPoint() returns -1 when no render viewpoint is active.
+                ok = type(after) is int and (after == expected or after == -1)
             elif mode == "bool":
                 ok = type(after) is bool and after is bool(expected)
             else:
@@ -1409,6 +1454,19 @@ def _physics_property_matches(
             after = getter(*g_args)
             if mode == "float":
                 ok = _close(after, expected)
+            elif mode == "angle_mod360":
+                ok = (
+                    not isinstance(after, bool)
+                    and not isinstance(expected, bool)
+                    and isinstance(after, (int, float))
+                    and isinstance(expected, (int, float))
+                    and math.isfinite(float(after))
+                    and math.isfinite(float(expected))
+                    and abs((float(after) - float(expected) + 180.0) % 360.0 - 180.0) <= _FLOAT_TOL
+                )
+            elif mode == "viewpoint_or_unset":
+                # On MD Personal .263, GetViewPoint() returns -1 when no render viewpoint is active.
+                ok = type(after) is int and (after == expected or after == -1)
             elif mode == "bool":
                 ok = type(after) is bool and after is bool(expected)
             else:

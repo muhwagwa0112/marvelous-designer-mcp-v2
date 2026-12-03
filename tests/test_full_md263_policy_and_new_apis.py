@@ -165,6 +165,7 @@ def test_full_md263_bindings_union_strict_and_expanded_coverage():
         "api.pattern_api.GetPatternToAvatarMeasureByAvatar",
         "api.pattern_api.GetPatternToAvatarMeasureByMeasures",
         "api.pattern_api.GetPatternToAvatarMeasureByPatterns",
+        "api.export_api.ExportTurntableImages.by_count",
     ):
         assert required_cap in merged, f"missing {required_cap}"
 
@@ -173,7 +174,7 @@ def test_full_md263_bindings_union_strict_and_expanded_coverage():
     assert "destructive" in merged["api.pattern_api.ConvertPatternJSONToCPX"]["effects"]
     assert "destructive" in merged["api.utility_api.NewProject"]["effects"]
     if is_real:
-        assert summary["unique_sdk_functions"] == 477
+        assert summary["unique_sdk_functions"] == 478
 
 
 def test_prepare_final_policy_installs_all_15_domains_and_passes_plugin_admission(tmp_path, plugin):

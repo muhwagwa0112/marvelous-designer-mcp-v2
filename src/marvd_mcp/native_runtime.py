@@ -437,6 +437,12 @@ class NativeBridge:
 
         win32gui.EnumWindows(collect, None)
         if len(windows) != 1:
+            if not windows:
+                from .shared.desktop import is_isolated_desktop
+
+                isolated, desktop_name = is_isolated_desktop()
+                if isolated:
+                    raise BootstrapMismatch(f"NATIVE_BOOTSTRAP_DESKTOP_ISOLATED:{desktop_name}")
             raise BootstrapMismatch("NATIVE_BOOTSTRAP_OWNER_WINDOW_REQUIRED")
         if not win32gui.IsWindowEnabled(windows[0]):
             # A modal/startup window can disable the correct GUI owner. Report

@@ -270,6 +270,18 @@ VISUAL_SPECS: tuple[BindingSpec, ...] = (
     ),
     BindingSpec(
         module="export_api",
+        function="ExportTurntableImages",
+        signature="ExportTurntableImages(arg0: int) -> List[str]",
+        effects=("scene_read", "file_write"),
+        return_rule="ArtifactSet",
+        required_postconditions=("visual_artifact_written",),
+        postcondition_adapter="visual_artifact_written",
+        validators=({"argument": "arg0", "minimum": 1, "maximum": 360},),
+        capability_suffix="by_count",
+        scope="Export native 1-arg N-frame turntable image sequence (works on MD Personal .263).",
+    ),
+    BindingSpec(
+        module="export_api",
         function="ExportTurntableVideoW",
         signature="ExportTurntableVideoW(arg0: str) -> str",
         effects=("scene_read", "file_write"),

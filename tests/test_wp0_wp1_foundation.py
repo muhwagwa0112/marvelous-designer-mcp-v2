@@ -143,8 +143,15 @@ def test_wp1a_modal_hazards_cover_v2_and_v4_envelopes():
     )
     assert modal_hazard("export_api", "ExportSnapshot3DW", ["C:/out/s.png"], {}) is None
 
+    assert modal_hazard("export_api", "ExportTurntableImages", [8], {}) is None
     assert "MODAL_HAZARD_MISSING_TURNTABLE_PATH" in modal_hazard(
-        "export_api", "ExportTurntableImages", [8], {}
+        "export_api", "ExportTurntableImages", [], {}
+    )
+    assert "MODAL_HAZARD_MISSING_TURNTABLE_PATH" in modal_hazard(
+        "export_api", "ExportTurntableImages", ["", 8], {}
+    )
+    assert "MODAL_HAZARD_MISSING_TURNTABLE_PATH" in modal_hazard(
+        "export_api", "ExportTurntableImagesW", ["", 8], {}
     )
     assert "MODAL_HAZARD_MISSING_USD_OPTIONS" in modal_hazard(
         "export_api", "ExportUSDW", ["C:/out/a.usd", {"$type": "ImportExportOption"}], {}
