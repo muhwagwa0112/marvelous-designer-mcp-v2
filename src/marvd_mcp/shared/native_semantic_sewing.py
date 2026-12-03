@@ -366,19 +366,18 @@ def _target(raw, bindings, api, pattern_contract, source):
         raise ValueError("SEWING_INTERVAL_INVALID")
     if interval != [0.0, 1.0]:
         raise ValueError("PARTIAL_SEWING_NATIVE_EFFECT_UNQUALIFIED")
+    decoded_bindings = [binding.decode_binding(item) for item in bindings]
     matches = list(
         {
             digest(item): item
-            for item in bindings
+            for item in decoded_bindings
             if type(item) is dict and item.get("panel_id") == raw["pattern_id"]
         }.values()
     )
     if len(matches) != 1:
         raise ValueError("SEMANTIC_SEWING_BINDING_UNRESOLVED")
     previous = matches[0]
-    if binding._identity(previous) != binding._identity(source()) or previous.get(
-        "observation_sha256"
-    ) != digest({key: value for key, value in previous.items() if key != "observation_sha256"}):
+    if not binding.matches_previous_binding(previous, source()):
         raise ValueError("SEMANTIC_SEWING_BINDING_STALE")
     paths = previous.get("design_paths")
     observed = binding.observe(

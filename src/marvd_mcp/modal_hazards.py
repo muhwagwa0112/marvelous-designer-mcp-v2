@@ -248,6 +248,16 @@ def modal_hazard(module: str, function: str, args: list[Any], kwargs: dict[str, 
                 f"{expected_option} to avoid MD's blocking import dialog"
             )
     for value in list(args) + list(kwargs.values()):
+        if isinstance(value, dict) and isinstance(value.get("$type"), str):
+            type_name = value["$type"]
+            if type_name not in {"bytes", "ndarray", "tuple"} and "$repr" not in value:
+                extra_keys = sorted(k for k in value if k not in {"$type", "fields"})
+                if extra_keys:
+                    return (
+                        f"MODAL_HAZARD_UNNESTED_OPTION_FIELDS: {type_name} fields must be "
+                        f"nested under 'fields' (unexpected top-level keys: {extra_keys}); "
+                        "flat keys would otherwise be ignored by the dispatcher"
+                    )
         if _option_type_name(value) == "ExportTechpackOption":
             fields = value.get("fields") or {}
             if fields.get("m_bShowModalProgressBar") is True:

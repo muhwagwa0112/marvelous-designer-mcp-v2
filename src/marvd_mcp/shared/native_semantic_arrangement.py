@@ -443,13 +443,8 @@ def execute(kwargs, load_module, *, pattern_contract, source, budget=None):
             raise ValueError("SEMANTIC_ARRANGEMENT_INPUT_INVALID")
         frame = _qualified(modules, pattern_contract, source)
         landmark, position, orientation, world_target = placement_values(kwargs["placement"], frame)
-        previous, scope = kwargs["binding"], binding._identity(source())
-        if (
-            type(previous) is not dict
-            or binding._identity(previous) != scope
-            or previous.get("observation_sha256")
-            != digest({k: v for k, v in previous.items() if k != "observation_sha256"})
-        ):
+        previous, scope = binding.decode_binding(kwargs["binding"]), binding._identity(source())
+        if not binding.matches_previous_binding(previous, source()):
             raise ValueError("SEMANTIC_ARRANGEMENT_BINDING_STALE")
         api = modules("pattern_api")
         design = {

@@ -249,6 +249,9 @@ def _catalog(api, *, expected_count=None):
     return names
 
 
+_JS_MAX_SAFE_INT = (1 << 53) - 1
+
+
 def _identity(value):
     if (
         type(value) is not dict
@@ -270,6 +273,73 @@ def _identity(value):
             }
         )
     )
+
+
+def decode_binding(raw):
+    """Accept either a binding dict or an opaque canonical JSON binding_token string."""
+    if type(raw) is dict:
+        return raw
+    if type(raw) is str and raw.strip():
+        try:
+            parsed = loads(raw)
+        except Exception:
+            return None
+        return parsed if type(parsed) is dict else None
+    return None
+
+
+def matches_previous_binding(previous, live_source) -> bool:
+    """Verify a returned pattern binding matches live scope and observation_sha256.
+
+    Windows FILETIME process_start_time values are 18-digit integers (> 2^53 - 1)
+    that JavaScript/JSON MCP clients round to the nearest IEEE-754 float64 when
+    echoed back across tool boundaries. When pid and the 128-bit
+    plugin_session_nonce match identically and the echoed process_start_time is
+    the exact float64 rounding (or exact decimal string) of the live value,
+    restore the exact live integer and verify observation_sha256 against it.
+    Forging or tampering still fails SHA-256 verification identically.
+    """
+    if type(previous) is not dict:
+        return False
+    expected_sha = previous.get("observation_sha256")
+    if type(expected_sha) is not str or not expected_sha:
+        return False
+    scope = _identity(live_source)
+    candidate = previous
+    try:
+        prev_identity = _identity(previous)
+    except ValueError:
+        prev_identity = None
+    if prev_identity != scope:
+        prev_inst = previous.get("instance")
+        live_inst = scope["instance"]
+        live_pst = live_inst.get("process_start_time")
+        prev_pst = prev_inst.get("process_start_time") if type(prev_inst) is dict else None
+        if (
+            type(prev_inst) is dict
+            and type(live_pst) is int
+            and live_pst > _JS_MAX_SAFE_INT
+            and prev_inst.get("pid") == live_inst.get("pid")
+            and type(live_inst.get("plugin_session_nonce")) is str
+            and bool(live_inst.get("plugin_session_nonce"))
+            and prev_inst.get("plugin_session_nonce") == live_inst.get("plugin_session_nonce")
+            and (
+                (type(prev_pst) is int and float(prev_pst) == float(live_pst))
+                or (type(prev_pst) is float and prev_pst == float(live_pst))
+                or (type(prev_pst) is str and prev_pst == str(live_pst))
+            )
+        ):
+            restored_inst = {**prev_inst, "process_start_time": live_pst}
+            candidate = {**previous, "instance": restored_inst}
+            try:
+                if _identity(candidate) != scope:
+                    return False
+            except ValueError:
+                return False
+        else:
+            return False
+    body = {key: value for key, value in candidate.items() if key != "observation_sha256"}
+    return expected_sha == digest(body)
 
 
 def _design(kwargs):
@@ -445,6 +515,7 @@ def observe(kwargs, api, *, contract, source, budget=None, expected_catalog=None
             postcondition_state="passed",
             success_scope="semantic_edge_readback",
             binding=binding,
+            binding_token=canonical_bytes(binding).decode("utf-8"),
         )
     except (
         ValueError,
@@ -585,6 +656,7 @@ def create(kwargs, api, *, contract, source, budget=None):
             success_scope="semantic_pattern_creation_readback",
             pattern_index=value,
             binding=observed["binding"],
+            binding_token=observed["binding_token"],
         )
     except Exception as error:
         result.update(

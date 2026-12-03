@@ -278,6 +278,17 @@ def _decode(value: Any) -> Any:
     if type_name:
         if not isinstance(type_name, str) or type_name.startswith("_"):
             raise ValueError("Invalid option type")
+        extra_keys = sorted(k for k in value if k not in {"$type", "fields"})
+        if extra_keys:
+            if "fields" in value:
+                raise ValueError(
+                    f"Ambiguous {type_name} payload: unexpected top-level keys {extra_keys} "
+                    "alongside 'fields'"
+                )
+            raise ValueError(
+                f"{type_name} fields must be nested under 'fields' "
+                f"(unexpected top-level keys: {extra_keys})"
+            )
         module = importlib.import_module(OPTION_MODULE)
         option_type = getattr(module, type_name, None)
         if option_type is None or not callable(option_type):

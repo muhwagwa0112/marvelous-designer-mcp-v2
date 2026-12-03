@@ -44,3 +44,27 @@ def test_partial_edge_stays_unqualified_even_with_a_valid_file_checksum():
     struct.pack_into("<I", raw, 20, zlib.crc32(raw[24:]))
     with pytest.raises(ValueError, match="SEAM_CPX"):
         decode_cpx(raw)
+
+
+def test_seam_cpx_1_5_and_proto3_omitted_zero_coordinates():
+    """Live MD Personal 2026.1.263 emits CPX 1.5 and omits proto3 default 0.0 floats."""
+    raw = bytearray(RAW.read_bytes())
+    # Rewrite CPX version 99.5 -> 1.5 in both 24-byte header and top-level proto varint field 1.
+    struct.pack_into("<H", raw, 4, 1)
+    assert raw[24:26] == b"\x08\x63"
+    raw[25] = 1
+    struct.pack_into("<I", raw, 20, zlib.crc32(raw[24:]))
+    payload = decode_cpx(bytes(raw))
+    assert payload["Unit"] == "mm"
+    assert len(payload["PatternList"]) == 3
+    assert len(payload["SeamLinePairGroupList"]) == 1
+
+    # Also verify proto3 omitted zero coordinates on point/end decoding directly.
+    from marvd_mcp.shared import seam_cpx
+
+    uid = b"11111111-1111-1111-1111-111111111111"
+    # field 1 = uuid, field 2 = 1 (Straight), field 4 = empty Position (x=0.0, y=0.0 omitted)
+    pt_bytes = b"\x0a" + bytes([len(uid)]) + uid + b"\x10\x01\x22\x00"
+    pt = seam_cpx._point(pt_bytes)
+    assert pt == {"PointType": "Straight", "Position": {"x": 0.0, "y": 0.0}}
+

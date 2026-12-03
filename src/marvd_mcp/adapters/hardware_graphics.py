@@ -309,6 +309,7 @@ def parse_button_pair_json(raw: str) -> dict[str, Any]:
 
     pairs: list[dict[str, Any]] = []
     status: str | None = None
+    reason: str | None = None
     ok = True
     fastened_override: int | None = None
     total_override: int | None = None
@@ -324,11 +325,14 @@ def parse_button_pair_json(raw: str) -> dict[str, Any]:
             low = raw_status.strip().lower()
             if low in {"error", "failed", "failure"}:
                 ok = False
+        raw_reason = parsed.get("reason")
+        if isinstance(raw_reason, str) and raw_reason.strip():
+            reason = raw_reason.strip()
         if type(parsed.get("success")) is bool and not parsed["success"]:
             ok = False
         if parsed.get("error"):
             ok = False
-        for list_key in ("pairs", "buttonPairs", "button_pairs", "items"):
+        for list_key in ("pairs", "buttonPairs", "button_pairs", "placements", "items"):
             candidate = parsed.get(list_key)
             if isinstance(candidate, list):
                 pairs = [row for row in candidate if isinstance(row, dict)]
@@ -337,7 +341,15 @@ def parse_button_pair_json(raw: str) -> dict[str, Any]:
             if type(parsed.get(fkey)) is int:
                 fastened_override = parsed[fkey]
                 break
-        for tkey in ("totalCount", "total_count", "count", "placed", "placedCount"):
+        for tkey in (
+            "totalCount",
+            "total_count",
+            "createdCount",
+            "buttonHeadCount",
+            "count",
+            "placed",
+            "placedCount",
+        ):
             if type(parsed.get(tkey)) is int:
                 total_override = parsed[tkey]
                 break
@@ -355,6 +367,7 @@ def parse_button_pair_json(raw: str) -> dict[str, Any]:
         "raw": parsed,
         "ok": ok,
         "status": status,
+        "reason": reason,
         "total_pairs": total_pairs,
         "fastened_count": fastened_count,
         "unfastened_count": unfastened_count,

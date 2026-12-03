@@ -13,7 +13,7 @@ from dataclasses import asdict, dataclass
 from . import build_qualification as builds
 from . import native_call_budget as call_budget
 from . import native_pattern_binding as binding
-from .codec import canonical_bytes, digest, loads
+from .codec import canonical_bytes, loads
 
 CONTRACT = "semantic_grainline_angle_v1"
 WORKFLOW = "set_semantic_grainline"
@@ -196,16 +196,9 @@ def execute(kwargs, api, *, pattern_contract, source, budget=None):
         contract = qualify(api, pattern_contract)
         if contract["available"] is not True:
             raise ValueError(contract["reason_code"])
-        previous = kwargs["binding"]
+        previous = binding.decode_binding(kwargs["binding"])
         fence = binding._identity(source())
-        if (
-            type(previous) is not dict
-            or binding._identity(previous) != fence
-            or previous.get("observation_sha256")
-            != digest(
-                {key: value for key, value in previous.items() if key != "observation_sha256"}
-            )
-        ):
+        if not binding.matches_previous_binding(previous, source()):
             raise ValueError("GRAINLINE_BINDING_STALE")
         design = {
             "pattern_index": previous.get("pattern_index"),

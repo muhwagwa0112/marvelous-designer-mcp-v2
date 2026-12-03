@@ -537,6 +537,53 @@ class UvMeshAndIoRunner:
             "patterns": per_pattern,
         }
 
+    def _move_patterns_to_uv_space(
+        self,
+        group: list[int],
+        tile_x: int,
+        tile_y: int,
+        *,
+        allow_rotation: bool,
+        padding: float,
+    ) -> Any:
+        """Move patterns to a UDIM tile, bootstrapping UV dummies via UVPacking if needed."""
+        import json as _json
+
+        def _invoke_move() -> Any:
+            return self._call(
+                "pattern_api",
+                "MovePatternsToUVSpace",
+                [group, tile_x, tile_y, 0.0, 0.0, allow_rotation, 1.0, float(padding)],
+            )
+
+        def _parse_error(raw: Any) -> str | None:
+            if isinstance(raw, str) and raw.strip().startswith("{"):
+                try:
+                    parsed = _json.loads(raw)
+                except ValueError:
+                    return None
+                if isinstance(parsed, Mapping):
+                    status = str(parsed.get("status", "")).strip().lower()
+                    if status in {"error", "failed", "failure"} or parsed.get("success") is False:
+                        return str(parsed.get("message") or parsed.get("error") or status)
+            return None
+
+        ret = _invoke_move()
+        err = _parse_error(ret)
+        if err and "no uv dummies" in err.lower():
+            # Observed live on MD 2026.1.263: newly created patterns have no UV dummies
+            # until UVPacking initializes UV space.
+            self._call(
+                "utility_api",
+                "UVPacking",
+                [True, True, False, float(padding), 3, [0]],
+            )
+            ret = _invoke_move()
+            err = _parse_error(ret)
+        if err:
+            raise ValueError(f"MOVE_PATTERNS_TO_UV_SPACE_FAILED:{err}")
+        return ret
+
     def pack_uvs_and_udim(
         self,
         *,
@@ -597,19 +644,12 @@ class UvMeshAndIoRunner:
                 udim = 1001 + tile_offset
                 tile_x, tile_y = udim_to_tile(udim)
                 group = fabric_groups[fab_idx]
-                self._call(
-                    "pattern_api",
-                    "MovePatternsToUVSpace",
-                    [
-                        group,
-                        tile_x,
-                        tile_y,
-                        0.0,
-                        0.0,
-                        bool(rotation_angle_options),
-                        1.0,
-                        float(padding),
-                    ],
+                self._move_patterns_to_uv_space(
+                    group,
+                    tile_x,
+                    tile_y,
+                    allow_rotation=bool(rotation_angle_options),
+                    padding=float(padding),
                 )
                 for idx in group:
                     assigned_udims[idx] = udim
@@ -635,19 +675,12 @@ class UvMeshAndIoRunner:
                     if fit_ok is False:
                         raise ValueError(f"FIT_PATTERN_UV_TO_UDIM_FAILED:{group[0]}:{udim}")
                 else:
-                    self._call(
-                        "pattern_api",
-                        "MovePatternsToUVSpace",
-                        [
-                            group,
-                            tile_x,
-                            tile_y,
-                            0.0,
-                            0.0,
-                            bool(rotation_angle_options),
-                            1.0,
-                            float(padding),
-                        ],
+                    self._move_patterns_to_uv_space(
+                        group,
+                        tile_x,
+                        tile_y,
+                        allow_rotation=bool(rotation_angle_options),
+                        padding=float(padding),
                     )
 
         if non_fabric_udim is not None:

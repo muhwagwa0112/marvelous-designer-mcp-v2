@@ -197,9 +197,15 @@ class HardwareAndGraphicsRunner:
 
         placement = parse_button_pair_json(raw_place)
         if not placement["ok"]:
+            raw_reason = str(placement.get("reason") or "").strip().upper()
+            reason_code = (
+                "BUTTON_PAIR_EDGES_NOT_SEAM_PAIRED"
+                if raw_reason == "NOT_SEAM_PAIRED"
+                else "BUTTON_PAIR_PLACEMENT_FAILED"
+            )
             return {
                 "status": "failed",
-                "reason_code": "BUTTON_PAIR_PLACEMENT_FAILED",
+                "reason_code": reason_code,
                 "expected_count": expected_count,
                 "placement": placement,
             }

@@ -385,6 +385,7 @@ class VisualCaptureRunner:
         width: int = 1024,
         height: int = 1024,
         start_index: int = 0,
+        fallback_to_std_views: bool = False,
         timeout: float = 180.0,
     ) -> dict[str, Any]:
         """Export turntable frames and prove every frame is valid and hash-distinct."""
@@ -404,6 +405,29 @@ class VisualCaptureRunner:
             timeout=timeout,
         )
         raw_paths = _flatten_paths(returned)
+        turntable_source = "native_turntable"
+        if not raw_paths and fallback_to_std_views and count <= 8:
+            # Observed live on MD Personal 2026.1.263: ExportTurntableImagesW can return []
+            # while ExportStdViewImage succeeds across all 8 distinct standard camera angles.
+            std_views = [
+                "front",
+                "three_quarter_left",
+                "left",
+                "back",
+                "right",
+                "three_quarter_right",
+                "top",
+                "bottom",
+            ][:count]
+            mv = self.capture_multi_view(
+                std_views,
+                width=width,
+                height=height,
+                output_dir=prefix_path.parent,
+                timeout=timeout,
+            )
+            raw_paths = list(mv["files"])
+            turntable_source = "std_view_fallback"
         if len(raw_paths) != count:
             raise ValueError(
                 f"TURNTABLE_FRAME_COUNT_MISMATCH: expected {count}, got {len(raw_paths)}"
@@ -436,6 +460,7 @@ class VisualCaptureRunner:
 
         return {
             "mode": "turntable",
+            "turntable_source": turntable_source,
             "count": count,
             "files": files,
             "sha256": sha256_map,
@@ -504,6 +529,21 @@ class VisualCaptureRunner:
                 [str(target), camera_index, colorway_index],
                 timeout=timeout,
             )
+
+        if not (isinstance(returned, str) and returned.strip()) and not target.is_file():
+            if zcmr_path is None:
+                try:
+                    cv_info = self._call(
+                        "utility_api", "GetCustomViewInformationW", [], timeout=timeout
+                    )
+                except Exception:
+                    cv_info = None
+                if isinstance(cv_info, str) and cv_info.strip() in {"", "{}", "[]"}:
+                    raise ValueError(
+                        "VISUAL_CUSTOM_VIEW_NOT_FOUND: scene has no saved custom views "
+                        "(GetCustomViewInformationW returned empty)"
+                    )
+            raise ValueError("VISUAL_RENDER_RETURNED_EMPTY_PATH")
 
         emitted = self._require_within_root(
             returned if isinstance(returned, str) and returned.strip() else target,

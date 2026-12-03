@@ -411,22 +411,37 @@ class MaterialAuthoringRunner:
             )
             expected["reflection_intensity"] = float(reflection_intensity)
         if reflection_roughness is not None:
+            # Measured live on MD 2026.1.263: Get/SetReflectionRoughness uses 0..100 scale.
+            rr_val = float(reflection_roughness)
+            if not (0.0 <= rr_val <= 100.0):
+                raise MaterialOpsError(
+                    "INVALID_PBR_RANGE",
+                    f"reflection_roughness must be within [0.0, 100.0] (MD .263 scale), "
+                    f"got {reflection_roughness!r}",
+                )
             self._invoke(
                 "fabric_api",
                 "SetReflectionRoughness",
-                (target_index, material_face, float(reflection_roughness)),
+                (target_index, material_face, rr_val),
             )
-            expected["reflection_roughness"] = float(reflection_roughness)
+            expected["reflection_roughness"] = rr_val
         if metalness is not None:
             self._invoke(
                 "fabric_api", "SetMetalness", (target_index, material_face, float(metalness))
             )
             expected["metalness"] = float(metalness)
         if opacity is not None:
+            # Measured live on MD 2026.1.263: Get/SetOpacityIntensity uses 0..100 scale.
+            op_val = float(opacity)
+            if not (0.0 <= op_val <= 100.0):
+                raise MaterialOpsError(
+                    "INVALID_PBR_RANGE",
+                    f"opacity must be within [0.0, 100.0] (MD .263 scale), got {opacity!r}",
+                )
             self._invoke(
-                "fabric_api", "SetOpacityIntensity", (target_index, material_face, float(opacity))
+                "fabric_api", "SetOpacityIntensity", (target_index, material_face, op_val)
             )
-            expected["opacity"] = float(opacity)
+            expected["opacity"] = op_val
 
         if tx_envelope is not None:
             ob_ctx = build_object_browser_context(object_type="OB_TYPE_FABRIC", colorway_index=0)

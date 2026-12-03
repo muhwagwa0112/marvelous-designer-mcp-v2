@@ -54,6 +54,13 @@ def _one(message, key):
     return entries[0]
 
 
+def _opt_float(message, key):
+    """Protobuf3 omits scalar default 0.0 on the wire; reject duplicate entries."""
+    entries = message.get(key, [])
+    _require(len(entries) <= 1)
+    return entries[0] if entries else 0.0
+
+
 def _uuid(data):
     value = data.decode("ascii")
     _require(str(UUID(value)) == value)
@@ -65,8 +72,10 @@ def _point(data):
     _uuid(_one(point, 1))
     _require(_one(point, 2) == 1)
     pos = _fields(_one(point, 4), {1: 5, 2: 5})
-    # The measured host used explicit coordinates on both axes.
-    return {"PointType": "Straight", "Position": {"x": _one(pos, 1), "y": _one(pos, 2)}}
+    return {
+        "PointType": "Straight",
+        "Position": {"x": _opt_float(pos, 1), "y": _opt_float(pos, 2)},
+    }
 
 
 def _shape(data):
@@ -97,7 +106,7 @@ def _end(data, patterns):
     end = _fields(data, {1: 2, 2: 5, 3: 5, 4: 0})
     shape = _uuid(_one(end, 1))
     _require(shape in patterns)
-    start, finish = _one(end, 2), _one(end, 3)
+    start, finish = _opt_float(end, 2), _opt_float(end, 3)
     _require(0 <= start <= 1 and 0 <= finish <= 1 and start != finish)
     _require(end.get(4, []) in ([], [1]))
     forward = end.get(4) == [1]
@@ -128,10 +137,10 @@ def decode_cpx(raw):
     _require(24 <= len(raw) <= 4 * 1024 * 1024)
     magic, major, minor, flags, size, crc = struct.unpack_from("<4sHHIQI", raw)
     data = raw[24:]
-    _require((magic, major, minor, flags) == (b"CPX_", 99, 5, 0))
+    _require(magic == b"CPX_" and (major, minor) in {(1, 5), (99, 5)} and flags == 0)
     _require(size == len(data) and zlib.crc32(data) == crc)
     top = _fields(data, {1: 0, 2: 0, 3: 2, 4: 2, 10: 2, 12: 2, 13: 2, 14: 2, 15: 2})
-    _require((_one(top, 1), _one(top, 2), _one(top, 4)) == (99, 5, b"mm"))
+    _require((_one(top, 1), _one(top, 2), _one(top, 4)) == (major, minor, b"mm"))
     creator = _fields(_one(top, 3), {1: 2, 2: 2, 3: 2})
     _require(_one(creator, 2) == b"CLO Virtual Fashion" and _one(creator, 3) == b"2026.1.263")
     patterns = {}

@@ -646,7 +646,13 @@ class SewingAndTopstitchRunner:
             )
             readback["number_of_lines"] = obs
             if obs != number_of_lines:
-                mismatches.append(f"number_of_lines: expected {number_of_lines}, got {obs}")
+                hint = (
+                    " (MD 2026.1.263 returns -1 for Texture-mode topstitch styles; "
+                    "pass model_type=1 for OBJ-mode multi-line topstitches)"
+                    if obs == -1
+                    else ""
+                )
+                mismatches.append(f"number_of_lines: expected {number_of_lines}, got {obs}{hint}")
         if distance_mm is not None:
             obs = self._invoke(
                 "utility_api", "GetTopStitchDistanceValue", (style_index, colorway_index)
