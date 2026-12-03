@@ -40,16 +40,34 @@ def check_preconditions(
     *,
     runtime_manifest: Path,
     qt_bundle: Path,
+    qt_sdk: Path | None = None,
     dry_run: bool = False,
 ) -> dict[str, Any]:
+    from marvd_mcp.contracts import runtime_fingerprint
+
     isolated, desktop = is_isolated_desktop()
+    manifest_fp: str | None = None
+    if runtime_manifest.is_file():
+        try:
+            raw = json.loads(runtime_manifest.read_text(encoding="utf-8"))
+            candidate = (
+                raw.get("structuredContent", {}).get("result")
+                if isinstance(raw, dict) and isinstance(raw.get("structuredContent"), dict)
+                else raw
+            )
+            manifest_fp = runtime_fingerprint(candidate)
+        except Exception:
+            manifest_fp = None
+    qt_sdk_ok = qt_sdk is None or (qt_sdk / "lib" / "Qt6Core.lib").is_file()
     info = {
         "desktop_name": desktop,
         "isolated_desktop": isolated,
         "md_exe_exists": MD_EXE.is_file(),
         "plugin_settings_exists": PUBLIC_PLUGIN_SETTINGS.is_file(),
         "runtime_manifest_exists": runtime_manifest.is_file(),
+        "runtime_fingerprint_valid": manifest_fp is not None,
         "qt_bundle_exists": qt_bundle.is_dir(),
+        "qt_sdk_exists": qt_sdk_ok,
         "dry_run": dry_run,
     }
     if isolated:
@@ -60,11 +78,17 @@ def check_preconditions(
             info["md_exe_exists"],
             info["plugin_settings_exists"],
             info["runtime_manifest_exists"],
+            info["runtime_fingerprint_valid"],
             info["qt_bundle_exists"],
+            info["qt_sdk_exists"],
         )
     ):
         info["status"] = "precondition_failed"
-        info["reason_code"] = "NATIVE_BOOTSTRAP_PREREQUISITE_MISSING"
+        info["reason_code"] = (
+            "RUNTIME_FINGERPRINT_UNRESOLVED"
+            if info["runtime_manifest_exists"] and not info["runtime_fingerprint_valid"]
+            else "NATIVE_BOOTSTRAP_PREREQUISITE_MISSING"
+        )
     else:
         info["status"] = "ready"
         info["reason_code"] = None
@@ -75,12 +99,13 @@ def run_smoke(
     *,
     runtime_manifest: Path,
     qt_bundle: Path,
+    qt_sdk: Path | None = None,
     receipt_out: Path,
     timeout_seconds: float = 25.0,
     dry_run: bool = False,
 ) -> dict[str, Any]:
     pre = check_preconditions(
-        runtime_manifest=runtime_manifest, qt_bundle=qt_bundle, dry_run=dry_run
+        runtime_manifest=runtime_manifest, qt_bundle=qt_bundle, qt_sdk=qt_sdk, dry_run=dry_run
     )
     if dry_run or pre["status"] != "ready":
         return pre
@@ -113,6 +138,7 @@ def run_smoke(
             executable=MD_EXE,
             registration=PUBLIC_PLUGIN_SETTINGS,
             runtime=runtime_data,
+            qt_sdk_path=qt_sdk,
             plugin_title="MarvD NativeBootstrap Smoke Candidate",
         )
         binding_path = Path(installed["native_bootstrap_binding"])
@@ -139,8 +165,13 @@ def run_smoke(
                     bucket.append(h)
 
             win32gui.EnumWindows(collect, None)
-            if len(found) == 1 and win32gui.IsWindowEnabled(found[0]):
+            if (
+                len(found) == 1
+                and win32gui.IsWindowEnabled(found[0])
+                and "Marvelous Designer" in (win32gui.GetWindowText(found[0]) or "")
+            ):
                 hwnd = found[0]
+                time.sleep(2.0)
                 break
             time.sleep(0.5)
 
@@ -196,8 +227,10 @@ def main() -> int:
         default=(
             local_app_data
             / "MarvD"
-            / "capture-20261202-8304"
-            / "01-runtime_manifest.response.json"
+            / "live-verify-20261203"
+            / "wp0"
+            / "policy-test"
+            / "runtime.json"
         ),
     )
     parser.add_argument(
@@ -211,6 +244,17 @@ def main() -> int:
         / "v3-dad055cf80289f4c35d37c74702ba2b0cbcbfbd7e8ff6721a3af79d6cb71f9e7"
         / "dependencies"
         / "qt",
+    )
+    parser.add_argument(
+        "--qt-sdk",
+        type=Path,
+        default=local_app_data
+        / "MarvD"
+        / "MCP"
+        / "background-goal"
+        / "qt-sdk"
+        / "6.10.3"
+        / "msvc2022_64",
     )
     parser.add_argument(
         "--receipt-out",
@@ -228,6 +272,7 @@ def main() -> int:
     report = run_smoke(
         runtime_manifest=args.runtime_manifest,
         qt_bundle=args.qt_bundle,
+        qt_sdk=args.qt_sdk,
         receipt_out=args.receipt_out,
         timeout_seconds=args.timeout,
         dry_run=args.dry_run,
