@@ -226,9 +226,9 @@ def test_sewing_ops_bindings_match_263_runtime_manifest_strict():
     assert expected_fp is not None
     assert len(built) == len(SEWING_OPS_SPECS)
 
-    # Verify unique API count >= 47 (all WP-4 APIs + GetLineLength)
+    # Verify unique API count (all WP-4 APIs + GetLineLength + CPX/topstitch getters)
     unique_fns = {(rec["module"], rec["function"]) for rec in built.values()}
-    assert len(unique_fns) == 48
+    assert len(unique_fns) == 56
 
     for cap_id, rec in built.items():
         parsed = parse_signature(rec["signature"])

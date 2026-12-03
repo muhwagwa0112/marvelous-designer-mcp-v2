@@ -658,3 +658,93 @@ class HardwareAndGraphicsRunner:
             "material_properties": readback_props,
             "catalog_diff": catalog_diff,
         }
+
+    def auto_generate_graphic_pbr_maps(
+        self,
+        style_index: int,
+        *,
+        colorway_index: int = 0,
+        maps: Sequence[str] = ("normal", "roughness", "opacity", "displacement"),
+    ) -> dict[str, Any]:
+        """Auto-generate PBR maps for a graphic style and read back each map path."""
+        if type(style_index) is not int or style_index < 0:
+            raise ValueError("GRAPHIC_STYLE_INDEX_INVALID")
+        if type(colorway_index) is not int or colorway_index < 0:
+            raise ValueError("GRAPHIC_COLORWAY_INDEX_INVALID")
+        spec = {
+            "normal": ("AutoGenerateGraphicNormalMap", "GetGraphicNormalMapTexture"),
+            "roughness": ("AutoGenerateGraphicRoughnessMap", "GetGraphicRoughnessMapTexture"),
+            "opacity": ("AutoGenerateGraphicOpacityMap", "GetGraphicOpacityMapTexture"),
+            "displacement": (
+                "AutoGenerateGraphicDisplacementMap",
+                "GetGraphicDisplacementMapTexture",
+            ),
+        }
+        if not isinstance(maps, Sequence) or isinstance(maps, (str, bytes)):
+            raise ValueError(f"GRAPHIC_PBR_MAP_KIND_UNKNOWN:{maps}")
+        requested = [str(m).strip().lower() for m in maps]
+        if not requested or any(m not in spec for m in requested):
+            raise ValueError(f"GRAPHIC_PBR_MAP_KIND_UNKNOWN:{maps}")
+
+        readbacks: dict[str, Any] = {}
+        missing: list[str] = []
+        for kind in requested:
+            gen_fn, get_fn = spec[kind]
+            self._call("utility_api", gen_fn, [style_index, colorway_index])
+            obs = self._call("utility_api", get_fn, [style_index])
+            readbacks[kind] = obs
+            if not isinstance(obs, str) or not obs.strip():
+                missing.append(kind)
+        return {
+            "status": "ok" if not missing else "failed",
+            "reason_code": None if not missing else "GRAPHIC_PBR_MAP_READBACK_EMPTY",
+            "style_index": style_index,
+            "colorway_index": colorway_index,
+            "maps": requested,
+            "readbacks": readbacks,
+        }
+
+    def delete_graphic_pbr_maps(
+        self,
+        style_index: int,
+        *,
+        colorway_index: int = 0,
+        maps: Sequence[str] = ("normal", "roughness", "opacity", "displacement"),
+    ) -> dict[str, Any]:
+        """Delete generated/assigned PBR maps from a graphic style and read back each slot."""
+        if type(style_index) is not int or style_index < 0:
+            raise ValueError("GRAPHIC_STYLE_INDEX_INVALID")
+        if type(colorway_index) is not int or colorway_index < 0:
+            raise ValueError("GRAPHIC_COLORWAY_INDEX_INVALID")
+        spec = {
+            "normal": ("DeleteGraphicNormalMap", "GetGraphicNormalMapTexture"),
+            "roughness": ("DeleteGraphicRoughnessMap", "GetGraphicRoughnessMapTexture"),
+            "opacity": ("DeleteGraphicOpacityMap", "GetGraphicOpacityMapTexture"),
+            "displacement": (
+                "DeleteGraphicDisplacementMap",
+                "GetGraphicDisplacementMapTexture",
+            ),
+        }
+        if not isinstance(maps, Sequence) or isinstance(maps, (str, bytes)):
+            raise ValueError(f"GRAPHIC_PBR_MAP_KIND_UNKNOWN:{maps}")
+        requested = [str(m).strip().lower() for m in maps]
+        if not requested or any(m not in spec for m in requested):
+            raise ValueError(f"GRAPHIC_PBR_MAP_KIND_UNKNOWN:{maps}")
+
+        readbacks: dict[str, Any] = {}
+        remaining: list[str] = []
+        for kind in requested:
+            del_fn, get_fn = spec[kind]
+            self._call("utility_api", del_fn, [style_index, colorway_index])
+            obs = self._call("utility_api", get_fn, [style_index])
+            readbacks[kind] = obs
+            if not isinstance(obs, str) or obs.strip():
+                remaining.append(kind)
+        return {
+            "status": "ok" if not remaining else "failed",
+            "reason_code": None if not remaining else "GRAPHIC_PBR_MAP_DELETE_NOT_CLEARED",
+            "style_index": style_index,
+            "colorway_index": colorway_index,
+            "maps": requested,
+            "readbacks": readbacks,
+        }

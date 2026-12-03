@@ -14,7 +14,23 @@ REPO = Path(__file__).resolve().parents[1]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-DOMAINS = ("qualification", "export", "recipe", "simulation", "animation", "advanced", "avatar")
+DOMAINS = (
+    "qualification",
+    "export",
+    "recipe",
+    "simulation",
+    "animation",
+    "advanced",
+    "avatar",
+    "visual",
+    "pattern_ops",
+    "sewing_ops",
+    "material_ops",
+    "physics",
+    "hardware_graphics",
+    "avatar_arrange",
+    "uv_mesh_io",
+)
 BUILTIN_AVATARS = ("MarvelousDesigner/New Assets/Avatar/Female/FV2.1_Mia.avt",)
 FINAL_BINDING_PROFILE = "final-candidate"
 QT_TIMEBASE_CONTROLS = {
@@ -1146,6 +1162,17 @@ def build_policy(runtime, output_root, consumers, fixture_assets=None, *, with_q
         (fixture_assets or {}).get("simulation_continuity_receipt"),
     )
     install_candidate_motion_lifecycle(runtime, compiled, profiles)
+    from marvd_mcp.full_sdk_bindings import install_full_md263_domain_packs
+
+    md263_packs = install_full_md263_domain_packs(
+        runtime,
+        compiled,
+        profiles,
+        artifact_root=outputs,
+        profile_id=FINAL_BINDING_PROFILE,
+    )
+    inventory_doc["md263_operational_domains"] = md263_packs
+    inventory_doc["domain_profiles"] = {domain: sorted(value) for domain, value in profiles.items()}
     _refresh_lifecycle_inventory(inventory_doc, profiles)
     return {"bindings": compiled, "domain_profiles": profiles, "inventory": inventory_doc}
 

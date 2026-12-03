@@ -18,6 +18,7 @@ from typing import Any
 
 from .bootstrap import file_digest
 from .config_codec import absolute_path
+from .native_instrumentation import field_get
 
 DOMAIN_READBACK_ADAPTERS = frozenset(
     {
@@ -314,6 +315,33 @@ def _pattern_property_matches(
                 "observation": {
                     "adapter": "pattern_property_matches",
                     "function": fn,
+                    "pattern_index": pidx,
+                    "before": before,
+                    "after": after,
+                    "expected": True,
+                },
+                "artifacts": [],
+            }
+
+        return readback
+
+    if (mod, fn) == ("pattern_api", "SelectPatternViaName"):
+        name = _arg(operation, 0, "arg0")
+        pidx = _getter(native_import, "pattern_api", "GetPatternIndexW")(name)
+        if type(pidx) is not int or pidx < 0:
+            raise ValueError("READBACK_TARGET_UNRESOLVED")
+        getter = _getter(native_import, "pattern_api", "GetSelectedPatternViaIndex")
+        before = getter(pidx)
+
+        def readback(value: Any) -> dict[str, Any]:
+            after = getter(pidx)
+            return {
+                "matched": value is None and after is True,
+                "changed": after != before,
+                "observation": {
+                    "adapter": "pattern_property_matches",
+                    "function": fn,
+                    "pattern_name": name,
                     "pattern_index": pidx,
                     "before": before,
                     "after": after,
@@ -868,6 +896,14 @@ def _fabric_pbr_matches(
             "eq",
             False,
         ),
+        ("utility_api", "SetNormalBlendingMethod"): (
+            "utility_api",
+            "GetNormalBlendingMethod",
+            (),
+            0,
+            "eq",
+            False,
+        ),
     }
     if (mod, fn) in exact_specs:
         g_mod, g_fn, g_arg_pos, exp_pos, mode, expects_bool_ret = exact_specs[(mod, fn)]
@@ -1006,20 +1042,10 @@ def _fabric_pbr_matches(
             after = getter(fidx)
             if kind == "set_bool":
                 ok = value is True and isinstance(after, str) and bool(after.strip())
-            elif kind == "set":
+            elif kind in {"set", "autogen"}:
                 ok = value is None and isinstance(after, str) and bool(after.strip())
-            elif kind == "autogen":
-                ok = (
-                    value is None
-                    and isinstance(after, str)
-                    and (bool(after.strip()) or after != before)
-                )
             else:  # delete
-                ok = (
-                    value is None
-                    and isinstance(after, str)
-                    and (not after.strip() or after != before)
-                )
+                ok = value is None and isinstance(after, str) and not after.strip()
             return {
                 "matched": ok,
                 "changed": after != before,
@@ -1136,6 +1162,189 @@ def _fabric_pbr_matches(
                     "adapter": "fabric_pbr_matches",
                     "function": fn,
                     "fabric_index": idx,
+                },
+                "artifacts": [],
+            }
+
+        return readback
+
+    if (mod, fn) == ("utility_api", "SetObjectBrowserContext"):
+        raw_ctx = _arg(operation, 0, "arg0")
+        expected_fields: dict[str, Any] = {}
+        if isinstance(raw_ctx, dict):
+            if isinstance(raw_ctx.get("fields"), dict):
+                expected_fields = dict(raw_ctx["fields"])
+            elif "$codec" not in raw_ctx:
+                expected_fields = dict(raw_ctx)
+        getter = _getter(native_import, "utility_api", "GetObjectBrowserContext")
+        before = getter()
+
+        def _read_ctx_field(obj: Any, key: str) -> tuple[bool, Any]:
+            if obj is None:
+                return False, None
+            if isinstance(obj, dict):
+                container = obj.get("fields") if isinstance(obj.get("fields"), dict) else obj
+                if key in container:
+                    return True, container[key]
+                return False, None
+            try:
+                return True, field_get(obj, key)
+            except AttributeError:
+                return False, None
+
+        def _ctx_value_matches(actual: Any, expected: Any) -> bool:
+            if isinstance(expected, dict) and expected.get("$codec") == "enum":
+                exp_name = expected.get("name")
+                exp_val = expected.get("value")
+                if type(exp_name) is str and exp_name:
+                    if isinstance(actual, dict):
+                        return actual.get("name") == exp_name
+                    if isinstance(actual, str):
+                        return actual == exp_name or actual.endswith("." + exp_name)
+                    try:
+                        return field_get(actual, "name") == exp_name
+                    except AttributeError:
+                        return str(actual) == exp_name or str(actual).endswith("." + exp_name)
+                if type(exp_val) is int:
+                    if isinstance(actual, dict):
+                        return type(actual.get("value")) is int and actual.get("value") == exp_val
+                    if type(actual) is int:
+                        return actual == exp_val
+                    try:
+                        obs_val = field_get(actual, "value")
+                        return type(obs_val) is int and obs_val == exp_val
+                    except AttributeError:
+                        return False
+                return False
+            if type(expected) is bool:
+                return type(actual) is bool and actual is expected
+            if type(expected) is float:
+                return _close(actual, expected)
+            return actual == expected
+
+        before_fields: dict[str, Any] = {}
+        for k in expected_fields:
+            found_b, val_b = _read_ctx_field(before, k)
+            if found_b:
+                before_fields[k] = val_b
+
+        def readback(value: Any) -> dict[str, Any]:
+            after = getter()
+            after_fields: dict[str, Any] = {}
+            all_match = value is None and after is not None
+            if after is not None and expected_fields:
+                for k, exp_val in expected_fields.items():
+                    found_a, val_a = _read_ctx_field(after, k)
+                    after_fields[k] = val_a if found_a else None
+                    if not found_a or not _ctx_value_matches(val_a, exp_val):
+                        all_match = False
+            if after is None:
+                changed = False
+            elif expected_fields:
+                changed = any(
+                    not _ctx_value_matches(after_fields.get(k), before_fields.get(k))
+                    for k in expected_fields
+                )
+            else:
+                changed = after != before
+            return {
+                "matched": all_match,
+                "changed": changed,
+                "observation": {
+                    "adapter": "fabric_pbr_matches",
+                    "function": fn,
+                    "expected_fields": _safe_snapshot(expected_fields),
+                    "observed_fields": _safe_snapshot(after_fields)
+                    if expected_fields
+                    else _safe_snapshot(after),
+                },
+                "artifacts": [],
+            }
+
+        return readback
+
+    if (mod, fn) == ("utility_api", "SetBaseTextureMapImageDesaturation"):
+        fidx = _arg(operation, 0, "arg0")
+        getter = _getter(native_import, "fabric_api", "GetFabricInfoW")
+        before = getter(fidx)
+
+        def readback(value: Any) -> dict[str, Any]:
+            after = getter(fidx)
+            ok = value is None and isinstance(after, str) and bool(after.strip())
+            return {
+                "matched": ok,
+                "changed": after != before,
+                "observation": {
+                    "adapter": "fabric_pbr_matches",
+                    "function": fn,
+                    "fabric_index": fidx,
+                    "direct_parameter_getter_unavailable": True,
+                },
+                "artifacts": [],
+            }
+
+        return readback
+
+    if (mod, fn) == ("utility_api", "SetMetaDataForCurrentGarment"):
+        expected_meta = _arg(operation, 0, "arg0")
+        getter = _getter(native_import, "utility_api", "GetMetaDataForCurrentGarmentW")
+        before = getter()
+
+        def readback(value: Any) -> dict[str, Any]:
+            after = getter()
+            ok = False
+            if value is None and isinstance(after, str):
+                if after == expected_meta:
+                    ok = True
+                else:
+                    try:
+                        ok = json.loads(after) == json.loads(expected_meta)
+                    except (TypeError, ValueError):
+                        ok = False
+            return {
+                "matched": ok,
+                "changed": after != before,
+                "observation": {
+                    "adapter": "fabric_pbr_matches",
+                    "function": fn,
+                    "before": _safe_snapshot(before),
+                    "after": _safe_snapshot(after),
+                    "expected": _safe_snapshot(expected_meta),
+                },
+                "artifacts": [],
+            }
+
+        return readback
+
+    if (mod, fn) == ("utility_api", "ChangeMetaDataValueForCurrentGarment"):
+        meta_key = _arg(operation, 0, "arg0")
+        meta_val = _arg(operation, 1, "arg1")
+        getter = _getter(native_import, "utility_api", "GetMetaDataForCurrentGarmentW")
+        before = getter()
+
+        def readback(value: Any) -> dict[str, Any]:
+            after = getter()
+            ok = False
+            if value is None and isinstance(after, str):
+                try:
+                    parsed = json.loads(after)
+                    if isinstance(parsed, dict) and meta_key in parsed:
+                        ok = str(parsed[meta_key]) == str(meta_val)
+                except (TypeError, ValueError):
+                    val_text = str(meta_val)
+                    if val_text:
+                        ok = str(meta_key) in after and val_text in after
+                    else:
+                        ok = str(meta_key) in after and after != before
+            return {
+                "matched": ok,
+                "changed": after != before,
+                "observation": {
+                    "adapter": "fabric_pbr_matches",
+                    "function": fn,
+                    "key": meta_key,
+                    "expected_value": meta_val,
+                    "after": _safe_snapshot(after),
                 },
                 "artifacts": [],
             }
@@ -1655,6 +1864,112 @@ def _graphic_placement_readback(
                     "adapter": "graphic_placement_readback",
                     "function": fn,
                     "graphic_index": gidx,
+                    "after": _safe_snapshot(after),
+                },
+                "artifacts": [],
+            }
+
+        return readback
+
+    if fn in {"SetGraphicStyleWidth", "SetGraphicStyleHeight"}:
+        gidx = _arg(operation, 0, "arg0")
+        expected_dim = float(_arg(operation, 1, "arg1"))
+        dim_key = "width" if fn == "SetGraphicStyleWidth" else "height"
+        getter = _getter(native_import, "utility_api", "GetGraphicStyleDimensions")
+
+        def _extract_dim(raw: Any, key: str) -> Any:
+            if raw is None:
+                return None
+            if isinstance(raw, dict):
+                fields = raw.get("fields")
+                if isinstance(fields, dict) and key in fields:
+                    return fields[key]
+                return raw.get(key)
+            try:
+                return field_get(raw, key)
+            except AttributeError:
+                return None
+
+        before = getter(gidx)
+        before_dim = _extract_dim(before, dim_key)
+
+        def readback(value: Any) -> dict[str, Any]:
+            after = getter(gidx)
+            obs_dim = _extract_dim(after, dim_key)
+            ok = value is None and _close(obs_dim, expected_dim)
+            changed = (before_dim is not None or obs_dim is not None) and not _close(
+                before_dim, obs_dim
+            )
+            return {
+                "matched": ok,
+                "changed": changed,
+                "observation": {
+                    "adapter": "graphic_placement_readback",
+                    "function": fn,
+                    "graphic_index": gidx,
+                    "dimension": dim_key,
+                    "before": _safe_snapshot(before_dim),
+                    "expected": expected_dim,
+                    "observed": _safe_snapshot(obs_dim),
+                },
+                "artifacts": [],
+            }
+
+        return readback
+
+    if fn == "SetGraphicStyleBaseColorMapTextureDesaturation":
+        gidx = _arg(operation, 0, "arg0")
+        getter = _getter(native_import, "utility_api", "GetGraphicStyleName")
+        before = getter(gidx)
+
+        def readback(value: Any) -> dict[str, Any]:
+            after = getter(gidx)
+            ok = value is None and isinstance(after, str) and bool(after.strip())
+            return {
+                "matched": ok,
+                "changed": ok,
+                "observation": {
+                    "adapter": "graphic_placement_readback",
+                    "function": fn,
+                    "graphic_index": gidx,
+                    "style_name": _safe_snapshot(after),
+                    "direct_parameter_getter_unavailable": True,
+                },
+                "artifacts": [],
+            }
+
+        return readback
+
+    graphic_pbr_lifecycle = {
+        "AutoGenerateGraphicNormalMap": ("GetGraphicNormalMapTexture", "autogen"),
+        "AutoGenerateGraphicRoughnessMap": ("GetGraphicRoughnessMapTexture", "autogen"),
+        "AutoGenerateGraphicOpacityMap": ("GetGraphicOpacityMapTexture", "autogen"),
+        "AutoGenerateGraphicDisplacementMap": ("GetGraphicDisplacementMapTexture", "autogen"),
+        "DeleteGraphicNormalMap": ("GetGraphicNormalMapTexture", "delete"),
+        "DeleteGraphicRoughnessMap": ("GetGraphicRoughnessMapTexture", "delete"),
+        "DeleteGraphicOpacityMap": ("GetGraphicOpacityMapTexture", "delete"),
+        "DeleteGraphicDisplacementMap": ("GetGraphicDisplacementMapTexture", "delete"),
+    }
+    if fn in graphic_pbr_lifecycle:
+        g_fn, kind = graphic_pbr_lifecycle[fn]
+        gidx = _arg(operation, 0, "arg0")
+        getter = _getter(native_import, "utility_api", g_fn)
+        before = getter(gidx)
+
+        def readback(value: Any) -> dict[str, Any]:
+            after = getter(gidx)
+            if kind == "autogen":
+                ok = value is None and isinstance(after, str) and bool(after.strip())
+            else:
+                ok = value is None and isinstance(after, str) and not after.strip()
+            return {
+                "matched": ok,
+                "changed": after != before,
+                "observation": {
+                    "adapter": "graphic_placement_readback",
+                    "function": fn,
+                    "graphic_index": gidx,
+                    "before": _safe_snapshot(before),
                     "after": _safe_snapshot(after),
                 },
                 "artifacts": [],

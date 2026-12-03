@@ -1052,18 +1052,27 @@ def build_domain_factories(bridge):
     def _require_bridge_output_path(candidate, *, label: str) -> Path:
         from .policy.paths import is_within
 
+        if candidate is None:
+            raise ValueError(f"OUTPUT_PATH_OUTSIDE_ALLOWED_ROOTS:{label}")
         resolved = Path(str(candidate)).resolve(strict=False)
         allowed = tuple(Path(r).resolve(strict=False) for r in bridge.output_roots)
         if not allowed or not any(is_within(resolved, root) for root in allowed):
             raise ValueError(f"OUTPUT_PATH_OUTSIDE_ALLOWED_ROOTS:{label}")
         return resolved
 
+    def _default_bridge_output_root(*, label: str, subdir: str | None = None) -> Path:
+        if not bridge.output_roots:
+            raise ValueError(f"OUTPUT_PATH_OUTSIDE_ALLOWED_ROOTS:{label}")
+        base = Path(bridge.output_roots[0])
+        return base / subdir if subdir else base
+
     def visual_factory(session, profile_id):
         from .workflows.visual import VisualCaptureRunner
 
         config = configuration("visual", profile_id)
         root = _require_bridge_output_path(
-            config.get("output_root") or bridge.output_roots[0], label="output_root"
+            config.get("output_root") or _default_bridge_output_root(label="output_root"),
+            label="output_root",
         )
         runner = VisualCaptureRunner(session, output_root=root)
 
@@ -1128,7 +1137,8 @@ def build_domain_factories(bridge):
 
         config = configuration("material_ops", profile_id)
         staging_root = _require_bridge_output_path(
-            config.get("staging_root") or bridge.output_roots[0], label="staging_root"
+            config.get("staging_root") or _default_bridge_output_root(label="staging_root"),
+            label="staging_root",
         )
         runner = MaterialAuthoringRunner(session, staging_root=staging_root)
 
@@ -1137,7 +1147,7 @@ def build_domain_factories(bridge):
                 return {"status": "cancelled", "effect_state": "none"}
             action = str((payload or {}).get("action") or config.get("action") or "")
             kwargs = {k: v for k, v in (payload or {}).items() if k != "action"}
-            for path_key in ("staging_dir", "output_dir", "output_path"):
+            for path_key in ("staging_dir", "output_dir", "output_path", "output_zfab"):
                 if path_key in kwargs and kwargs[path_key] is not None:
                     kwargs[path_key] = _require_bridge_output_path(kwargs[path_key], label=path_key)
             method = getattr(runner, action, None)
@@ -1152,13 +1162,13 @@ def build_domain_factories(bridge):
         from .workflows.adaptive_drape import AdaptiveDrapeRunner
 
         config = configuration("physics", profile_id)
-        observer = bridge.observation_adapters.get(
-            config.get("collision_observer", "signed_avatar_surface_and_self_collision")
-        )
+        observer_key = config.get("collision_observer", "signed_avatar_surface_and_self_collision")
         ckpt_dir = _require_bridge_output_path(
-            config.get("checkpoint_dir") or bridge.output_roots[0] / "drape-ckpt",
+            config.get("checkpoint_dir")
+            or _default_bridge_output_root(label="checkpoint_dir", subdir="drape-ckpt"),
             label="checkpoint_dir",
         )
+        observer = bridge.observation_adapters.get(observer_key)
         preservation = ObservableCheckpointPreservation(session, checkpoint_dir=ckpt_dir)
 
         def _default_checkpoint(stage_name: str):
@@ -1167,9 +1177,12 @@ def build_domain_factories(bridge):
         def _default_restore(receipt):
             return preservation.rollback(receipt)
 
+        def _uninstalled_collision_observer(*_args, **_kwargs):
+            raise ValueError("ADAPTIVE_DRAPE_COLLISION_OBSERVER_REQUIRED")
+
         runner = AdaptiveDrapeRunner(
             session,
-            collision_observer=observer,
+            collision_observer=observer if callable(observer) else _uninstalled_collision_observer,
             checkpoint_fn=_default_checkpoint,
             restore_fn=_default_restore,
         )
@@ -1179,6 +1192,8 @@ def build_domain_factories(bridge):
                 return {"status": "cancelled", "effect_state": "none"}
             action = str((payload or {}).get("action") or config.get("action") or "run")
             kwargs = {k: v for k, v in (payload or {}).items() if k != "action"}
+            if action == "run" and not callable(observer):
+                raise ValueError("ADAPTIVE_DRAPE_COLLISION_OBSERVER_REQUIRED")
             method = getattr(runner, action, None)
             if not callable(method) or action.startswith("_"):
                 raise ValueError(f"PHYSICS_ACTION_UNSUPPORTED:{action}")
@@ -1227,7 +1242,8 @@ def build_domain_factories(bridge):
 
         config = configuration("uv_mesh_io", profile_id)
         default_output_root = _require_bridge_output_path(
-            config.get("output_root") or bridge.output_roots[0], label="output_root"
+            config.get("output_root") or _default_bridge_output_root(label="output_root"),
+            label="output_root",
         )
         runner = UvMeshAndIoRunner(session)
 

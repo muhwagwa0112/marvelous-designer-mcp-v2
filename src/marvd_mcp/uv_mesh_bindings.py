@@ -108,6 +108,30 @@ IMPORT_ZPRJ_OPTION_FIELDS: dict[str, str] = {
     "translationValueZ": "float",
 }
 
+# Verified verbatim MD 2026.1.263.59265 ImportAlembicOption fields.
+# Note: exact SDK typo "boolAlignBottonToGround" (missing 'm') is preserved verbatim.
+IMPORT_ALEMBIC_OPTION_FIELDS: dict[str, str] = {
+    "aLoadType": "int",
+    "aScale": "float",
+    "aUnit": "int",
+    "axisX": "int",
+    "axisY": "int",
+    "axisZ": "int",
+    "bInvertX": "bool",
+    "bInvertY": "bool",
+    "bInvertZ": "bool",
+    "boolAddArrangementPoints": "bool",
+    "boolAlignBottonToGround": "bool",
+    "boolAutoCreateFittingSuit": "bool",
+    "boolMoveGarmentToStartPosition": "bool",
+    "boolTrace2DPatternsFromUVMap": "bool",
+    "loadObjectType": "int",
+    "morphingFrameCount": "int",
+    "translationValueX": "float",
+    "translationValueY": "float",
+    "translationValueZ": "float",
+}
+
 UV_MESH_IO_SPECS: tuple[BindingSpec, ...] = (
     # --- Mesh Topology, UV Packing / UDIM & Texture Baking ---
     BindingSpec(
@@ -430,6 +454,18 @@ UV_MESH_IO_SPECS: tuple[BindingSpec, ...] = (
     ),
     BindingSpec(
         module="import_api",
+        function="ImportAlembic",
+        signature="ImportAlembic(arg0: str, arg1: Marvelous::ImportAlembicOption) -> bool",
+        effects=("scene_read", "scene_write"),
+        return_rule="BooleanSuccess",
+        paths=({"position": 0, "name": "arg0", "direction": "input"},),
+        validators=({"argument": "arg0", "nonempty": True},),
+        option_fields={"ImportAlembicOption": IMPORT_ALEMBIC_OPTION_FIELDS},
+        invalidates_topology=True,
+        scope="import Alembic (.abc) geometry/animation archive with explicit ImportAlembicOption",
+    ),
+    BindingSpec(
+        module="import_api",
         function="ImportZprjW",
         signature="ImportZprjW(arg0: str, arg1: Marvelous::ImportZPRJOption) -> bool",
         effects=("scene_read", "scene_write", "destructive"),
@@ -479,6 +515,18 @@ UV_MESH_IO_SPECS: tuple[BindingSpec, ...] = (
         effects=("scene_read",),
         return_rule="GetterValue",
         scope="read active workspace file name",
+    ),
+    BindingSpec(
+        module="utility_api",
+        function="NewProject",
+        signature="NewProject() -> None",
+        effects=("scene_read", "scene_write", "destructive"),
+        return_rule="VoidReadback",
+        preconditions=("project_new_semantics_explicit", "checkpoint_valid"),
+        required_postconditions=("new_project_observed",),
+        postcondition_adapter="new_project_observed",
+        invalidates_topology=True,
+        scope="reset active scene to a new empty project (requires checkpoint & readback)",
     ),
 )
 

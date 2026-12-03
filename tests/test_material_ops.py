@@ -301,7 +301,7 @@ def test_material_ops_bindings_match_263_runtime_manifest_strict():
     assert len(built) == len(MATERIAL_OPS_SPECS)
 
     unique_fns = {(rec["module"], rec["function"]) for rec in built.values()}
-    assert len(unique_fns) == 84
+    assert len(unique_fns) == 97
 
     for cap_id, rec in built.items():
         parsed = parse_signature(rec["signature"])

@@ -103,7 +103,7 @@ def test_uv_mesh_io_specs_verbatim_against_263_manifest():
 
     built = uv_mesh_bindings(runtime, profile_id="uv_mesh_io", strict_option_types=True)
     assert len(built) == len(UV_MESH_IO_SPECS)
-    assert len(built) == 31
+    assert len(built) == 33
 
     # Exact MD .263 SDK typo spellings must be preserved verbatim.
     uv_pack = built["api.utility_api.UVPacking"]
@@ -112,6 +112,8 @@ def test_uv_mesh_io_specs_verbatim_against_263_manifest():
     assert "bUseInifinteSeams" in bake["option_fields"]["ImportExportOption"]
     assert "unifiedTextureBakeRelateive" in bake["option_fields"]["ImportExportOption"]
     assert "bExportAnimation" not in bake["option_fields"]["ImportExportOption"]
+    alembic = built["api.import_api.ImportAlembic"]
+    assert "boolAlignBottonToGround" in alembic["option_fields"]["ImportAlembicOption"]
 
     for cap_id, record in built.items():
         parsed = parse_signature(record["signature"])

@@ -349,6 +349,11 @@ class AdaptiveDrapeRunner:
         multi_layer = len(set(layers.values())) > 1
         thickness_by_pattern: dict[int, float] = {idx: base_thickness for idx in indices}
 
+        # Run observer calibration preflight (if provided) before creating checkpoints or mutating.
+        preflight = getattr(self.collision_observer, "preflight", None)
+        if callable(preflight):
+            preflight()
+
         total_steps_used = 0
         stage_reports: list[dict[str, Any]] = []
         repairs_applied: list[dict[str, Any]] = []

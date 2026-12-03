@@ -152,7 +152,7 @@ _NATIVE_READBACK_BOUNDS = {
     "seam_count_delta": 1,
     "topstitch_assigned_matches": 2,
     "fabric_catalog_delta": 2,
-    "fabric_pbr_matches": 2,
+    "fabric_pbr_matches": 12,
     "physics_property_matches": 1,
     "button_pair_info_readback": 1,
     "graphic_placement_readback": 2,

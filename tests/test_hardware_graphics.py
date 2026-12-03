@@ -309,8 +309,8 @@ def test_hardware_specs_verified_verbatim_against_263_manifest():
     assert len(BUTTON_SPECS) == 15
     assert len(ZIPPER_SPECS) == 19
     assert len(TRIM_SPECS) == 11
-    assert len(GRAPHIC_SPECS) == 41
-    assert len(HARDWARE_SPECS) == 86
+    assert len(GRAPHIC_SPECS) == 52
+    assert len(HARDWARE_SPECS) == 97
 
     # Every BindingSpec signature must parse cleanly and match function name.
     for spec in HARDWARE_SPECS:

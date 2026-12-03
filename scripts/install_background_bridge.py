@@ -83,11 +83,18 @@ def install(
 
         compiled = build_policy(runtime, root, resolved_consumers)
         bindings, profiles = compiled['bindings'], compiled['domain_profiles']
-        bindings.update(
-            native_qt_bindings(
-                runtime, profile_id='final-candidate', retopology_dialog=retopology_dialog
+        md_build = runtime.get('md_build')
+        if md_build == '2026.1.149.58486':
+            bindings.update(
+                native_qt_bindings(
+                    runtime, profile_id='final-candidate', retopology_dialog=retopology_dialog
+                )
             )
-        )
+        elif md_build == '2026.1.263.59265':
+            if retopology_dialog is not None:
+                raise ValueError('QT_RETOPOLOGY_UNQUALIFIED_CUSTOM_DIALOG_ON_263')
+        else:
+            raise ValueError('QT_NATIVE_RUNTIME_UNQUALIFIED')
         from marvd_mcp.current_recording_profile import install_recording_profile
 
         install_recording_profile(runtime, bindings, profiles)
@@ -96,7 +103,11 @@ def install(
 
             install_current_usd_profile(profiles)
         output_roots.extend(Path(path) for path in compiled['inventory']['artifact_roots'])
-        if retopology_dialog is not None and 'obj_export' in profiles['export']:
+        if (
+            retopology_dialog is not None
+            and 'workflow.qt_retopology' in bindings
+            and 'obj_export' in profiles['export']
+        ):
             profiles['advanced']['native_retopology'] = {
                 'kind': 'native_retopology',
                 'export_profile_id': 'obj_export',

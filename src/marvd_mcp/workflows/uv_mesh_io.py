@@ -904,3 +904,78 @@ class UvMeshAndIoRunner:
             "consumers": consumer_results,
             "failures": failures,
         }
+
+    def import_alembic(
+        self,
+        alembic_path: str | Path,
+        *,
+        option_fields: Mapping[str, Any] | None = None,
+        require_exists: bool = True,
+    ) -> dict[str, Any]:
+        """Import an Alembic (``.abc``) archive with explicit ``ImportAlembicOption`` and readback.
+
+        By default sends empty ``fields: {}`` so MD applies its native defaults without guessing
+        unprobed enum/scale fields; explicit field overrides are strictly validated against
+        ``IMPORT_ALEMBIC_OPTION_FIELDS`` (preserving verbatim ``boolAlignBottonToGround``).
+        """
+        from ..modal_hazards import modal_hazard
+        from ..uv_mesh_bindings import IMPORT_ALEMBIC_OPTION_FIELDS
+
+        path_str = str(alembic_path).strip() if alembic_path is not None else ""
+        if not path_str or "\x00" in path_str:
+            raise ValueError("ALEMBIC_PATH_INVALID")
+        path_obj = Path(path_str)
+        if path_obj.suffix.lower() != ".abc":
+            raise ValueError(f"ALEMBIC_EXTENSION_INVALID:{path_obj.suffix}")
+        if require_exists and not path_obj.is_file():
+            raise ValueError(f"ALEMBIC_FILE_MISSING:{path_obj}")
+
+        fields_payload: dict[str, Any] = {}
+        if option_fields is not None:
+            if not isinstance(option_fields, Mapping):
+                raise ValueError("ALEMBIC_OPTION_FIELDS_MAPPING_REQUIRED")
+            for key, val in option_fields.items():
+                expected_type = IMPORT_ALEMBIC_OPTION_FIELDS.get(key)
+                if expected_type is None:
+                    raise ValueError(f"ALEMBIC_OPTION_FIELD_UNKNOWN:{key}")
+                if expected_type == "bool":
+                    if type(val) is not bool:
+                        raise ValueError(f"ALEMBIC_OPTION_FIELD_TYPE_INVALID:{key}:bool")
+                    fields_payload[key] = val
+                elif expected_type == "int":
+                    if type(val) is not int:
+                        raise ValueError(f"ALEMBIC_OPTION_FIELD_TYPE_INVALID:{key}:int")
+                    fields_payload[key] = val
+                elif expected_type == "float":
+                    if type(val) not in (int, float) or not math.isfinite(float(val)):
+                        raise ValueError(f"ALEMBIC_OPTION_FIELD_TYPE_INVALID:{key}:float")
+                    fields_payload[key] = float(val)
+
+        envelope = {
+            "$codec": "native",
+            "type": "ImportAlembicOption",
+            "fields": fields_payload,
+        }
+        hazard = modal_hazard("import_api", "ImportAlembic", [str(path_obj), envelope], {})
+        if hazard is not None:
+            raise ValueError(hazard)
+
+        before_patterns = self._call("pattern_api", "GetPatternCount", [])
+        before_avatars = self._call("export_api", "GetAvatarCount", [])
+        imported = self._call("import_api", "ImportAlembic", [str(path_obj), envelope])
+        after_patterns = self._call("pattern_api", "GetPatternCount", [])
+        after_avatars = self._call("export_api", "GetAvatarCount", [])
+
+        return {
+            "status": "ok" if imported is True else "failed",
+            "reason_code": None if imported is True else "ALEMBIC_IMPORT_RETURNED_FALSE",
+            "path": str(path_obj),
+            "imported": imported is True,
+            "option_envelope": envelope,
+            "scene_delta": {
+                "patterns_before": before_patterns,
+                "patterns_after": after_patterns,
+                "avatars_before": before_avatars,
+                "avatars_after": after_avatars,
+            },
+        }
