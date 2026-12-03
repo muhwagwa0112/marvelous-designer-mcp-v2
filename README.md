@@ -1,11 +1,67 @@
-# MarvD MCP — v2 compatibility / v3 alpha
+# MarvD MCP — Guarded MCP Server for Marvelous Designer 2026
 
-> [!IMPORTANT]
-> **Active Master Implementation Plan (2026-12-03):**
-> All legacy planning documents (`docs/implementation_20261115/*`, `docs/OFFICIAL_API_INTEGRATION_PLAN.md`, `docs/full_completion_20260927/PROGRESS.md`) are **superseded**.
-> Follow the single code-level implementation blueprint grounded verbatim in MD `2026.1.263.59265` (`639` SDK APIs + `88` `ApiTypes` structs):
-> - [Master Implementation Plan (`WP-0`–`WP-10`)](docs/MASTER_IMPLEMENTATION_PLAN.md)
+<p align="center">
+  <strong>If MarvD MCP saves you time, consider supporting its continued development, testing, and maintenance.</strong>
+</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/muhwagwa0112">
+    <img src="docs/assets/kofi-support-red.png"
+         alt="Support Muhwagwa0112 on Ko-fi"
+         width="420">
+  </a>
+</p>
+
+A guarded, non-blocking [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server and resident plug-in dispatcher for **Marvelous Designer 2026 (`2026.1.263.59265`)** on Windows.
+
+MarvD MCP exposes Marvelous Designer's native Python SDK (`pattern_api`, `fabric_api`, `import_api`, `export_api`, `utility_api`, `rest_api`) behind strict modal-dialog hazard guards, pre/post readback verification, durable broker jobs, automatic `.zprj` safety checkpoints, and verified physical calibrations.
+
+## Highlights (Live-Verified on MD `2026.1.263.59265`)
+
+| Area | Coverage & Verified Behavior |
+|---|---|
+| **Full SDK Authoring Coverage** | **648 / 648** compiled WP-2..WP-9 bindings (`478` unique `.263` SDK functions) bridged with authoring return contracts and readback verification (`0` `RETURN_CONTRACT_UNAVAILABLE`). |
+| **2D Patterns & Topology** | Straight & Bezier/Curve patterns, unfold, mirror, clone, internal lines/cuts, morphing, area/bounding-box inspection, and semantic pattern binding (`create_semantic_pattern`, `observe_pattern_binding`). |
+| **Sewing, Topstitch & Hardware** | Full & partial seamlines (`AddSeamlinePairGroupPartial`, `CPX 1.5` readback), seamtaping, topstitching, button/buttonhole placement & fastening, zippers, trims, and face-mapped graphics (`MD2026.1.263`). |
+| **Fabrics, PBR & Physics** | `.zfab` loading, nested `ApiTypes` PBR properties (color, metalness, roughness, opacity, normal/displacement), particle distance, solidify, wind controller, and deterministic CPU `[0, 0]` adaptive draping (`0.0 mm` split-call continuity). |
+| **Visual Feedback & Media** | Multi-view 3D snapshots (`ExportStdViewImage`, `ExportSnapshot3DW`), 2D pattern canvas (`ExportSnapshot2D`), **non-modal native 1-arg 360° turntable (`ExportTurntableImages(count)`)**, animation MP4 video (`ExportAnimationVideoW`), and edition-aware raytrace diagnostics (`VISUAL_RAYTRACE_UNAVAILABLE_IN_EDITION` + opt-in snapshot fallback). |
+| **Semantic Grainline & Avatar Arrangement** | Physically calibrated on MD `2026.1.263.59265`: UV least-squares grainline basis (`<= 5e-6 deg` error) + 10 core 3D OBJ landmark frames each for `FV2.1_Mia.avt` and `MV2.1_Luka.avt`, verified live end-to-end (`set_semantic_grainline`, `observe_semantic_arrangement`, `arrange_semantic_pattern`). |
+| **Mesh, UV/UDIM & Production Export** | Quad/Triangle topology switching, UDIM packing & PBR texture baking (`BakeUVTextureW`), `.zprj` / `.zpac` / `.obj` / `.fbx` / `.abc` / `.usd` export with `md_usd_normalize_normals` and `md_animation_cache_inspect`. |
+| **Safety & Durability** | Pre-dispatch modal-dialog blocking (`modal_hazards.py`), nested `{"$type","fields"}` DTO validation, automatic `.zprj` checkpoints, one-time confirmation tokens for destructive ops, and disconnect-resilient broker jobs (`md_job_get` / `md_job_cancel` / `md_job_find`). |
+
+> [!NOTE]
+> **Implementation Blueprint & Benchmarks:**
+> - [Master Implementation Plan (`WP-0`–`WP-10` + Remaining-Boundary Closeout)](docs/MASTER_IMPLEMENTATION_PLAN.md)
 > - [Machine-Readable Task Graph (`MASTER_TASKS.json`)](docs/MASTER_TASKS.json)
+> - Full garment benchmark suite (`BM-1`..`BM-4`): `scripts/run_full_garment_benchmarks_263.py`
+
+## Quick Start
+
+### Requirements
+- Windows 10/11 with **Marvelous Designer 2026** (`2026.1.263.59265`) installed
+- Python `3.11` or `3.12` (`uv` recommended)
+
+### Install & Register Plug-in
+```powershell
+git clone https://github.com/muhwagwa0112/marvelous-designer-mcp-v2.git
+cd marvelous-designer-mcp-v2
+uv sync --extra dev
+uv run python -m marvd_mcp.install --authoring --name marvd --replace-existing
+```
+
+### Run the MCP Server
+```powershell
+uv run python -m marvd_mcp --runtime authoring
+```
+
+### Verify Offline Quality Gates
+```powershell
+uv run ruff check .
+uv run pytest -q
+uv run python scripts/run_full_garment_benchmarks_263.py --mock-verify --output-root "$env:TEMP\marvd-bench"
+```
+
+---
 
 ## Ordinary garment authoring
 
@@ -222,25 +278,25 @@ that the native integer position/orientation controls can represent. It checks
 the semantic panel, avatar and arrangement catalogue before and after setting,
 reserving the full readback tail before the first setter. Its result describes
 metadata readback; actual 3D placement and the separate strengthen state remain
-unverified. The full garment arrangement phase stays unavailable without those
-observations, and no current-host landmark frame calibration is installed.
+separate postconditions. For MD `2026.1.263.59265`, 10 core 3D OBJ landmark
+frames each for `FV2.1_Mia.avt` (`Mara_09_eye_Joint`) and `MV2.1_Luka.avt`
+(`MV2_Thomas_1_eye_Joint`) are installed in `shared/installed_physical_calibration.json`
+and live-verified against MD `.263`'s 6-field `GetArrangementOfPattern` schema.
 
 `semantic_sew` re-observes two logical edge bindings and the complete exported
-native seam inventory before and after a single full-edge sew. Reusing an
-identical existing relation requires an explicit duplicate policy and performs
-no additional sew. Its measured route covers straight outer edges only, with
-declared capacities checked before creation. Missing ratios remain unknown;
-partial intervals are refused without matching native effect evidence. Unit and
-return-contract qualification alone does not promote this route to effect-verified
-garment readiness.
+native seam inventory (`CPX 1.5` / `99.5`) before and after a single full-edge sew.
+Reusing an identical existing relation requires an explicit duplicate policy and
+performs no additional sew. Its measured route covers straight outer edges only,
+with declared capacities checked before creation. Missing ratios remain unknown;
+partial intervals are refused without matching native effect evidence.
 
 `set_semantic_grainline` accepts a semantic binding and a pattern-space vector.
-It re-observes the target, sets once, then verifies the native angle and target
-geometry. Vector conversion requires independent zero-axis, positive-rotation
-and period evidence bound to the exact executable, build, ABI and signatures.
-The source registry currently has no such calibration, so preparation reports
-`NATIVE_GRAINLINE_ANGLE_BASIS_UNQUALIFIED` before mutation. A degree scalar or
-an existing pattern's zero angle cannot establish that basis.
+It re-observes the target, sets once, then verifies the native angle (`mod 360`)
+and target geometry. Vector conversion requires independent zero-axis,
+positive-rotation and period evidence bound to the exact executable, build, ABI
+and signatures. For MD `2026.1.263.59265`, the measured UV-vs-pattern angle basis
+(`zero_axis=[0.0, 1.0]`, `counterclockwise`, `360°`) is installed in
+`shared/installed_physical_calibration.json` and live-verified.
 
 Garment native-call limits are carried through the immutable stage results,
 including the initial checkpoint. The dispatcher counts actual API entries,
