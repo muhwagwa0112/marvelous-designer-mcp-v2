@@ -654,6 +654,7 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
         if budget is not None:
             budget.ensure(1)
         prev_authoring_entered = bool(_dispatch_state().get("authoring_native_entered"))
+        prev_dispatch_entered = bool(_dispatch_state().get("dispatch_native_entered"))
         native_entered = True
         _dispatch_state()["authoring_native_entered"] = True
         if before_native is not None:
@@ -670,6 +671,7 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
                 # invoking the underlying C++ MD API implementation.
                 native_entered = False
                 _dispatch_state()["authoring_native_entered"] = prev_authoring_entered
+                _dispatch_state()["dispatch_native_entered"] = prev_dispatch_entered
                 err = NativeInputError(msg)
                 err.native_started = False
                 raise err from error
@@ -740,9 +742,15 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
                 )
         else:
             value = call()
+    except NativeInputError as error:
+        if not native_entered and getattr(error, "native_started", None) is None:
+            error.native_started = False
+        raise
     except (ValueError, TypeError, KeyError, OSError) as error:
         if not native_entered:
-            raise NativeInputError(str(error)) from error
+            wrapped = NativeInputError(str(error))
+            wrapped.native_started = False
+            raise wrapped from error
         raise
     if module_name == "export_api" and function_name in {"ExportZPrj", "ExportZPrjW"}:
         expected = args[0] if args and isinstance(args[0], str) else kwargs.get("_filePath")
@@ -1140,7 +1148,8 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
             try:
                 return _invoke_api(operation, before_native=entered)
             except Exception as error:
-                error.native_started = started
+                if getattr(error, "native_started", None) is not False:
+                    error.native_started = started
                 raise
 
         return batch.execute(

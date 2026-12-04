@@ -639,3 +639,150 @@ def test_dispatcher_atomic_write_retries_transient_windows_permission_error(tmp_
     assert attempts["n"] == 3
     assert json.loads(target.read_text(encoding="utf-8")) == {"status": "ok", "value": 42}
     assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_dispatcher_api_batch_pybind11_type_error_after_prior_calls_stays_failed_not_unknown(
+    monkeypatch,
+):
+    """Bug 11 (e3b467fc): invoke_batch + _invoke_api must preserve native_started=False."""
+    import sys
+    import types
+
+    from marvd_mcp.shared.workflow_results import normalize_workflow_result
+
+    mod = _load_dispatcher_module("marvd_disp_batch_pybind")
+    layers = {23: 0}
+
+    fake_pattern = types.ModuleType("pattern_api")
+
+    def set_layer(idx, layer):
+        layers[idx] = layer
+
+    set_layer.__doc__ = "SetPatternLayer(arg0: int, arg1: int) -> None"
+
+    def get_layer(idx):
+        return layers[idx]
+
+    get_layer.__doc__ = "GetPatternLayer(arg0: int) -> int"
+    fake_pattern.SetPatternLayer = set_layer
+    fake_pattern.GetPatternLayer = get_layer
+
+    fake_utility = types.ModuleType("utility_api")
+    pybind_msg = (
+        "SetAvatarProperties(): incompatible function arguments. "
+        "The following argument types are supported:\n"
+        "    1. (arg0: int, arg1: Dict[str, str]) -> None\n\n"
+        "Invoked with: 0, {'KineticFriction': 0.35}"
+    )
+
+    def set_avatar_props(idx, props):
+        raise TypeError(pybind_msg)
+
+    set_avatar_props.__doc__ = "SetAvatarProperties(arg0: int, arg1: Dict[str, str]) -> None"
+
+    def get_avatar_props(idx):
+        return {"KineticFriction": "0.3"}
+
+    get_avatar_props.__doc__ = "GetAvatarProperties(arg0: int) -> Dict[str, str]"
+    fake_utility.SetAvatarProperties = set_avatar_props
+    fake_utility.GetAvatarProperties = get_avatar_props
+
+    monkeypatch.setitem(sys.modules, "pattern_api", fake_pattern)
+    monkeypatch.setitem(sys.modules, "utility_api", fake_utility)
+    state = mod._dispatch_state()
+    state["document_id"] = "doc-b11"
+    state["document_epoch"] = 0
+    state["active_authoring_context"] = {"document_id": "doc-b11", "document_epoch": 0}
+    state["authoring_native_entered"] = False
+    state["dispatch_native_entered"] = False
+    state["authenticated_dispatch"] = True
+
+    out = mod._workflow(
+        "api_batch",
+        {
+            "calls": [
+                {"module": "pattern_api", "function": "SetPatternLayer", "args": [23, 2]},
+                {
+                    "module": "utility_api",
+                    "function": "SetAvatarProperties",
+                    "args": [0, {"KineticFriction": 0.35}],
+                },
+            ]
+        },
+    )
+    assert out["status"] == "failed", out
+    assert out["effect_state"] == "partial", out
+    assert out["postcondition_state"] == "failed", out
+    assert out["failed_at"] == 1
+    assert out["succeeded"] == 1
+    assert out["results"][0]["ok"] is True
+    assert out["results"][1]["ok"] is False
+    assert out["results"][1]["native_started"] is False
+
+    normalized = normalize_workflow_result("api_batch", out, native_started=True)
+    assert normalized["status"] == "error", normalized
+    assert normalized["reason_code"] == "BATCH_CALL_FAILED", normalized
+    assert normalized["effect_state"] == "partial", normalized
+
+
+def test_dispatcher_direct_invoke_api_pybind11_type_error_resets_dispatch_native_entered(
+    monkeypatch,
+):
+    """Bug 11 (direct invoke): pybind11 rejection resets dispatch_native_entered too."""
+    import sys
+    import types
+
+    mod = _load_dispatcher_module("marvd_disp_direct_pybind")
+    fake_utility = types.ModuleType("utility_api")
+    pybind_msg = (
+        "SetAvatarProperties(): incompatible function arguments. "
+        "The following argument types are supported:\n"
+        "    1. (arg0: int, arg1: Dict[str, str]) -> None\n\n"
+        "Invoked with: 0, {'KineticFriction': 0.35}"
+    )
+
+    def set_avatar_props(idx, props):
+        raise TypeError(pybind_msg)
+
+    fake_utility.SetAvatarProperties = set_avatar_props
+    monkeypatch.setitem(sys.modules, "utility_api", fake_utility)
+
+    state = mod._dispatch_state()
+    state["document_id"] = "doc-b11d"
+    state["document_epoch"] = 0
+    state["active_authoring_context"] = {"document_id": "doc-b11d", "document_epoch": 0}
+    state["authoring_native_entered"] = False
+    state["dispatch_native_entered"] = False
+    state["authenticated_dispatch"] = True
+
+    with pytest.raises(mod.NativeInputError) as exc_info:
+        mod._invoke_api(
+            {
+                "module": "utility_api",
+                "function": "SetAvatarProperties",
+                "args": [0, {"KineticFriction": 0.35}],
+            }
+        )
+    assert getattr(exc_info.value, "native_started", None) is False
+    assert state["authoring_native_entered"] is False
+    assert state["dispatch_native_entered"] is False
+
+
+def test_engine_status_includes_connection_hint_when_md_running_disconnected(tmp_path):
+    """Bug 12: md_status explains how to auto-bootstrap when MD is running but disconnected."""
+    from marvd_mcp.engine import Engine
+
+    ctx = RuntimeContext(
+        state_root=tmp_path / "state",
+        output_roots=(tmp_path / "state" / "artifacts",),
+        mode="windows_legacy",
+        instances=lambda: [{"pid": 13492, "name": "MarvelousDesigner_Personal.exe"}],
+    )
+    eng = Engine(ctx)
+    out = eng.status()
+    assert out["status"] == "ok"
+    res = out["result"]
+    assert res["connected"] is False
+    assert res["pid"] == 13492
+    assert res["native_state"] == "disconnected"
+    assert "md_read(workflow='ping')" in res["connection_hint"]

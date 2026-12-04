@@ -553,6 +553,13 @@ class Engine:
             # A modal dialog is why native work is stuck: say which one and how to clear it.
             result["dialogs"] = dialogs
             result["native_state"] = "modal_dialog"
+        elif result["native_state"] == "disconnected" and result["pid"] is not None:
+            result["connection_hint"] = (
+                f"Marvelous Designer (PID {result['pid']}) is running, but the resident "
+                "dispatcher bridge is not bootstrapped yet. md_status is read-only and never "
+                "triggers bootstrap; call md_read(workflow='ping') to auto-connect the bridge "
+                "(or close any startup/recovery dialog and click Plug-in -> MarvD MCP in MD)."
+            )
         if details:
             result.update(
                 instances=instances,
