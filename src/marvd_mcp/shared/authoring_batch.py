@@ -389,13 +389,22 @@ def execute(
             if not ok:
                 entry.setdefault("error", f"expectation failed: {call.get('expect')!r}")
         except Exception as error:  # noqa: BLE001 - reported per call
+            pybind_arg_reject = (
+                isinstance(error, TypeError)
+                and "incompatible function arguments." in str(error)
+                and "The following argument types are supported:" in str(error)
+            )
             if invoking:
-                entered = getattr(error, "native_started", True)
+                entered = False if pybind_arg_reject else getattr(error, "native_started", True)
                 attempted = attempted or entered
                 if entered:
                     unknown_return = True
             entry["ok"] = False
-            entry["native_started"] = getattr(error, "native_started", invoking)
+            entry["native_started"] = (
+                False
+                if (invoking and pybind_arg_reject)
+                else getattr(error, "native_started", invoking)
+            )
             entry["error"] = f"{type(error).__name__}: {error}"
         entry["ms"] = round((clock() - t0) * 1000, 2)
         executed += 1

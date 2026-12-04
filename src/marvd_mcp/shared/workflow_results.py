@@ -272,6 +272,7 @@ def normalize_workflow_result(workflow, payload, *, native_started):
         if out["status"] == "ok" and payload.get("evidence") in {
             "outline_point_readback",
             "catalog_readback",
+            "trim_style_catalog_creation",
         }:
             out["postcondition_state"] = "passed"
         if (

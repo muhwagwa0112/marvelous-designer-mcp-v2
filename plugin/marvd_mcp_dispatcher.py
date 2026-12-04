@@ -175,15 +175,19 @@ def _decode_enum(value: dict) -> Any:
 
 
 def _native_argument_call(function, *args):
-    """Account for native DTO constructors and property setters, not just APIs."""
+    """Account for native DTO constructors and property setters, not just APIs.
+
+    Building a local in-memory ApiTypes DTO option object has no side effect on
+    MD's document, so it debits budget and marks dispatch_native_entered without
+    marking authoring_native_entered (which would turn pre-call DTO validation
+    errors into unrecoverable unknown_outcome locks).
+    """
     _assert_authoring_epoch()
     state = _dispatch_state()
     budget = state.get("native_call_budget")
     if budget is not None:
         budget.debit()
     state["dispatch_native_entered"] = True
-    if state.get("active_authoring_context"):
-        state["authoring_native_entered"] = True
     return function(*args)
 
 
@@ -631,11 +635,27 @@ def _invoke_api(operation: dict[str, Any], before_native=None) -> Any:
         budget = _dispatch_state().get("native_call_budget")
         if budget is not None:
             budget.ensure(1)
+        prev_authoring_entered = bool(_dispatch_state().get("authoring_native_entered"))
         native_entered = True
         _dispatch_state()["authoring_native_entered"] = True
         if before_native is not None:
             before_native()
-        return function(*args, **kwargs)
+        try:
+            return function(*args, **kwargs)
+        except TypeError as error:
+            msg = str(error)
+            if (
+                "incompatible function arguments." in msg
+                and "The following argument types are supported:" in msg
+            ):
+                # Pybind11 overload resolution rejected the arguments BEFORE
+                # invoking the underlying C++ MD API implementation.
+                native_entered = False
+                _dispatch_state()["authoring_native_entered"] = prev_authoring_entered
+                err = NativeInputError(msg)
+                err.native_started = False
+                raise err from error
+            raise
 
     try:
         if module_name == "import_api" and function_name == "ImportTrim":
@@ -1127,11 +1147,14 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
     if name == "runtime_manifest":
         return _probe_runtime()
     if name == "checkpoint" or name == "save_project":
-        path = str(kwargs["path"])
+        raw_path = kwargs.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise NativeInputError(f"{name} requires a non-empty absolute 'path'")
+        path = raw_path
         if not Path(path).is_absolute():
-            raise ValueError("Project output path must be absolute")
+            raise NativeInputError("Project output path must be absolute")
         if name == "checkpoint" and Path(path).exists():
-            raise ValueError("Checkpoint path must be new; refusing a stale checkpoint")
+            raise NativeInputError("Checkpoint path must be new; refusing a stale checkpoint")
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         return {
             "path": _save_project(path, bool(kwargs.get("thumbnail", False))),
@@ -1142,7 +1165,12 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
         _safe_call("utility_api", ("NewProject",))
         return _project_change_readback(name)
     if name == "open_project":
-        path = str(kwargs["path"])
+        raw_path = kwargs.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise NativeInputError("open_project requires a non-empty absolute 'path'")
+        path = raw_path
+        if not Path(path).is_file():
+            raise NativeInputError(f"Project file does not exist: {path}")
         if Path(path).suffix.lower() == ".zprj":
             import_api = _guarded_import("import_api")
             api_types = importlib.import_module(OPTION_MODULE)
@@ -1313,6 +1341,16 @@ def _workflow(name: str, kwargs: dict[str, Any]) -> Any:
             "callback_id": callback_id,
             "callback_path": str(callback_path),
         }
+    if name in {
+        "qt_snapshot",
+        "qt_animation_state",
+        "qt_action_state",
+        "qt_object_meta",
+        "qt_retopology",
+    }:
+        raise NativeInputError(
+            f"QT_WORKFLOW_REQUIRES_V3_BRIDGE: workflow.{name} requires the v3/v4 Qt bridge"
+        )
     raise ValueError(f"Unknown workflow: {name}")
 
 
@@ -1418,6 +1456,8 @@ def _claim_request(*, allow_legacy: bool = True) -> tuple[Path, dict[str, Any]] 
 
 def _refresh_view() -> dict[str, Any]:
     """Redraw is separate from solver completion and never retries a mutation."""
+    state = _dispatch_state()
+    prev_authoring_entered = bool(state.get("authoring_native_entered"))
     try:
         utility = _guarded_import("utility_api")
         refresh = getattr(utility, "Refresh3DWindow", None)
@@ -1431,6 +1471,8 @@ def _refresh_view() -> dict[str, Any]:
             "error": f"{type(error).__name__}: {error}",
             "pixels_verified": False,
         }
+    finally:
+        state["authoring_native_entered"] = prev_authoring_entered
 
 
 def _ordinary_export_artifacts(request, returned):
@@ -1791,7 +1833,13 @@ def _execute_one(*, allow_legacy: bool) -> dict[str, Any] | None:
                         operation["module"], operation["function"], rule
                     ):
                         raise NativeInputError("RETURN_CONTRACT_UNAVAILABLE")
-                    prepared_post = returns.prepare_void_return(operation, rule, _guarded_import)
+                    prev_entered = bool(_dispatch_state().get("authoring_native_entered"))
+                    try:
+                        prepared_post = returns.prepare_void_return(
+                            operation, rule, _guarded_import
+                        )
+                    finally:
+                        _dispatch_state()["authoring_native_entered"] = prev_entered
                 pattern_fresh_path = _pattern_export_path(request, must_exist=False)
                 value = _invoke_api(operation, before_native=entered)
                 if request.get("risk") != "read_only":

@@ -57,6 +57,8 @@ GROUPS = {  # scale shortcuts
     "stretch": ("stretch_weft", "stretch_warp", "shear"),
 }
 ALL_KEYS = tuple(sorted({key for keys in FIELDS.values() for key in keys}, key=len, reverse=True))
+# Longer unrelated keys present in CLO/MD .fab payloads whose prefix overlaps ALL_KEYS.
+_EXCLUDED_LONGER_KEYS = ("fThicknessDensity",)
 DENSITY_SCALE = 1e6
 PHYSICS_SCHEMA = "clo-fab-v11-v2-records"
 _CORE_KEYS = {"fBuK", "fBvK", "fSuK", "fSvK", "fHK", "fThickness", "fDensity"}
@@ -65,7 +67,11 @@ _CORE_KEYS = {"fBuK", "fBvK", "fSuK", "fSvK", "fHK", "fThickness", "fDensity"}
 def _positions(data: bytes, key: str) -> list[int]:
     """Offsets of the float after `key`, skipping places where a longer known key starts."""
     raw = key.encode()
-    longer = [other.encode() for other in ALL_KEYS if other != key and other.startswith(key)]
+    longer = [
+        other.encode()
+        for other in (*ALL_KEYS, *_EXCLUDED_LONGER_KEYS)
+        if other != key and other.startswith(key)
+    ]
     found, index = [], data.find(raw)
     while index != -1:
         if not any(data.startswith(item, index) for item in longer):
@@ -110,7 +116,10 @@ def _require_schema(prefix: bytes, data: bytes, raw: dict) -> None:
         or struct.unpack_from("<I", prefix, 16)[0] != 11
         or not raw.keys() >= _CORE_KEYS
         or not {"fBuK_v2", "fBvK_v2"} <= raw.keys()
-        or any(not 1 <= len(values) <= 3 for values in raw.values())
+        or any(
+            not 1 <= len(values) <= (4 if key == "fDensity" else 3)
+            for key, values in raw.items()
+        )
     ):
         raise ValueError("FABRIC_PHYSICS_SCHEMA_UNAVAILABLE")
     if any(position + 4 > len(data) for key in raw for position in _positions(data, key)):

@@ -359,6 +359,7 @@ def _import_obj_trim(kwargs, load_module, result):
             status="ok",
             evidence="trim_style_catalog_creation",
             effect_state="applied",
+            postcondition_state="passed",
             effect_scope="trim_style_catalog_only",
         )
     else:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 import uuid
 from contextlib import contextmanager
@@ -30,6 +31,25 @@ AUTHORING_KINDS = frozenset(
 )
 AUTHORING_ADMISSION_CONTRACT = "physical_authoring_admission_v1"
 _LOADED_SOURCE_SHA256 = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+class AuthoringWriterOwnedError(ValueError):
+    """Raised when an MD instance's authoring writer lock is still held."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        owner_state: str | None = None,
+        grant_id: str | None = None,
+        job_id: str | None = None,
+        job_state: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.owner_state = owner_state
+        self.grant_id = grant_id
+        self.job_id = job_id
+        self.job_state = job_state
+
+
 REQUEST_FIELDS = frozenset(
     {
         "runtime_root",
@@ -286,7 +306,36 @@ def _register_authoring_session_locked(intent, approval_receipt, observed_instan
                 "SELECT * FROM authoring_owners WHERE instance_key=?", (key,)
             ).fetchone()
             if owner and owner["state"] != "released":
-                raise ValueError("AUTHORING_WRITER_OWNED")
+                owner_state = owner["state"]
+                owner_grant = owner["grant_id"]
+                job_id, job_state = None, None
+                sess = connection.execute(
+                    "SELECT intent_id FROM authoring_sessions WHERE grant_id=?",
+                    (owner_grant,),
+                ).fetchone()
+                if sess:
+                    intent_row = connection.execute(
+                        "SELECT job_id FROM authoring_intents WHERE intent_id=?",
+                        (sess["intent_id"],),
+                    ).fetchone()
+                    if intent_row:
+                        job_id = intent_row["job_id"]
+                        jrow = connection.execute(
+                            "SELECT state FROM jobs WHERE id=?", (job_id,)
+                        ).fetchone()
+                        if jrow:
+                            job_state = jrow["state"]
+                detail = f"AUTHORING_WRITER_OWNED (owner_state={owner_state}"
+                if job_id:
+                    detail += f", blocking_job_id={job_id}, blocking_job_state={job_state}"
+                detail += ")"
+                raise AuthoringWriterOwnedError(
+                    detail,
+                    owner_state=owner_state,
+                    grant_id=owner_grant,
+                    job_id=job_id,
+                    job_state=job_state,
+                )
             generation = owner["generation"] + 1 if owner else 1
             grant = {
                 "policy_type": "authoring_v1",
@@ -601,9 +650,17 @@ def authenticated_settlement(
         output = receipt.get("result")
         try:
             present = path.is_file() and path.stat().st_size > 0
+            returned_path = output.get("path") if isinstance(output, dict) else None
+            path_matches = (
+                isinstance(returned_path, str)
+                and bool(returned_path)
+                and os.path.normcase(str(Path(returned_path).resolve()))
+                == os.path.normcase(str(path.resolve()))
+            )
         except OSError:
             present = False
-        if isinstance(output, dict) and output.get("path") == str(path) and present:
+            path_matches = False
+        if path_matches and present:
             result = {**result, "effect_state": "applied", "postcondition_state": "passed"}
         else:
             result = {**result, "status": "error", "postcondition_state": "failed"}

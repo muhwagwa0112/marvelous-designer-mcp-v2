@@ -376,6 +376,23 @@ class BrokerService:
         except KeyError as error:
             return {"status": "rejected", "reason_code": "args_missing", "detail": str(error)}
         except (TypeError, ValueError) as error:
+            from .authoring import AuthoringWriterOwnedError
+
+            if isinstance(error, AuthoringWriterOwnedError):
+                return {
+                    "status": "rejected",
+                    "reason_code": "AUTHORING_WRITER_OWNED",
+                    "detail": str(error),
+                    "owner_state": error.owner_state,
+                    "owner_grant_id": error.grant_id,
+                    "blocking_job_id": error.job_id,
+                    "blocking_job_state": error.job_state,
+                    "recovery_hint": (
+                        "Inspect blocking_job_id with md_job_get. If blocking_job_state is "
+                        "'unknown', an earlier mutating call ended with unverified effects and "
+                        "retains the instance writer lock until MD is restarted."
+                    ),
+                }
             return {"status": "rejected", "reason_code": "args_invalid", "detail": str(error)}
         except LookupError as error:
             return {"status": "not_found", "reason_code": "job_not_found", "detail": str(error)}

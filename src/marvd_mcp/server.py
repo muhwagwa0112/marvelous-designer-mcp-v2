@@ -598,19 +598,35 @@ def create_server(
                 "status": "precondition_failed",
                 "reason_code": "VISUAL_CAPTURE_REQUIRES_LIVE_RUNTIME",
             }
-        allowed_roots = (
-            tuple(context.bridge.output_roots)
-            if context.bridge is not None
-            else tuple(context.output_roots)
-        )
         resolved_out = out_root.resolve(strict=False)
-        if not allowed_roots or not any(
-            is_within(resolved_out, Path(root).resolve(strict=False)) for root in allowed_roots
-        ):
-            return {
-                "status": "precondition_failed",
-                "reason_code": "VISUAL_OUTPUT_OUTSIDE_ALLOWED_ROOTS",
-            }
+        if context.bridge is not None:
+            allowed_roots = tuple(context.bridge.output_roots)
+            if not allowed_roots or not any(
+                is_within(resolved_out, Path(root).resolve(strict=False))
+                for root in allowed_roots
+            ):
+                return {
+                    "status": "precondition_failed",
+                    "reason_code": "VISUAL_OUTPUT_OUTSIDE_ALLOWED_ROOTS",
+                    "requested_output_dir": str(resolved_out),
+                    "allowed_roots": [
+                        str(Path(root).resolve(strict=False)) for root in allowed_roots
+                    ],
+                }
+        else:
+            # In ordinary authoring / windows_legacy mode (no V3/V4 bridge sandbox),
+            # allow any absolute non-system user directory, matching md_api_invoke exports.
+            system_roots = (
+                Path(os.environ.get("SYSTEMROOT", r"C:\Windows")).resolve(strict=False),
+                Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")).resolve(strict=False),
+            )
+            if any(is_within(resolved_out, sys_root) for sys_root in system_roots):
+                return {
+                    "status": "precondition_failed",
+                    "reason_code": "VISUAL_OUTPUT_OUTSIDE_ALLOWED_ROOTS",
+                    "requested_output_dir": str(resolved_out),
+                    "error": "Refusing to write visual capture outputs inside OS system directory",
+                }
 
         def _adapt_v4_to_v2(value: Any) -> Any:
             if isinstance(value, list):
@@ -1409,8 +1425,9 @@ catalog."""
     ) -> dict[str, Any]:
         """Observe a server-owned/prepared job without replay; wait for a stored version change.
 
-        Selected fields use safe paths such as result.effect_state, completed_steps
-        or artifacts. Full stored results are an explicit md://jobs/{job_id}/result resource.
+        wait_ms must be 0..10000 ms (MAX_STATUS_WAIT_MS). Selected fields use safe paths
+        such as result.effect_state, completed_steps or artifacts. Full stored results are
+        an explicit md://jobs/{job_id}/result resource.
         """
         try:
             broker = ordinary_job_store(state_root)
@@ -1479,7 +1496,15 @@ catalog."""
                 fields=fields,
             )
         except Exception as error:
-            return {"status": "precondition_failed", "job_id": job_id, "error": str(error)}
+            msg = str(error)
+            payload: dict[str, Any] = {
+                "status": "precondition_failed",
+                "job_id": job_id,
+                "error": msg,
+            }
+            if msg == "JOB_WAIT_INVALID":
+                payload["hint"] = "wait_ms must be an integer between 0 and 10000 ms"
+            return payload
 
     @register_tool(annotations=GUARDED, structured_output=True)
     def md_transaction_recover(
@@ -1533,7 +1558,15 @@ catalog."""
                     pass
             return public_job_status(engine.jobs.cancel(job_id).model_dump(mode="json"))
         except Exception as error:
-            return {"status": "precondition_failed", "job_id": job_id, "error": str(error)}
+            msg = str(error)
+            payload: dict[str, Any] = {
+                "status": "precondition_failed",
+                "job_id": job_id,
+                "error": msg,
+            }
+            if msg == "JOB_WAIT_INVALID":
+                payload["hint"] = "wait_ms must be an integer between 0 and 10000 ms"
+            return payload
 
     def ordinary_job_store(state_root=None):
         from .broker.store import JobStore as DurableStore
