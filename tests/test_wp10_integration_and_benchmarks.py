@@ -169,3 +169,159 @@ def test_observable_preservation_helper_and_wp10_benchmarks_bm1_to_bm4(tmp_path)
     for bm_id in ("BM-1", "BM-2", "BM-3", "BM-4"):
         assert summary["benchmarks"][bm_id]["passed"] is True
     assert (tmp_path / "bench" / "benchmarks_summary.json").is_file()
+
+
+def test_live_benchmark_cli_accepts_avatar_obj_and_preserves_collision_guard(tmp_path, monkeypatch):
+    """Live CLI accepts --avatar-obj or adapter avatar_exporter while preserving collision guard."""
+    import marvd_mcp.bootstrap as bootstrap_mod
+    from scripts import run_full_garment_benchmarks_263 as bm_mod
+
+    avatar_obj = tmp_path / "posed_avatar.obj"
+    avatar_obj.write_text(bm_mod._synthetic_avatar_obj(), encoding="utf-8")
+    empty_obj = tmp_path / "empty_avatar.obj"
+    empty_obj.write_text("   \n", encoding="utf-8")
+    deployment = tmp_path / "deployment.json"
+    deployment.write_text("{}", encoding="utf-8")
+
+    # Missing or empty --avatar-obj fails fast at CLI argument parsing before runtime creation.
+    with pytest.raises(SystemExit) as missing_exc:
+        bm_mod.main(
+            [
+                "--output-root",
+                str(tmp_path / "out_missing"),
+                "--deployment",
+                str(deployment),
+                "--avatar-obj",
+                str(tmp_path / "does_not_exist.obj"),
+            ]
+        )
+    assert missing_exc.value.code == 2
+
+    with pytest.raises(SystemExit) as empty_exc:
+        bm_mod.main(
+            [
+                "--output-root",
+                str(tmp_path / "out_empty"),
+                "--deployment",
+                str(deployment),
+                "--avatar-obj",
+                str(empty_obj),
+            ]
+        )
+    assert empty_exc.value.code == 2
+
+    # Wrapper that is NOT an instance of _MockMD263Session so live-mode guards actually enforce.
+    class _LiveSessionProxy:
+        def __init__(self, inner, adapters):
+            self._inner = inner
+            self.bridge = SimpleNamespace(observation_adapters=adapters)
+
+        def call(self, op, timeout=60.0):
+            return self._inner.call(op, timeout=timeout)
+
+    def _make_runtime(adapters):
+        inner = _MockMD263Session(tmp_path / "proxy_out")
+        proxy = _LiveSessionProxy(inner, adapters)
+        return SimpleNamespace(
+            bridge=SimpleNamespace(session=lambda pid=None: proxy),
+            close=lambda: None,
+        )
+
+    collision_obs = lambda **_: {  # noqa: E731
+        "body_clear": True,
+        "inter_panel_clear": True,
+        "self_collision_clear": True,
+        "collisions_clear": True,
+        "max_step_disp_mm": 0.02,
+        "max_strain_pct": 8.0,
+        "bbox_height_mm": 680.0,
+        "avatar_height_mm": 1700.0,
+    }
+    clearance_obs = lambda *_, **__: {  # noqa: E731
+        "clear": True,
+        "arrangement_clear": True,
+        "min_clearance_mm": 12.0,
+    }
+
+    # 1. Even with --avatar-obj, missing collision observer STILL fails closed!
+    monkeypatch.setattr(
+        bootstrap_mod, "create_v3_runtime", lambda *a, **kw: _make_runtime({})
+    )
+    with pytest.raises(RuntimeError, match="LIVE_BENCHMARK_COLLISION_OBSERVER_REQUIRED"):
+        bm_mod.main(
+            [
+                "--output-root",
+                str(tmp_path / "live_no_col"),
+                "--deployment",
+                str(deployment),
+                "--avatar-obj",
+                str(avatar_obj),
+            ]
+        )
+
+    # 2. With collision observer but NO --avatar-obj and NO avatar_exporter -> fails closed!
+    monkeypatch.setattr(
+        bootstrap_mod,
+        "create_v3_runtime",
+        lambda *a, **kw: _make_runtime(
+            {
+                "signed_avatar_surface_and_self_collision": collision_obs,
+                "arrangement_clearance": clearance_obs,
+            }
+        ),
+    )
+    with pytest.raises(RuntimeError, match="LIVE_BENCHMARK_AVATAR_SOURCE_REQUIRED"):
+        bm_mod.main(
+            [
+                "--output-root",
+                str(tmp_path / "live_no_avatar"),
+                "--deployment",
+                str(deployment),
+            ]
+        )
+
+    # 3. With collision observer + --avatar-obj -> CLI forwards OBJ text cleanly (no block)!
+    seen = {}
+    orig_run = bm_mod.run_benchmarks
+
+    def _spy_run(session, output_root, **kwargs):
+        seen["mock_mode"] = kwargs.get("mock_mode")
+        seen["avatar_obj_text"] = kwargs.get("avatar_obj_text")
+        return orig_run(session, output_root, normalize_usd=False, **kwargs)
+
+    monkeypatch.setattr(bm_mod, "run_benchmarks", _spy_run)
+    rc = bm_mod.main(
+        [
+            "--output-root",
+            str(tmp_path / "live_with_avatar"),
+            "--deployment",
+            str(deployment),
+            "--avatar-obj",
+            str(avatar_obj),
+        ]
+    )
+    assert rc == 0
+    assert seen["mock_mode"] is False
+    assert seen["avatar_obj_text"] == avatar_obj.read_text(encoding="utf-8")
+
+    # 4. Adapter-provided avatar_exporter works without --avatar-obj too.
+    exporter_called = {"n": 0}
+
+    def _adapter_exporter(_session):
+        exporter_called["n"] += 1
+        return avatar_obj
+
+    monkeypatch.setattr(bm_mod, "run_benchmarks", orig_run)
+    proxy_session = _LiveSessionProxy(
+        _MockMD263Session(tmp_path / "adapter_exp_out"),
+        {
+            "signed_avatar_surface_and_self_collision": collision_obs,
+            "arrangement_clearance": clearance_obs,
+            "avatar_exporter": _adapter_exporter,
+        },
+    )
+    summary = bm_mod.run_benchmarks(
+        proxy_session, tmp_path / "live_adapter_exp", mock_mode=False, normalize_usd=False
+    )
+    assert summary["all_passed"] is True
+    assert exporter_called["n"] == 1

@@ -659,6 +659,11 @@ def run_benchmarks(
     (or attach them on ``session.bridge.observation_adapters``).
     """
     output_root.mkdir(parents=True, exist_ok=True)
+    eff_avatar_obj_text = (
+        avatar_obj_text
+        if isinstance(avatar_obj_text, str) and avatar_obj_text.strip()
+        else None
+    )
     is_mock = mock_mode or isinstance(session, _MockMD263Session)
     if is_mock:
         eff_clearance = clearance_observer or (
@@ -680,6 +685,7 @@ def run_benchmarks(
                 "avatar_height_mm": 1700.0,
             }
         )
+        eff_avatar_exporter = avatar_exporter
         eff_normalize_usd = False if normalize_usd is None else bool(normalize_usd)
     else:
         adapters = getattr(getattr(session, "bridge", None), "observation_adapters", {}) or {}
@@ -687,14 +693,15 @@ def run_benchmarks(
             "signed_avatar_surface_and_self_collision"
         )
         eff_clearance = clearance_observer or adapters.get("arrangement_clearance")
+        eff_avatar_exporter = avatar_exporter or adapters.get("avatar_exporter")
         if not callable(eff_collision):
             raise RuntimeError(
                 "LIVE_BENCHMARK_COLLISION_OBSERVER_REQUIRED: live mode refuses synthetic observers"
             )
-        if avatar_obj_text is None and avatar_exporter is None:
+        if eff_avatar_obj_text is None and not callable(eff_avatar_exporter):
             raise RuntimeError(
                 "LIVE_BENCHMARK_AVATAR_SOURCE_REQUIRED: "
-                "provide posed avatar_obj_text or avatar_exporter"
+                "provide --avatar-obj / posed avatar_obj_text or avatar_exporter"
             )
         eff_normalize_usd = True if normalize_usd is None else bool(normalize_usd)
 
@@ -705,7 +712,7 @@ def run_benchmarks(
     hardware = HardwareAndGraphicsRunner(session)
     avatar = AvatarAndArrangementRunner(
         session,
-        avatar_exporter=avatar_exporter,
+        avatar_exporter=eff_avatar_exporter,
         clearance_observer=eff_clearance,
     )
     uv_io = UvMeshAndIoRunner(session)
@@ -775,8 +782,8 @@ def run_benchmarks(
         face="front",
     )
     frame = avatar.derive_landmarks(
-        avatar_obj_text=avatar_obj_text
-        if avatar_obj_text is not None
+        avatar_obj_text=eff_avatar_obj_text
+        if eff_avatar_obj_text is not None
         else (_synthetic_avatar_obj() if is_mock else None)
     )
     arr_res = avatar.arrange_panels_on_avatar(
@@ -954,6 +961,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output-root", type=Path, required=True)
     parser.add_argument("--deployment", type=Path, default=None)
     parser.add_argument("--pid", type=int, default=None)
+    parser.add_argument(
+        "--avatar-obj",
+        type=Path,
+        default=None,
+        help=(
+            "Path to a posed avatar OBJ mesh for live landmark derivation "
+            "(required in live mode unless the bridge provides an avatar_exporter adapter)"
+        ),
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--mock-verify", action="store_true")
     args = parser.parse_args(argv)
@@ -967,12 +983,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if summary["all_passed"] else 1
     if args.deployment is None:
         parser.error("--deployment is required for live execution (or use --dry-run/--mock-verify)")
+    avatar_obj_text: str | None = None
+    if args.avatar_obj is not None:
+        if not args.avatar_obj.is_file():
+            parser.error(f"--avatar-obj file does not exist: {args.avatar_obj}")
+        avatar_obj_text = args.avatar_obj.read_text(encoding="utf-8")
+        if not avatar_obj_text.strip():
+            parser.error(f"--avatar-obj file is empty: {args.avatar_obj}")
     from marvd_mcp.bootstrap import create_v3_runtime
 
     runtime = create_v3_runtime(args.deployment, allow_local_edits=True)
     try:
         session = runtime.bridge.session(args.pid)
-        summary = run_benchmarks(session, args.output_root, mock_mode=False)
+        summary = run_benchmarks(
+            session,
+            args.output_root,
+            mock_mode=False,
+            avatar_obj_text=avatar_obj_text,
+        )
         print(json.dumps(summary, ensure_ascii=False, indent=2))
         return 0 if summary["all_passed"] else 1
     finally:
