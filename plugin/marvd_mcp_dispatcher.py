@@ -21,7 +21,7 @@ import uuid
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
-from time import perf_counter
+from time import monotonic, perf_counter, sleep
 from typing import Any
 
 PROTOCOL_VERSION = 2
@@ -69,11 +69,29 @@ def _verify(value: dict[str, Any], secret: bytes) -> bool:
 def _atomic_write_json(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    with temp.open("w", encoding="utf-8", newline="\n") as handle:
-        json.dump(value, handle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(temp, path)
+    try:
+        with temp.open("w", encoding="utf-8", newline="\n") as handle:
+            json.dump(value, handle, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        deadline = monotonic() + 1.0
+        delay = 0.002
+        while True:
+            try:
+                os.replace(temp, path)
+                return
+            except PermissionError:
+                if os.name != "nt" or monotonic() >= deadline:
+                    raise
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise
+                sleep(min(delay, remaining))
+                delay = min(delay * 2, 0.05)
+    finally:
+        with suppress(OSError):
+            if temp.exists():
+                temp.unlink()
 
 
 def _safe_call(module_name: str, names: tuple[str, ...], *args: Any) -> Any:

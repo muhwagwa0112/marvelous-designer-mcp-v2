@@ -103,6 +103,24 @@ def _dialog_action(dialogs: list[dict[str, Any]]) -> str:
     )
 
 
+def _read_bounded_bytes(path: Path, max_bytes: int, *, retry_seconds: float = 1.0) -> bytes:
+    """Read at most max_bytes from path, retrying brief Windows sharing violations."""
+    deadline = time.monotonic() + max(0.0, retry_seconds)
+    delay = 0.002
+    while True:
+        try:
+            with path.open("rb") as stream:
+                return stream.read(max_bytes)
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= deadline:
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, 0.05)
+
+
 class DispatcherClient:
     def __init__(
         self,
@@ -172,8 +190,7 @@ class DispatcherClient:
     def _read_phase(self, directory: Path, request: dict[str, Any]) -> str | None:
         path = directory / self._request_name(request["request_id"])
         try:
-            with path.open("rb") as stream:
-                raw = stream.read(4097)
+            raw = _read_bounded_bytes(path, 4097)
         except FileNotFoundError:
             return None
         if len(raw) > 4096:
@@ -256,8 +273,7 @@ class DispatcherClient:
         ):
             path = directory / name
             try:
-                with path.open("rb") as stream:
-                    raw = stream.read(MAX_REQUEST_BYTES + 1)
+                raw = _read_bounded_bytes(path, MAX_REQUEST_BYTES + 1)
             except FileNotFoundError:
                 continue
             if len(raw) > MAX_REQUEST_BYTES:
@@ -275,11 +291,12 @@ class DispatcherClient:
             return request
         raise LookupError(f"No authenticated request available: {request_id}")
 
-    def _read_response(self, request: dict[str, Any]) -> dict[str, Any] | None:
+    def _read_response(
+        self, request: dict[str, Any], *, retry_seconds: float = 1.0
+    ) -> dict[str, Any] | None:
         path = self.responses_dir / self._request_name(request["request_id"])
         try:
-            with path.open("rb") as stream:
-                raw = stream.read(16 * 1024 * 1024 + 1)
+            raw = _read_bounded_bytes(path, 16 * 1024 * 1024 + 1, retry_seconds=retry_seconds)
         except FileNotFoundError:
             return None
         if len(raw) > 16 * 1024 * 1024:
@@ -907,7 +924,10 @@ class DispatcherClient:
                 poll = 0.001
                 while time.monotonic() < deadline:
                     try:
-                        response = self._read_response(payload)
+                        response = self._read_response(
+                            payload,
+                            retry_seconds=min(1.0, max(0.0, deadline - time.monotonic())),
+                        )
                     except (ValueError, TypeError, OSError) as error:
                         return outcome(f"Response rejected: {error}", True)
                     if response is not None:

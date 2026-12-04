@@ -1281,6 +1281,24 @@ class JobWorker:
         except PolicyDenied as denied:
             return denied
 
+    def _release_idle_authoring_owner(self, claimed: Mapping[str, Any]) -> None:
+        import json
+
+        from .authoring import release_native
+
+        grant_id = claimed["request"].get("grant_id")
+        with self.store.connect() as connection:
+            row = connection.execute(
+                "SELECT grant_json FROM authoring_sessions WHERE grant_id=?",
+                (grant_id,),
+            ).fetchone()
+            owner = connection.execute(
+                "SELECT state,active_request FROM authoring_owners WHERE grant_id=?",
+                (grant_id,),
+            ).fetchone()
+        if row and owner and owner["state"] == "idle" and owner["active_request"] is None:
+            release_native(self.store, json.loads(row[0]), None, release=True)
+
     def run_once(self) -> dict | None:
         """Claim and settle at most one job; returns the settled status or None."""
         claimed = self.store.claim_next()
@@ -1297,31 +1315,38 @@ class JobWorker:
         policy = self._resolve_policy(job_id, claimed["kind"], claimed["request"])
         if isinstance(policy, Exception):
             if claimed["kind"].startswith("authoring."):
-                import json
-
-                from .authoring import release_native
-
-                with self.store.connect() as connection:
-                    row = connection.execute(
-                        "SELECT grant_json FROM authoring_sessions WHERE grant_id=?",
-                        (claimed["request"].get("grant_id"),),
-                    ).fetchone()
-                    owner = connection.execute(
-                        "SELECT state,active_request FROM authoring_owners WHERE grant_id=?",
-                        (claimed["request"].get("grant_id"),),
-                    ).fetchone()
-                if row and owner and owner["state"] == "idle" and owner["active_request"] is None:
-                    release_native(self.store, json.loads(row[0]), None, release=True)
+                self._release_idle_authoring_owner(claimed)
                 continuation = claimed["request"].get("authoring_continuation")
                 if continuation:
+                    prefix = None
+                    try:
+                        attempt = self.store.inspect_attempt(continuation["attempt_id"])
+                        prefix = attempt.get("context", {}).get("confirmed_prefix")
+                    except (LookupError, ValueError):
+                        prefix = None
+                    err_text = str(policy)
+                    parent_result: dict[str, Any] = {
+                        "status": "precondition_failed",
+                        "reason_code": policy.reason_code,
+                        "phase": "policy",
+                        "error": err_text,
+                        "effect_state": "partial" if prefix else "none",
+                        "changed": bool(prefix),
+                        "native_started": bool(prefix),
+                        "automatic_retry_allowed": False,
+                    }
+                    if prefix is not None:
+                        parent_result["confirmed_prefix"] = prefix
+                    if "document_epoch" in err_text:
+                        parent_result["recovery_hint"] = (
+                            "The MD document_epoch advanced (e.g. spontaneous UI input in MD) "
+                            "between slices. Already-confirmed work is preserved in "
+                            "confirmed_prefix and the authoring writer lock has been released."
+                        )
                     self.store.transition(
                         continuation["parent_job_id"],
                         "failed",
-                        result={
-                            "status": "precondition_failed",
-                            "reason_code": policy.reason_code,
-                            "phase": "policy",
-                        },
+                        result=parent_result,
                     )
             return self.store.transition(
                 job_id,
@@ -1331,6 +1356,8 @@ class JobWorker:
             )
         job["policy"] = policy.as_dict()
         if claimed["cancel_requested"]:
+            if claimed["kind"].startswith("authoring."):
+                self._release_idle_authoring_owner(claimed)
             return self.store.transition(
                 job_id, "cancelled", detail={"reason": "cancel_before_start"}
             )

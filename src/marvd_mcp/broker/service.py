@@ -379,6 +379,14 @@ class BrokerService:
             from .authoring import AuthoringWriterOwnedError
 
             if isinstance(error, AuthoringWriterOwnedError):
+                hint = (
+                    "Inspect blocking_job_id with md_job_get. "
+                    "When owner_state is 'idle', try md_job_cancel(job_id=blocking_job_id) "
+                    "first—it cleanly settles and releases the lock if all dispatches already "
+                    "have authenticated settlements. If blocking_job_state stays 'unknown' "
+                    "because a native dispatch is still unsettled, save manually in MD and "
+                    "restart MD."
+                )
                 return {
                     "status": "rejected",
                     "reason_code": "AUTHORING_WRITER_OWNED",
@@ -387,11 +395,7 @@ class BrokerService:
                     "owner_grant_id": error.grant_id,
                     "blocking_job_id": error.job_id,
                     "blocking_job_state": error.job_state,
-                    "recovery_hint": (
-                        "Inspect blocking_job_id with md_job_get. If blocking_job_state is "
-                        "'unknown', an earlier mutating call ended with unverified effects and "
-                        "retains the instance writer lock until MD is restarted."
-                    ),
+                    "recovery_hint": hint,
                 }
             return {"status": "rejected", "reason_code": "args_invalid", "detail": str(error)}
         except LookupError as error:

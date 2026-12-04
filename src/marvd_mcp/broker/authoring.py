@@ -804,12 +804,13 @@ def authenticated_transport_settlement(envelope, receipt, context, *, secret):
 
 
 def _transport_receipt(client, envelope):
+    from ..ipc import _read_bounded_bytes
+
     request_id = envelope.get("request_id")
     if type(request_id) is not str or str(uuid.UUID(request_id)) != request_id:
         raise ValueError("AUTHORING_TRANSPORT_REQUEST_ID_INVALID")
     try:
-        with (client.publication_dir / (request_id + ".json")).open("rb") as handle:
-            raw = handle.read(4097)
+        raw = _read_bounded_bytes(client.publication_dir / (request_id + ".json"), 4097)
     except FileNotFoundError:
         return None
     if len(raw) > 4096:
@@ -1098,7 +1099,7 @@ def _continue_or_finish(job, attempt, *, store):
             actual = grant
         else:
             resolve_authoring_policy(job, store=store)
-            actual = observe_authoring(grant["runtime_root"], grant["instance"]["pid"])
+            actual = grant
         return {
             **new,
             "document_identity": {
@@ -1128,6 +1129,52 @@ def _continue_or_finish(job, attempt, *, store):
         "broker_continuation": continued["job_id"],
         "attempt_id": continued["id"],
     }
+
+
+def _finish_continuation_not_admitted(
+    job, settled, *, error, store, continuation: bool = False
+):
+    """Fail cleanly when an already-settled slice cannot admit its next continuation.
+
+    Because the preceding native dispatch already settled cleanly (non-unknown),
+    its effects are verified in confirmed_prefix and the instance writer lock can
+    be released without leaving the MD session stuck in unknown_outcome.
+    """
+    if settled.get("state") == "unknown":
+        raise error
+    dispatch = settled["dispatches"][-1]
+    settlement = dispatch.get("settlement") or {}
+    prefix = settlement.get("confirmed_prefix")
+    if prefix is None:
+        prefix = settled.get("context", {}).get("confirmed_prefix")
+    applied = bool(prefix) or settlement.get("effect_state") in {"applied", "partial"}
+    release_native(store, job["policy"], dispatch["request_id"], release=True)
+    err_text = str(error)
+    value = {
+        "status": "precondition_failed",
+        "reason_code": "AUTHORING_CONTINUATION_NOT_ADMITTED",
+        "error": err_text,
+        "effect_state": "partial" if applied else "none",
+        "changed": applied,
+        "native_started": bool(settlement.get("native_started") or applied),
+        "attempt_id": settled["id"],
+        "request_id": dispatch["request_id"],
+        "automatic_retry_allowed": False,
+        "native_receipt": dispatch["receipt"],
+        "confirmed_prefix": prefix,
+    }
+    if "document_epoch" in err_text:
+        value["recovery_hint"] = (
+            "The MD document_epoch advanced (e.g. spontaneous UI mouse/keyboard/wheel "
+            "input in MD) between slices. Already-confirmed work is preserved in "
+            "confirmed_prefix and the authoring writer lock has been released; inspect "
+            "the scene and continue remaining work safely."
+        )
+    parent_id = settled["parent_job_id"]
+    outcome = store.transition(parent_id, "failed", result=value)
+    if continuation and job["job_id"] != parent_id:
+        store.transition(job["job_id"], "failed", result=value)
+    return outcome
 
 
 def run_authoring_job(job):
@@ -1241,7 +1288,19 @@ def run_authoring_job(job):
                     e, r, c, secret=client.secret, plan=request["plan"]
                 ),
             )
-            outcome = _continue_or_finish(job, settled, store=store)
+            try:
+                outcome = _continue_or_finish(job, settled, store=store)
+            except (ValueError, OSError, RuntimeError) as error:
+                if settled["state"] == "unknown":
+                    raise
+                outcome = _finish_continuation_not_admitted(
+                    job,
+                    settled,
+                    error=error,
+                    store=store,
+                    continuation=bool(continuation),
+                )
+                return {"authoring_handled": True, **outcome}
             if continuation:
                 store.transition(
                     job["job_id"],
@@ -1351,22 +1410,11 @@ def reconcile_pending(store, *, max_requests=8, deadline=None):
         try:
             reconciled.append(_continue_or_finish(job, settled, store=store))
         except (ValueError, OSError, RuntimeError) as error:
+            if settled["state"] == "unknown":
+                raise
             # Retain late evidence even when the document no longer admits continuation.
-            release_native(store, job["policy"], dispatch["request_id"], release=True)
             reconciled.append(
-                store.transition(
-                    parent["job_id"],
-                    "failed",
-                    result={
-                        "status": "precondition_failed",
-                        "reason_code": "AUTHORING_CONTINUATION_NOT_ADMITTED",
-                        "error": str(error),
-                        "native_receipt": receipt,
-                        "confirmed_prefix": settled["dispatches"][-1]["settlement"].get(
-                            "confirmed_prefix"
-                        ),
-                    },
-                )
+                _finish_continuation_not_admitted(job, settled, error=error, store=store)
             )
     return reconciled
 

@@ -405,3 +405,237 @@ def test_fabric_physics_handles_four_density_records_and_excludes_thickness_dens
         0.42, rel=1e-5
     )
     _ = json
+
+
+def test_continuation_scope_change_releases_writer_and_preserves_confirmed_prefix(
+    tmp_path, monkeypatch
+):
+    """Bug 8: document_epoch change after settled slice must fail cleanly, never brick MD."""
+    from copy import deepcopy
+
+    from marvd_mcp.atomic import atomic_write_json, read_json
+    from marvd_mcp.security import verify_mapping
+    from marvd_mcp.shared.api_returns import evaluate_api_return
+    from marvd_mcp.shared.authoring_batch import execute as execute_native_batch
+    from marvd_mcp.shared.authoring_scope import admit_native
+    from tests.test_authoring_runtime import (
+        SECRET as RUNTIME_SECRET,
+    )
+    from tests.test_authoring_runtime import (
+        LocalAuthority,
+        response,
+        signed,
+    )
+
+    authority = LocalAuthority(tmp_path, monkeypatch, begin_attempt=False)
+    authority.runtime.mkdir()
+    (authority.runtime / "secret.bin").write_bytes(RUNTIME_SECRET)
+    observed = deepcopy(authority.observation)
+    monkeypatch.setattr(authoring, "_trusted_root", lambda _: authority.runtime)
+    monkeypatch.setattr(authoring, "observe_authoring", lambda *_: deepcopy(observed))
+    monkeypatch.setattr(
+        authoring,
+        "create_authoring_runtime",
+        lambda job: SimpleNamespace(
+            dispatcher_factory=lambda pid: authority.client, close=lambda: None
+        ),
+    )
+
+    def native_boundary(request_id):
+        envelope = read_json(authority.client.requests_dir / f"{request_id}.json")
+        assert verify_mapping(envelope, RUNTIME_SECRET)
+        admit_native(
+            envelope,
+            instance=authority.instance,
+            observation=observed,
+            root=authority.root,
+            runtime_root=authority.runtime,
+        )
+        kwargs = envelope["operation"]["kwargs"]
+        authority.client.requests_dir.joinpath(f"{request_id}.json").unlink()
+        ticks = [0]
+
+        def clock():
+            ticks[0] += 4
+            return ticks[0]
+
+        receipt = response(envelope)
+        receipt["result"] = execute_native_batch(
+            kwargs,
+            lambda op: 7,
+            lambda v: v,
+            clock=clock,
+            return_contracts={"c0": "GetterValue", "c1": "GetterValue"},
+            evaluate_return=evaluate_api_return,
+        )
+        atomic_write_json(authority.client.responses_dir / f"{request_id}.json", signed(receipt))
+        # Simulate spontaneous user click/scroll in MD right as slice 1 finishes.
+        observed["document_epoch"] += 2
+
+    authority.client.trigger = native_boundary
+    job = {
+        **authority.job,
+        "_store": authority.store,
+        "cancel": lambda: authority.store.status(authority.parent)["cancel_requested"],
+    }
+    outcome = authoring.run_authoring_job(job)
+    assert outcome["state"] == "failed", outcome
+    parent = authority.store.status(authority.parent)
+    assert parent["state"] == "failed"
+    res = parent["result"]
+    assert res["status"] == "precondition_failed"
+    assert res["reason_code"] == "AUTHORING_CONTINUATION_NOT_ADMITTED"
+    assert "AUTHORING_SCOPE_CHANGED:document_epoch" in res["error"]
+    assert res["effect_state"] == "partial"
+    assert res["changed"] is True
+    assert res["native_started"] is True
+    assert len(res["confirmed_prefix"]) == 1
+    assert res["confirmed_prefix"][0]["id"] == "c0"
+    assert "document_epoch" in res["recovery_hint"]
+
+    # Crucial: writer lock MUST be released so the next authoring session is not bricked!
+    with authority.store.connect() as connection:
+        owner = connection.execute("SELECT state, active_request FROM authoring_owners").fetchone()
+    assert owner["state"] == "released" and owner["active_request"] is None
+
+
+def test_continuation_policy_denied_preserves_confirmed_prefix_and_releases_owner(
+    tmp_path, monkeypatch
+):
+    """Bug 9: continuation policy failure must preserve confirmed_prefix & release lock."""
+    from copy import deepcopy
+
+    from marvd_mcp.broker.worker import JobWorker
+    from tests.test_authoring_runtime import SECRET as RUNTIME_SECRET
+    from tests.test_authoring_runtime import LocalAuthority
+
+    authority = LocalAuthority(tmp_path, monkeypatch)
+    authority.runtime.mkdir()
+    (authority.runtime / "secret.bin").write_bytes(RUNTIME_SECRET)
+    prepared, _ = authority.published()
+    settled = authority.settle(prepared)
+    projection = settled["dispatches"][-1]["settlement"]
+    child = authority.store.create_continuation(
+        settled["id"],
+        expected_version=settled["version"],
+        context={
+            **authority.context,
+            "slice_start": projection["next_index"],
+            "confirmed_prefix": projection["confirmed_prefix"],
+            "carry": projection["carry"],
+        },
+        validate_context=lambda old, new, receipt: {
+            **new,
+            "grant_valid": True,
+            "ownership_valid": True,
+            "prefix_valid": True,
+        },
+    )
+    # Mark parent owner idle (slice 1 settled cleanly) and advance document_epoch.
+    authoring.release_native(authority.store, authority.grant, prepared.request_id)
+    observed = deepcopy(authority.observation)
+    observed["document_epoch"] += 1
+    monkeypatch.setattr(authoring, "_trusted_root", lambda _: authority.runtime)
+    monkeypatch.setattr(authoring, "observe_authoring", lambda *_: deepcopy(observed))
+
+    worker = JobWorker(authority.store, runner=lambda j: pytest.fail("must deny at policy"))
+    settled_child = worker.run_once()
+    assert settled_child is not None and settled_child["job_id"] == child["job_id"]
+    assert settled_child["state"] == "failed"
+
+    parent = authority.store.status(authority.parent)
+    assert parent["state"] == "failed"
+    res = parent["result"]
+    assert res["effect_state"] == "partial"
+    assert res["changed"] is True
+    assert len(res["confirmed_prefix"]) == 1
+    assert "document_epoch" in res["error"]
+    assert "document_epoch" in res["recovery_hint"]
+    with authority.store.connect() as connection:
+        owner = connection.execute("SELECT state, active_request FROM authoring_owners").fetchone()
+    assert owner["state"] == "released" and owner["active_request"] is None
+
+
+def test_ipc_read_response_retries_transient_windows_permission_error(tmp_path, monkeypatch):
+    """Bug 10: Windows sharing violation on response read retries instead of unknown_outcome."""
+    from marvd_mcp import ipc
+    from marvd_mcp.atomic import atomic_write_json
+    from marvd_mcp.models import Risk
+    from marvd_mcp.security import sign_mapping
+
+    secret = b"r" * 32
+    req_dir = tmp_path / "requests"
+    res_dir = tmp_path / "responses"
+
+    def trigger(request_id):
+        req = json.loads((req_dir / f"{request_id}.json").read_text(encoding="utf-8"))
+        resp = {
+            "protocol_version": 2,
+            "request_id": request_id,
+            "session_id": req["session_id"],
+            "capability_id": req["operation"]["capability_id"],
+            "route": "python_api",
+            "status": "ok",
+            "changed": False,
+            "effect_state": "none",
+            "native_started": True,
+            "result": 71,
+            "artifacts": [],
+            "evidence": [],
+            "warnings": [],
+            "duration_ms": 5,
+            "error": None,
+        }
+        resp["signature"] = sign_mapping(resp, secret)
+        atomic_write_json(res_dir / f"{request_id}.json", resp)
+
+    real_open = Path.open
+    attempts = {"n": 0}
+
+    def flaky_open(self, *args, **kwargs):
+        if self.parent == res_dir and self.suffix == ".json" and self.exists():
+            attempts["n"] += 1
+            if attempts["n"] <= 3:
+                raise PermissionError(13, "Permission denied", str(self))
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(ipc.os, "name", "nt")
+    monkeypatch.setattr(Path, "open", flaky_open)
+
+    client = ipc.DispatcherClient(
+        trigger, secret=secret, requests_dir=req_dir, responses_dir=res_dir
+    )
+    op = DispatchOperation(
+        kind="api",
+        capability_id="api.pattern_api.GetSeamlinePairGroupCount",
+        module="pattern_api",
+        function="GetSeamlinePairGroupCount",
+        args=[],
+    )
+    out = client.submit(op, Risk.READ_ONLY, timeout=5.0)
+    assert out["status"] == "ok", out
+    assert out["authenticated_response"] is True
+    assert out["result"] == 71
+    assert attempts["n"] == 4
+
+
+def test_dispatcher_atomic_write_retries_transient_windows_permission_error(tmp_path, monkeypatch):
+    """Bug 10 (writer side): dispatcher _atomic_write_json retries brief Windows sharing locks."""
+    mod = _load_dispatcher_module("marvd_disp_atomic_retry")
+    real_replace = mod.os.replace
+    attempts = {"n": 0}
+
+    def flaky_replace(src, dst):
+        attempts["n"] += 1
+        if attempts["n"] <= 2:
+            raise PermissionError(13, "Permission denied")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(mod.os, "name", "nt")
+    monkeypatch.setattr(mod.os, "replace", flaky_replace)
+
+    target = tmp_path / "resp.json"
+    mod._atomic_write_json(target, {"status": "ok", "value": 42})
+    assert attempts["n"] == 3
+    assert json.loads(target.read_text(encoding="utf-8")) == {"status": "ok", "value": 42}
+    assert not list(tmp_path.glob(".*.tmp"))
